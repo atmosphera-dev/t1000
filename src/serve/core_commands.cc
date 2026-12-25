@@ -26,6 +26,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterHelpCommands(*registry, services);
   ForwardJournals(services, events);
   ForwardCursors(*services.manager, services.sharing, events);
+  ForwardNews(*services.manager, services.sharing, events);
 }
 
 }  // namespace t1000

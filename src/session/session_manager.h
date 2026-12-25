@@ -150,11 +150,12 @@ class SessionManager {
   // RemoveObserver() reaches the core thread.
   ObserverId AddObserver(SessionObserver observer);
   void RemoveObserver(ObserverId observer);
-  // For what pages ask for. RemoveObserver() removes it too.
+  // For what pages ask for, and for news. RemoveObserver() removes them too.
   ObserverId AddNoticeObserver(NoticeObserver observer);
+  ObserverId AddNewsObserver(NewsObserver observer);
 
   // Observers are told of an event some time after it has happened. |period| is
-  // asked for SessionEvent::period or PageNotice::period right then, on the
+  // asked for the |period| of an event, notice or news right then, on the
   // core thread, with the session. It must not block or call the manager.
   void StampEvents(std::function<uint64_t(const std::string&)> period);
 

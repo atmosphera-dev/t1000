@@ -55,6 +55,19 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     Run();
   }
 
+  // As the service ends: what still waits must not keep everything alive.
+  ~SessionCommandTest() override {
+    services.manager->Shutdown([] {});
+    Run();
+    for (const auto& session : engine->sessions) {
+      if (const auto events = session->events()) {
+        events->OnClosed("closed");
+      }
+    }
+    queue->Stop();
+    queue->Run();
+  }
+
   using SessionWorld::engine;
   using SessionWorld::services;
 

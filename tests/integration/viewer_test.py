@@ -161,10 +161,20 @@ class HelpTest(ViewerTestCase):
     def test_a_person_helps(self):
         service = self.serve_api()
         agent = self.connect("agent")
-        session, tab = self.show(agent, "/form")
+        session, _ = self.show(agent, "/form")
         agent.call("help.ask", session=session, reason="Greet the world.")
+
+        # A viewer that starts now finds what there is, and where it is needed.
         viewer = self.connect("viewer", "person")
-        person = Person(self, viewer, tab)
+        viewer.call("events.subscribe",
+                    prefixes=["session.", "tab.", "help.", "blindfold.", "input."])
+        (known,) = viewer.call("session.list")["sessions"]
+        (tab,) = known["tabs"]
+        self.assertEqual((tab["title"], tab["url"]), ("form", self.server.url("/form")))
+        self.assertEqual(known["help"]["reason"], "Greet the world.")
+        self.assertFalse(known["blindfold"])
+
+        person = Person(self, viewer, tab["tab"])
         viewer.call("help.take", session=session)
         person.click(400, 120)
         person.wait_for((0, 0, 255))

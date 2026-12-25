@@ -181,7 +181,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
@@ -217,7 +217,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
-of `tab`, `state` and `title`. A `state` is `starting`, `open` or `closing`.
+of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
+or that a popup was opened with. Where links have led since then, T1000 cannot tell yet. A `state` is `starting`, `open` or `closing`.
 `protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
 `limits`, which describe how the session is locked in.
 
@@ -254,7 +255,11 @@ connection gets no events.
 
 | Event | `data` |
 |---|---|
+| `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
+| `tab.opened` | `session`, `tab` |
+| `tab.address` | `session`, `tab`, `url`: somebody has asked for this address |
+| `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
@@ -445,6 +450,18 @@ agent while a person helps.
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
 letters come together as one text, and the steps of a moving mouse are left out.
+
+## A viewer, step by step
+
+1. Connect, and say `hello` with the `kind` `person`.
+2. `events.subscribe` with `session.`, `tab.`, `page.`, `help.` and `blindfold.`, then
+   `session.list`. Events that came in between may tell what the list has already.
+3. Show the sessions by `name`, with the `title` and `url` of their tabs. A `help` in the list,
+   or the event `help.asked`, says where somebody is wanted, and why.
+4. `pictures.subscribe` for the tab the person chooses, and draw what comes.
+5. `help.take`. Now the agent waits. Pass on what the person does as `input.`.
+6. `blindfold.on` hides the session from agents while the person types something private.
+7. `help.give-back`. This also ends the blindfold.
 
 [examples/t1000_client.py](examples/t1000_client.py) can take pictures on the Unix socket.
 
