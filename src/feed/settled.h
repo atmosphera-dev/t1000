@@ -22,8 +22,10 @@ struct SettleOptions {
 
 // A page goes on drawing for a moment after it has loaded: images appear and
 // scripts change it. This waits until it seems to be finished and calls |done|
-// once with a fresh picture, or with nothing when the tab ends. Without any
-// picture it waits for the first one, however long that takes.
+// once with a fresh picture, or with nothing when the tab ends. A stale picture
+// does not count, so after a navigation it waits for the new page. If there is
+// no fresh one when the limit is over, it takes the first that comes, however
+// long that takes.
 //
 // Call it on the thread that runs |core|, which is also where |done| is called.
 void WhenSettled(std::shared_ptr<TaskQueue> core,

@@ -162,6 +162,36 @@ TEST_F(TabFeedTest, AnOlderPictureThatTakesLongerDoesNotReplaceANewerOne) {
   EXPECT_EQ(Now().drop_down->info().sequence, 11u);
 }
 
+TEST_F(TabFeedTest, TellsThatAListHasClosed) {
+  const SubscriberId subscriber = Subscribe();
+  Bring(1);
+  feed_.OnDropDown(ViewRect{0, 0, 2, 2});
+  Bring(2, Surface::kDropDown);
+  EXPECT_TRUE(feed_.Take(subscriber).picture->drop_down);
+  told_ = 0;
+  feed_.OnDropDown(std::nullopt);
+  EXPECT_EQ(told_, 1);
+  const auto news = feed_.Take(subscriber);
+  ASSERT_TRUE(news.picture);
+  EXPECT_FALSE(news.picture->drop_down);
+  EXPECT_EQ(news.dropped, 0u);
+  feed_.OnDropDown(std::nullopt);
+  EXPECT_EQ(told_, 1) << "that is no news";
+}
+
+TEST_F(TabFeedTest, AListOfAnOldGenerationIsNotOnANewPicture) {
+  Bring(1);
+  feed_.OnDropDown(ViewRect{0, 0, 2, 2});
+  Bring(2, Surface::kDropDown);
+  Change(2);
+  EXPECT_TRUE(Now().drop_down) << "both are old";
+  Bring(3);
+  EXPECT_FALSE(Now().stale);
+  EXPECT_FALSE(Now().drop_down);
+  Bring(4, Surface::kDropDown);
+  EXPECT_EQ(Now().drop_down->info().sequence, 4u);
+}
+
 TEST_F(TabFeedTest, APictureIsStaleUntilTheNextOneOfTheNewGeneration) {
   Bring(1);
   EXPECT_FALSE(Now().stale);

@@ -55,6 +55,28 @@ TEST(KeysTest, SendsNoCharacterWithACommand) {
                    "key up 16", "key up 17"}));
 }
 
+TEST(KeysTest, WhatIsHeldChangesTheNextKey) {
+  const auto character = [](const std::string& keys, uint32_t held) {
+    KeyInput key = ParseKeys(keys)->key;
+    key.kind = KeyInput::Kind::kCharacter;
+    key.held = held;
+    const auto result = WhileHeld(key);
+    return result ? result->character : u'\0';
+  };
+  EXPECT_EQ(character("a", 0), u'a');
+  EXPECT_EQ(character("a", kShiftHeld), u'A');
+  EXPECT_EQ(character("1", kShiftHeld), u'!');
+  EXPECT_EQ(character("Enter", kShiftHeld), u'\r');
+  EXPECT_EQ(character("a", kLeftButtonHeld), u'a');
+  for (const uint32_t command : {kControlHeld, kAltHeld, kMetaHeld}) {
+    EXPECT_EQ(character("a", command), u'\0');
+    EXPECT_EQ(character("a", command | kShiftHeld), u'\0');
+  }
+  KeyInput down = ParseKeys("a")->key;
+  down.held = kControlHeld;
+  EXPECT_TRUE(WhileHeld(down)) << "only the character is left out";
+}
+
 TEST(KeysTest, KnowsPlusAsAKey) {
   EXPECT_EQ(Press("+"), (Texts{"key down 16", "key down 187", "char 43",
                                "key up 187", "key up 16"}));

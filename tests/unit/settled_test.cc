@@ -100,6 +100,31 @@ TEST_F(WhenSettledTest, TakesNoStalePicture) {
   Pass(milliseconds(500));
   EXPECT_TRUE(done_.empty());
   Bring(2);
+  Pass(milliseconds(500));
+  EXPECT_EQ(done_, Sequences{2});
+}
+
+TEST_F(WhenSettledTest, SettlesOnTheNewPageAfterTheOldOne) {
+  Bring(1);
+  feed_->OnGeometry(++generation_, {1, 1});
+  Start();
+  Pass(milliseconds(600));
+  Bring(2);
+  Pass(milliseconds(50));
+  Bring(3);
+  Pass(milliseconds(499));
+  EXPECT_TRUE(done_.empty()) << "the new page is still at it";
+  Pass(milliseconds(1));
+  EXPECT_EQ(done_, Sequences{3});
+}
+
+TEST_F(WhenSettledTest, TakesTheFirstPictureOfANewPageThatIsLate) {
+  Bring(1);
+  feed_->OnGeometry(++generation_, {1, 1});
+  Start();
+  Pass(milliseconds(5000));
+  EXPECT_TRUE(done_.empty());
+  Bring(2);
   EXPECT_EQ(done_, Sequences{2});
 }
 
