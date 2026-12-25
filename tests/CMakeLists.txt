@@ -167,6 +167,22 @@ add_test(NAME rust_cmake
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/rust_cmake_test.py")
 set_tests_properties(rust_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
 
+find_program(T1000_NODE NAMES node nodejs)
+if(T1000_NODE)
+  add_test(NAME viewer_modules
+    COMMAND "${T1000_NODE}" --test
+      viewer/address_test.mjs
+      viewer/connection_test.mjs
+      viewer/input_test.mjs
+      viewer/pictures_test.mjs
+      viewer/session_test.mjs
+      viewer/suffixes_test.mjs
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+else()
+  message(WARNING "Without Node.js, the tests of the viewer are left out. Set "
+    "T1000_NODE to where it is.")
+endif()
+
 add_test(NAME version COMMAND t1000 --version)
 set_tests_properties(version PROPERTIES
   PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")

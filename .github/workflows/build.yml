@@ -93,6 +93,9 @@ jobs:
       - name: Install the Rust version in rust-toolchain.toml
         run: rustup toolchain install
 
+      - name: Look for what the tests of the viewer need
+        run: node --version
+
       - name: Build
         run: |
           cmake -S . -B build -G Ninja

@@ -18,6 +18,9 @@ sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
   libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 ```
 
+The tests of the viewer also need Node.js 20 or newer (Debian: `nodejs`). Without it
+CMake says so and leaves these tests out.
+
 ## Build
 
 ```sh
@@ -77,6 +80,13 @@ cargo test --locked
 
 The tests in `rust/t1000-mcp/tests/service.rs` need a built T1000 with guests. Cargo
 skips them, and `ctest` runs them as `integration.mcp`.
+
+### The viewer
+
+`viewer/` has the JavaScript modules of the page for people who watch and help.
+Browsers load them as they are: there is no build step, and nothing comes from
+elsewhere. A module gets what it needs from who uses it, and tells of news by calling
+back. `node --test tests/viewer/*_test.mjs` runs their unit tests.
 
 ### After a change of the plugin interface
 
