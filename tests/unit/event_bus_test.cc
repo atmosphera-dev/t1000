@@ -33,5 +33,24 @@ TEST(EventBusTest, ObserversMissWhatWasEmittedBefore) {
   EXPECT_EQ(count, 1);
 }
 
+TEST(EventBusTest, OnlyPeopleHearWhatABlindfoldHides) {
+  const auto core = std::make_shared<TaskQueue>();
+  EventBus events(core);
+  std::string others;
+  std::string people;
+  events.AddObserver([&](const Event& event) { others += event.name; });
+  events.AddObserverForPeopleToo([&](const Event& event) {
+    if (MayHear(CallerKind::kPerson, event)) {
+      people += event.name;
+    }
+  });
+  core->RunDue();
+  events.Emit({"a", Json::object()});
+  events.Emit({"b", Json::object(), EventReaders::kPeople});
+  events.Emit({"c", Json::object(), EventReaders::kOthers});
+  EXPECT_EQ(others, "ac");
+  EXPECT_EQ(people, "ab");
+}
+
 }  // namespace
 }  // namespace t1000

@@ -76,11 +76,11 @@ void ApiConnection::Refuse(const CommandError& error) {
   Finish();
 }
 
-bool ApiConnection::Wants(std::string_view event) const {
-  return state_ == State::kOpen &&
+bool ApiConnection::Wants(const Event& event) const {
+  return state_ == State::kOpen && MayHear(caller_.kind, event) &&
          std::any_of(prefixes_.begin(), prefixes_.end(),
-                     [event](const std::string& prefix) {
-                       return event.starts_with(prefix);
+                     [&event](const std::string& prefix) {
+                       return event.name.starts_with(prefix);
                      });
 }
 

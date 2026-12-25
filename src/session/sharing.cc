@@ -257,7 +257,14 @@ void Sharing::Note(const std::string& handle,
   if (event.always_visible || !session ||
       (!Blindfolded(*session) && period == session->period)) {
     journals_->Add(handle, std::move(event));
+  } else if (hidden_) {
+    hidden_(handle, event);
   }
+}
+
+void Sharing::ObserveHidden(
+    std::function<void(const std::string&, const JournalEvent&)> observer) {
+  hidden_ = std::move(observer);
 }
 
 JournalPage Sharing::ReadJournal(const Caller& caller,

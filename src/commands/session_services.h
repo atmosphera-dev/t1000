@@ -4,8 +4,10 @@
 #define T1000_COMMANDS_SESSION_SERVICES_H_
 
 #include <memory>
+#include <string>
 
 #include "core/task_queue.h"
+#include "session/caller.h"
 #include "session/journal.h"
 #include "session/session_manager.h"
 #include "session/sharing.h"
@@ -32,6 +34,15 @@ struct SessionServices {
 SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
                                     std::shared_ptr<TaskQueue> background,
                                     std::shared_ptr<SessionManager> manager);
+
+// |caller| has left for good: a request for help that it had taken is open
+// again, and the keys and buttons that it held are released. On the core
+// thread.
+void LetGoOf(const SessionServices& services, const Caller& caller);
+
+// How the input of |caller| is marked. An agent and a person may have the same
+// name.
+std::string InputCaller(const Caller& caller);
 
 }  // namespace t1000
 

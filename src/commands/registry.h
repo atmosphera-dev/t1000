@@ -40,7 +40,7 @@ struct RegisterError {
 // command, parameters} and "call.finished" {call, result or error,
 // duration_ms}, also a call that is refused. Where the guard of the call does
 // not let them know, both have "hidden": true instead of the parameters and of
-// the result or error.
+// the result or error, except for people, who hear all of it.
 class CommandRegistry {
  public:
   // Without a |guard| all calls may do everything.

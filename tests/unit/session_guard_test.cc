@@ -355,6 +355,59 @@ TEST_F(SessionGuardRulesTest, PluginsHearNoParametersOrResultsUnderABlindfold) {
   EXPECT_EQ(emitted_.at(1).data["result"]["state"], "none");
 }
 
+TEST_F(SessionGuardRulesTest, PeopleHearWhatABlindfoldHides) {
+  Blindfold(true);
+  emitted_.clear();
+  people_heard_.clear();
+  Happen("download.started");
+  Engine().OnCursorChanged(1, "pointer");
+  Run();
+  EXPECT_TRUE(emitted_.empty());
+  ASSERT_EQ(people_heard_.size(), 2u);
+  EXPECT_EQ(people_heard_[0].name, "download.started");
+  EXPECT_EQ(people_heard_[0].data,
+            Json({{"session", session_}, {"tab", tab_}}));
+  EXPECT_EQ(people_heard_[1].name, "tab.cursor");
+  people_heard_.clear();
+  CallAs(kPerson, "help.status", {{"session", session_}});
+  ASSERT_EQ(people_heard_.size(), 2u);
+  EXPECT_EQ(people_heard_[0].data["parameters"]["session"], session_);
+  EXPECT_EQ(people_heard_[1].data["result"]["state"], "none");
+  for (const Event& event : people_heard_) {
+    EXPECT_FALSE(event.data.contains("hidden"));
+  }
+  // In their place among the entries of the journal.
+  people_heard_.clear();
+  services.sharing->TurnBlindfoldOff(kAgent, session_);
+  services.sharing->TurnBlindfoldOn(kAgent, session_);
+  Happen("a.b");
+  ASSERT_EQ(people_heard_.size(), 3u);
+  EXPECT_EQ(people_heard_[2].name, "a.b");
+}
+
+TEST_F(SessionGuardRulesTest, LetsGoOfACallerThatHasLeft) {
+  Ask("help.ask", {{"session", session_}, {"reason", "x"}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  // Holds a button, as a viewer does while somebody drags.
+  Draw(1280, 800);
+  services.manager->SendInput(tab_, InputCaller(kPerson),
+                              HoldButton{{1, 2}, MouseButton::kLeft, true},
+                              [](const InputResult&) {});
+  Run();
+  AcceptInput();
+  const size_t sent = engine->sessions[0]->inputs.size();
+  LetGoOf(services, kPerson);
+  Run();
+  AcceptInput();
+  EXPECT_EQ(Ask("help.status", {{"session", session_}}).value()["state"],
+            "waiting");
+  ASSERT_GT(engine->sessions[0]->inputs.size(), sent);
+  const auto* const release =
+      std::get_if<PointerInput>(&engine->sessions[0]->inputs.back().input);
+  ASSERT_TRUE(release);
+  EXPECT_EQ(release->kind, PointerInput::Kind::kUp);
+}
+
 TEST_F(SessionGuardRulesTest, AgentsGetNewEventsOnceWithAnyAnswer) {
   Happen("download.started");
   const Json tab = {{"tab", tab_}, {"until", "loaded"}};

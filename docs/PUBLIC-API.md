@@ -235,6 +235,9 @@ While a session has a blindfold, agents get nothing of its pages, and nothing of
 afterwards. Commands that show something end as `blindfolded`; those that do something
 answer only with `not_told`. People see everything all the time.
 
+If the client that has taken a request leaves, the request is open again, and the keys
+and buttons the client held are released.
+
 ## Events
 
 ```json
@@ -261,13 +264,21 @@ connection gets no events.
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and the parameters of what a person did with `page.act` and the like |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
-| `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Both have `"hidden": true` instead of `parameters`, `result` and `error` if a blindfold hides them |
+| `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
 | `events.dropped` | `count`. See "Read all the time" |
 
 Plugins can add events, which start with the plugin's name. The `call.` events tell of
 all calls, whoever makes them. For calls through this API, `plugin` is `api`, and
 `label` is the `caller` of the `hello`.
+
+Most events also have a `number`, which counts the events of their session. While a
+session has a blindfold, only clients of the kind `person` get the events about its
+pages; these have no `number`. Agents get what is left.
+
+For an agent, the result of a call with a `session`, `tab` or `popup` can also have
+`events`, a list of what happened in the session since its last call, each with `event`
+and `number`. In an error it is `data.events`.
 
 Events and answers come in the order in which T1000 learned of them. The
 `call.finished` of a call comes before its answer.

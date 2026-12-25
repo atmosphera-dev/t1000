@@ -22,13 +22,13 @@ namespace t1000 {
 void RegisterSessionCommands(CommandRegistry& registry,
                              const SessionServices& services);
 
-// Emits every new entry of the journals as an event of its kind. So what a
-// blindfold hides is not emitted either.
-void ForwardJournals(SessionJournals& journals,
+// Emits every new entry of the journals as an event of its kind, and what a
+// blindfold keeps out of them for people only. That has no number.
+void ForwardJournals(const SessionServices& services,
                      std::shared_ptr<EventBus> events);
 
-// Emits "tab.cursor", which is no matter for the journals, but not while a
-// blindfold is on.
+// Emits "tab.cursor", which is no matter for the journals; what a blindfold
+// hides for people only.
 void ForwardCursors(SessionManager& manager,
                     std::shared_ptr<Sharing> sharing,
                     std::shared_ptr<EventBus> events);
@@ -43,6 +43,7 @@ CommandResult DescribeClosedTab(const CloseResult& closed);
 CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                                const Sharing& sharing,
                                const Caller& caller);
+// An entry without a number has not been written down.
 Event DescribeJournalEntry(const std::string& session,
                            const JournalEntry& entry);
 

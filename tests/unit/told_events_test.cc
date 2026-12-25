@@ -63,6 +63,15 @@ TEST_F(ToldEventsTest, TellsWhatABlindfoldHidWhenItIsOver) {
   EXPECT_EQ(New(), Kinds{});
 }
 
+TEST_F(ToldEventsTest, ForgetsACaller) {
+  told_.Meet(kAgent, "s-1");
+  told_.Meet(kOther, "s-1");
+  Happen("a");
+  told_.Forget(kAgent);
+  EXPECT_EQ(New(kOther), Kinds{"a"});
+  EXPECT_EQ(New(), Kinds{}) << "a stranger again";
+}
+
 TEST_F(ToldEventsTest, RemembersWhereTheLastActionStarted) {
   Happen("before");
   EXPECT_EQ(told_.LastAction(kAgent, "s-1"), 0u);

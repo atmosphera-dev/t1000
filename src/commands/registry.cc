@@ -225,17 +225,23 @@ class CommandRegistry::State final
   }
 
  private:
-  // Emits |event|, with |value| as |name| in it if that |may_be_told|.
-  void Tell(Event& event,
+  // Emits |event|, with |value| as |name| in it. If it may not be told, only
+  // people get it, and all others hear that something is hidden.
+  void Tell(const Event& event,
             bool may_be_told,
             const char* name,
             const Json& value) const {
+    Event full = event;
+    full.data[name] = value;
     if (may_be_told) {
-      event.data[name] = value;
-    } else {
-      event.data["hidden"] = true;
+      return events_->Emit(full);
     }
-    events_->Emit(event);
+    full.readers = EventReaders::kPeople;
+    events_->Emit(full);
+    Event hidden = event;
+    hidden.data["hidden"] = true;
+    hidden.readers = EventReaders::kOthers;
+    events_->Emit(hidden);
   }
 
   std::shared_ptr<const CommandDefinition> Find(const std::string& name) {

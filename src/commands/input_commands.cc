@@ -63,12 +63,6 @@ ElementAction ActionOf(const std::string& name) {
   std::abort();  // The schema allows no other.
 }
 
-// Two callers with one name may be an agent and a person.
-std::string InputCaller(const Caller& caller) {
-  return (caller.kind == CallerKind::kPerson ? "person " : "agent ") +
-         caller.label;
-}
-
 // The parameters as the details of an event, without the tab.
 std::map<std::string, std::string> DetailsOf(const CommandCall& call) {
   std::map<std::string, std::string> details = {{"by", call.caller.label},

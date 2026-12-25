@@ -47,6 +47,11 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   SessionCommandTest()
       : CommandTest(queue, std::make_shared<SessionGuard>(services)) {
     RegisterCoreCommands(registry_, services, events_);
+    events_->AddObserverForPeopleToo([this](const Event& event) {
+      if (MayHear(CallerKind::kPerson, event)) {
+        people_heard_.push_back(event);
+      }
+    });
     Run();
   }
 
@@ -170,6 +175,7 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     return names;
   }
 
+  std::vector<Event> people_heard_;
   std::string session_;
   std::string tab_;
   uint64_t last_call_ = 0;

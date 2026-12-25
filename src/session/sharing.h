@@ -4,6 +4,7 @@
 #define T1000_SESSION_SHARING_H_
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -107,6 +108,10 @@ class Sharing {
   // read it here. An event of a blindfolded period is not even written down, so
   // that nobody has to hide it later.
   void Note(const std::string& session, uint64_t period, JournalEvent event);
+  // |observer| is told at once of each event that is not written down, for the
+  // people who watch. It must not call this object.
+  void ObserveHidden(std::function<void(const std::string& session,
+                                        const JournalEvent& event)> observer);
   JournalPage ReadJournal(const Caller& caller,
                           const std::string& session,
                           uint64_t after) const;
@@ -150,6 +155,7 @@ class Sharing {
                JournalEvent event);
 
   const std::shared_ptr<SessionJournals> journals_;
+  std::function<void(const std::string&, const JournalEvent&)> hidden_;
   uint64_t changes_ = 0;
   std::map<std::string, Session> sessions_;
   // The last period of each ended session that had a blindfold.

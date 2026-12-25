@@ -183,7 +183,7 @@ class ApiServer::State final : private ApiHost {
   }
 
   void Run() {
-    events_->AddObserver(
+    events_->AddObserverForPeopleToo(
         [weak = std::weak_ptr(loop_), this](const Event& event) {
           const auto loop = weak.lock();
           if (loop && loop->has_subscribers) {
@@ -201,7 +201,7 @@ class ApiServer::State final : private ApiHost {
     ApiMessage message;
     const auto connections = connections_;
     for (const auto& connection : connections) {
-      if (connection->Wants(event.name)) {
+      if (connection->Wants(event)) {
         if (!message) {
           message = std::make_shared<const std::string>(ApiEvent(event));
         }

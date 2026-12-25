@@ -24,7 +24,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterPopupCommands(*registry, services);
   RegisterWaitCommands(*registry, services);
   RegisterHelpCommands(*registry, services);
-  ForwardJournals(*services.journals, events);
+  ForwardJournals(services, events);
   ForwardCursors(*services.manager, services.sharing, events);
 }
 

@@ -388,6 +388,9 @@ Event DescribeJournalEntry(const std::string& session,
                            const JournalEntry& entry) {
   Event event{entry.event.kind, EventJson(entry)};
   event.data.erase("event");
+  if (entry.number == 0) {
+    event.data.erase("number");
+  }
   event.data["session"] = session;
   return event;
 }
@@ -403,12 +406,22 @@ void RegisterSessionCommands(CommandRegistry& registry,
   }
 }
 
-void ForwardJournals(SessionJournals& journals,
+void ForwardJournals(const SessionServices& services,
                      std::shared_ptr<EventBus> events) {
-  journals.AddObserver([events = std::move(events)](const std::string& session,
-                                                    const JournalEntry& entry) {
-    events->Emit(DescribeJournalEntry(session, entry));
-  });
+  services.sharing->ObserveHidden(
+      [core = services.core, events](const std::string& session,
+                                     const JournalEvent& hidden) {
+        Event event = DescribeJournalEntry(session, {0, hidden});
+        event.readers = EventReaders::kPeople;
+        // The journals tell of their entries in tasks as well, so this keeps
+        // its place among them.
+        core->Post([events, event = std::move(event)] { events->Emit(event); });
+      });
+  services.journals->AddObserver(
+      [events = std::move(events)](const std::string& session,
+                                   const JournalEntry& entry) {
+        events->Emit(DescribeJournalEntry(session, entry));
+      });
 }
 
 void ForwardCursors(SessionManager& manager,
@@ -416,14 +429,16 @@ void ForwardCursors(SessionManager& manager,
                     std::shared_ptr<EventBus> events) {
   manager.AddObserver([sharing = std::move(sharing),
                        events = std::move(events)](const SessionEvent& event) {
-    if (event.kind == SessionEvent::Kind::kCursorChanged &&
-        !sharing->HasBlindfold(event.session) &&
-        sharing->Period(event.session) == event.period) {
-      events->Emit({"tab.cursor",
-                    {{"session", event.session},
-                     {"tab", event.tab},
-                     {"cursor", event.cursor}}});
+    if (event.kind != SessionEvent::Kind::kCursorChanged) {
+      return;
     }
+    const bool hidden = sharing->HasBlindfold(event.session) ||
+                        sharing->Period(event.session) != event.period;
+    events->Emit({"tab.cursor",
+                  {{"session", event.session},
+                   {"tab", event.tab},
+                   {"cursor", event.cursor}},
+                  hidden ? EventReaders::kPeople : EventReaders::kAll});
   });
 }
 

@@ -225,7 +225,7 @@ TEST_F(ApiConnectionTest, DoesNotAnswerWithoutAnId) {
       R"({"method": "events.subscribe", "params": {"prefixes": [""]}})");
   host_.calls.at(0).done(Failed("closed", "Gone."));
   EXPECT_TRUE(Read().empty());
-  EXPECT_TRUE(connection_->Wants("tab.ended"));
+  EXPECT_TRUE(connection_->Wants({"tab.ended", {}}));
 }
 
 TEST_F(ApiConnectionTest, EachSubscriptionReplacesTheOneBefore) {
@@ -235,18 +235,18 @@ TEST_F(ApiConnectionTest, EachSubscriptionReplacesTheOneBefore) {
                              {"params", {{"prefixes", prefixes}}}});
     EXPECT_EQ(answer["result"], Json::object());
   };
-  EXPECT_FALSE(connection_->Wants("tab.ended"));
+  EXPECT_FALSE(connection_->Wants({"tab.ended", {}}));
   SayHello();
-  EXPECT_FALSE(connection_->Wants("tab.ended"));
+  EXPECT_FALSE(connection_->Wants({"tab.ended", {}}));
   subscribe({"session.", "tab."});
   EXPECT_EQ(host_.subscriptions, 1);
-  EXPECT_TRUE(connection_->Wants("tab.ended"));
-  EXPECT_FALSE(connection_->Wants("call.started"));
+  EXPECT_TRUE(connection_->Wants({"tab.ended", {}}));
+  EXPECT_FALSE(connection_->Wants({"call.started", {}}));
   subscribe({"call."});
-  EXPECT_FALSE(connection_->Wants("tab.ended"));
-  EXPECT_TRUE(connection_->Wants("call.started"));
+  EXPECT_FALSE(connection_->Wants({"tab.ended", {}}));
+  EXPECT_TRUE(connection_->Wants({"call.started", {}}));
   subscribe(Json::array());
-  EXPECT_FALSE(connection_->Wants("call.started"));
+  EXPECT_FALSE(connection_->Wants({"call.started", {}}));
 }
 
 TEST_F(ApiConnectionTest, DropsOldEventsButNoAnswers) {

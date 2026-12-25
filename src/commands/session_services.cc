@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/session_services.h"
 
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "session/journal_feed.h"
 
@@ -22,6 +24,23 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
                                            services.journals, services.sharing);
   KeepJournals(*services.manager, services.sharing);
   return services;
+}
+
+void LetGoOf(const SessionServices& services, const Caller& caller) {
+  services.sharing->CallerGone(caller);
+  services.told->Forget(caller);
+  services.manager->ListSessions(
+      [manager = services.manager,
+       name = InputCaller(caller)](const std::vector<SessionInfo>& sessions) {
+        for (const SessionInfo& session : sessions) {
+          manager->ReleaseInput(session.session, name);
+        }
+      });
+}
+
+std::string InputCaller(const Caller& caller) {
+  return (caller.kind == CallerKind::kPerson ? "person " : "agent ") +
+         caller.label;
 }
 
 }  // namespace t1000

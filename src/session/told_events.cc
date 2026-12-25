@@ -38,6 +38,13 @@ uint64_t ToldEvents::LastAction(const Caller& caller,
   return found == positions_.end() ? 0 : found->second.action;
 }
 
+void ToldEvents::Forget(const Caller& caller) {
+  std::erase_if(positions_, [&caller](const auto& position) {
+    return std::get<0>(position.first) == caller.label &&
+           std::get<1>(position.first) == caller.kind;
+  });
+}
+
 ToldEvents::Key ToldEvents::KeyOf(const Caller& caller,
                                   const std::string& session) {
   return {caller.label, caller.kind, session};

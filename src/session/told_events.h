@@ -35,6 +35,9 @@ class ToldEvents {
   // first Meet() if there was none. 0 for a stranger.
   uint64_t LastAction(const Caller& caller, const std::string& session) const;
 
+  // It will not come back.
+  void Forget(const Caller& caller);
+
  private:
   struct Position {
     uint64_t told = 0;

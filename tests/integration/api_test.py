@@ -165,6 +165,41 @@ class ApiTest(serve_test.ServiceTestCase):
         self.assertEqual(person.call("session.close", session=session), {"forced": False})
         self.assert_stops(service)
 
+    def test_a_blindfold_hides_from_agents_but_not_from_people(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        watcher = self.connect("watcher", "person")
+        helper = self.connect("helper", "person")
+        session, tab = self.open_tab(agent)
+        agent.call("blindfold.on", session=session)
+        agent.call("help.ask", session=session, reason="Log in.")
+        for client in (agent, watcher):
+            client.call("events.subscribe", prefixes=[""])
+        helper.call("help.take", session=session)
+        self.assertEqual(helper.call("tab.goto", tab=tab, url=self.server.url("/"))["title"],
+                         TITLE)
+        self.assert_fails("helping", agent.call, "tab.goto", tab=tab, url="http://a/")
+        # Who helped is gone, so somebody else can take the request.
+        helper.close()
+
+        def events_until_gone(client):
+            events = []
+            while not {"caller.gone", "help.left"} <= {event["name"] for event in events}:
+                events.append(client.next_event())
+            return events
+
+        seen = events_until_gone(watcher)
+        self.assertIn("page.loaded", [event["name"] for event in seen])
+        self.assertIn(json.dumps(TITLE), json.dumps(seen))
+        self.assertNotIn("hidden", json.dumps(seen))
+        hidden = events_until_gone(agent)
+        self.assertNotIn("page.loaded", [event["name"] for event in hidden])
+        self.assertNotIn(json.dumps(TITLE), json.dumps(hidden))
+        self.assertNotIn(self.server.url("/"), json.dumps(hidden))
+        self.assertEqual(watcher.call("help.take", session=session)["state"], "taken")
+        self.assertEqual(watcher.call("help.give-back", session=session)["state"], "given-back")
+        self.assert_stops(service)
+
     def test_guests_do_not_get_the_connections(self):
         service = self.serve_api()
         client = self.connect()

@@ -35,7 +35,8 @@ Service::Service(const MakeEngine& make_engine,
           core_.queue(),
           registry_,
           events_,
-          [events = events_](const Caller& caller) {
+          [sessions = sessions_, events = events_](const Caller& caller) {
+            LetGoOf(sessions, caller);
             events->Emit(DescribeGoneCaller(caller));
           },
           std::move(log)) {
