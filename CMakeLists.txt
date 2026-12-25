@@ -47,6 +47,7 @@ add_library(t1000_app STATIC
   src/check/result.cc
   src/cli/arguments.cc
   src/cli/exit_codes.cc
+  src/engine/alloy_engine.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)

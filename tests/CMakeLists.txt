@@ -20,6 +20,7 @@ add_executable(t1000_unit_tests
   unit/abi_check_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
+  unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
   unit/report_test.cc
   unit/result_test.cc

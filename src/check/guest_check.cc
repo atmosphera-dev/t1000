@@ -8,51 +8,23 @@
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
-#include <mutex>
+#include <future>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "include/alloy/alloy_guest_session.h"
+#include "engine/alloy_engine.h"
 
 namespace t1000 {
 namespace {
 
-using Clock = std::chrono::steady_clock;
-
+constexpr EngineViewId kView = 1;
 constexpr int kViewWidth = 1280;
 constexpr int kViewHeight = 800;
 
-// How long to wait for the final callback after Terminate().
+// How long to wait for the final event after Terminate().
 constexpr std::chrono::seconds kTerminateWait{10};
-
-constexpr const char* kCapabilityNames[] = {
-    "linux_lock",    "stream",         "media",   "integration",
-    "accessibility", "namespace_lock", "capture", "gpu_pictures",
-};
-
-ProtectionReached CopyProtection(AlloyGuestProtection& protection) {
-  ProtectionReached copy;
-  copy.filesystem = protection.GetFilesystem().ToString();
-  copy.process_coverage = protection.GetProcessCoverage().ToString();
-  copy.scratch = protection.GetScratchBacking().ToString();
-  copy.sandbox = protection.GetSandbox().ToString();
-  copy.limits = protection.GetLimits().ToString();
-  return copy;
-}
-
-std::vector<std::string> CopyCapabilities(
-    AlloyGuestCapabilities& capabilities) {
-  std::vector<std::string> available;
-  for (const char* name : kCapabilityNames) {
-    if (capabilities.IsAvailable(name)) {
-      available.emplace_back(name);
-    }
-  }
-  return available;
-}
 
 GuestCheckResult NewResult(const GuestCheckOptions& options,
                            const AbiStatus& abi) {
@@ -67,219 +39,179 @@ GuestCheckResult NewResult(const GuestCheckOptions& options,
   return result;
 }
 
-// Alloy calls the handler methods one at a time on the session's own thread.
-// They do the next step of the check there and record facts under |mutex_|;
-// Run() waits for those facts on the caller's thread. Alloy is never called
-// with |mutex_| held.
-//
-// The session holds this handler until its final OnClosed. This object holds
-// neither the session nor the view, so there is no reference cycle, and a
-// callback that arrives after Run() gave up still finds a live object.
-class GuestCheck final : public AlloyGuestSessionHandler,
-                         public AlloyGuestViewHandler {
+// Lives on the core thread and records facts as the session's events arrive. It
+// owns itself from Start() until Finish(), which reports them.
+class GuestCheck final : public EngineSessionEvents,
+                         public std::enable_shared_from_this<GuestCheck> {
  public:
-  explicit GuestCheck(GuestCheckResult result) : result_(std::move(result)) {}
+  using Done = std::function<void(const GuestCheckResult&)>;
+
+  GuestCheck(std::shared_ptr<TaskQueue> core,
+             GuestCheckResult result,
+             Done done)
+      : core_(std::move(core)),
+        result_(std::move(result)),
+        done_(std::move(done)) {}
   GuestCheck(const GuestCheck&) = delete;
   GuestCheck& operator=(const GuestCheck&) = delete;
 
-  GuestCheckResult Run() {
-    const Clock::time_point deadline = Clock::now() + result_.options.timeout;
-    const CefRefPtr<AlloyGuestSession> session = StartSession();
-    if (!session) {
-      return Finish();
+  void Start(Engine& engine) {
+    self_ = shared_from_this();
+    After(result_.options.timeout, &GuestCheck::TimeOut);
+    EngineSessionOptions options;
+    options.allow_unprotected = result_.options.allow_unprotected;
+    session_ = engine.StartSession(options, weak_from_this());
+    result_.session.started = !!session_;
+    if (!session_) {
+      Finish();
     }
-    if (WaitForWork(deadline)) {
-      session->Close();
-    }
-    if (!WaitForClosed(deadline) && MarkTimedOut()) {
-      session->Terminate();
-      WaitForClosed(Clock::now() + kTerminateWait);
-    }
-    return Finish();
   }
 
-  // AlloyGuestSessionHandler:
-  void OnPrepared(CefRefPtr<AlloyGuestSession> session,
-                  CefRefPtr<AlloyGuestProtection> protection,
-                  CefRefPtr<AlloyGuestCapabilities> capabilities) override {
-    ProtectionReached reached = CopyProtection(*protection);
-    std::vector<std::string> available = CopyCapabilities(*capabilities);
-    {
-      std::lock_guard lock(mutex_);
-      result_.protection = std::move(reached);
-      result_.capabilities = std::move(available);
-    }
+  // EngineSessionEvents:
+  void OnPrepared(const ProtectionReached& protection,
+                  const std::vector<std::string>& capabilities) override {
+    result_.protection = protection;
+    result_.capabilities = capabilities;
     // Alloy itself compares the report with the required protection and ends
     // the session as "refused" if it falls short.
-    if (!session->Accept()) {
-      {
-        std::lock_guard lock(mutex_);
-        result_.session.accept_rejected = true;
-      }
-      session->Close();
+    if (!session_->Accept()) {
+      result_.session.accept_rejected = true;
+      session_->Close();
     }
   }
 
-  void OnStateChanged(CefRefPtr<AlloyGuestSession> session,
-                      const CefString& state) override {
-    const std::string name = state.ToString();
-    const bool active = name == "ACTIVE";
-    bool open_page = false;
-    {
-      std::lock_guard lock(mutex_);
-      if (result_.session.timed_out) {
-        return;
-      }
-      result_.session.last_state = name;
-      if (active) {
-        result_.session.active = true;
-        open_page = result_.navigation.has_value();
-        if (!open_page) {
-          FinishWork();
-        }
-      }
+  void OnStateChanged(const std::string& state) override {
+    if (result_.session.timed_out) {
+      return;
     }
-    if (open_page && !session->CreateView(kViewWidth, kViewHeight, this)) {
+    result_.session.last_state = state;
+    if (state != kEngineStateActive) {
+      return;
+    }
+    result_.session.active = true;
+    if (!result_.navigation) {
+      FinishWork();
+    } else if (!session_->CreateView(kView, kViewWidth, kViewHeight)) {
       FailView();
     }
   }
 
-  void OnClosed(CefRefPtr<AlloyGuestSession>,
-                const CefString& reason) override {
-    std::lock_guard lock(mutex_);
-    result_.session.close_reason = reason.ToString();
-    changed_.notify_all();
+  void OnClosed(const std::string& reason) override {
+    result_.session.close_reason = reason;
+    Finish();
   }
 
-  // AlloyGuestViewHandler:
-  void OnReady(CefRefPtr<AlloyGuestView> view) override {
-    // The completion arrives on this same thread, so it cannot overtake
-    // |request_|.
-    const uint64_t request = view->Navigate(result_.options.url);
-    std::lock_guard lock(mutex_);
-    request_ = request;
-    if (request == 0) {
+  void OnViewReady(EngineViewId view) override {
+    request_ = session_->Navigate(view, result_.options.url);
+    if (request_ == 0) {
       result_.navigation->rejected = true;
       FinishWork();
     }
   }
 
-  void OnTitleChanged(CefRefPtr<AlloyGuestView>,
+  void OnViewClosed(EngineViewId, const std::string&) override { FailView(); }
+
+  void OnTitleChanged(EngineViewId,
                       uint64_t document,
-                      const CefString& title) override {
-    std::lock_guard lock(mutex_);
+                      const std::string& title) override {
     title_document_ = document;
-    title_ = title.ToString();
+    title_ = title;
   }
 
-  void OnNavigationComplete(CefRefPtr<AlloyGuestView>,
+  void OnNavigationComplete(EngineViewId,
                             uint64_t request,
                             uint64_t document,
                             int status) override {
-    std::lock_guard lock(mutex_);
     // Request 0 is a load the page started itself. Terminate() also completes
     // a pending request, which says nothing about the page.
     if (request == 0 || request != request_ || result_.session.timed_out) {
       return;
     }
     result_.navigation->status = status;
-    // Alloy sends a loaded document's title before its completion.
     if (document != 0 && document == title_document_) {
       result_.navigation->title = title_;
     }
     FinishWork();
   }
 
-  void OnClosed(CefRefPtr<AlloyGuestView>, const CefString&) override {
-    FailView();
-  }
-
  private:
-  CefRefPtr<AlloyGuestSession> StartSession() {
-    const GuestCheckOptions& options = result_.options;
-    const CefRefPtr<AlloyGuestSettings> settings = AlloyCreateGuestSettings(
-        "memory", "keep", std::string(RequiredProtection(options)),
-        options.allow_unprotected, "");
-    if (!settings) {
-      return nullptr;
-    }
-    CefRefPtr<AlloyGuestSession> session =
-        AlloyStartGuestSession(settings, this);
-    std::lock_guard lock(mutex_);
-    result_.session.started = !!session;
-    return session;
+  void After(TaskQueue::Duration delay, void (GuestCheck::*step)()) {
+    core_->PostDelayed(delay, [check = weak_from_this(), step] {
+      if (const auto alive = check.lock()) {
+        (*alive.*step)();
+      }
+    });
   }
 
-  // Requires |mutex_|.
   void FinishWork() {
     work_done_ = true;
-    changed_.notify_all();
+    session_->Close();
   }
 
   // A view that closes after the work is done closes because we asked for it.
   void FailView() {
-    std::lock_guard lock(mutex_);
     if (!work_done_) {
       result_.session.view_failed = true;
       FinishWork();
     }
   }
 
-  // False if the deadline passed first. True also when the session is over.
-  bool WaitForWork(Clock::time_point deadline) {
-    std::unique_lock lock(mutex_);
-    return changed_.wait_until(lock, deadline, [this] {
-      return work_done_ || result_.session.close_reason.has_value();
-    });
-  }
-
-  bool WaitForClosed(Clock::time_point deadline) {
-    std::unique_lock lock(mutex_);
-    return changed_.wait_until(lock, deadline, [this] {
-      return result_.session.close_reason.has_value();
-    });
-  }
-
-  // False if the session closed after all.
-  bool MarkTimedOut() {
-    std::lock_guard lock(mutex_);
-    if (result_.session.close_reason) {
-      return false;
-    }
+  void TimeOut() {
     result_.session.timed_out = true;
-    return true;
+    session_->Terminate();
+    After(kTerminateWait, &GuestCheck::Finish);
   }
 
-  GuestCheckResult Finish() {
-    std::lock_guard lock(mutex_);
-    SetFailure(result_);
-    return result_;
+  void Finish() {
+    const std::shared_ptr<GuestCheck> self = std::move(self_);
+    if (self) {
+      SetFailure(result_);
+      done_(result_);
+    }
   }
 
-  std::mutex mutex_;
-  std::condition_variable changed_;
-  // Everything below is guarded by |mutex_|, except |result_.options|, which
-  // never changes.
+  const std::shared_ptr<TaskQueue> core_;
   GuestCheckResult result_;
+  const Done done_;
+  std::shared_ptr<GuestCheck> self_;
+  std::shared_ptr<EngineSession> session_;
   bool work_done_ = false;
   uint64_t request_ = 0;
   uint64_t title_document_ = 0;
   std::string title_;
-
-  IMPLEMENT_REFCOUNTING(GuestCheck);
 };
 
 }  // namespace
 
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
                                const AbiStatus& abi) {
+  std::promise<GuestCheckResult> result;
+  CoreThread core;
+  AlloyEngine engine(core.queue());
+  core.queue()->Post([&] {
+    StartGuestCheck(
+        core.queue(), engine, options, abi,
+        [&result](const GuestCheckResult& facts) { result.set_value(facts); });
+  });
+  GuestCheckResult facts = result.get_future().get();
+  core.Stop();
+  return facts;
+}
+
+void StartGuestCheck(std::shared_ptr<TaskQueue> core,
+                     Engine& engine,
+                     const GuestCheckOptions& options,
+                     const AbiStatus& abi,
+                     std::function<void(const GuestCheckResult&)> done) {
   GuestCheckResult result = NewResult(options, abi);
   if (!abi.matches) {
     SetFailure(result);
-    return result;
+    done(result);
+    return;
   }
-  const CefRefPtr<GuestCheck> check = new GuestCheck(std::move(result));
-  return check->Run();
+  std::make_shared<GuestCheck>(std::move(core), std::move(result),
+                               std::move(done))
+      ->Start(engine);
 }
 
 int ReadLandlockAbi() {
