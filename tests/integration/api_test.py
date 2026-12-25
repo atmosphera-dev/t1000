@@ -14,6 +14,7 @@ import subprocess
 import sys
 import unittest
 
+import hints
 import serve_test
 from check_test import HANG_SECONDS, TITLE
 
@@ -135,6 +136,35 @@ class ApiTest(serve_test.ServiceTestCase):
         for command in self.connect().call("command.list")["commands"]:
             self.assertIn(f"| `{command['name']}` |", document)
         self.assert_stops(service)
+
+    def test_hints_name_only_what_exists(self):
+        service = self.serve_api()
+        commands = self.connect().call("command.list")["commands"]
+        self.assert_stops(service)
+        parameters = hints.names_of(commands)
+        tools = {command["name"].replace(".", "_") for command in commands}
+        document = (EXAMPLES.parent / "PUBLIC-API.md").read_text()
+        commands = {command["name"] for command in commands}
+        sentences = list(hints.sentences())
+        self.assertGreater(len(sentences), 100)
+        for file, text in sentences:
+            with self.subTest(file=file, text=text):
+                names, dotted = hints.names_in(text)
+                known = tools if file == "instructions.txt" else set()
+                self.assertEqual(names - parameters - known, set())
+                self.assertEqual({name for name in dotted - commands
+                                  if f"`{name}`" not in document}, set())
+
+    def test_names_in_hints_are_found(self):
+        for text, names in {
+                "Raise max_characters, or stop.": {"max_characters"},
+                "Pass its reference as root.": {"root"},
+                'With a larger "characters" there is more.': {"characters"},
+                'Wait with until "gone".': {"until", "gone"},
+                "Call it with read: true.": {"read"},
+                "Without it: 1. Nothing here.": set()}.items():
+            self.assertEqual(hints.names_in(text), (names, set()))
+        self.assertEqual(hints.names_in("See page.read."), (set(), {"page.read"}))
 
     def test_the_example_opens_a_page(self):
         service = self.serve_api()
