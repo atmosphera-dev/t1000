@@ -14,11 +14,6 @@
 namespace t1000 {
 namespace {
 
-std::string ReadFile(const std::filesystem::path& path) {
-  std::ifstream file(path);
-  return std::string(std::istreambuf_iterator<char>(file), {});
-}
-
 std::vector<Process> AllProcesses() {
   std::vector<Process> all;
   std::error_code error;
@@ -79,6 +74,13 @@ size_t SignalBelow(pid_t ancestor, int signal, const Matches& matches) {
 }
 
 }  // namespace
+
+std::string ReadFile(const std::string& path) {
+  // Reading through an iterator would throw on a read error; this does not.
+  std::ostringstream text;
+  text << std::ifstream(path).rdbuf();
+  return text.str();
+}
 
 std::vector<Process> Descendants(pid_t ancestor) {
   const std::vector<Process> all = AllProcesses();
