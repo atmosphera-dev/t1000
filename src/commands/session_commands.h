@@ -17,8 +17,8 @@ namespace t1000 {
 void RegisterSessionCommands(CommandRegistry& registry,
                              std::shared_ptr<SessionManager> manager);
 
-// Emits what the manager's observers are told as "session.ended", "tab.ended"
-// and "tab.crashed".
+// Emits what the manager's observers are told as "session.ended", "tab.ended",
+// "tab.crashed", "page.loaded" and "page.failed".
 void ForwardSessionEvents(SessionManager& manager,
                           std::shared_ptr<EventBus> events);
 

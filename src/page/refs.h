@@ -5,9 +5,11 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "page/tree.h"
 
@@ -22,6 +24,8 @@ enum class RefState {
 struct RefResult {
   RefState state = RefState::kUnknown;
   NodePlace place;  // Of a found one. Valid until the next update.
+  // It is not as it was when RefFor() was last called for it.
+  bool changed = false;
 };
 
 // Short names, like "e12", for the elements of one tab. A reference means one
@@ -31,7 +35,8 @@ class ElementRefs {
   // Call this after each update that |tree| applied, with the same tree.
   void Follow(const PageTree& tree);
 
-  // The reference of an element in |tree|, a new one if it has none yet.
+  // The reference of an element, a new one if it has none yet. For telling
+  // somebody about the element as it is now.
   std::string RefFor(const NodePlace& place);
 
   RefResult Resolve(const PageTree& tree, std::string_view ref) const;
@@ -39,12 +44,33 @@ class ElementRefs {
  private:
   using Key = std::pair<std::string, int32_t>;  // Frame and node ID.
 
+  // What a snapshot tells of an element on its own line.
+  struct Look {
+    std::string role;
+    int level = 0;
+    std::string name;
+    std::string placeholder;
+    std::string value;
+    std::vector<std::string> states;
+    Checked checked = Checked::kNone;
+    Restriction restriction = Restriction::kNone;
+    bool invalid = false;
+    bool selected = false;
+    bool scrollable = false;
+    std::optional<double> number;
+
+    bool operator==(const Look&) const = default;
+  };
+
   struct Element {
     Key key;
     uint64_t frame_incarnation = 0;
     uint64_t node_incarnation = 0;
     std::string role;
+    Look look;  // At the last RefFor().
   };
+
+  static Look LookOf(const PageNode& node);
 
   static bool StillThere(const PageTree& tree, Element& element);
 

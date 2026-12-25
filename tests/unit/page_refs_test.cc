@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -157,6 +158,34 @@ TEST_F(ElementRefsTest, TellsFramesApart) {
   Send(PageChange(3, {}, {"inner"}));
   EXPECT_EQ(Resolve(inside), "stale");
   EXPECT_EQ(Resolve(outside), "outer");
+}
+
+TEST_F(ElementRefsTest, KnowsWhetherAnElementLooksAsWhenItWasTold) {
+  const std::string ref = RefFor(2);
+  const auto changed = [&] { return refs_.Resolve(tree_, ref).changed; };
+  EXPECT_FALSE(changed());
+  Send(WholePage(2, {DescribedAnew(Page({"save", "stop"}))}));
+  EXPECT_FALSE(changed()) << "another one did";
+  Send(WholePage(3, {Page({"saved", "stop"})}));
+  EXPECT_TRUE(changed());
+  RefFor(2);
+  EXPECT_FALSE(changed());
+  PageFrame page = Page({"saved", "stop"});
+  uint64_t sequence = 4;
+  const auto change = [&](const std::function<void(PageNode&)>& action) {
+    action(page.nodes[1]);
+    Send(WholePage(sequence++, {page}));
+    const bool noticed = changed();
+    RefFor(2);
+    return noticed;
+  };
+  EXPECT_TRUE(change(
+      [](PageNode& node) { node.restriction = Restriction::kDisabled; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.placeholder = "Name"; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.scrollable = true; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.level = 2; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.role = "link"; }));
+  EXPECT_FALSE(change([](PageNode&) {}));
 }
 
 }  // namespace
