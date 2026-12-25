@@ -50,6 +50,18 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // The page as text, with references to its elements. Waits a moment for a
+  // page that has just loaded or changed its size, but not for one that is
+  // still loading.
+  void ReadPage(const std::string& tab,
+                const ReadPageOptions& options,
+                std::function<void(const ReadPageResult&)> done);
+
+  // Where the element is that |ref| from ReadPage() stands for.
+  void LocateElement(const std::string& tab,
+                     const std::string& ref,
+                     std::function<void(const LocateResult&)> done);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to
