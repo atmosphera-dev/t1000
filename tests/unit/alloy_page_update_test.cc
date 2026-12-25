@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alloy/abi_check.h"
@@ -134,8 +135,16 @@ TEST(AlloyPageUpdateTest, ReadsNodes) {
 }
 
 TEST(AlloyPageUpdateTest, ACompleteUpdateHasNoRemovedFrames) {
-  const auto update = ReadWith(R"("removed": ["T0"],)", "");
+  std::string json = kUpdate;
+  for (const auto& [from, to] :
+       {std::pair<std::string, std::string>(R"("removed": ["T0"],)", ""),
+        {R"("snapshot": false)", R"("snapshot": true)"}}) {
+    ASSERT_NE(json.find(from), std::string::npos);
+    json.replace(json.find(from), from.size(), to);
+  }
+  const auto update = Read(json);
   ASSERT_TRUE(update);
+  EXPECT_TRUE(update->complete);
   EXPECT_TRUE(update->removed.empty());
 }
 

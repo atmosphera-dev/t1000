@@ -546,7 +546,7 @@ TEST_F(SnapshotTest, NoDeeperThanAsked) {
 TEST_F(SnapshotTest, NoLongerThanAsked) {
   Load({New("button", "One"), New("button", "Two"), New("button", "Three"),
         New("button", "4")});
-  options_.max_characters = 47;
+  options_.max_characters = 48;
   EXPECT_EQ(Body(),
             "- button \"One\" [ref=e1]\n"
             "- button \"Two\" [ref=e2]\n"
@@ -559,6 +559,20 @@ TEST_F(SnapshotTest, NoLongerThanAsked) {
             "- button \"Two\" [ref=e2]\n"
             "- button \"Three\" [ref=e3]\n"
             "- button \"4\" [ref=e4]\n");
+}
+
+TEST_F(SnapshotTest, CountsTheEndOfALineToo) {
+  Load({New("button", "One"), Text(std::string(500, 'x'))});
+  const std::string button = "- button \"One\" [ref=e1]\n";
+  const std::string cut =
+      " cut here. Raise max_characters, or take a snapshot of one element by "
+      "passing its reference as root.\n";
+  options_.max_characters = button.size() - 1;
+  EXPECT_EQ(Body(), "\n2 lines" + cut);
+  options_.max_characters = button.size();
+  EXPECT_EQ(Body(), button + "\n1 line" + cut);
+  options_.max_characters = button.size() + 10;
+  EXPECT_EQ(Body(), button + "- text: xx...\n\n1 line" + cut);
 }
 
 TEST_F(SnapshotTest, CutsALongTextInside) {

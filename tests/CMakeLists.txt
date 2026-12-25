@@ -68,6 +68,7 @@ set_tests_properties(integration.check PROPERTIES
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
+  integration/engine_test.cc
   integration/page_server.cc
   integration/page_test.cc
   integration/processes.cc

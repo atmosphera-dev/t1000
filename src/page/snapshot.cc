@@ -582,7 +582,7 @@ class Writer {
     }
     std::string line = std::string(depth * 2, ' ') + "- ";
     line += item.is_text ? "text: " + item.text : ElementLine(item);
-    const size_t size = CountCharacters(line);
+    const size_t size = CountCharacters(line) + 1;  // With its end.
     if (written_ + size > options_.max_characters) {
       ++lines_cut_;
       const size_t room = options_.max_characters - written_;
@@ -591,7 +591,7 @@ class Writer {
       }
       return;
     }
-    written_ += size + 1;
+    written_ += size;
     text_ += line + "\n";
   }
 
