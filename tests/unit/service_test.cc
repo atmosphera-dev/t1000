@@ -15,8 +15,10 @@
 #include <utility>
 #include <vector>
 
+#include "api_client.h"
 #include "journal.h"
 #include "scripted_plugin.h"
+#include "temporary_directory.h"
 
 namespace t1000 {
 namespace {
@@ -201,6 +203,47 @@ TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {
   Call("session.open");
   service_->Stop();
   EXPECT_EQ(journal_.Lines(), (Lines{"plugin stops", "close"}));
+}
+
+TEST_F(ServiceTest, OffersTheSameToOtherPrograms) {
+  const TemporaryDirectory runtime;
+  Start();
+  plugin_.Subscribe("caller.");
+  ASSERT_EQ(service_->OfferApi({}, {runtime.path()}), std::nullopt);
+  UnixTestClient client(runtime.path() / "t1000/api.sock");
+  client.SayHello("a");
+  const Json session = client.Ask({{"id", 1}, {"method", "session.open"}});
+  EXPECT_EQ(Call("session.list")["sessions"][0]["session"],
+            session["result"]["session"]);
+  UnixTestClient(runtime.path() / "t1000/api.sock").SayHello("b");
+  EXPECT_TRUE(journal_.WaitFor("caller.gone"));
+  service_->Stop();
+  EXPECT_EQ(client.Read(), std::nullopt);
+}
+
+TEST_F(ServiceTest, EndsTheCallsOfOtherProgramsWhenItStops) {
+  const TemporaryDirectory runtime;
+  Start();
+  plugin_.on_command = [this](uint64_t, const std::string&,
+                              const std::string&) { journal_.Add("called"); };
+  EXPECT_EQ(plugin_.Register("one.run"), T1000_OK);
+  ASSERT_EQ(service_->OfferApi({}, {runtime.path()}), std::nullopt);
+  UnixTestClient client(runtime.path() / "t1000/api.sock");
+  client.SayHello("a");
+  client.Send({{"id", 1}, {"method", "one.run"}});
+  EXPECT_TRUE(journal_.WaitFor("called"));
+  service_->Stop();
+  EXPECT_EQ(client.Read().value_or(Json())["error"]["data"]["code"],
+            "shutting-down");
+  EXPECT_EQ(client.Read(), std::nullopt);
+}
+
+TEST_F(ServiceTest, SaysWhyItCannotOfferTheApi) {
+  Start();
+  const auto problem = service_->OfferApi({}, {"/no/such"});
+  EXPECT_TRUE(problem &&
+              problem->starts_with("Cannot offer the public API: cannot use "))
+      << problem.value_or("");
 }
 
 TEST_F(ServiceTest, ForceEndsSessionsThatDoNotClose) {

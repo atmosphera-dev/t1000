@@ -30,6 +30,15 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/api_access_test.cc
+  unit/api_client_test.cc
+  unit/api_connection_test.cc
+  unit/api_frames_test.cc
+  unit/api_listener_test.cc
+  unit/api_outbox_test.cc
+  unit/api_protocol_test.cc
+  unit/api_server_test.cc
+  unit/api_websocket_test.cc
   unit/byte_store_test.cc
   unit/compose_test.cc
   unit/config_test.cc
@@ -81,7 +90,8 @@ add_executable(t1000_core_tests
   unit/waiting_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
-target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
+target_link_libraries(t1000_core_tests PRIVATE
+  t1000_core Boost::headers GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
 add_dependencies(t1000_core_tests
   visit_c visit_cpp broken_start broken_version broken_entry)
@@ -159,6 +169,17 @@ add_test(NAME integration.serve
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/serve_test.py" -v)
 set_tests_properties(integration.serve PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
+
+add_test(NAME integration.api
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/api_test.py" -v)
+set_tests_properties(integration.api PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
