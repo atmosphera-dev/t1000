@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/schema_parts.h"
 
+#include <limits>
 #include <utility>
 
 namespace t1000 {
@@ -37,6 +38,14 @@ Json SessionProperty() {
 
 Json TabProperty() {
   return TextProperty("The tab, as tab.open returned it.");
+}
+
+Json SizeProperty(const std::string& what, int standard) {
+  return {{"type", "integer"},
+          {"minimum", 1},
+          {"maximum", std::numeric_limits<int>::max()},
+          {"description", what + " of the page in pixels. Without it: " +
+                              std::to_string(standard) + "."}};
 }
 
 }  // namespace t1000

@@ -119,6 +119,7 @@ impl Home {
             .env("XDG_RUNTIME_DIR", self.0.path())
             .env("XDG_CONFIG_HOME", self.0.path())
             .stdout(Stdio::piped())
+            .stderr(self.open_log())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
@@ -126,6 +127,21 @@ impl Home {
         let ready = within(output.next_line()).await.unwrap();
         assert!(ready.expect("no ready line").contains("is ready"));
         T1000 { process }
+    }
+
+    fn log_file(&self) -> PathBuf {
+        self.0.path().join("log")
+    }
+
+    fn open_log(&self) -> fs::File {
+        let mut options = fs::OpenOptions::new();
+        let file = options.create(true).append(true).open(self.log_file());
+        file.unwrap()
+    }
+
+    /// All that T1000 has written to stderr.
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.log_file()).unwrap_or_default()
     }
 
     pub fn access_file(&self) -> PathBuf {
@@ -158,6 +174,14 @@ impl Home {
         let transport = TokioChildProcess::new(wrapper).unwrap();
         let service = client_config(name).serve_with_lifecycle(transport, lifecycle);
         Client(within(service).await.unwrap())
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("The log of T1000:\n{}", self.log());
+        }
     }
 }
 

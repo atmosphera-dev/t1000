@@ -38,6 +38,12 @@ CommandResult UnknownTab() {
                  "open one with tab.open.");
 }
 
+CommandResult UnknownPopup() {
+  return Problem("unknown-popup",
+                 "There is no such popup. The event popup.offered has its "
+                 "handle; see events.read.");
+}
+
 CommandResult SessionHasEnded(const JournalPage& journal) {
   std::string reason;
   if (!journal.entries.empty()) {

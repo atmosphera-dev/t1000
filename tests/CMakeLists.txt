@@ -69,6 +69,7 @@ add_executable(t1000_core_tests
   unit/plugin_layout_test.cc
   unit/plugin_loader_test.cc
   unit/plugin_test.cc
+  unit/popup_commands_test.cc
   unit/print_types_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc

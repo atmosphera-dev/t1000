@@ -23,6 +23,8 @@ Json ListProperty(const std::string& description, Json items);
 
 Json SessionProperty();
 Json TabProperty();
+// |what| of a new tab: "Width". |standard| is what it is without it.
+Json SizeProperty(const std::string& what, int standard);
 
 }  // namespace t1000
 

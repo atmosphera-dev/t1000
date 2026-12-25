@@ -25,7 +25,7 @@ constexpr char kSecret[] = "hunter2";
 struct CommandCase {
   std::string name;
   PageUse page_use;
-  Json parameters;        // "TAB" and "SESSION" stand for those of the test.
+  Json parameters;        // "TAB", "SESSION" and "POPUP" stand for the test's.
   std::string code = "";  // Of the call without any blindfold or help.
 };
 
@@ -76,6 +76,8 @@ const std::vector<CommandCase> kCommands = {
     {"page.screenshot", PageUse::kSee, {{"tab", "TAB"}}},
     {"page.scroll", PageUse::kAct, {{"tab", "TAB"}, {"down", 9}}},
     {"page.type", PageUse::kAct, {{"tab", "TAB"}, {"text", "x"}}},
+    {"popup.accept", PageUse::kAct, {{"popup", "POPUP"}}},
+    {"popup.refuse", PageUse::kAct, {{"popup", "POPUP"}}},
     {"session.close", PageUse::kNone, {{"session", "SESSION"}}},
     {"session.list", PageUse::kFilter, Json::object()},
     {"session.open", PageUse::kNone, Json::object()},
@@ -105,6 +107,11 @@ class SessionGuardTest : public SessionCommandTest,
     ClipboardContents copied;
     copied.formats["text/plain"] = kSecret;
     requests->OnClipboardWrite(1, {}, copied);
+    Engine().OnPopupOffered(1, 1, "http://b/");
+    Run();
+    popup_ = services.journals->Read(session_, 0)
+                 .entries.back()
+                 .event.details.at("popup");
     GoTo(kSecret, ThePage());
     Draw(1280, 800);
     Ask("page.read", {{"tab", tab_}});
@@ -123,6 +130,8 @@ class SessionGuardTest : public SessionCommandTest,
         value = tab_;
       } else if (value == "SESSION") {
         value = session_;
+      } else if (value == "POPUP") {
+        value = popup_;
       }
     }
     return parameters;
@@ -134,6 +143,8 @@ class SessionGuardTest : public SessionCommandTest,
       Engine(1).OnPrepared({}, {});
       Engine(1).OnStateChanged("ACTIVE");
     } else if (GetParam().name == "tab.open") {
+      Engine().OnViewReady(2);
+    } else if (GetParam().name == "popup.accept") {
       Engine().OnViewReady(2);
     } else if (GetParam().name == "tab.close") {
       Engine().OnViewClosed(1, "closed");
@@ -173,6 +184,8 @@ class SessionGuardTest : public SessionCommandTest,
     }
     return false;
   }
+
+  std::string popup_;
 
   void TurnOn() {
     services.sharing->TurnBlindfoldOn(kPerson, session_);

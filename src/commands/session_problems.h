@@ -16,6 +16,7 @@ namespace t1000 {
 
 CommandResult UnknownSession();
 CommandResult UnknownTab();
+CommandResult UnknownPopup();
 // |journal| is that of a session that has ended.
 CommandResult SessionHasEnded(const JournalPage& journal);
 CommandResult DescribeSharingError(SharingError error);

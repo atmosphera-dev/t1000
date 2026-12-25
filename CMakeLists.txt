@@ -41,6 +41,7 @@ add_library(t1000_core STATIC
   src/commands/json.cc
   src/commands/list_command.cc
   src/commands/page_commands.cc
+  src/commands/popup_commands.cc
   src/commands/registry.cc
   src/commands/schema.cc
   src/commands/schema_parts.cc

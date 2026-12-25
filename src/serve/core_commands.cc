@@ -7,6 +7,7 @@
 #include "commands/input_commands.h"
 #include "commands/list_command.h"
 #include "commands/page_commands.h"
+#include "commands/popup_commands.h"
 #include "commands/session_commands.h"
 #include "commands/wait_commands.h"
 
@@ -20,6 +21,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterPageCommands(*registry, services);
   RegisterInputCommands(*registry, services);
   RegisterFileCommands(*registry, services);
+  RegisterPopupCommands(*registry, services);
   RegisterWaitCommands(*registry, services);
   RegisterHelpCommands(*registry, services);
   ForwardJournals(*services.journals, events);

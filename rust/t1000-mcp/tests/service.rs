@@ -9,7 +9,7 @@ use rmcp::service::ClientLifecycleMode;
 use serde_json::json;
 use support::{Home, Pages, SECRET, current, guests, reference};
 
-const TOOLS: [&str; 29] = [
+const TOOLS: [&str; 31] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -31,6 +31,8 @@ const TOOLS: [&str; 29] = [
     "page_screenshot",
     "page_scroll",
     "page_type",
+    "popup_accept",
+    "popup_refuse",
     "session_close",
     "session_list",
     "session_open",
@@ -250,6 +252,9 @@ async fn a_blindfold_hides_what_the_person_does() {
     assert!(!heard.contains("account"), "{heard}");
     assert!(heard.contains("help.given-back"), "{heard}");
     t1000.stop().await;
+    let log = home.log();
+    assert!(log.contains("agents can connect"), "{log}");
+    assert!(!log.contains(SECRET) && !log.contains("account"), "{log}");
 }
 
 #[tokio::test]
@@ -406,5 +411,37 @@ async fn a_page_that_never_settles_is_read_all_the_same() {
     let error = agent.error("wait", element).await;
     assert!(error.contains("page_read"), "{error}");
     assert!(error.ends_with("(error: timeout)"), "{error}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_decides_about_popups() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (_, tab) = agent.open_tab().await;
+    let opener = json!({"tab": tab, "url": pages.url("/opener"), "read": true});
+    let page = agent.page("tab_goto", opener).await;
+    let press = json!({"tab": tab, "ref": reference(&page, "button \"Open\""), "action": "press"});
+    let offered = json!({"tab": tab, "until": "event", "event": "popup.offered"});
+
+    agent.result("page_act", press.clone()).await;
+    let popup = agent.result("wait", offered.clone()).await;
+    assert!(popup["url"].as_str().unwrap().ends_with("/welcome?you"));
+    let accept = json!({"popup": popup["popup"]});
+    let child = agent.result("popup_accept", accept.clone()).await["tab"].clone();
+    let page = agent.page("page_read", json!({"tab": child})).await;
+    assert!(page.contains("heading \"Welcome\""), "{page}");
+    let error = agent.error("popup_accept", accept).await;
+    assert!(error.ends_with("(error: closed)"), "{error}");
+
+    agent.result("page_act", press).await;
+    let popup = agent.result("wait", offered).await;
+    let refuse = json!({"popup": popup["popup"]});
+    assert_eq!(agent.page("popup_refuse", refuse).await, "Done.");
+    let list = agent.result("session_list", json!({})).await;
+    assert_eq!(list["sessions"][0]["tabs"].as_array().unwrap().len(), 2);
     t1000.stop().await;
 }

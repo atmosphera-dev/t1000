@@ -43,14 +43,6 @@ Json ProtectionJson(const ProtectionReached& protection) {
           {"limits", protection.limits}};
 }
 
-Json SizeProperty(const std::string& what, int standard) {
-  return {{"type", "integer"},
-          {"minimum", 1},
-          {"maximum", std::numeric_limits<int>::max()},
-          {"description", what + " of the page in pixels. Without it: " +
-                              std::to_string(standard) + "."}};
-}
-
 // Answers with what |describe| makes of the manager's result.
 template <typename Result>
 std::function<void(const Result&)> Answer(
@@ -265,7 +257,7 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
     case OpenTabError::kUnknownSession:
       return UnknownSession();
     case OpenTabError::kUnknownPopup:
-      return Failed("unknown-popup", "There is no such popup.");
+      return UnknownPopup();
     case OpenTabError::kNotReady:
       return Failed("not-ready",
                     "The session is still starting. Wait until session.open "
@@ -278,7 +270,8 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
                     "new session.");
     case OpenTabError::kClosed:
       return Failed("closed",
-                    "The session or the tab was closed. Open a new one.");
+                    "The session, the tab or the popup is gone. Open a new "
+                    "one.");
   }
   std::abort();
 }

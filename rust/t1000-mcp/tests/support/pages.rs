@@ -27,6 +27,9 @@ const FILES: &str = "<!doctype html><title>Files</title><h1>Files</h1>
 <script>file.onchange=async()=>{const one=file.files[0];
 got.textContent='Got '+one.name+' with '+await one.text()}</script>";
 
+const OPENER: &str = "<!doctype html><title>Opener</title>
+<button onclick=\"window.open('/welcome?you')\">Open</button>";
+
 /// Changes all the time.
 const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
 <script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
@@ -41,6 +44,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
         "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
         "/shop" => SHOP.to_owned(),
         "/files" => FILES.to_owned(),
+        "/opener" => OPENER.to_owned(),
         "/ticker" => TICKER.to_owned(),
         "/report.csv" => {
             let headers = "Content-Type: text/csv\r\n\
