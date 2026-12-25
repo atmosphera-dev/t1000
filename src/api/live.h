@@ -1,0 +1,106 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_API_LIVE_H_
+#define T1000_API_LIVE_H_
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "api/packet.h"
+#include "api/pictures.h"
+#include "commands/command.h"
+#include "commands/event_bus.h"
+#include "commands/session_services.h"
+#include "core/task_queue.h"
+#include "session/caller.h"
+
+namespace t1000 {
+
+// A connection, as LiveTabs knows it.
+struct LiveClient {
+  Caller caller;
+  bool local = false;  // On the Unix socket, which can carry files.
+  // From any thread.
+  std::function<void(ApiMessage)> send;
+};
+
+// What clients do with tabs besides calling commands: they watch them. These
+// are no commands, because hundreds of them come in a second, and nobody wants
+// to hear of each.
+//
+// Used on the core thread only, but for IsMethod().
+class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
+ public:
+  // Pictures are made on |background|.
+  static std::shared_ptr<LiveTabs> Create(
+      SessionServices services,
+      EventBus& events,
+      std::shared_ptr<TaskQueue> background);
+  LiveTabs(const LiveTabs&) = delete;
+  LiveTabs& operator=(const LiveTabs&) = delete;
+
+  static bool IsMethod(std::string_view method);
+
+  // |done| is empty if the client wants no answer.
+  void Handle(const LiveClient& client,
+              const std::string& method,
+              const Json& parameters,
+              CommandDone done);
+
+  // The client has left.
+  void Forget(const Caller& caller);
+
+ private:
+  LiveTabs(SessionServices services, std::shared_ptr<TaskQueue> background);
+
+  struct Subscription {
+    std::string tab;
+    std::string session;
+    std::shared_ptr<PictureStream> stream;
+    std::shared_ptr<void> watch;  // Keeps the session from ending unused.
+  };
+  struct Client {
+    LiveClient self;
+    std::map<uint64_t, Subscription> subscriptions;
+    // The pictures it has not given back: subscription and number.
+    std::set<std::pair<uint64_t, uint64_t>> lent;
+  };
+
+  Client* Find(const std::string& label);
+  // Why |caller| may not watch the tab now, or nothing.
+  std::optional<CommandResult> Refuse(const Caller& caller,
+                                      const std::string& session) const;
+
+  void Subscribe(const LiveClient& client,
+                 const Json& parameters,
+                 CommandDone done);
+  void Watch(const LiveClient& client,
+             const std::string& session,
+             const PictureOptions& options,
+             const std::shared_ptr<TabFeed>& feed,
+             const CommandDone& done);
+  PictureStream::Host HostFor(const LiveClient& client,
+                              const std::string& session,
+                              uint64_t id);
+  // "pictures.next" and the like.
+  CommandResult HandlePictures(Client& client,
+                               const std::string& method,
+                               const Json& parameters);
+  void ContinueAll();
+
+  const SessionServices services_;
+  const std::shared_ptr<TaskQueue> background_;
+  std::map<std::string, Client> clients_;  // By label, which no two share.
+  uint64_t last_subscription_ = 0;
+};
+
+}  // namespace t1000
+
+#endif  // T1000_API_LIVE_H_

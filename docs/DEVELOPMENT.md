@@ -8,7 +8,7 @@ GoogleTest, nlohmann-json, libpng, libjpeg-turbo and the system libraries Alloy'
 
 ```sh
 sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
-  libturbojpeg0-dev ninja-build nlohmann-json3-dev python3 zstd \
+  libturbojpeg0-dev libwebp-dev ninja-build nlohmann-json3-dev python3 zstd \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
   libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
   libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 \

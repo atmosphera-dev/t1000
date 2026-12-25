@@ -30,6 +30,13 @@ struct TestHost final : ApiHost {
             CommandDone done) override {
     calls.push_back({caller, command, std::move(parameters), std::move(done)});
   }
+  void CallLive(ApiConnection& connection,
+                const std::string& method,
+                Json parameters,
+                CommandDone done) override {
+    Call(connection.caller(), "live " + method, std::move(parameters),
+         std::move(done));
+  }
   void OnSubscribed() override { ++subscriptions; }
   void OnGone(const ApiConnection&, const Caller* caller) override {
     gone.push_back(caller ? caller->label : "a stranger");
@@ -61,7 +68,8 @@ class ApiConnectionTest : public testing::Test {
   std::vector<Json> Read() {
     std::vector<Json> messages;
     while (carrier_.sending) {
-      messages.push_back(*ParseJson(*std::exchange(carrier_.sending, nullptr)));
+      messages.push_back(
+          *ParseJson(std::exchange(carrier_.sending, nullptr)->data));
       connection_->OnSent();
     }
     return messages;
@@ -96,8 +104,7 @@ class ApiConnectionTest : public testing::Test {
     return result;
   }
   static ApiMessage Message(const std::string& name) {
-    return std::make_shared<const std::string>(
-        ApiEvent({name, Json::object()}));
+    return TextMessage(ApiEvent({name, Json::object()}));
   }
 
   TestHost host_;
@@ -223,9 +230,22 @@ TEST_F(ApiConnectionTest, DoesNotAnswerWithoutAnId) {
   connection_->OnMessage(R"({"method": "x.a"})");
   connection_->OnMessage(
       R"({"method": "events.subscribe", "params": {"prefixes": [""]}})");
-  host_.calls.at(0).done(Failed("closed", "Gone."));
+  EXPECT_FALSE(host_.calls.at(0).done);
   EXPECT_TRUE(Read().empty());
   EXPECT_TRUE(connection_->Wants({"tab.ended", {}}));
+}
+
+TEST_F(ApiConnectionTest, PassesLiveMethodsOn) {
+  SayHello();
+  connection_->OnMessage(
+      R"({"method": "pictures.next", "params": {"subscription": 1}})");
+  ASSERT_EQ(host_.calls.size(), 1u);
+  EXPECT_EQ(host_.calls[0].command, "live pictures.next");
+  EXPECT_EQ(host_.calls[0].parameters, Json({{"subscription", 1}}));
+  EXPECT_FALSE(host_.calls[0].done);
+  connection_->OnMessage(R"({"id": 2, "method": "pictures.subscribe"})");
+  host_.calls.at(1).done(Value({{"subscription", 1}}));
+  EXPECT_EQ(Read().at(0)["result"], Json({{"subscription", 1}}));
 }
 
 TEST_F(ApiConnectionTest, EachSubscriptionReplacesTheOneBefore) {

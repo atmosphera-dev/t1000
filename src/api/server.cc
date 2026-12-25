@@ -59,11 +59,13 @@ class ApiServer::State final : private ApiHost {
   State(std::shared_ptr<TaskQueue> core,
         std::shared_ptr<CommandRegistry> registry,
         std::shared_ptr<EventBus> events,
+        std::shared_ptr<LiveTabs> live,
         std::function<void(const Caller&)> caller_gone,
         std::function<void(const std::string&)> log)
       : core_(std::move(core)),
         registry_(std::move(registry)),
         events_(std::move(events)),
+        live_(std::move(live)),
         caller_gone_(std::move(caller_gone)),
         log_(std::move(log)) {}
 
@@ -203,7 +205,7 @@ class ApiServer::State final : private ApiHost {
     for (const auto& connection : connections) {
       if (connection->Wants(event)) {
         if (!message) {
-          message = std::make_shared<const std::string>(ApiEvent(event));
+          message = TextMessage(ApiEvent(event));
         }
         connection->SendEvent(message);
       }
@@ -244,15 +246,49 @@ class ApiServer::State final : private ApiHost {
 
   std::string Version() const override { return T1000_VERSION; }
 
+  // |done|, to be called on any thread. If it is empty, nobody is told.
+  CommandDone Bring(CommandDone done) const {
+    if (!done) {
+      return [](const CommandResult&) {};
+    }
+    return [weak = std::weak_ptr(loop_),
+            done = std::move(done)](const CommandResult& result) {
+      PostTo(weak, [done, result] { done(result); });
+    };
+  }
+
   void Call(const Caller& caller,
             const std::string& command,
             Json parameters,
             CommandDone done) override {
     registry_->Call(kApi, caller, command, std::move(parameters),
-                    [weak = std::weak_ptr(loop_),
-                     done = std::move(done)](const CommandResult& result) {
-                      PostTo(weak, [done, result] { done(result); });
-                    });
+                    Bring(std::move(done)));
+  }
+
+  void CallLive(ApiConnection& connection,
+                const std::string& method,
+                Json parameters,
+                CommandDone done) override {
+    if (!live_) {
+      return Call(connection.caller(), method, std::move(parameters),
+                  std::move(done));
+    }
+    LiveClient client;
+    client.caller = connection.caller();
+    client.local = connection.CarriesFiles();
+    client.send = [weak = std::weak_ptr(loop_),
+                   target = connection.weak_from_this()](ApiMessage message) {
+      PostTo(weak, [target, message = std::move(message)] {
+        if (const auto receiver = target.lock()) {
+          receiver->Send(message);
+        }
+      });
+    };
+    core_->Post([live = live_, client = std::move(client), method,
+                 parameters = std::move(parameters),
+                 answer = done ? Bring(std::move(done)) : CommandDone()] {
+      live->Handle(client, method, parameters, answer);
+    });
   }
 
   void OnSubscribed() override {
@@ -269,7 +305,12 @@ class ApiServer::State final : private ApiHost {
     }
     OnSubscribed();
     if (caller) {
-      core_->Post([tell = caller_gone_, gone = *caller] { tell(gone); });
+      core_->Post([live = live_, tell = caller_gone_, gone = *caller] {
+        if (live) {
+          live->Forget(gone);
+        }
+        tell(gone);
+      });
     }
     EndIfDone();
   }
@@ -281,6 +322,7 @@ class ApiServer::State final : private ApiHost {
   const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<CommandRegistry> registry_;
   const std::shared_ptr<EventBus> events_;
+  const std::shared_ptr<LiveTabs> live_;
   const std::function<void(const Caller&)> caller_gone_;
   const std::function<void(const std::string&)> log_;
   std::unique_ptr<ApiPlace> place_;
@@ -300,11 +342,13 @@ class ApiServer::State final : private ApiHost {
 ApiServer::ApiServer(std::shared_ptr<TaskQueue> core,
                      std::shared_ptr<CommandRegistry> registry,
                      std::shared_ptr<EventBus> events,
+                     std::shared_ptr<LiveTabs> live,
                      std::function<void(const Caller&)> caller_gone,
                      std::function<void(const std::string&)> log)
     : state_(std::make_unique<State>(std::move(core),
                                      std::move(registry),
                                      std::move(events),
+                                     std::move(live),
                                      std::move(caller_gone),
                                      std::move(log))) {}
 

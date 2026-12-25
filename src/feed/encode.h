@@ -19,6 +19,14 @@ std::vector<uint8_t> EncodePng(const Image& image);
 std::vector<uint8_t> EncodeJpeg(const Image& image,
                                 int quality = kDefaultJpegQuality);
 
+inline constexpr int kDefaultWebpQuality = 80;
+
+// WebP is not in every build. Without it EncodeWebp() returns nothing.
+bool CanEncodeWebp();
+// Made for speed: about as large as a JPEG of the default quality, or smaller.
+std::vector<uint8_t> EncodeWebp(const Image& image,
+                                int quality = kDefaultWebpQuality);
+
 }  // namespace t1000
 
 #endif  // T1000_FEED_ENCODE_H_

@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "api/access.h"
+#include "api/live.h"
 
 namespace t1000 {
 namespace {
@@ -88,6 +89,12 @@ void ApiConnection::SendEvent(ApiMessage message) {
   AfterAdding(outbox_.AddEvent(std::move(message)));
 }
 
+void ApiConnection::Send(ApiMessage message) {
+  if (state_ != State::kEnding && state_ != State::kClosed) {
+    AfterAdding(outbox_.AddAnswer(std::move(message)));
+  }
+}
+
 void ApiConnection::Finish() {
   if (state_ == State::kGreeting || state_ == State::kOpen) {
     state_ = State::kFinishing;
@@ -138,13 +145,21 @@ void ApiConnection::Handle(ApiRequest request) {
   if (request.method == "events.subscribe") {
     return Subscribe(request);
   }
+  CommandDone done;
+  if (!request.id.is_null()) {
+    done = [weak = weak_from_this(),
+            id = std::move(request.id)](const CommandResult& result) {
+      if (const auto connection = weak.lock()) {
+        connection->SendAnswer(id, result);
+      }
+    };
+  }
+  if (LiveTabs::IsMethod(request.method)) {
+    return host_.CallLive(*this, request.method, std::move(request.parameters),
+                          std::move(done));
+  }
   host_.Call(caller_, request.method, std::move(request.parameters),
-             [weak = weak_from_this(),
-              id = std::move(request.id)](const CommandResult& result) {
-               if (const auto connection = weak.lock()) {
-                 connection->Answer(id, result);
-               }
-             });
+             std::move(done));
 }
 
 void ApiConnection::Subscribe(const ApiRequest& request) {
@@ -171,11 +186,7 @@ void ApiConnection::Fail(const Json& id, const CommandError& error) {
 }
 
 void ApiConnection::SendAnswer(const Json& id, const CommandResult& result) {
-  if (state_ == State::kEnding || state_ == State::kClosed) {
-    return;
-  }
-  AfterAdding(outbox_.AddAnswer(
-      std::make_shared<const std::string>(ApiAnswer(id, result))));
+  Send(TextMessage(ApiAnswer(id, result)));
 }
 
 void ApiConnection::AfterAdding(bool added) {

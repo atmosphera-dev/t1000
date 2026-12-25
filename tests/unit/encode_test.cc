@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "read_png.h"
@@ -87,6 +88,22 @@ TEST(EncodeJpegTest, IsSmallerWithLessQuality) {
   EXPECT_GT(EncodeJpeg(image, 1000).size(), good) << "taken as 100";
 }
 
+TEST(EncodeWebpTest, MakesAFileIfItCan) {
+  const std::vector<uint8_t> file = EncodeWebp(Colorful());
+  if (!CanEncodeWebp()) {
+    EXPECT_TRUE(file.empty());
+    return;
+  }
+  ASSERT_GT(file.size(), 30u);
+  const std::string start(file.begin(), file.begin() + 16);
+  EXPECT_EQ(start.substr(0, 4) + start.substr(8), "RIFFWEBPVP8 ");
+  // The size, as the format has it for a lossy picture.
+  EXPECT_EQ(file[26] | (file[27] & 0x3f) << 8, Colorful().width);
+  EXPECT_EQ(file[28] | (file[29] & 0x3f) << 8, Colorful().height);
+  EXPECT_LT(EncodeWebp(Colorful(), 5).size(),
+            EncodeWebp(Colorful(), 95).size());
+}
+
 TEST(EncodeTest, MakesNoFileOfWhatIsNoImage) {
   EXPECT_TRUE(EncodePng(Image()).empty());
   EXPECT_TRUE(EncodeJpeg(Image()).empty());
@@ -94,6 +111,7 @@ TEST(EncodeTest, MakesNoFileOfWhatIsNoImage) {
   cut.pixels.pop_back();
   EXPECT_TRUE(EncodePng(cut).empty());
   EXPECT_TRUE(EncodeJpeg(cut).empty());
+  EXPECT_TRUE(EncodeWebp(cut).empty());
 }
 
 }  // namespace

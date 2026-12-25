@@ -38,7 +38,9 @@ add_executable(t1000_core_tests
   unit/api_connection_test.cc
   unit/api_frames_test.cc
   unit/api_listener_test.cc
+  unit/api_live_test.cc
   unit/api_outbox_test.cc
+  unit/api_pictures_test.cc
   unit/api_protocol_test.cc
   unit/api_server_test.cc
   unit/api_websocket_test.cc
@@ -194,6 +196,17 @@ add_test(NAME integration.api
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/api_test.py" -v)
 set_tests_properties(integration.api PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
+
+add_test(NAME integration.viewer
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/viewer_test.py" -v)
+set_tests_properties(integration.viewer PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\

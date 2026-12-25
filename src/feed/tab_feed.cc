@@ -70,6 +70,11 @@ TabFeed::News TabFeed::Take(SubscriberId subscriber) {
   return news;
 }
 
+bool TabFeed::HasEnded() const {
+  std::lock_guard lock(mutex_);
+  return !pool_;
+}
+
 void TabFeed::End() {
   std::vector<std::function<void()>> notify;
   std::vector<Waiter> waiters;

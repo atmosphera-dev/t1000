@@ -72,6 +72,8 @@ class TabFeed final : public EngineViewStream {
   };
   News Take(SubscriberId subscriber);
 
+  bool HasEnded() const;
+
   // The tab has ended. Lets go of its pictures; others may still hold them.
   void End();
 

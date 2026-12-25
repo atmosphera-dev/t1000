@@ -58,6 +58,7 @@ class Service {
  private:
   CoreThread core_;
   CoreThread background_;  // See SessionServices.
+  CoreThread pictures_;    // Makes live pictures.
   const std::shared_ptr<ForcibleEngine> engine_;
   const SessionServices sessions_;
   const std::shared_ptr<EventBus> events_;

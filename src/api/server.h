@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "api/live.h"
 #include "api/options.h"
 #include "commands/event_bus.h"
 #include "commands/registry.h"
@@ -37,11 +38,13 @@ struct ApiEnvironment {
 // has returned.
 class ApiServer {
  public:
-  // |caller_gone| is called on the core thread, after the calls of that caller
-  // have started. |log| gets single lines, from any thread.
+  // |live| may be null: there are no live pictures then. |caller_gone| is
+  // called on the core thread, after the calls of that caller have started.
+  // |log| gets single lines, from any thread.
   ApiServer(std::shared_ptr<TaskQueue> core,
             std::shared_ptr<CommandRegistry> registry,
             std::shared_ptr<EventBus> events,
+            std::shared_ptr<LiveTabs> live,
             std::function<void(const Caller&)> caller_gone,
             std::function<void(const std::string&)> log);
   ApiServer(const ApiServer&) = delete;

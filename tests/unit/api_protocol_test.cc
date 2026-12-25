@@ -180,7 +180,7 @@ TEST(DescribeApiHelloTest, HasEverythingTheDocumentPromises) {
             Json({{"version", 0},
                   {"unstable", true},
                   {"t1000", "1.2.3"},
-                  {"features", {"commands", "events"}},
+                  {"features", {"commands", "events", "pictures"}},
                   {"caller", "viewer #3"}}));
 }
 

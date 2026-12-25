@@ -44,7 +44,9 @@ def sockets_of(pid):
     return {link for link in links if link.startswith("socket:")}
 
 
-class ApiTest(serve_test.ServiceTestCase):
+class ApiTestCase(serve_test.ServiceTestCase):
+    """Serves the public API and connects to it."""
+
     def api_socket(self):
         return self.runtime / "t1000/api.sock"
 
@@ -84,12 +86,14 @@ class ApiTest(serve_test.ServiceTestCase):
         with self.assertRaises(ConnectionError):
             client.carrier.receive()
 
+
+class ApiTest(ApiTestCase):
     def test_a_program_uses_a_session(self):
         service = self.serve_api()
         client = self.connect("program")
         self.assertEqual(client.hello["version"], 0)
         self.assertEqual(client.hello["caller"], "program #1")
-        client.call("events.subscribe", prefixes=["session.", "tab."])
+        client.call("events.subscribe", prefixes=["session.ended", "tab."])
         session, tab = self.open_tab(client)
         self.assertEqual(client.call("tab.goto", tab=tab, url=self.server.url("/")),
                          {"status": 200, "title": TITLE})

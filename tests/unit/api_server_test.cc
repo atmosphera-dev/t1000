@@ -72,7 +72,7 @@ class ApiServerTest : public testing::Test {
   std::unique_ptr<ApiServer> MakeServer(
       std::shared_ptr<CommandRegistry> registry) {
     return std::make_unique<ApiServer>(
-        core_.queue(), std::move(registry), events_,
+        core_.queue(), std::move(registry), events_, nullptr,
         [this](const Caller& caller) { journal_.Add(caller.label + " left"); },
         [this](const std::string& line) { journal_.Add(line); });
   }

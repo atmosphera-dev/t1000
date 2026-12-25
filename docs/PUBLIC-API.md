@@ -1,7 +1,7 @@
 # T1000's public API
 
-Any program can use a running T1000: open sessions, go to pages, and hear what
-happens. This document is all you need to write a client.
+Any program can use a running T1000: open sessions, go to pages, hear what happens and
+watch. This document is all you need to write a client.
 [examples/t1000_client.py](examples/t1000_client.py) is a small one in Python that
 needs nothing else.
 
@@ -45,7 +45,7 @@ Show the token in one of two ways:
 - as `token` in the parameters of the `hello`, which web pages have to use because
   they cannot set headers.
 
-Each message is one text frame, in both directions. T1000 sends no parts of messages
+Each message is one text frame, in both directions. Live pictures come as binary frames. T1000 sends no parts of messages
 but accepts them. A client that has not said `hello` 30 seconds after it connected is cut
 off, and at most 64 such clients can be there at a time: one more, and the oldest of them
 is cut off. T1000 sends a ping after about 2.5 minutes without a sign of life, and cuts the
@@ -92,7 +92,7 @@ does the same.
 | Field | Meaning |
 |---|---|
 | `id` | A string or an integer of your choice. The answer has the same one |
-| `method` | `hello`, `events.subscribe`, or the name of a command |
+| `method` | `hello`, `events.subscribe`, a method of "Live pictures", or the name of a command |
 | `params` | An object. Can be left out if it is empty |
 
 T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
@@ -122,7 +122,7 @@ one, wait for its answer.
  "params": {"name": "tab.crashed", "data": {"session": "s-1", "tab": "t-1"}}}
 ```
 
-`event` is the only `method` T1000 sends. Ignore others.
+Besides `event`, T1000 sends messages about live pictures, which are described there. Ignore others.
 
 ## Say hello
 
@@ -142,7 +142,8 @@ The first message must be this request:
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "result": {"version": 0, "unstable": true,
- "t1000": "0.1.0", "features": ["commands", "events"], "caller": "my-viewer #3"}}
+ "t1000": "0.1.0", "features": ["commands", "events", "pictures"],
+ "caller": "my-viewer #3"}}
 ```
 
 | Result | Meaning |
@@ -150,7 +151,7 @@ The first message must be this request:
 | `version` | The version to speak from now on: the newest that both know |
 | `unstable` | `true` if this version may still change |
 | `t1000` | The version of T1000 |
-| `features` | What this T1000 offers. `commands` and `events` are described here. Ignore names you do not know |
+| `features` | What this T1000 offers. `commands`, `events` and `pictures` are described here. Ignore names you do not know |
 | `caller` | The name of this connection inside T1000. No other connection has the same |
 
 If anything is wrong with the first message, T1000 answers with an error and closes
@@ -283,10 +284,117 @@ and `number`. In an error it is `data.events`.
 Events and answers come in the order in which T1000 learned of them. The
 `call.finished` of a call comes before its answer.
 
+## Live pictures
+
+A client can watch a tab. This is made for programs that show it to a person.
+
+```json
+{"jsonrpc": "2.0", "id": 3, "method": "pictures.subscribe",
+ "params": {"tab": "t-1", "formats": ["webp", "jpeg"], "max_width": 1280, "rate": 30}}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `tab` | The tab to watch |
+| `formats`? | What the client can take, the best first. T1000 uses the first one that it has for this connection. Without it: `bgra` on the Unix socket and `jpeg` on the WebSocket |
+| `max_width`?, `max_height`? | T1000 makes larger pictures smaller, in proportion, before it sends them. In pixels |
+| `rate`? | The most pictures in a second, 1 to 60. Without it: 30 |
+
+| Format | Where | What it is |
+|---|---|---|
+| `bgra` | Unix socket | Pixels without compression: 4 bytes each, blue, green, red and alpha, the rows from the top without space between them. The colors are already multiplied by alpha |
+| `jpeg` | Both | A JPEG file. Transparent pages lie on white |
+| `webp` | Both, if this T1000 was built with it | A WebP file, smaller but slower to make |
+
+The result has the `subscription`, a number to use in what follows, and the `format`. If
+T1000 has none of the formats, the error is `no-format`, and `details.formats` has those it
+has.
+
+The first picture comes at once, also of a page that does not change. A tab that has not
+shown any page yet sends its first picture when it does. An open drop-down list is part of
+the picture.
+
+### Get the next one
+
+T1000 sends one picture and then waits until the client asks for another:
+
+```json
+{"jsonrpc": "2.0", "method": "pictures.next", "params": {"subscription": 1}}
+```
+
+The next picture comes when the tab shows something new, and is the newest there is then.
+What came between is skipped. So a slow client gets fewer pictures, never old ones. Each
+`pictures.next` stands for one picture. Over a long distance, ask for two or three
+at the start, so that the next one is already on its way while you draw.
+
+`pictures.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
+
+These three have nothing to say in an answer, so leave out the `id`. With an `id` the
+result is `{}`.
+
+### On the WebSocket
+
+Each picture is one binary frame. No other binary frames come from T1000.
+
+| Bytes | Content |
+|---|---|
+| 4 | The length of the description, an unsigned number, most significant byte first |
+| That many | The description, JSON in UTF-8 |
+| The rest | The picture |
+
+### On the Unix socket
+
+Each picture is a message like an event, and its pixels or its file are in shared memory:
+
+```json
+{"jsonrpc": "2.0", "method": "picture",
+ "params": {"subscription": 1, "picture": 5, "format": "bgra", "size": 4096000,
+            "width": 1280, "height": 800, "page_width": 1280, "page_height": 800}}
+```
+
+A file descriptor comes with the first byte of this message (with its length, that is), as
+`SCM_RIGHTS`. Read with `recvmsg` all the time, put the descriptors you get into a queue,
+and take the oldest for each `picture`. It is a sealed memfd with `size` bytes, which nobody
+can change any more: map it for reading, and close it when you are done.
+
+Then say so. At most 3 pictures can be with a client; T1000 sends no more until one is back:
+
+```json
+{"jsonrpc": "2.0", "method": "pictures.release", "params": {"subscription": 1, "picture": 5}}
+```
+
+This also works after the subscription has ended.
+
+### The description
+
+| Field | Meaning |
+|---|---|
+| `subscription` | The number from the result of `pictures.subscribe` |
+| `picture` | The number of the picture, from 1 in each subscription |
+| `format` | As above |
+| `size` | How many bytes the picture has |
+| `width`, `height` | Of the picture, in pixels |
+| `page_width`, `page_height` | Of what the tab shows, in CSS pixels |
+
+Two messages tell what else happens to a subscription:
+
+| `method` | `params` | When |
+|---|---|---|
+| `pictures.resized` | `subscription`, `width`, `height`, `page_width`, `page_height` | Before the first picture, and before each one with another size |
+| `pictures.ended` | `subscription` | The tab is gone. Nothing more comes |
+
+While a session has a blindfold, people go on seeing. For agents, `pictures.subscribe` ends as
+`blindfolded`, and those who watch already get no pictures until it is over.
+
+A session does not end for lack of use while somebody watches one of its tabs.
+
+[examples/t1000_client.py](examples/t1000_client.py) can take pictures on the Unix socket.
+
 ## Read all the time
 
 T1000 never waits for a client, so read even when you expect nothing.
 
+- **Pictures** wait for you: see "Live pictures".
 - **Events:** if more than 1000 wait for a client, the oldest go. An `events.dropped`
   comes in their place and says how many went. You get it whatever your prefixes are.
 - **Answers** are never dropped while the connection lasts. If 64 MiB or more already wait for a client when the
@@ -335,6 +443,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
+| `pictures.*` | `no-format`, `unknown-subscription` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
