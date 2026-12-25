@@ -20,6 +20,10 @@ function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
 endfunction()
 
+# All a plugin needs.
+add_library(t1000_plugin_interface INTERFACE)
+target_include_directories(t1000_plugin_interface INTERFACE include)
+
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
   src/commands/event_bus.cc
@@ -28,12 +32,17 @@ add_library(t1000_core STATIC
   src/commands/schema.cc
   src/commands/session_commands.cc
   src/core/task_queue.cc
+  src/plugins/delivery_queue.cc
+  src/plugins/host.cc
+  src/plugins/loader.cc
+  src/plugins/plugin.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
 target_include_directories(t1000_core PUBLIC src)
 target_link_libraries(t1000_core PUBLIC
-  nlohmann_json::nlohmann_json Threads::Threads)
+  t1000_plugin_interface nlohmann_json::nlohmann_json Threads::Threads
+  ${CMAKE_DL_LIBS})
 t1000_enable_warnings(t1000_core)
 
 include(CTest)

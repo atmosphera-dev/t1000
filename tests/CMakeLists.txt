@@ -3,10 +3,36 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
+# Adds a plugin for the tests to load, <name>.so.
+function(t1000_add_test_plugin name source)
+  add_library(${name} MODULE ${source})
+  target_link_libraries(${name} PRIVATE t1000_plugin_interface)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  set_target_properties(${name} PROPERTIES
+    PREFIX ""
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    C_VISIBILITY_PRESET hidden)
+endfunction()
+
+t1000_add_test_plugin(visit_c plugins/visit.c)
+foreach(broken START VERSION ENTRY)
+  string(TOLOWER broken_${broken} name)
+  t1000_add_test_plugin(${name} plugins/broken.c)
+  target_compile_definitions(${name} PRIVATE BROKEN=BROKEN_${broken})
+endforeach()
+
 add_executable(t1000_core_tests
+  unit/delivery_queue_test.cc
   unit/event_bus_test.cc
   unit/ids_test.cc
   unit/json_test.cc
+  unit/plugin_host_test.cc
+  unit/plugin_layout.c
+  unit/plugin_layout_test.cc
+  unit/plugin_loader_test.cc
+  unit/plugin_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc
   unit/schema_test.cc
@@ -17,6 +43,10 @@ add_executable(t1000_core_tests
 )
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
+add_dependencies(t1000_core_tests
+  visit_c broken_start broken_version broken_entry)
+target_compile_definitions(t1000_core_tests PRIVATE
+  T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
 
 if(T1000_SANITIZE)

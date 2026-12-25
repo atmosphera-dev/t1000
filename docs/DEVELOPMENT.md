@@ -46,9 +46,9 @@ ctest --test-dir build --output-on-failure -L integration
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
 
-The core in `src/core/`, `src/session/` and `src/commands/` does not use Alloy,
-so its tests also run under the thread sanitizer. This build contains nothing
-else and needs no Alloy SDK:
+The core in `src/core/`, `src/session/`, `src/commands/` and `src/plugins/` does
+not use Alloy, so its tests also run under the thread sanitizer. This build
+contains nothing else and needs no Alloy SDK:
 
 ```sh
 cmake -S . -B build-tsan -G Ninja -DT1000_SANITIZE=thread
