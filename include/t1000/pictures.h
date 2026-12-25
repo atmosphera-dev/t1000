@@ -39,7 +39,8 @@ extern "C" {
 #define T1000_PICTURES "t1000.pictures/0"
 
 /*
- * Rows of pixels from the top, |stride| bytes from one to the next. A pixel has
+ * Rows of pixels from the top, |stride| bytes from one to the next, also after
+ * the last one: |stride| * |height| bytes in all. A pixel has
  * 4 bytes: blue, green, red and alpha, in sRGB, with the colors already
  * multiplied by alpha. A page without a background is transparent; a browser
  * shows it on white.

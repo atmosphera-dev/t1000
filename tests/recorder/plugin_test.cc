@@ -133,9 +133,21 @@ class RecorderPluginTest : public testing::Test {
     return Get(going);
   }
 
-  // The tab plays 20 ms of a tone.
-  void Play(int64_t time_us, size_t view = 0) {
-    const recorder::Sound beep = recorder::Beep(960);
+  // The page closes its tab, like a window for signing in when it is done.
+  void CloseTab(size_t view) {
+    OnCore([this, view] {
+      Engine().OnViewClosed(engine_->sessions.back()->views[view], "closed");
+    });
+  }
+
+  enum class Side { kLeft, kRight };
+
+  // The tab plays 20 ms of a tone, on one side only.
+  void Play(int64_t time_us, size_t view = 0, Side side = Side::kLeft) {
+    recorder::Sound beep = recorder::Beep(960);
+    const auto right = beep.samples.begin() + 960;
+    std::fill(side == Side::kLeft ? right : beep.samples.begin(),
+              side == Side::kLeft ? beep.samples.end() : right, 0.0F);
     engine_->sessions.back()->streams[view]->OnSound(
         {static_cast<uint64_t>(time_us), clock_, 48000, 2, 960},
         [&beep](std::vector<float>& samples) {
@@ -396,24 +408,29 @@ TEST_F(RecorderPluginTest, RecordsTheSoundOfTheActiveTab) {
   const int64_t start = NowUs();
   Play(start);
   Blindfold(true);
-  Play(start + 100'000);
+  // What must not be there plays on the right.
+  Play(start + 100'000, 0, Side::kRight);
   const int64_t hidden_us = NowUs();
   LetTimePass();
   Blindfold(false);
-  Play(hidden_us);  // It arrives only now.
+  Play(hidden_us, 0, Side::kRight);  // It arrives only now.
   Show(kGreen);
   OpenTab();
   Show(kRed, NowUs(), 64, 1);
   std::this_thread::sleep_for(2 * kSoundMadeAhead);
-  Play(NowUs(), 0);  // Not the active tab any more.
+  Play(NowUs(), 0, Side::kRight);  // Not the active tab any more.
   LetTimePass();
   Play(NowUs(), 1);
   LetTimePass();
   StopRecording();
+  const auto peak = [](const std::vector<float>& samples) {
+    return samples.empty() ? 0.0F
+                           : *std::max_element(samples.begin(), samples.end());
+  };
   int loud = 0;
   for (const recorder::ReadSound& sound : Video(recording).sounds) {
-    loud += std::any_of(sound.left.begin(), sound.left.end(),
-                        [](float sample) { return sample > 0.2F; });
+    loud += peak(sound.left) > 0.2F;
+    EXPECT_LT(peak(sound.right), 0.05F) << sound.ms;
   }
   // Two pieces of 20 ms, which need not start where those of the file do.
   EXPECT_GE(loud, 2);
@@ -424,6 +441,54 @@ TEST_F(RecorderPluginTest, RecordsTheSoundOfTheActiveTab) {
   Play(NowUs(), 1);
   StopRecording();
   EXPECT_EQ(Video(silent).codecs.size(), 1U);
+}
+
+TEST_F(RecorderPluginTest, StartsWithATabThatIsOpen) {
+  GoTo("http://a/", "Shop", kRed);
+  OpenTab();
+  CloseTab(1);
+  std::string recording = StartRecording();
+  StopRecording();
+  ReadVideo video = Video(recording);
+  ASSERT_FALSE(video.pictures.empty());
+  EXPECT_TRUE(Shows(video.pictures.front(), kRed));
+  // The one acted in last, if that is open, and not the one opened last.
+  OpenTab();
+  Show(kBlue, NowUs(), 64, 2);
+  GoTo("http://a/", "Shop", kGreen);
+  recording = StartRecording();
+  StopRecording();
+  video = Video(recording);
+  ASSERT_FALSE(video.pictures.empty());
+  EXPECT_TRUE(Shows(video.pictures.front(), kGreen));
+}
+
+TEST_F(RecorderPluginTest, GoesOnWithAnOpenTabWhenTheActiveOneCloses) {
+  GoTo("http://a/", "Shop", kRed);
+  const std::string recording = StartRecording();
+  const std::string popup = OpenTab();
+  Show(kGreen, NowUs(), 64, 1);
+  LetTimePass();
+  CloseTab(1);
+  LetTimePass();
+  Show(kBlue);
+  LetTimePass();
+  // A call for a tab that is gone does not bring it back.
+  EXPECT_EQ(CodeOf("tab.goto", {{"tab", popup}, {"url", "http://b/"}}),
+            "closed");
+  Show(kRed);
+  StopRecording();
+  std::string colors;
+  for (const recorder::ReadPicture& picture : Video(recording).pictures) {
+    const char color = Shows(picture, kRed)     ? 'r'
+                       : Shows(picture, kGreen) ? 'g'
+                       : Shows(picture, kBlue)  ? 'b'
+                                                : '?';
+    if (colors.empty() || colors.back() != color) {
+      colors += color;
+    }
+  }
+  EXPECT_EQ(colors, "rgrbr");
 }
 
 TEST_F(RecorderPluginTest, CanStartUnderABlindfold) {

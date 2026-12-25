@@ -53,7 +53,8 @@ class SessionRecording {
 
   void AddTab(const std::string& tab);
   void SetActiveTab(const std::string& tab, int64_t time_us);
-  void EndTab(const std::string& tab);
+  // If it was the active one, that is now the one used last of the others.
+  void EndTab(const std::string& tab, int64_t time_us);
 
   void StartCall(StartedCall call);
   // Whether FinishCall() is needed for this call.
@@ -80,8 +81,8 @@ class SessionRecording {
 
  private:
   struct Tab {
-    Picture picture;  // The newest. Without pixels if it is not known.
-    int64_t picture_us = 0;
+    Picture picture;        // The newest. Without pixels if it is not known.
+    uint64_t last_use = 0;  // Greater than that of those used before.
     // Its page, as far as the calls tell.
     std::string url;
     std::string title;
@@ -110,6 +111,7 @@ class SessionRecording {
   std::unique_ptr<Recording> recording_;
   const std::function<void(const std::string&)> follow_;
   std::map<std::string, Tab> tabs_;
+  uint64_t uses_ = 0;
   std::string active_;
   std::map<uint64_t, OpenCall> open_;
   std::deque<EndedStep> ended_;  // In the order they ended.

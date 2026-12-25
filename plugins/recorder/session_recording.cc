@@ -33,21 +33,41 @@ SessionRecording::SessionRecording(
       last_video_us_(recording_->index().start_us) {}
 
 void SessionRecording::AddTab(const std::string& tab) {
-  if (!tab.empty() && tabs_.try_emplace(tab).second) {
+  if (tab.empty()) {
+    return;
+  }
+  const auto [added, is_new] = tabs_.try_emplace(tab);
+  if (is_new) {
+    added->second.last_use = ++uses_;
     follow_(tab);
   }
 }
 
 void SessionRecording::SetActiveTab(const std::string& tab, int64_t time_us) {
+  if (tab.empty()) {
+    return;
+  }
   AddTab(tab);
-  if (!tab.empty() && std::exchange(active_, tab) != tab) {
+  tabs_[tab].last_use = ++uses_;
+  if (std::exchange(active_, tab) != tab) {
     ShowInVideo(time_us);
   }
 }
 
-void SessionRecording::EndTab(const std::string& tab) {
+void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
   WriteAll();
   tabs_.erase(tab);
+  if (tab != active_) {
+    return;
+  }
+  active_.clear();
+  const auto next = std::max_element(
+      tabs_.begin(), tabs_.end(), [](const auto& a, const auto& b) {
+        return a.second.last_use < b.second.last_use;
+      });
+  if (next != tabs_.end()) {
+    SetActiveTab(std::string(next->first), time_us);
+  }
 }
 
 void SessionRecording::StartCall(StartedCall call) {
@@ -133,7 +153,6 @@ void SessionRecording::ShowPicture(const std::string& name,
     return;
   }
   tab->second.picture = std::move(picture);
-  tab->second.picture_us = time_us;
   for (EndedStep& ended : ended_) {
     if (ended.tab == name) {
       ended.ready_us = std::clamp(time_us + kQuietUs, ended.ready_us,
@@ -218,6 +237,9 @@ void SessionRecording::NoteGoto(Tab& tab,
 void SessionRecording::Write(EndedStep ended) {
   if (const auto tab = tabs_.find(ended.tab); tab != tabs_.end()) {
     ended.step.after = tab->second.picture;
+    // The page may have gone somewhere else in the meantime.
+    ended.step.url = tab->second.url;
+    ended.step.title = tab->second.title;
   }
   recording_->AddStep(std::move(ended.step));
 }

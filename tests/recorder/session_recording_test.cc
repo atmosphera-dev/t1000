@@ -178,8 +178,30 @@ TEST_F(RecorderSessionTest, TheVideoShowsTheTabLastActedInOrOpened) {
   End(4000);
   const ReadVideo video = Video();
   EXPECT_EQ(video.Times(), (std::vector<int64_t>{0, 1190, 2990, 3990}));
+  ASSERT_GE(video.pictures.size(), 3U);
   EXPECT_LE(Difference(video.pictures[1].ColorAt(9, 9), kGreen), 6);
   EXPECT_LE(Difference(video.pictures[2].ColorAt(9, 9), kBlue), 6);
+}
+
+TEST_F(RecorderSessionTest, WhenATabEndsTheOneUsedBeforeIsNext) {
+  for (const std::string tab : {"t-1", "t-2", "t-3"}) {
+    session_->AddTab(tab);
+  }
+  session_->SetActiveTab("t-2", At(0));
+  session_->SetActiveTab("t-1", At(1));
+  session_->SetActiveTab("t-3", At(2));
+  Show(10, kBlue, "t-3");
+  Show(20, kRed);
+  Show(30, kGreen, "t-2");
+  session_->EndTab("t-3", At(1000));
+  // Not the active one.
+  session_->EndTab("t-2", At(1500));
+  session_->EndTab("t-1", At(2000));
+  End(3000);
+  const ReadVideo video = Video();
+  EXPECT_EQ(video.Times(), (std::vector<int64_t>{0, 990, 2990}));
+  ASSERT_GE(video.pictures.size(), 2U);
+  EXPECT_LE(Difference(video.pictures[1].ColorAt(9, 9), kRed), 6);
 }
 
 TEST_F(RecorderSessionTest, KnowsThePageFromGoingThere) {
@@ -200,11 +222,12 @@ TEST_F(RecorderSessionTest, KnowsThePageFromGoingThere) {
   loaded(41);
   Start(4, 50, "page.act");
   Finish(4, 51);
+  session_->Tick(At(400));
   // The page has gone somewhere else by itself.
-  loaded(60);
-  Start(5, 70, "page.act");
-  Finish(5, 71);
-  const HistoryReader history = End(100);
+  loaded(410);
+  Start(5, 420, "page.act");
+  Finish(5, 421);
+  const HistoryReader history = End(500);
   const auto page = [&](uint64_t step) {
     return (*history.ReadStep(step)).value("page", Json());
   };
@@ -213,6 +236,22 @@ TEST_F(RecorderSessionTest, KnowsThePageFromGoingThere) {
   EXPECT_EQ(page(3), (Json{{"url", "http://b/"}, {"title", "B"}}));
   EXPECT_EQ(page(4), page(3));
   EXPECT_EQ(page(5), Json());
+}
+
+TEST_F(RecorderSessionTest, KnowsThePageThatThePictureAfterShows) {
+  Start(1, 0, "tab.goto", true, "t-1", {{"url", "http://a/"}});
+  session_->AddEvent(At(5), "page.loaded", {{"tab", "t-1"}});
+  Finish(1, 10, {{"title", "A"}});
+  Start(2, 500, "page.act");
+  Finish(2, 510);
+  // The click has gone to another page, which nobody knows by its address.
+  session_->AddEvent(At(600), "page.loaded", {{"tab", "t-1"}});
+  Show(610, kBlue);
+  session_->Tick(At(1000));
+  const HistoryReader history = End(1100);
+  ExpectPicture(history, 2, When::kAfter, kBlue);
+  EXPECT_EQ((*history.ReadStep(1))["page"]["title"], "A");
+  EXPECT_FALSE((*history.ReadStep(2)).contains("page"));
 }
 
 TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
@@ -236,6 +275,7 @@ TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
   EXPECT_EQ(hidden["result"], nullptr);
   const ReadVideo video = Video();
   EXPECT_EQ(video.Times(), (std::vector<int64_t>{0, 291, 990, 1990}));
+  ASSERT_GE(video.pictures.size(), 3U);
   EXPECT_LE(Difference(video.pictures[0].ColorAt(9, 9), kRed), 6);
   EXPECT_LE(Difference(video.pictures[2].ColorAt(9, 9), kBlue), 6);
 }
@@ -244,9 +284,9 @@ TEST_F(RecorderSessionTest, IgnoresWhatItDoesNotKnow) {
   Finish(7, 10);
   Show(20, kRed, "t-9");
   session_->HidePicture("t-9");
-  session_->EndTab("t-9");
+  session_->EndTab("t-9", At(20));
   Start(1, 30, "page.act", true, "t-1");
-  session_->EndTab("t-1");
+  session_->EndTab("t-1", At(35));
   Finish(1, 40);
   EXPECT_TRUE(session_->WaitsFor(1) == false);
   EXPECT_EQ(Commands(End(50)), "page.act ");

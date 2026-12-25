@@ -70,6 +70,40 @@ TEST(RecorderAnswersTest, SaysWhereToGoOn) {
   EXPECT_FALSE(last.contains("more_from"));
 }
 
+// Following "more_from" gets everything, and comes to an end.
+TEST(RecorderAnswersTest, EventsCanBeManyAtATime) {
+  const TemporaryFolder folder;
+  WriteIndex(folder.path(), RecordingIndex{});
+  {
+    HistoryWriter history(folder.path());
+    const auto add = [&history](int events) {
+      for (int i = 0; i < events; ++i) {
+        history.AddEvent(1, "e", {});
+      }
+    };
+    Step step;
+    step.command = "c";
+    add(60);
+    history.AddStep(step);
+    add(250);
+    history.AddStep(step);
+    add(120);
+  }
+  const auto history = HistoryReader::Open(folder.path());
+  const Json first = DescribeSteps(*history, {});
+  EXPECT_EQ(first["steps"].size(), 61U);
+  EXPECT_EQ(first["more_from"], 2);
+  const Json second = DescribeSteps(*history, {.first = 2});
+  ASSERT_EQ(second["steps"].size(), kMaxLines);
+  EXPECT_EQ(second["steps"][98], (Json{{"kind", "left-out"}, {"events", 152}}));
+  EXPECT_EQ(second["steps"][99]["step"], 2);
+  EXPECT_EQ(second["more_from"], 3);
+  const Json last = DescribeSteps(*history, {.first = 3});
+  ASSERT_EQ(last["steps"].size(), kMaxLines);
+  EXPECT_EQ(last["steps"][99], (Json{{"kind", "left-out"}, {"events", 21}}));
+  EXPECT_FALSE(last.contains("more_from"));
+}
+
 TEST(RecorderAnswersTest, DescribesARecording) {
   RecordingIndex index;
   index.start_us = 1'000'000;

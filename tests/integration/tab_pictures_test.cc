@@ -168,6 +168,32 @@ TEST_F(TabPicturesGuestTest, GivesNoPictureThatWasDrawnUnderABlindfold) {
   }
 }
 
+TEST_F(TabPicturesGuestTest, GoesOnAfterABlindfoldWithAnOpenList) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/select", "select");
+  Follow(tab);
+  Pending<InputResult> clicked;
+  manager_->SendInput(tab, "test", ClickAt{{640, 400}}, clicked.Function());
+  EXPECT_FALSE(clicked.Get().error);
+  std::optional<TimedPicture> picture;
+  do {
+    picture = Next();
+    ASSERT_TRUE(picture);
+  } while (!picture->picture.drop_down);
+  Blindfold(session, true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  const int64_t before = MachineTime();
+  Blindfold(session, false);
+  // With the list again, which nobody has closed.
+  do {
+    picture = Next();
+    ASSERT_TRUE(picture);
+    EXPECT_GT(picture->time_us, before);
+  } while (!picture->picture.drop_down);
+}
+
 // What kSoundMadeAhead relies on.
 TEST_F(TabPicturesGuestTest, SoundArrivesSoonAfterItIsMade) {
   const std::string session = OpenSession();

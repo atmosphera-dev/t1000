@@ -78,16 +78,25 @@ bool StepContains(const Json& step, const std::string& text) {
 // Pictures and files in base64 are of no use to those who read the history, and
 // large. In their place it says how large.
 Json WithoutBase64(Json json) {
-  const auto leave_out = [](Json& text) {
-    text = "(" + std::to_string(text.get_ref<const std::string&>().size()) +
-           " characters left out)";
+  // Plugins may use these names for something else, so it has to look like it.
+  const auto is_large_base64 = [](const Json& value) {
+    if (!value.is_string()) {
+      return false;
+    }
+    const auto& text = value.get_ref<const std::string&>();
+    return text.size() > 1000 &&
+           text.find_first_not_of(
+               "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+               "0123456789+/=") == std::string::npos;
   };
   if (json.is_object()) {
     // An image is {mime, data}.
     const char* const encoded = json.contains("mime") ? "data" : "base64";
     for (auto& [key, value] : json.items()) {
-      if (key == encoded && value.is_string()) {
-        leave_out(value);
+      if (key == encoded && is_large_base64(value)) {
+        value = "(" +
+                std::to_string(value.get_ref<const std::string&>().size()) +
+                " characters left out)";
       } else {
         value = WithoutBase64(std::move(value));
       }

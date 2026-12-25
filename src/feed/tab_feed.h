@@ -3,6 +3,7 @@
 #ifndef T1000_FEED_TAB_FEED_H_
 #define T1000_FEED_TAB_FEED_H_
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -74,8 +75,9 @@ class TabFeed final : public EngineViewStream {
   News Take(SubscriberId subscriber);
 
   // |take| gets every piece of sound from now on, and null when the tab ends.
-  // That may be at once. After StopListening(), a call that has begun may still
-  // go on.
+  // That may be at once, and is the last call. It comes after a call that is
+  // going on, so |take| must be short. After StopListening(), a call that has
+  // begun may still go on, but no other follows.
   using SoundTaker = std::function<void(const std::shared_ptr<const Sound>&)>;
   SubscriberId Listen(SoundTaker take);
   void StopListening(SubscriberId listener);
@@ -97,6 +99,13 @@ class TabFeed final : public EngineViewStream {
     bool list_closed = false;
     uint64_t dropped = 0;
   };
+  struct Listener {
+    SoundTaker take;
+    std::atomic<bool> has_stopped{false};
+    // Held during a call, which may call the feed again.
+    std::recursive_mutex calling;
+  };
+  using Listeners = std::map<SubscriberId, std::shared_ptr<Listener>>;
   using Waiter =
       std::pair<PictureWish, std::function<void(std::optional<FeedPicture>)>>;
   using Calls = std::vector<std::function<void()>>;
@@ -119,7 +128,7 @@ class TabFeed final : public EngineViewStream {
   SubscriberId last_subscriber_ = 0;
   std::map<SubscriberId, Subscriber> subscribers_;
   std::vector<Waiter> waiters_;
-  std::map<SubscriberId, SoundTaker> listeners_;
+  Listeners listeners_;
 };
 
 }  // namespace t1000

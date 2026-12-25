@@ -119,6 +119,10 @@ void PictureFollower::End() {
   if (std::exchange(ended_, true)) {
     return;
   }
+  std::erase_if(source_->followers_, [this](const auto& each) {
+    const auto follower = each.lock();
+    return !follower || follower.get() == this;
+  });
   if (feed_) {
     feed_->Unsubscribe(subscriber_);
     feed_ = nullptr;

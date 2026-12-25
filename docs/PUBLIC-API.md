@@ -223,7 +223,7 @@ from the start of the recording.
 | `recording.start` | `session`, `name`?, `video`?, `sound`?, `steps`? | `recording`, `folder` |
 | `recording.stop` | `session` | `recording`, `folder`, `seconds`, `video` (names of files), `steps` (how many), `problems`; once all is written |
 | `recording.list` | | `recordings`: a list of `recording`, `name`, `state` (`recording`, `finished` or `interrupted`), `session`, `started`, `seconds`, `has_steps`, `has_video` |
-| `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from` |
+| `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from`. A line of the `kind` `left-out` says how many `events` before a step were too many |
 | `recording.step` | `recording`, `step` | The step with its whole result |
 | `recording.picture` | `recording`, `step`, `when`? (`before` or `after`) | `image` (`mime`, and `data` in base64) |
 | `recording.compare` | `recording`, `first`, `second` | `text`: lines that went (`-`) and came (`+`), `picture_changed` |
@@ -279,7 +279,7 @@ connection gets no events.
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and the parameters of what a person did with `page.act` and the like |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
-| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page), and `session` if the parameters name one |
+| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
 | `events.dropped` | `count`. See "Read all the time" |

@@ -111,6 +111,18 @@ TEST_F(TabPicturesTest, TellsOnceAndGivesTheNewest) {
   EXPECT_EQ(Told(), "new ");
 }
 
+TEST_F(TabPicturesTest, ForgetsThoseThatHaveEnded) {
+  const auto stays = Follow();
+  for (int i = 0; i < 3; ++i) {
+    Follow()->End();
+    Run();
+  }
+  EXPECT_EQ(source_->follower_count(), 1U);
+  Told();
+  Blindfold(true);
+  EXPECT_EQ(Told(), "hidden ");
+}
+
 TEST_F(TabPicturesTest, TellsOfAnotherSize) {
   const auto follower = Follow();
   Show();

@@ -44,6 +44,35 @@ void MoveTime(Json& line, const char* from, const char* to, int64_t start_us) {
   line.erase(from);
 }
 
+// Each step with what happened before it, and at the end what came after the
+// last one. "more_from" can only name steps, so these stay together.
+std::vector<std::vector<Json>> GroupBySteps(std::vector<Json> lines) {
+  std::vector<std::vector<Json>> groups;
+  bool is_complete = true;
+  for (Json& line : lines) {
+    if (is_complete) {
+      groups.emplace_back();
+    }
+    is_complete = line.contains("number");
+    groups.back().push_back(std::move(line));
+  }
+  return groups;
+}
+
+// To what fits into one answer. A line says how many events are left out.
+std::vector<Json> ShortenGroup(std::vector<Json> group) {
+  if (group.size() <= kMaxLines) {
+    return group;
+  }
+  const size_t steps = group.back().contains("number") ? 1 : 0;
+  const auto end = group.end() - static_cast<std::ptrdiff_t>(steps);
+  const auto kept = static_cast<std::ptrdiff_t>(kMaxLines - 1 - steps);
+  const auto first_left_out = group.begin() + kept;
+  *first_left_out = {{"kind", "left-out"}, {"events", end - first_left_out}};
+  group.erase(first_left_out + 1, end);
+  return group;
+}
+
 }  // namespace
 
 Refusal NoRecording(const std::string& id) {
@@ -101,17 +130,20 @@ Json DescribeSteps(const HistoryReader& history, HistoryReader::Filter filter) {
   const int64_t start_us = history.index().start_us;
   Json steps = Json::array();
   Json answer = Json::object();
-  for (Json& line : history.FindSteps(filter)) {
-    if (steps.size() == kMaxLines) {
-      // Events come before the step that ended after them.
-      const auto number = line.find("number");
-      if (number == line.end()) {
-        continue;
-      }
-      answer["more_from"] = *number;
+  uint64_t next = filter.first;
+  for (std::vector<Json>& group : GroupBySteps(history.FindSteps(filter))) {
+    const auto number = group.back().find("number");
+    if (number != group.back().end()) {
+      next = *number;
+    }
+    if (!steps.empty() && steps.size() + group.size() > kMaxLines) {
+      answer["more_from"] = next;
       break;
     }
-    steps.push_back(DescribeLine(std::move(line), start_us));
+    ++next;
+    for (Json& line : ShortenGroup(std::move(group))) {
+      steps.push_back(DescribeLine(std::move(line), start_us));
+    }
   }
   answer["steps"] = std::move(steps);
   answer["summary"] = history.Summarize()["counts"];

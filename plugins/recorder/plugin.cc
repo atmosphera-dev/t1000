@@ -151,6 +151,12 @@ class RecorderPlugin final : public plugin::Plugin {
     std::set<uint64_t> listeners;
   };
 
+  // What is known of the tabs of a session, also while nobody records it.
+  struct Tabs {
+    std::string active;  // The one last acted in or opened, if it is open.
+    std::set<std::string> ended;
+  };
+
   void RegisterCommands();
   void Reply(uint64_t call, const Answer& answer) const {
     if (const auto* const json = std::get_if<Json>(&answer)) {
@@ -200,8 +206,8 @@ class RecorderPlugin final : public plugin::Plugin {
 
   std::mutex mutex_;
   // Guarded by |mutex_|.
-  std::map<std::string, Active> active_;            // By session.
-  std::map<std::string, std::string> active_tabs_;  // The same.
+  std::map<std::string, Active> active_;  // By session.
+  std::map<std::string, Tabs> tabs_;      // The same.
   // Calls that open a tab, with their session.
   std::map<uint64_t, std::string> openers_;
 
@@ -319,11 +325,16 @@ void RecorderPlugin::OnStarted(const Json& data) {
   call.params = data.at("parameters");
   call.tab = TextOf(call.params, "tab");
   call.acts = TextOf(data, "page_use") == "act";
+  Tabs& tabs = tabs_[session];
+  if (tabs.ended.contains(call.tab)) {
+    // This will fail, and there is nothing to see.
+    call.tab.clear();
+  }
   if (command == "tab.open" || command == "popup.accept") {
     openers_[call.id] = session;
   }
   if (call.acts && !call.tab.empty()) {
-    active_tabs_[session] = call.tab;
+    tabs.active = call.tab;
   }
   if (Active* const active = Find(session)) {
     active->recording->StartCall(std::move(call));
@@ -339,7 +350,7 @@ void RecorderPlugin::OnFinished(const Json& data) {
   if (const auto opener = openers_.extract(id); !opener.empty()) {
     const std::string tab = TextOf(part("result"), "tab");
     if (!tab.empty()) {
-      active_tabs_[opener.mapped()] = tab;
+      tabs_[opener.mapped()].active = tab;
     }
   }
   for (auto& [session, active] : active_) {
@@ -371,14 +382,20 @@ void RecorderPlugin::OnSessionEvent(std::string_view name, Json data) {
       active->recording->AddEvent(time_us, std::string(name), data);
     }
     if (name == "tab.ended") {
-      active->recording->EndTab(tab);
+      active->recording->EndTab(tab, time_us);
     } else if (name == "session.ended") {
       End(std::move(*active), time_us, {});
       active_.erase(session);
     }
   }
   if (name == "session.ended") {
-    active_tabs_.erase(session);
+    tabs_.erase(session);
+  } else if (name == "tab.ended") {
+    Tabs& tabs = tabs_[session];
+    tabs.ended.insert(tab);
+    if (tabs.active == tab) {
+      tabs.active.clear();
+    }
   }
 }
 
@@ -529,16 +546,18 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
   if (FlagOf(info, "blindfold", false)) {
     active.recording->SetBlindfold(options.start_us, true);
   }
-  std::string last;
+  const std::string known = tabs_[session].active;
+  std::string chosen;
   for (const Json& tab : info.value("tabs", Json::array())) {
     if (TextOf(tab, "state") == "open") {
-      last = TextOf(tab, "tab");
-      active.recording->AddTab(last);
+      const std::string handle = TextOf(tab, "tab");
+      active.recording->AddTab(handle);
+      if (chosen.empty() || chosen != known) {
+        chosen = handle;
+      }
     }
   }
-  const auto known = active_tabs_.find(session);
-  active.recording->SetActiveTab(
-      known == active_tabs_.end() ? last : known->second, options.start_us);
+  active.recording->SetActiveTab(chosen, options.start_us);
   return Json{{"recording", recording},
               {"folder", store_.folder() + "/" + recording}};
 }

@@ -38,8 +38,8 @@ struct Step {
   Json params;
   Json result;  // Null if it failed.
   Json error;   // Null if it did not.
-  // A blindfold hides what came of it, so none of what follows is known, nor
-  // the two above.
+  // A blindfold hides what came of it: the two above, the picture after it, and
+  // the page. The picture before it is from before the blindfold.
   bool withheld = false;
   // What the page looked like. Without pixels if that is not known.
   Picture before;

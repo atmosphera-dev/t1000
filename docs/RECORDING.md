@@ -31,7 +31,8 @@ which file, and where in it, the step starts.
 ## What is in it
 
 - **Video**: VP9 and Opus in WebM, which browsers and players show. It follows the tab
-  that was acted in or opened last. When that has another size, the next file begins:
+  that was acted in or opened last. If that one closes, it goes on with the one used
+  before. When the tab has another size, the next file begins:
   `video-2.webm` after `video-1.webm`.
 - **Sound**: what the page in that tab plays. T1000 never plays it on your machine.
 - **Steps**: every call that names the session or one of its tabs, whoever made it. Those

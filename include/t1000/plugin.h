@@ -261,7 +261,8 @@ typedef struct t1000_host_api {
    *                   the parameters name, by itself or through a tab, and is
    *                   missing if they name none. The use is "none", "filter"
    *                   (some of its results tell of a page), "see" or "act", as
-   *                   at T1000_PAGE_NONE.
+   *                   at T1000_PAGE_NONE, and missing if there is no such
+   *                   command.
    *   call.finished   {call, result or error, duration_ms}: that call ended.
    *                   The error is as described at T1000_ERROR.
    *   events.dropped  {count}: see on_event().

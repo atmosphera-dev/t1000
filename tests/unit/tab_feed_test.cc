@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -116,6 +117,25 @@ TEST_F(TabFeedTest, PassesSoundOnToThoseWhoListen) {
   listen();
   ASSERT_EQ(heard.size(), 4u);
   EXPECT_FALSE(heard[3]);
+}
+
+TEST_F(TabFeedTest, AListenerThatStopsOrEndsHearsNoMore) {
+  const SoundInfo info{7, nullptr, 48000, 1, 1};
+  std::vector<std::string> heard;
+  SubscriberId second = 0;
+  feed_.Listen([&](const auto& sound) {
+    heard.push_back(sound ? "first" : "first ends");
+    feed_.StopListening(second);
+  });
+  second = feed_.Listen([&](const auto&) { heard.push_back("second"); });
+  feed_.OnSound(info, [](std::vector<float>&) { return true; });
+  EXPECT_EQ(heard, (std::vector<std::string>{"first"}));
+  // The tab ends while a piece is on its way.
+  feed_.OnSound(info, [&](std::vector<float>&) {
+    feed_.End();
+    return true;
+  });
+  EXPECT_EQ(heard, (std::vector<std::string>{"first", "first ends"}));
 }
 
 TEST_F(TabFeedTest, KeepsTheLatestPicture) {

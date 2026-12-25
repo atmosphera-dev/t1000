@@ -75,7 +75,9 @@ SubscriberId TabFeed::Listen(SoundTaker take) {
   {
     std::lock_guard lock(mutex_);
     if (pool_) {
-      listeners_[++last_subscriber_] = std::move(take);
+      const auto listener = std::make_shared<Listener>();
+      listener->take = std::move(take);
+      listeners_[++last_subscriber_] = listener;
       return last_subscriber_;
     }
   }
@@ -85,12 +87,17 @@ SubscriberId TabFeed::Listen(SoundTaker take) {
 
 void TabFeed::StopListening(SubscriberId listener) {
   std::lock_guard lock(mutex_);
-  listeners_.erase(listener);
+  const auto found = listeners_.find(listener);
+  if (found != listeners_.end()) {
+    // For a piece of sound that is on its way.
+    found->second->has_stopped = true;
+    listeners_.erase(found);
+  }
 }
 
 void TabFeed::End() {
   std::vector<std::function<void()>> notify;
-  std::map<SubscriberId, SoundTaker> listeners;
+  Listeners listeners;
   std::vector<Waiter> waiters;
   // Let go of these without the lock: that may free a lot of memory.
   std::shared_ptr<PicturePool> pool;
@@ -113,8 +120,11 @@ void TabFeed::End() {
   for (const Waiter& waiter : waiters) {
     waiter.second(std::nullopt);
   }
-  for (const auto& [id, take] : listeners) {
-    take(nullptr);
+  for (const auto& [id, listener] : listeners) {
+    std::lock_guard calling(listener->calling);
+    if (!listener->has_stopped.exchange(true)) {
+      listener->take(nullptr);
+    }
   }
   for (const std::function<void()>& call : notify) {
     call();
@@ -167,7 +177,7 @@ void TabFeed::OnPicture(const PictureInfo& info, const PixelReader& read) {
 }
 
 void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
-  std::map<SubscriberId, SoundTaker> listeners;
+  Listeners listeners;
   {
     std::lock_guard lock(mutex_);
     listeners = listeners_;
@@ -182,8 +192,11 @@ void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
   if (!read(sound->samples)) {
     return;
   }
-  for (const auto& [id, take] : listeners) {
-    take(sound);
+  for (const auto& [id, listener] : listeners) {
+    std::lock_guard calling(listener->calling);
+    if (!listener->has_stopped) {
+      listener->take(sound);
+    }
   }
 }
 

@@ -38,7 +38,9 @@ Json DescribeList(const std::vector<Store::Entry>& entries);
 
 inline constexpr size_t kMaxLines = 100;
 
-// {"steps", "summary"}, and "more_from" if there are more than kMaxLines.
+// {"steps", "summary"}, and "more_from" if there are more than kMaxLines: the
+// step to go on with. If more than that happened before a single step, a line
+// {"kind": "left-out", "events"} says how many events are not there.
 Json DescribeSteps(const HistoryReader& history, HistoryReader::Filter filter);
 
 // A line of the history as in the file, but with other times, and without what
