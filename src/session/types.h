@@ -12,6 +12,10 @@
 #include <vector>
 
 #include "engine/engine.h"
+#include "feed/tab_feed.h"
+#include "files/session_files.h"
+#include "input/tab_input.h"
+#include "page/actions.h"
 #include "page/refs.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
@@ -25,6 +29,8 @@ struct SessionManagerOptions {
   std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
   // Zero: no limit.
   size_t max_sessions = 0;
+  // How many bytes the downloads of one session may take in memory together.
+  uint64_t download_limit = uint64_t{512} << 20;
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
@@ -61,24 +67,41 @@ struct OpenSessionResult {
   std::string engine_reason;  // The engine's word for a failure, if any.
 };
 
-// Opening a tab.
+// Opening a tab, or making one of a popup.
 
 struct TabOptions {
+  // The viewport, as in ViewSize. See kMaxPicturePixels for the largest one.
   int width = 1280;
   int height = 800;
+  double scale = 1;
 };
 
 enum class OpenTabError {
   kUnknownSession,
+  kUnknownPopup,
   kNotReady,  // The session is still starting.
   kBadSize,
   kFailed,
-  kClosed,  // The session or the tab was closed.
+  kClosed,  // The session, the tab or the popup is gone.
 };
 
 struct OpenTabResult {
   std::optional<OpenTabError> error;
   std::string tab;
+};
+
+// Resizing a tab.
+
+enum class ResizeTabError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kBadSize,
+  kSuperseded,  // By a newer request for the same tab.
+  kClosed,
+};
+
+struct ResizeTabResult {
+  std::optional<ResizeTabError> error;
 };
 
 // Going to a URL.
@@ -155,10 +178,23 @@ using PageFollowerId = uint64_t;
 // Returns true when it has seen enough.
 using PageFollower = std::function<bool(const PageView&)>;
 
-// Closing a tab or a session.
+// Seeing a tab.
+
+enum class PictureError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kClosed,    // It ended before there was such a picture.
+};
+
+struct PictureResult {
+  std::optional<PictureError> error;
+  FeedPicture picture;  // Has a page unless there is an error.
+};
+
+// Closing a tab or a session, or refusing a popup.
 
 struct CloseResult {
-  bool known = false;   // There is or was such a tab or session.
+  bool known = false;   // There is or was such a thing.
   bool forced = false;  // Pages held up the end of the session for too long.
 };
 
@@ -201,13 +237,20 @@ struct SessionEvent {
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
+    // A page opened a window. It stays a popup until somebody accepts or
+    // refuses it.
+    kPopupOffered,
+    // An undecided popup is gone: it closed itself, or the page that opened it
+    // is gone or went elsewhere.
+    kPopupEnded,
     // A load has ended, asked for or started by the page itself. Not told if it
     // was aborted, for example by a download, or crashed.
     kPageLoaded,
+    kCursorChanged,  // Over the tab.
   };
   Kind kind = Kind::kSessionEnded;
   std::string session;
-  std::string tab;  // Empty for kSessionEnded.
+  std::string tab;  // Empty for kSessionEnded. The opener of a popup.
   // In which it happened, see SessionManager::StampEvents().
   uint64_t period = 0;
   // For kPageLoaded, as in NavigationResult: a negative one is an error.
@@ -215,10 +258,17 @@ struct SessionEvent {
   // For kTabEnded and kSessionEnded:
   EndReason reason = EndReason::kClosed;
   std::string engine_reason;
+  // For the two about popups:
+  std::string popup;
+  std::string url;  // For kPopupOffered. Empty if the page named none.
+  // For kCursorChanged: the CSS name, or "custom" for an image of the page's.
+  std::string cursor;
 };
 
 using ObserverId = uint64_t;
 using SessionObserver = std::function<void(const SessionEvent&)>;
+using NoticeObserver =
+    std::function<void(const std::string& session, const PageNotice&)>;
 
 }  // namespace t1000
 

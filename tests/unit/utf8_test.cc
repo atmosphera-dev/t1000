@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "core/utf8.h"
+
+#include <gtest/gtest.h>
+
+#include <string>
+
+namespace t1000 {
+namespace {
+
+TEST(Utf8Test, TakesTextInAnyScript) {
+  for (const std::string text :
+       {"", "a b", "\u00e9\u20ac\U0001F600", "\u05e9",
+        "\u007f\u0080\u07ff\u0800", "\ud7ff\ue000\uffff\U00010000\U0010ffff"}) {
+    EXPECT_TRUE(IsUtf8(text)) << text;
+  }
+  EXPECT_TRUE(IsUtf8(std::string("a\0b", 3)));
+}
+
+TEST(Utf8Test, RefusesWhatIsNotText) {
+  const std::string bad[] = {"\xff",
+                             "\x80",
+                             "a\xc3",         // Cut off.
+                             "\xc0\xaf",      // Longer than needed.
+                             "\xe0\x80\xaf",  // The same.
+                             "\xf0\x80\x80\xaf",
+                             "\xed\xa0\x80",  // Half a pair.
+                             "\xf4\x90\x80\x80"};
+  for (const std::string& text : bad) {
+    EXPECT_FALSE(IsUtf8(text)) << testing::PrintToString(text);
+  }
+}
+
+TEST(Utf8Test, CountsAsPagesDo) {
+  EXPECT_EQ(CountUtf16(""), 0u);
+  EXPECT_EQ(CountUtf16("abc"), 3u);
+  EXPECT_EQ(CountUtf16("\u00e9\u20ac"), 2u);
+  EXPECT_EQ(CountUtf16("\U0001F600!"), 3u);
+}
+
+}  // namespace
+}  // namespace t1000

@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_PAGE_ACTIONS_H_
+#define T1000_PAGE_ACTIONS_H_
+
+#include <optional>
+#include <string>
+
+#include "input/gestures.h"
+#include "input/input_queue.h"
+#include "page/tree.h"
+
+namespace t1000 {
+
+enum class ElementAction {
+  // As a click does, but wherever the element is. An option of a drop-down list
+  // is chosen, whether the list is open or not.
+  kPress,
+  kFocus,
+  kSetValue,    // Replaces what a field or slider holds.
+  kSelectText,  // In a field or an editor.
+  kExpand,      // Nothing happens if it is as wanted already.
+  kCollapse,
+  kIncrement,
+  kDecrement,
+  kScrollIntoView,
+  // These need a place on the screen, so they scroll there first.
+  kHover,
+  kDoubleClick,
+};
+
+// In UTF-16 units, as pages count.
+struct TextRange {
+  int start = 0;
+  int end = 0;
+};
+
+struct ElementOperation {
+  std::string ref;
+  ElementAction action = ElementAction::kPress;
+  std::string value;  // For kSetValue.
+  // For kSelectText, in plain text fields only. Without it, all is selected
+  // with the keyboard: the engine tells of a new text only after a while, so
+  // its length is not known for sure.
+  std::optional<TextRange> range;
+};
+
+// What to send to carry out |operation| on |place|, as |tree| describes it. To
+// select all, this is the focus, and Control+a has to follow. Not for the
+// actions that need the pointer or scroll; see page/scrolling.h.
+StepResult ActOn(const PageTree& tree,
+                 const NodePlace& place,
+                 const ElementOperation& operation);
+
+// The drop-down list that |place| is an option of, or nothing.
+NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place);
+
+// Where to point at it: the middle of the part that is in view, or nothing.
+std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place);
+
+}  // namespace t1000
+
+#endif  // T1000_PAGE_ACTIONS_H_

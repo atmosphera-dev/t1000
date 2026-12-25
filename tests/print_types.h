@@ -37,6 +37,7 @@ inline void PrintTo(OpenSessionError error, std::ostream* out) {
 inline void PrintTo(OpenTabError error, std::ostream* out) {
   switch (error) {
     T1000_PRINT_NAME(OpenTabError, kUnknownSession);
+    T1000_PRINT_NAME(OpenTabError, kUnknownPopup);
     T1000_PRINT_NAME(OpenTabError, kNotReady);
     T1000_PRINT_NAME(OpenTabError, kBadSize);
     T1000_PRINT_NAME(OpenTabError, kFailed);
@@ -68,6 +69,24 @@ inline void PrintTo(PageError error, std::ostream* out) {
   }
 }
 
+inline void PrintTo(ResizeTabError error, std::ostream* out) {
+  switch (error) {
+    T1000_PRINT_NAME(ResizeTabError, kUnknownTab);
+    T1000_PRINT_NAME(ResizeTabError, kNotReady);
+    T1000_PRINT_NAME(ResizeTabError, kBadSize);
+    T1000_PRINT_NAME(ResizeTabError, kSuperseded);
+    T1000_PRINT_NAME(ResizeTabError, kClosed);
+  }
+}
+
+inline void PrintTo(PictureError error, std::ostream* out) {
+  switch (error) {
+    T1000_PRINT_NAME(PictureError, kUnknownTab);
+    T1000_PRINT_NAME(PictureError, kNotReady);
+    T1000_PRINT_NAME(PictureError, kClosed);
+  }
+}
+
 inline void PrintTo(LifeState state, std::ostream* out) {
   switch (state) {
     T1000_PRINT_NAME(LifeState, kStarting);
@@ -90,6 +109,9 @@ inline void PrintTo(SessionEvent::Kind kind, std::ostream* out) {
     T1000_PRINT_NAME(SessionEvent::Kind, kTabCrashed);
     T1000_PRINT_NAME(SessionEvent::Kind, kTabEnded);
     T1000_PRINT_NAME(SessionEvent::Kind, kSessionEnded);
+    T1000_PRINT_NAME(SessionEvent::Kind, kPopupOffered);
+    T1000_PRINT_NAME(SessionEvent::Kind, kPopupEnded);
+    T1000_PRINT_NAME(SessionEvent::Kind, kCursorChanged);
     T1000_PRINT_NAME(SessionEvent::Kind, kPageLoaded);
   }
 }

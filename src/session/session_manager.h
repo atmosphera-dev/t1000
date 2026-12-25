@@ -45,14 +45,34 @@ class SessionManager {
                const TabOptions& options,
                std::function<void(const OpenTabResult&)> done);
 
+  // Completes when the page has the new viewport. The next fresh picture shows
+  // it.
+  void ResizeTab(const std::string& tab,
+                 const ViewSize& size,
+                 std::function<void(const ResizeTabResult&)> done);
+
+  // Makes a tab of a popup, with the page it already has. Its page still knows
+  // the one that opened it. Completes when the popup's address has answered.
+  void AcceptPopup(const std::string& popup,
+                   const TabOptions& options,
+                   std::function<void(const OpenTabResult&)> done);
+  void RefusePopup(const std::string& popup,
+                   std::function<void(const CloseResult&)> done);
+
   // Completes once the page has loaded or failed.
   void GoToUrl(const std::string& tab,
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // The downloads, file pickers and clipboard of an open session, or null. Use
+  // them on the core thread only. They may be kept, but are empty once the
+  // session is closing.
+  void GetFiles(const std::string& session,
+                std::function<void(const std::shared_ptr<SessionFiles>&)> done);
+
   // The page as text, with references to its elements. Waits a moment for a
-  // page that has just loaded or changed its size, but not for one that is
-  // still loading.
+  // page that has just loaded or changed its size, or that nobody asked for,
+  // like a popup's, but not for one that GoToUrl() is still loading.
   void ReadPage(const std::string& tab,
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
@@ -72,6 +92,35 @@ class SessionManager {
                             std::function<void(PageError)> ended);
   // Changes before this call reaches the core thread may still be shown.
   void StopFollowing(const std::string& tab, PageFollowerId follower);
+
+  // Completes at once with the latest picture if it is as wished, otherwise
+  // when there is one. A tab has none before its first page, and gets no fresh
+  // one after a crash until it goes to another page.
+  void LatestPicture(const std::string& tab,
+                     const PictureWish& wish,
+                     std::function<void(const PictureResult&)> done);
+
+  // To follow a tab's pictures. Null if there is no such open tab. The feed may
+  // be kept, also when the tab has ended.
+  void GetFeed(const std::string& tab,
+               std::function<void(const std::shared_ptr<TabFeed>&)> done);
+
+  // Input. The operations of a session run one after the other, whoever sends
+  // them, and each waits until its page has drawn something. |caller| tells
+  // callers apart, for what they hold. Completes when the browser has taken all
+  // of it, which does not mean that the page reacted.
+  void SendInput(const std::string& tab,
+                 const std::string& caller,
+                 const TabInput& input,
+                 std::function<void(const InputResult&)> done);
+  // Does something to an element that ReadPage() told of.
+  void ActOnElement(const std::string& tab,
+                    const std::string& caller,
+                    const ElementOperation& operation,
+                    std::function<void(const InputResult&)> done);
+  // The caller has gone away: lets go of the keys and buttons it holds, and
+  // drops what it sent and has not begun.
+  void ReleaseInput(const std::string& session, const std::string& caller);
 
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
@@ -97,6 +146,8 @@ class SessionManager {
   // RemoveObserver() reaches the core thread.
   ObserverId AddObserver(SessionObserver observer);
   void RemoveObserver(ObserverId observer);
+  // For what pages ask for. RemoveObserver() removes it too.
+  ObserverId AddNoticeObserver(NoticeObserver observer);
 
   // Observers are told of an event some time after it has happened. |period| is
   // asked for SessionEvent::period right then, on the core thread, with the

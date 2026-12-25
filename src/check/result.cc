@@ -120,8 +120,14 @@ std::optional<FailureReason> ChooseFailure(const GuestCheckResult& result) {
   if (result.session.view_failed) {
     return FailureReason::kViewFailed;
   }
-  return result.navigation ? ChooseNavigationFailure(*result.navigation)
-                           : std::nullopt;
+  if (result.navigation) {
+    if (const auto reason = ChooseNavigationFailure(*result.navigation)) {
+      return reason;
+    }
+  }
+  return result.screenshot_error.empty()
+             ? std::nullopt
+             : std::optional(FailureReason::kScreenshotFailed);
 }
 
 std::string DescribeFailure(FailureReason reason,
@@ -152,6 +158,9 @@ std::string DescribeFailure(FailureReason reason,
     case FailureReason::kHttpError:
       return "The server answered with HTTP status " + std::to_string(status) +
              ".";
+    case FailureReason::kScreenshotFailed:
+      return "Cannot write the screenshot to " + result.options.screenshot +
+             ": " + result.screenshot_error + ".";
     case FailureReason::kTimeout:
       return DescribeTimeout(result);
   }
@@ -187,6 +196,8 @@ std::string_view FailureName(FailureReason reason) {
       return "network-error";
     case FailureReason::kHttpError:
       return "http-error";
+    case FailureReason::kScreenshotFailed:
+      return "screenshot-failed";
     case FailureReason::kTimeout:
       return "timeout";
   }

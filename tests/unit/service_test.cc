@@ -43,9 +43,31 @@ class TestSession final : public EngineSession {
     });
     return true;
   }
-  bool CreateView(EngineViewId, int, int) override { return false; }
+  bool CreateView(EngineViewId,
+                  const ViewSize&,
+                  std::shared_ptr<EngineViewStream>) override {
+    return false;
+  }
+  bool AcceptPopup(EnginePopupId,
+                   EngineViewId,
+                   const ViewSize&,
+                   std::shared_ptr<EngineViewStream>) override {
+    return false;
+  }
+  void RefusePopup(EnginePopupId) override {}
   uint64_t Navigate(EngineViewId, const std::string&) override { return 0; }
+  void ResizeView(EngineViewId, const ViewSize&) override {}
+  void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
+  uint64_t SendInput(EngineViewId,
+                     const std::string&,
+                     uint64_t,
+                     uint64_t,
+                     const Input&) override {
+    return 0;
+  }
+  void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
+  void DescribeAgain(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
   void Close() override {
     journal_.Add("close");

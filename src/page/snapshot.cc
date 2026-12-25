@@ -135,7 +135,7 @@ void TidyTexts(Items& items) {
 // There is nothing to tell what it is.
 bool IsEmptyBox(const Item& item) {
   return item.role.kind == RoleKind::kStructure && item.name.empty() &&
-         item.text.empty() && item.inside.empty() &&
+         item.text.empty() && item.inside.empty() && !item.acts &&
          !item.place.node->scrollable;
 }
 
