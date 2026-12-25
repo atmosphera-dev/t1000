@@ -131,6 +131,10 @@ std::optional<SharingError> Sharing::AskForHelp(const Caller& caller,
   if (HelpIsOpen(*session)) {
     return SharingError::kAlreadyAsked;
   }
+  if (session->help_number > 0) {
+    session->before.reset();  // Only one.
+    session->before = std::make_shared<const Session>(*session);
+  }
   session->help = HelpState::kWaiting;
   ++session->help_number;
   session->reason = reason;
@@ -167,6 +171,9 @@ std::optional<SharingError> Sharing::TakeHelp(const Caller& caller,
   if (!session->taken_period) {
     session->taken_period = session->period;
     session->taken_entry = journals_->Last(handle);
+  }
+  if (helping_) {
+    helping_(handle, true);
   }
   return std::nullopt;
 }
@@ -210,9 +217,14 @@ std::optional<SharingError> Sharing::WithdrawHelp(const Caller& caller,
   return std::nullopt;
 }
 
-HelpInfo Sharing::Help(const Caller& caller, const std::string& handle) const {
+HelpInfo Sharing::Help(const Caller& caller,
+                       const std::string& handle,
+                       uint64_t number) const {
   HelpInfo info;
-  const Session* const session = Find(handle);
+  const Session* session = Find(handle);
+  if (session && session->before && session->before->help_number == number) {
+    session = session->before.get();
+  }
   if (!session || session->help == HelpState::kNone) {
     return info;
   }
@@ -265,6 +277,11 @@ void Sharing::Note(const std::string& handle,
 void Sharing::ObserveHidden(
     std::function<void(const std::string&, const JournalEvent&)> observer) {
   hidden_ = std::move(observer);
+}
+
+void Sharing::ObserveHelping(
+    std::function<void(const std::string&, bool)> observer) {
+  helping_ = std::move(observer);
 }
 
 void Sharing::ObserveLifting(std::function<void(const std::string&)> observer) {
@@ -338,6 +355,9 @@ void Sharing::EndHelp(const std::string& handle,
                    IsPrivate({*session.taken_period, session.period});
   journals_->Add(handle, std::move(event));
   session.end_entry = journals_->Last(handle);
+  if (helping_) {
+    helping_(handle, false);
+  }
 }
 
 }  // namespace t1000

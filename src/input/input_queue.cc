@@ -96,26 +96,50 @@ void InputQueue::Add(EngineViewId view,
   operation.caller = caller;
   operation.steps = std::move(steps);
   operation.done = std::move(done);
+  if (IsExcluded(operation)) {
+    return Complete(operation, {InputError::kExcluded, ""});
+  }
   waiting_.push_back(std::move(operation));
   StartNext();
 }
 
 void InputQueue::ReleaseCaller(const std::string& caller) {
-  std::deque<Operation> kept;
-  for (Operation& operation : std::exchange(waiting_, {})) {
-    if (operation.done && operation.caller == caller) {
-      Complete(operation, {InputError::kCallerGone, ""});
-    } else {
-      kept.push_back(std::move(operation));
-    }
-  }
-  waiting_ = std::move(kept);
+  DropWaiting(
+      [&caller](const Operation& operation) {
+        return operation.done && operation.caller == caller;
+      },
+      InputError::kCallerGone);
   if (running_ && running_->done && running_->caller == caller) {
     gone_.insert(caller);  // Once it has ended.
     return;
   }
   ReleaseHolds(caller);
   StartNext();
+}
+
+void InputQueue::Exclude(std::function<bool(const std::string&)> excluded) {
+  excluded_ = std::move(excluded);
+  DropWaiting(
+      [this](const Operation& operation) { return IsExcluded(operation); },
+      InputError::kExcluded);
+  if (running_ && IsExcluded(*running_)) {
+    NoteUnconfirmedHold();
+  }
+  std::set<std::string> holding;
+  for (const Hold& hold : holds_) {
+    if (excluded_ && excluded_(hold.caller)) {
+      holding.insert(hold.caller);
+    }
+  }
+  for (const std::string& caller : holding) {
+    ReleaseHolds(caller);
+  }
+  if (running_ && IsExcluded(*running_)) {
+    running_->releases.clear();  // They are among those.
+    Finish(InputError::kExcluded);
+  } else {
+    StartNext();
+  }
 }
 
 void InputQueue::Drawn(EngineViewId view, uint64_t document) {
@@ -159,15 +183,9 @@ void InputQueue::Receipt(EngineViewId view,
 }
 
 void InputQueue::EndView(EngineViewId view) {
-  std::deque<Operation> kept;
-  for (Operation& operation : std::exchange(waiting_, {})) {
-    if (operation.view == view) {
-      Complete(operation, {InputError::kClosed, ""});
-    } else {
-      kept.push_back(std::move(operation));
-    }
-  }
-  waiting_ = std::move(kept);
+  DropWaiting(
+      [view](const Operation& operation) { return operation.view == view; },
+      InputError::kClosed);
   std::erase_if(holds_, [view](const Hold& hold) { return hold.view == view; });
   focused_.erase(view);
   if (running_ && running_->view == view) {
@@ -289,6 +307,30 @@ void InputQueue::Send(const SendIt& send) {
   }
 }
 
+void InputQueue::NoteUnconfirmedHold() {
+  if (running_->receipt != 0 && ReleaseOf(running_->sent)) {
+    NoteHolds(*running_);
+  }
+}
+
+bool InputQueue::IsExcluded(const Operation& operation) const {
+  // Releases always get through.
+  return operation.done && excluded_ && excluded_(operation.caller);
+}
+
+void InputQueue::DropWaiting(const std::function<bool(const Operation&)>& ends,
+                             InputError error) {
+  std::deque<Operation> kept;
+  for (Operation& operation : std::exchange(waiting_, {})) {
+    if (ends(operation)) {
+      Complete(operation, {error, ""});
+    } else {
+      kept.push_back(std::move(operation));
+    }
+  }
+  waiting_ = std::move(kept);
+}
+
 void InputQueue::Finish(std::optional<InputError> error,
                         const std::string& detail) {
   const Operation operation = *std::exchange(running_, std::nullopt);
@@ -365,11 +407,7 @@ void InputQueue::StopLimit() {
 void InputQueue::LimitPassed(uint64_t number) {
   if (running_ && running_->number == number) {
     timer_.reset();
-    // The page may still get a key or button whose receipt is late, so it is
-    // released like any other.
-    if (running_->receipt != 0 && ReleaseOf(running_->sent)) {
-      NoteHolds(*running_);
-    }
+    NoteUnconfirmedHold();
     Finish(running_->otherwise,
            running_->otherwise == InputError::kRefused ? running_->detail : "");
   }

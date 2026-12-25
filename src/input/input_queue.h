@@ -38,6 +38,7 @@ enum class InputError {
   kRefused,      // By the engine; |detail| has its reason.
   kNoAnswer,     // From the engine, in time.
   kCallerGone,
+  kExcluded,  // See InputQueue::Exclude().
 };
 
 // Without an error, the browser has taken all of it. That does not mean that
@@ -114,6 +115,12 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // holds.
   void ReleaseCaller(const std::string& caller);
 
+  // From now on nothing gets through of the callers for whom |excluded| is
+  // true. What they are doing or waiting for ends at once with an error, and
+  // what they hold is released before anything else happens. Null lets all in
+  // again.
+  void Exclude(std::function<bool(const std::string& caller)> excluded);
+
   // News:
   void Drawn(EngineViewId view, uint64_t document);
   // The view has another page, geometry or description.
@@ -166,6 +173,9 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // |input| as it is with what the caller holds, or nothing if a keyboard would
   // send nothing.
   std::optional<Input> AsHeld(Operation& operation, const Input& input) const;
+  // The page may still get a key or button whose receipt is late, so it is
+  // released like any other.
+  void NoteUnconfirmedHold();
   void Finish(std::optional<InputError> error, const std::string& detail = "");
   void Complete(const Operation& operation, const InputResult& result);
 
@@ -186,6 +196,10 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
                  const std::string& caller,
                  Input input) const;
   void NoteHolds(Operation& operation);
+  bool IsExcluded(const Operation& operation) const;
+  // Ends with |error| those that wait and for which |ends| is true.
+  void DropWaiting(const std::function<bool(const Operation&)>& ends,
+                   InputError error);
   // Puts the releases of what |caller| holds in front of everything else.
   void ReleaseHolds(const std::string& caller);
   void PutReleasesFirst(EngineViewId view,
@@ -203,6 +217,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   std::optional<TaskQueue::TaskId> pause_timer_;
   std::vector<Hold> holds_;  // In the order they went down.
   std::set<std::string> gone_;
+  std::function<bool(const std::string&)> excluded_;  // May be null.
   std::map<EngineViewId, uint64_t> focused_;  // The page that has the focus.
 };
 

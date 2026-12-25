@@ -101,6 +101,8 @@ class SessionFiles final : public PageRequests {
   std::optional<PickerError> AnswerPicker(const Caller& caller,
                                           PickerId picker,
                                           std::vector<UploadFile> files);
+  // Whether the page opened it under a blindfold. False if there is none.
+  bool IsPrivatePicker(PickerId picker) const;
   // False if there is no such picker.
   bool RefusePicker(const Caller& caller, PickerId picker);
 

@@ -99,7 +99,11 @@ class Sharing {
                                        const std::string& session);
   std::optional<SharingError> WithdrawHelp(const Caller& caller,
                                            const std::string& session);
-  HelpInfo Help(const Caller& caller, const std::string& session) const;
+  // The request with this number if it is the one before the latest, or else
+  // the latest.
+  HelpInfo Help(const Caller& caller,
+                const std::string& session,
+                uint64_t number = 0) const;
 
   // The connection of |caller| is gone. What it had taken waits for somebody
   // again.
@@ -116,6 +120,11 @@ class Sharing {
   // |observer| is told at once when a blindfold is over, however it ended, but
   // not at the end of the session. It must not call this object.
   void ObserveLifting(std::function<void(const std::string& session)> observer);
+  // |observer| is told at once when a person has taken a request for help, and
+  // when that request is over. If the person only leaves, it is still for
+  // people. It must not call this object.
+  void ObserveHelping(
+      std::function<void(const std::string& session, bool helping)> observer);
   JournalPage ReadJournal(const Caller& caller,
                           const std::string& session,
                           uint64_t after) const;
@@ -140,6 +149,8 @@ class Sharing {
     uint64_t taken_entry = 0;
     uint64_t end_entry = 0;
     bool hidden = false;
+    // As it was when the request before this one had ended.
+    std::shared_ptr<const Session> before;
   };
 
   static bool Blindfolded(const Session& session);
@@ -161,6 +172,7 @@ class Sharing {
   const std::shared_ptr<SessionJournals> journals_;
   std::function<void(const std::string&, const JournalEvent&)> hidden_;
   std::function<void(const std::string&)> lifted_;
+  std::function<void(const std::string&, bool)> helping_;
   uint64_t changes_ = 0;
   std::map<std::string, Session> sessions_;
   // The last period of each ended session that had a blindfold.

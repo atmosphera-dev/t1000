@@ -148,7 +148,8 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   command.name = "session.close";
   command.description =
       "Closes a session with all of its tabs, and returns once it is gone. "
-      "Closing it again is not an error.";
+      "Closing it again is not an error. If a person is helping there, this "
+      "ends their help, and what they did on the page is lost.";
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -193,7 +194,8 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error.";
+      "error. If a person is helping there, this ends their help, and what "
+      "they did on the page is lost.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {

@@ -129,6 +129,10 @@ class SessionManager {
   // The caller has gone away: lets go of the keys and buttons it holds, and
   // drops what it sent and has not begun.
   void ReleaseInput(const std::string& session, const std::string& caller);
+  // Keeps the input of some callers from all pages of the session, see
+  // InputQueue::Exclude().
+  void ExcludeInput(const std::string& session,
+                    std::function<bool(const std::string& caller)> excluded);
 
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,

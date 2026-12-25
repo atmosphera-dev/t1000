@@ -144,6 +144,11 @@ std::optional<PickerError> SessionFiles::AnswerPicker(
   return picked.error;
 }
 
+bool SessionFiles::IsPrivatePicker(PickerId picker) const {
+  const auto found = pickers_.find(picker);
+  return found != pickers_.end() && IsPrivate(found->second.info.periods);
+}
+
 bool SessionFiles::RefusePicker(const Caller& caller, PickerId picker) {
   if (!FindPicker(caller, picker)) {
     return false;

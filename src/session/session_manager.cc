@@ -434,6 +434,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
   }
 
+  void ExcludeInput(const std::string& handle,
+                    const std::function<bool(const std::string&)>& excluded) {
+    if (Session* const session = FindSession(handle)) {
+      session->input->Exclude(excluded);
+    }
+  }
+
   void LatestPicture(const std::string& handle,
                      const PictureWish& wish,
                      PictureDone done) {
@@ -1789,6 +1796,14 @@ void SessionManager::ActOnElement(const std::string& tab,
                                   InputDone done) {
   core_->Post([state = state_, tab, caller, operation, done = std::move(done)] {
     state->ActOnElement(tab, caller, operation, done);
+  });
+}
+
+void SessionManager::ExcludeInput(
+    const std::string& session,
+    std::function<bool(const std::string&)> excluded) {
+  core_->Post([state = state_, session, excluded = std::move(excluded)] {
+    state->ExcludeInput(session, excluded);
   });
 }
 

@@ -439,6 +439,21 @@ TEST_F(SessionGuardRulesTest, SomeCallersGetNoEvents) {
   EXPECT_EQ(EventsWith(Call("wait", tab, "recorder")), Names{});
 }
 
+TEST_F(SessionGuardRulesTest, ACancelledCallTakesNoNewsAlong) {
+  CallAnswer given_up;
+  const uint64_t call = registry_->Call(
+      "mcp", kAgent, "wait",
+      {{"session", session_}, {"until", "event"}, {"event", "never.comes"}},
+      given_up.Function());
+  Happen("first.event");
+  registry_->Cancel("mcp", call);
+  Run();
+  ASSERT_TRUE(given_up);
+  EXPECT_EQ(EventsWith(given_up), Names{});
+  EXPECT_EQ(EventsWith(Ask("page.read", {{"tab", tab_}})),
+            Names{"first.event"});
+}
+
 TEST_F(SessionGuardRulesTest, NewsThatAPluginPassesOnAreNotLost) {
   CommandDefinition command;
   command.name = "pass.on";

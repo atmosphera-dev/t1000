@@ -93,6 +93,22 @@ Json PickerProperty() {
   return NumberProperty("Its number, from the event filepicker.opened.");
 }
 
+CommandResult DescribeReadError(const DownloadChunk& chunk) {
+  switch (*chunk.error) {
+    case ReadDownloadError::kUnknownDownload:
+      return UnknownDownload();
+    case ReadDownloadError::kNotComplete:
+      return Failed("not-complete",
+                    "The download is still running, or has failed. See which "
+                    "with download.list.");
+    case ReadDownloadError::kBadOffset:
+      return Failed("bad-parameters",
+                    "The file has only " + std::to_string(chunk.file_size) +
+                        " bytes, so there is nothing at this offset.");
+  }
+  std::abort();
+}
+
 CommandDefinition ListDownloadsCommand(const SessionServices& services) {
   return FilesCommand(
       "download.list",
@@ -196,12 +212,17 @@ CommandDefinition AnswerPickerCommand(const SessionServices& services) {
         if (!given.problem.empty()) {
           return AlwaysVisible(Failed("bad-parameters", given.problem));
         }
+        const bool is_private = files.IsPrivatePicker(parameters["picker"]);
         const auto error = files.AnswerPicker(caller, parameters["picker"],
                                               std::move(given.files));
-        return error ? DescribePickerError(*error)
-                     : Succeeded({{"next",
-                                   "Read the page to see that it took the "
-                                   "files."}});
+        CommandResult result =
+            error ? DescribePickerError(*error)
+                  : Succeeded({{"next",
+                                "Read the page to see that it took the "
+                                "files."}});
+        // The error tells what the page wanted.
+        result.is_private = is_private && caller.kind == CallerKind::kPerson;
+        return result;
       });
 }
 
@@ -288,23 +309,14 @@ CommandResult DescribeDownloads(const std::vector<DownloadInfo>& downloads) {
 }
 
 CommandResult DescribeChunk(const DownloadChunk& chunk, uint64_t offset) {
-  if (chunk.error) {
-    switch (*chunk.error) {
-      case ReadDownloadError::kUnknownDownload:
-        return UnknownDownload();
-      case ReadDownloadError::kNotComplete:
-        return Failed("not-complete",
-                      "The download is still running, or has failed. See which "
-                      "with download.list.");
-      case ReadDownloadError::kBadOffset:
-        return Failed("bad-parameters",
-                      "The file has only " + std::to_string(chunk.file_size) +
-                          " bytes, so there is nothing at this offset.");
-    }
-  }
   CommandResult result =
-      Succeeded({{"offset", offset}, {"file_size", chunk.file_size}});
+      chunk.error
+          ? DescribeReadError(chunk)
+          : Succeeded({{"offset", offset}, {"file_size", chunk.file_size}});
   result.is_private = chunk.is_private;
+  if (result.error) {
+    return result;
+  }
   uint64_t end = offset + chunk.bytes.size();
   const auto text_size = FindTextSize(chunk.bytes);
   // Only a character that goes on in the next part may be cut. A part so small

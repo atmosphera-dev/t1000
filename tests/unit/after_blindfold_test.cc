@@ -263,6 +263,33 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearWhatWasCopied) {
   EXPECT_FALSE(Has(all, "\"size\":" + std::to_string(kSecret.size()))) << all;
 }
 
+TEST_F(AfterBlindfoldTest, ErrorsOfAPersonDoNotTellOfItEither) {
+  Blindfold(true);
+  StartDownload("private");
+  EndDownload("private");
+  StartDownload("running");
+  Page()->OnFilePicker(1, 1, {}, [](const auto&) {});
+  Blindfold(false);
+  const Json two = Json::array(
+      {{{"name", "a.txt"}, {"text", ""}}, {{"name", "b.txt"}, {"text", ""}}});
+  const std::vector<std::pair<std::string, Json>> calls = {
+      {"download.read", In({{"download", 1}, {"offset", 99}})},
+      {"download.read", In({{"download", 2}})},
+      {"files.answer", In({{"picker", 1}, {"files", two}})}};
+  for (const auto& [command, parameters] : calls) {
+    const size_t before = emitted_.size();
+    const size_t before_for_people = people_heard_.size();
+    const std::string code = CallAs(kPerson, command, parameters).code();
+    EXPECT_NE(code, "");
+    for (size_t i = before; i < emitted_.size(); ++i) {
+      EXPECT_FALSE(emitted_[i].data.contains("error"))
+          << ToText(emitted_[i].data);
+    }
+    ASSERT_GT(people_heard_.size(), before_for_people);
+    EXPECT_EQ(people_heard_.back().data["error"]["code"], code);
+  }
+}
+
 TEST_F(AfterBlindfoldTest, AgentsCannotAnswerAFilePickerOfThatTime) {
   int answers = 0;
   const auto open = [&](uint64_t request) {

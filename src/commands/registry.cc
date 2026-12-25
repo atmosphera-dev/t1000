@@ -184,7 +184,9 @@ class CommandRegistry::State final
 
   // The guard looks at the answer in the same step in which it leaves, so
   // nothing can change in between.
-  void Finish(uint64_t id, const CommandResult& answer) {
+  //
+  // An answer that nobody waits for must not take the news along.
+  void Finish(uint64_t id, const CommandResult& answer, bool is_wanted = true) {
     const auto found = open_.find(id);
     if (found == open_.end()) {
       return;  // It has been answered, or ended.
@@ -206,14 +208,16 @@ class CommandRegistry::State final
     const CommandResult& told = may_be_told ? result : answer;
     Tell(event, may_be_told, told.error ? "error" : "result",
          told.error ? ErrorJson(*told.error) : told.value);
-    call.guard->AddEvents(result);
+    if (is_wanted) {
+      call.guard->AddEvents(result);
+    }
     call.done(result);
   }
 
   void Cancel(const std::string& plugin, uint64_t id) {
     const auto found = open_.find(id);
     if (found != open_.end() && found->second.plugin == plugin) {
-      Finish(id, Cancelled());
+      Finish(id, Cancelled(), false);
     }
   }
 
@@ -228,7 +232,7 @@ class CommandRegistry::State final
       }
     }
     for (const uint64_t id : ending) {
-      Finish(id, ShuttingDown());
+      Finish(id, ShuttingDown(), false);
     }
   }
 
