@@ -3,8 +3,14 @@
 #ifndef T1000_CHECK_GUEST_CHECK_H_
 #define T1000_CHECK_GUEST_CHECK_H_
 
+#include <functional>
+#include <memory>
+
 #include "alloy/abi_check.h"
 #include "check/result.h"
+#include "core/task_queue.h"
+#include "engine/engine.h"
+#include "engine/landlock.h"
 
 namespace t1000 {
 
@@ -14,8 +20,13 @@ namespace t1000 {
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
                                const AbiStatus& abi);
 
-// The kernel's Landlock ABI, or 0 if it does not offer Landlock.
-int ReadLandlockAbi();
+// The same on any engine. Call it on the thread that runs |core|; it returns at
+// once, and |done| is called once on that thread.
+void StartGuestCheck(std::shared_ptr<TaskQueue> core,
+                     Engine& engine,
+                     const GuestCheckOptions& options,
+                     const AbiStatus& abi,
+                     std::function<void(const GuestCheckResult&)> done);
 
 }  // namespace t1000
 

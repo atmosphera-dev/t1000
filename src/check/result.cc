@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "check/result.h"
 
-#include "include/internal/alloy_guest_navigation_types.h"
+#include "engine/landlock.h"
 
 namespace t1000 {
 namespace {
@@ -34,7 +34,7 @@ std::optional<FailureReason> ChooseNavigationFailure(
   if (!navigation.status) {
     return FailureReason::kViewFailed;
   }
-  if (*navigation.status == ALLOY_GUEST_NAVIGATION_RENDERER_CRASHED) {
+  if (*navigation.status == kNavigationCrashed) {
     return FailureReason::kRendererCrashed;
   }
   if (*navigation.status < 0) {
@@ -98,7 +98,7 @@ std::string DescribeTimeout(const GuestCheckResult& result) {
 }  // namespace
 
 std::string_view RequiredProtection(const GuestCheckOptions& options) {
-  return options.allow_unprotected ? kNoProtection : kWriteProtection;
+  return RequiredProtection(options.allow_unprotected);
 }
 
 std::optional<FailureReason> ChooseFailure(const GuestCheckResult& result) {
