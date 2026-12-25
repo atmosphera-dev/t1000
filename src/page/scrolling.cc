@@ -3,9 +3,11 @@
 #include "page/scrolling.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <utility>
 
 #include "page/actions.h"
 
@@ -18,6 +20,12 @@ constexpr double kMovePart = 0.8;
 // For one element. A page can grow as fast as it is scrolled, and other input
 // has to wait meanwhile.
 constexpr int kMostMoves = 2000;
+
+// A box that has not moved for this long has arrived. A page's script may
+// choose another place than we asked for.
+constexpr std::chrono::seconds kSettled{1};
+// So often. Some pages always go back to where they were.
+constexpr int kMostSurprises = 5;
 
 double MiddleOf(double start, double size) {
   return start + size / 2;
@@ -73,8 +81,11 @@ struct Progress {
   ScrollMove move;  // Its |box| is not used: the page may be described anew.
   std::string frame;
   int32_t node = 0;
-  int left = 0;  // Of the |move.times|.
-  int sent = 0;  // For all boxes.
+  int left = 0;      // Of the |move.times|.
+  int position = 0;  // Of the box, when last seen.
+  // For all boxes:
+  int sent = 0;
+  int surprises = 0;
 };
 
 }  // namespace
@@ -130,7 +141,13 @@ std::function<StepResult(const PageTree&, NodePlace)> ScrollIntoView() {
       // Each move may be rounded.
       if (box && std::abs(PositionOf(box, progress->move.vertical) -
                           progress->move.position) > progress->move.times) {
-        return AskAgain{InputError::kNotOnScreen};
+        const int position = PositionOf(box, progress->move.vertical);
+        const bool moved =
+            std::exchange(progress->position, position) != position;
+        return AskAgain{InputError::kNotOnScreen, kSettled, moved, [progress] {
+                          progress->moving = false;
+                          ++progress->surprises;
+                        }};
       }
       progress->moving = false;
     }
@@ -142,12 +159,18 @@ std::function<StepResult(const PageTree&, NodePlace)> ScrollIntoView() {
     if (++progress->sent > kMostMoves) {
       return InputResult{InputError::kNotOnScreen, "it is too far away"};
     }
+    if (progress->surprises > kMostSurprises) {
+      return InputResult{InputError::kNotOnScreen,
+                         "the page scrolls to other places"};
+    }
     *progress = {true,
                  *move,
                  move->box.frame->id,
                  move->box.node->id,
                  move->times - 1,
-                 progress->sent};
+                 PositionOf(move->box, move->vertical),
+                 progress->sent,
+                 progress->surprises};
     return Scroll(tree, move->box, move->action);
   };
 }

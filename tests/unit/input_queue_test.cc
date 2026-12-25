@@ -419,6 +419,29 @@ TEST_F(InputQueueTest, AStepMayWaitForThePage) {
   ExpectError(late, InputError::kNotOnScreen);
 }
 
+TEST_F(InputQueueTest, AStepMayBeAskedAgainAfterAPause) {
+  bool restart = true;
+  bool quiet = false;
+  const Answer answer = Add({[&]() -> StepResult {
+    if (quiet) {
+      return NothingToDo();
+    }
+    return AskAgain{InputError::kNotOnScreen, seconds(1), restart,
+                    [&] { quiet = true; }};
+  }});
+  Draw();
+  Reply();
+  Pass(std::chrono::milliseconds(900));
+  input_->Changed(kView);
+  Pass(std::chrono::milliseconds(900));
+  EXPECT_FALSE(quiet) << "it started anew";
+  restart = false;
+  input_->Changed(kView);
+  Pass(std::chrono::milliseconds(100));
+  EXPECT_TRUE(quiet) << "other news do not matter";
+  ExpectOk(answer);
+}
+
 TEST_F(InputQueueTest, AStepMaySendSeveralTimes) {
   int left = 3;
   const Answer answer = Add({[&]() -> StepResult {

@@ -245,11 +245,13 @@ bool InputQueue::TakeStep() {
   }
   const StepResult result = operation.steps[operation.next]();
   if (std::holds_alternative<NothingToDo>(result)) {
+    StopPause();
     ++operation.next;
     return true;
   }
   if (const auto* const later = std::get_if<AskAgain>(&result)) {
     operation.otherwise = later->otherwise;
+    StartPause(*later);
   } else if (const auto* const failed = std::get_if<InputResult>(&result)) {
     Finish(failed->error, failed->detail);
   } else {
@@ -267,6 +269,7 @@ void InputQueue::Send(const SendIt& send) {
     operation.otherwise = InputError::kRefused;
     return;  // The same again would not help before we know what has changed.
   }
+  StopPause();
   operation.outdated = operation.news = false;
   operation.sent = WithHeld(operation.view, operation.caller, send.input);
   operation.sent_geometry = geometry;
@@ -283,6 +286,7 @@ void InputQueue::Finish(std::optional<InputError> error,
                         const std::string& detail) {
   const Operation operation = *std::exchange(running_, std::nullopt);
   StopLimit();
+  StopPause();
   if (error) {
     PutReleasesFirst(operation.view, operation.caller, operation.releases);
   }
@@ -297,6 +301,40 @@ void InputQueue::Complete(const Operation& operation,
                           const InputResult& result) {
   if (operation.done) {
     core_->Post([done = operation.done, result] { done(result); });
+  }
+}
+
+void InputQueue::StartPause(const AskAgain& later) {
+  if (later.restart) {
+    StopPause();
+  }
+  if (later.pause == TaskQueue::Duration::zero() || pause_timer_) {
+    return;
+  }
+  pause_timer_ = core_->PostDelayed(
+      later.pause, [weak = weak_from_this(), number = running_->number,
+                    quiet = later.quiet] {
+        if (const auto queue = weak.lock()) {
+          queue->PausePassed(number, quiet);
+        }
+      });
+}
+
+void InputQueue::StopPause() {
+  if (pause_timer_) {
+    core_->Cancel(*pause_timer_);
+    pause_timer_.reset();
+  }
+}
+
+void InputQueue::PausePassed(uint64_t number,
+                             const std::function<void()>& quiet) {
+  if (running_ && running_->number == number) {
+    pause_timer_.reset();
+    if (quiet) {
+      quiet();
+    }
+    Advance();
   }
 }
 

@@ -248,6 +248,18 @@ TEST_F(InputTest, DoubleClicksAndPointsAtAnElementFarAway) {
   ExpectLog("over|double");
 }
 
+TEST_F(InputTest, ScrollsWhereAPageChoosesThePlace) {
+  Show(LoggingPage(R"html(<style>section{height:100vh}</style>
+<section></section><section></section><section></section>
+<section><button onmouseenter="log('over '+scrollY/innerHeight)">Third</button>
+</section><section></section>
+<script>onscroll=()=>{
+const at=Math.round(scrollY/innerHeight)*innerHeight;
+if(scrollY!=at)scrollTo(0,at)};</script>)html"));
+  ExpectOk(Act(RefOf("button \"Third\""), ElementAction::kHover));
+  ExpectLog("over 3");
+}
+
 TEST_F(InputTest, ScrollsThroughBoxesAndFrames) {
   server_.SetPage("/inside", R"html(<!doctype html>
 <div style="height:2000px"></div>
