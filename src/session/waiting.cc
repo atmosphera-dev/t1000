@@ -174,7 +174,7 @@ class Waits::State final : public std::enable_shared_from_this<State> {
   HelpInfo HideActions(const Wait& wait, HelpInfo help) const {
     const std::string& session = wait.options.session;
     return sharing_->Check(wait.caller, session, SessionUse::kSee)
-               ? sharing_->Help(wait.caller, session)
+               ? sharing_->Help(wait.caller, session, wait.help_number)
                : help;
   }
 
@@ -194,7 +194,8 @@ class Waits::State final : public std::enable_shared_from_this<State> {
       return true;
     }
     if (wait.options.what == WaitFor::kHelpEnded) {
-      const HelpInfo help = sharing_->Help(wait.caller, session);
+      const HelpInfo help =
+          sharing_->Help(wait.caller, session, wait.help_number);
       if (!IsOpen(help) || help.number != wait.help_number) {
         wait.result.outcome = WaitOutcome::kFound;
         wait.result.help = help;

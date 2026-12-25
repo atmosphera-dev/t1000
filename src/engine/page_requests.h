@@ -122,13 +122,16 @@ class PageRequests {
   // The page does not wait for an answer any more, or has got one.
   virtual void OnFilePickerGone(EngineViewId view, uint64_t request) = 0;
 
-  // False refuses it. Otherwise the engine fetches the contents and calls one
-  // of the two below, with the same offer.
-  virtual bool OnClipboardOffer(EngineViewId view,
-                                const ClipboardOffer& offer) = 0;
+  // Nothing refuses it. Otherwise the engine fetches the contents and calls one
+  // of the two below with the same offer, and the first with what this
+  // returned: the period of the session in which the copy began.
+  virtual std::optional<uint64_t> OnClipboardOffer(
+      EngineViewId view,
+      const ClipboardOffer& offer) = 0;
   virtual void OnClipboardWrite(EngineViewId view,
                                 const ClipboardOffer& offer,
-                                ClipboardContents contents) = 0;
+                                ClipboardContents contents,
+                                uint64_t began) = 0;
   // The contents are not to be had any more.
   virtual void OnClipboardLost(const ClipboardOffer& offer) = 0;
   // Tells of a read; the engine takes the content from Clipboard().

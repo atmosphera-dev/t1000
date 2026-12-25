@@ -221,6 +221,100 @@ async fn a_person_helps() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    agent.result("blindfold_on", in_session.clone()).await;
+    let help = json!({"session": session, "reason": "Get the statement."});
+    agent.result("help_ask", help).await;
+    agent.as_person("help.take", in_session.clone()).await;
+    let private = json!({"tab": tab, "url": pages.url("/private"), "read": true});
+    let page = agent.text_as_person("tab.goto", private).await;
+    let press = |name| {
+        let press = json!({"tab": tab, "ref": reference(&page, name), "action": "press"});
+        agent.as_person("page.act", press)
+    };
+    press("button \"Copy it").await;
+    // Alloy gives up a copy that is on its way when the page starts to load
+    // something else, which the link does.
+    for attempt in 0.. {
+        let copied = agent
+            .text_as_person("clipboard.read", in_session.clone())
+            .await;
+        if copied == SECRET {
+            break;
+        }
+        assert!(attempt < 100, "{copied}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    press("link \"Statement").await;
+    for attempt in 0.. {
+        let list = agent.as_person("download.list", in_session.clone()).await;
+        if list["downloads"][0]["state"] == "complete" {
+            break;
+        }
+        assert!(attempt < 100, "{list}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let form = json!({"tab": tab, "url": pages.url("/form")});
+    agent.as_person("tab.goto", form).await;
+    agent.as_person("help.give-back", in_session.clone()).await;
+
+    let download = json!({"session": session, "download": 1});
+    let mut told = Vec::new();
+    for (tool, arguments) in [
+        ("session_list", json!({})),
+        ("events_read", in_session.clone()),
+        ("help_status", in_session.clone()),
+        ("page_read", json!({"tab": tab})),
+        ("download_list", in_session.clone()),
+        ("download_read", download.clone()),
+        ("download_remove", download.clone()),
+        (
+            "wait",
+            json!({"tab": tab, "until": "event", "event": "download.ended", "after": 0, "seconds": 1}),
+        ),
+        ("clipboard_read", in_session.clone()),
+    ] {
+        told.push(agent.call(tool, arguments).await);
+    }
+    assert_eq!(told[4].structured_content, Some(json!({"downloads": []})));
+    for failed in [5, 6, 7] {
+        assert_eq!(told[failed].is_error, Some(true), "{:?}", told[failed]);
+    }
+    assert_eq!(told[8].structured_content, Some(json!({"empty": true})));
+    // It cannot paste the text into a page to read it there, either.
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let field = json!({"tab": tab, "ref": reference(&page, "\"Name\""), "action": "focus"});
+    agent.result("page_act", field).await;
+    let paste = json!({"tab": tab, "keys": "Control+v", "read": true});
+    let pasted = agent.page("page_press", paste.clone()).await;
+    assert!(!pasted.contains(SECRET), "{pasted}");
+    // It would have worked.
+    let mine = json!({"session": session, "text": "my own text"});
+    let written = agent.call("clipboard_write", mine).await;
+    assert_eq!(written.is_error, Some(false), "{written:?}");
+    let pasted = agent.page("page_press", paste).await;
+    assert!(pasted.contains("my own text"), "{pasted}");
+    let told = serde_json::to_string(&told).unwrap();
+    let heard = agent.heard().await;
+    for secret in [SECRET, "statement.csv", "private.csv", "clipboard.written"] {
+        assert!(!told.contains(secret), "{told}");
+        assert!(!heard.contains(secret), "{heard}");
+    }
+    // It is still there for people.
+    let read = agent.text_as_person("download.read", download).await;
+    assert_eq!(read, SECRET);
+    t1000.stop().await;
+    assert!(!home.log().contains(SECRET), "{}", home.log());
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn a_blindfold_hides_what_the_person_does() {
     let pages = Pages::start().await;
     let home = Home::new();

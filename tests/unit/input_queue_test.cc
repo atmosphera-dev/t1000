@@ -392,6 +392,57 @@ TEST_F(InputQueueTest, ACallerThatGoesAwayGetsNothingMoreDone) {
   ExpectOk(other);
 }
 
+TEST_F(InputQueueTest, GetsThoseOutOfTheWayWhoAreExcluded) {
+  Press("Shift", KeyStroke::kDown);
+  Press("Alt", KeyStroke::kDown, "c");
+  Press("Control", KeyStroke::kDown, "b");
+  AcceptAll();
+  Sent();
+  const Answer running = Press("a");
+  const Answer waiting = Click();
+  const Answer other = Press("d", KeyStroke::kPress, "b");
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent().size(), 2u) << "the key is down, and its character sent";
+  input_->Exclude([](const std::string& caller) { return caller != "b"; });
+  queue_->RunDue();
+  ExpectError(running, InputError::kExcluded);
+  ExpectError(waiting, InputError::kExcluded);
+  EXPECT_FALSE(*other);
+  AcceptAll();
+  ExpectOk(other);
+  // All that they hold goes up before anything else happens.
+  Texts sent = Sent();
+  ASSERT_GE(sent.size(), 4u);
+  std::sort(sent.begin(), sent.begin() + 3);
+  EXPECT_EQ(Texts(sent.begin(), sent.begin() + 3),
+            (Texts{"key up 16", "key up 18", "key up 65"}));
+  for (size_t i = 3; i < sent.size(); ++i) {
+    EXPECT_EQ(sent[i].find("16"), std::string::npos) << sent[i];
+  }
+
+  // Nor does anything come in later.
+  const Answer late = Press("a");
+  queue_->RunDue();
+  ExpectError(late, InputError::kExcluded);
+  EXPECT_TRUE(Sent().empty());
+  input_->Exclude(nullptr);
+  const Answer again = Press("a");
+  AcceptAll();
+  ExpectOk(again);
+}
+
+TEST_F(InputQueueTest, AKeyWhoseReceiptIsStillToComeGoesUpAsWell) {
+  const Answer answer = Press("a");
+  Draw();
+  Reply();  // The focus.
+  EXPECT_EQ(Sent().size(), 2u);
+  input_->Exclude([](const std::string&) { return true; });
+  queue_->RunDue();
+  ExpectError(answer, InputError::kExcluded);
+  EXPECT_EQ(Sent(), Texts{"key up 65"});
+}
+
 TEST_F(InputQueueTest, AStepMayWaitForThePage) {
   int asked = 0;
   bool there = false;

@@ -106,7 +106,7 @@ class SessionGuardTest : public SessionCommandTest,
     requests->OnFilePicker(1, 1, {}, [](const auto&) {});
     ClipboardContents copied;
     copied.formats["text/plain"] = kSecret;
-    requests->OnClipboardWrite(1, {}, copied);
+    requests->OnClipboardWrite(1, {}, copied, 0);
     Engine().OnPopupOffered(1, 1, "http://b/");
     Run();
     popup_ = services.journals->Read(session_, 0)
@@ -239,6 +239,10 @@ TEST_P(SessionGuardTest, TellsNothingIfABlindfoldStartsBeforeTheAnswer) {
   if (answer.code() == "none") {
     FinishWork();
   }
+  if (GetParam().page_use == PageUse::kSee) {
+    // Also without a secret in it that could be found, like a picture.
+    EXPECT_EQ(answer.code(), "blindfolded");
+  }
   EXPECT_FALSE(HasSecret(answer));
   EXPECT_FALSE(EmittedSecret(before));
 }
@@ -252,6 +256,9 @@ TEST_P(SessionGuardTest, TellsNothingOfABlindfoldThatIsOver) {
   const size_t before = emitted_.size();
   TurnOff();
   FinishWork();
+  if (GetParam().page_use == PageUse::kSee) {
+    EXPECT_EQ(answer.code(), "blindfolded");
+  }
   EXPECT_FALSE(HasSecret(answer));
   EXPECT_FALSE(EmittedSecret(before));
 }
@@ -260,6 +267,7 @@ TEST_P(SessionGuardTest, OnlyActionsWaitForAPersonWhoHelps) {
   services.sharing->AskForHelp(kAgent, session_, "Log in.");
   const CallAnswer answer = Ask(GetParam().name, Parameters());
   FinishWork();
+  ASSERT_TRUE(answer);
   EXPECT_EQ(answer.code() == "helping", GetParam().page_use == PageUse::kAct);
 }
 
@@ -429,6 +437,47 @@ TEST_F(SessionGuardRulesTest, SomeCallersGetNoEvents) {
   const Json tab = {{"tab", tab_}, {"until", "loaded"}};
   EXPECT_EQ(EventsWith(CallAs(kPerson, "wait", tab)), Names{});
   EXPECT_EQ(EventsWith(Call("wait", tab, "recorder")), Names{});
+}
+
+TEST_F(SessionGuardRulesTest, ACancelledCallTakesNoNewsAlong) {
+  CallAnswer given_up;
+  const uint64_t call = registry_->Call(
+      "mcp", kAgent, "wait",
+      {{"session", session_}, {"until", "event"}, {"event", "never.comes"}},
+      given_up.Function());
+  Happen("first.event");
+  registry_->Cancel("mcp", call);
+  Run();
+  ASSERT_TRUE(given_up);
+  EXPECT_EQ(EventsWith(given_up), Names{});
+  EXPECT_EQ(EventsWith(Ask("page.read", {{"tab", tab_}})),
+            Names{"first.event"});
+}
+
+TEST_F(SessionGuardRulesTest, NewsThatAPluginPassesOnAreNotLost) {
+  CommandDefinition command;
+  command.name = "pass.on";
+  command.description = "Calls download.read for the caller.";
+  command.schema = *ParseJson(R"({"type":"object","properties":{
+      "tab":{"type":"string"},"works":{"type":"boolean"}},
+      "additionalProperties":false})");
+  command.handler = [this](const CommandCall& call, const CommandDone& reply) {
+    const bool works = call.parameters["works"];
+    registry_->Call(
+        "pass", call.caller, works ? "download.list" : "download.read",
+        works ? Json{{"session", session_}}
+              : Json{{"session", session_}, {"download", 9}},
+        [this, reply](const CommandResult& result) {
+          services.sharing->Note(session_, 0, {"second.event", tab_, {}});
+          reply(result);
+        });
+  };
+  ASSERT_FALSE(registry_->Register(command));
+  for (const bool works : {false, true}) {
+    Happen("first.event");
+    EXPECT_EQ(EventsWith(Ask("pass.on", {{"tab", tab_}, {"works", works}})),
+              (Names{"first.event", "second.event"}));
+  }
 }
 
 TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {

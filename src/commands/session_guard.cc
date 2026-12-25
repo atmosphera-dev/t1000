@@ -114,10 +114,15 @@ class SessionCall final : public GuardedCall {
     if (events.is_null()) {
       return;
     }
-    if (result.error) {
-      result.error->events = std::move(events);
-    } else {
-      result.value["events"] = std::move(events);
+    Json& told = result.error ? result.error->events : result.value["events"];
+    if (!told.is_array()) {
+      told = std::move(events);
+      return;
+    }
+    // A plugin passes on what it got for the same caller. That was news, too,
+    // and comes only once.
+    for (Json& event : events) {
+      told.push_back(std::move(event));
     }
   }
 

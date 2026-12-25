@@ -19,6 +19,8 @@
 namespace t1000 {
 namespace {
 
+const Caller kPerson{"Ann", CallerKind::kPerson};
+
 using std::chrono::seconds;
 
 TEST_F(SessionTest, TwoSessionsWithTwoTabsEachLoadPages) {
@@ -95,7 +97,7 @@ class FilesClient {
       // Copies, in case that comes after a wait in vain.
       const DownloadChunk chunk = With(
           session, [download, offset = content.size()](SessionFiles& files) {
-            return files.ReadDownload(download, offset, 1'000'000);
+            return files.ReadDownload(kPerson, download, offset, 1'000'000);
           });
       EXPECT_FALSE(chunk.error);
       if (chunk.error || chunk.bytes.empty()) {
@@ -132,8 +134,9 @@ TEST_F(SessionTest, KeepsDownloadsOfAnySize) {
                                   {"state", "complete"}}));
     EXPECT_TRUE(client.Read(session, count) == PageServer::FileContent(size));
   }
-  const auto list = client.With(
-      session, [](SessionFiles& files) { return files.ListDownloads(); });
+  const auto list = client.With(session, [](SessionFiles& files) {
+    return files.ListDownloads(kPerson);
+  });
   ASSERT_EQ(list.size(), 3u);
   EXPECT_EQ(list[2].offer.url, server_.Url("/download/5000000/report.pdf"));
   ExpectLoads(tab, "/page/after", "after");
@@ -178,16 +181,18 @@ TEST_F(SessionTest, ADownloadCanBeRemovedWhileItRuns) {
   ExpectLoads(tab, "/page/start", "start");
   GoTo(tab, "/slow/1000000/slow.bin");
   client.notices().Wait("download.started");
-  EXPECT_TRUE(client.With(
-      session, [](SessionFiles& files) { return files.RemoveDownload(1); }));
+  EXPECT_TRUE(client.With(session, [](SessionFiles& files) {
+    return files.RemoveDownload(kPerson, 1);
+  }));
   EXPECT_EQ(client.notices().Wait("download.ended").details["reason"],
             "cancelled");
   server_.Release();
   GoTo(tab, "/download/1000000/other.bin");
   EXPECT_EQ(client.notices().Wait("download.ended", 2).details["state"],
             "complete");
-  const auto list = client.With(
-      session, [](SessionFiles& files) { return files.ListDownloads(); });
+  const auto list = client.With(session, [](SessionFiles& files) {
+    return files.ListDownloads(kPerson);
+  });
   ASSERT_EQ(list.size(), 1u);
   EXPECT_EQ(list[0].offer.name, "other.bin");
 }

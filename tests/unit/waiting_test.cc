@@ -516,6 +516,10 @@ TEST_F(WaitingTest, ThereIsNoHelpToWaitForWithoutARequest) {
   Run();
   EXPECT_EQ(OutcomeOf(answer), WaitOutcome::kFound)
       << "its own request is over";
+  // That one, not the next.
+  EXPECT_EQ((*answer)->help->number, 1u);
+  EXPECT_EQ((*answer)->help->state, HelpState::kWithdrawn);
+  EXPECT_EQ((*answer)->help->reason, "captcha");
 }
 
 TEST_F(WaitingTest, ABlindfoldThatStartsMeanwhileHidesWhatAPersonDid) {

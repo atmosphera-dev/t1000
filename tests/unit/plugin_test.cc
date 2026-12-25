@@ -25,6 +25,16 @@ TEST(ReadAnswerTest, ReadsResultsAndErrors) {
   EXPECT_EQ(problem, "");
 }
 
+TEST(ReadAnswerTest, KeepsTheEventsOfAnErrorThatIsPassedOn) {
+  CommandError failed{"timeout", "Too late.", {}};
+  failed.events = Json::array({{{"event", "page.loaded"}}});
+  std::string problem;
+  const auto passed_on =
+      ReadAnswer(T1000_ERROR, ToText(ErrorJson(failed)), problem);
+  ASSERT_TRUE(passed_on && passed_on->error) << problem;
+  EXPECT_EQ(ErrorJson(*passed_on->error), ErrorJson(failed));
+}
+
 TEST(ReadAnswerTest, RefusesEverythingElse) {
   const std::vector<std::pair<int32_t, const char*>> wrong = {
       {2, "{}"},
@@ -34,6 +44,7 @@ TEST(ReadAnswerTest, RefusesEverythingElse) {
       {T1000_RESULT, "{\"a\":\"\xff\"}"},
       {T1000_ERROR, "{}"},
       {T1000_ERROR, "\"failed\""},
+      {T1000_ERROR, R"({"code":"a","message":"b","events":"c"})"},
       {T1000_ERROR, R"({"code":"a"})"},
       {T1000_ERROR, R"({"message":"A."})"},
       {T1000_ERROR, R"({"code":"a","message":""})"},

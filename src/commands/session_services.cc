@@ -9,6 +9,11 @@
 #include "session/journal_feed.h"
 
 namespace t1000 {
+namespace {
+
+const std::string kAgentInput = "agent ";
+
+}  // namespace
 
 SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
                                     std::shared_ptr<TaskQueue> background,
@@ -23,6 +28,21 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.waits = std::make_shared<Waits>(std::move(core), services.manager,
                                            services.journals, services.sharing);
   KeepJournals(*services.manager, services.sharing);
+  // The manager keeps the sharing, so not the other way round as well.
+  services.sharing->ObserveLifting(
+      [manager = std::weak_ptr(services.manager)](const std::string& session) {
+        if (const auto alive = manager.lock()) {
+          alive->EmptyPrivateClipboard(session);
+        }
+      });
+  // Also what an agent has asked for before, and gets to the page only now.
+  services.sharing->ObserveHelping(
+      [manager = std::weak_ptr(services.manager)](const std::string& session,
+                                                  bool helping) {
+        if (const auto alive = manager.lock()) {
+          alive->ExcludeInput(session, helping ? IsInputOfAgent : nullptr);
+        }
+      });
   return services;
 }
 
@@ -39,8 +59,12 @@ void LetGoOf(const SessionServices& services, const Caller& caller) {
 }
 
 std::string InputCaller(const Caller& caller) {
-  return (caller.kind == CallerKind::kPerson ? "person " : "agent ") +
+  return (caller.kind == CallerKind::kPerson ? "person " : kAgentInput) +
          caller.label;
+}
+
+bool IsInputOfAgent(const std::string& name) {
+  return name.starts_with(kAgentInput);
 }
 
 }  // namespace t1000

@@ -14,6 +14,7 @@ const DownloadInfo* Downloads::Start(const std::string& key,
   info.id = last_id_;
   info.tab = tab;
   info.offer = offer;
+  info.periods.first = info.periods.last = period_();
   return &info;
 }
 
@@ -52,6 +53,7 @@ bool Downloads::Complete(const std::string& key) {
   Download* const download = FindRunning(key);
   if (download) {
     download->info.state = DownloadState::kComplete;
+    download->info.periods.last = period_();
   }
   return download;
 }
@@ -69,6 +71,13 @@ const DownloadInfo* Downloads::Find(const std::string& key) const {
   return found == ids_.end() ? nullptr : &downloads_.at(found->second).info;
 }
 
+std::optional<Periods> Downloads::PeriodsOf(DownloadId id) const {
+  const auto found = downloads_.find(id);
+  return found == downloads_.end()
+             ? std::nullopt
+             : std::optional(PeriodsOf(found->second.info));
+}
+
 std::string Downloads::Peek(const std::string& key,
                             uint64_t offset,
                             uint64_t size) const {
@@ -82,6 +91,7 @@ std::vector<DownloadInfo> Downloads::List() const {
   std::vector<DownloadInfo> list;
   for (const auto& [id, download] : downloads_) {
     list.push_back(download.info);
+    list.back().periods = PeriodsOf(download.info);
   }
   return list;
 }
@@ -96,6 +106,7 @@ DownloadChunk Downloads::Read(DownloadId id,
     return chunk;
   }
   const Download& download = found->second;
+  chunk.is_private = IsPrivate(PeriodsOf(download.info));
   if (download.info.state != DownloadState::kComplete) {
     chunk.error = ReadDownloadError::kNotComplete;
     return chunk;
@@ -136,6 +147,13 @@ void Downloads::Clear() {
   used_ = 0;
 }
 
+Periods Downloads::PeriodsOf(const DownloadInfo& info) const {
+  // One that is still running gets more in this period.
+  return info.state == DownloadState::kRunning
+             ? Periods{info.periods.first, period_()}
+             : info.periods;
+}
+
 Downloads::Download* Downloads::FindRunning(const std::string& key) {
   const auto found = ids_.find(key);
   if (found == ids_.end()) {
@@ -161,6 +179,7 @@ void Downloads::EndAsFailed(Download& download, DownloadFailure failure) {
   download.content = ByteStore();
   download.info.size = 0;
   download.info.state = DownloadState::kFailed;
+  download.info.periods.last = period_();
   download.info.failure = failure;
 }
 

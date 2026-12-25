@@ -190,7 +190,9 @@ class CommandRegistry::State final
 
   // The guard looks at the answer in the same step in which it leaves, so
   // nothing can change in between.
-  void Finish(uint64_t id, const CommandResult& answer) {
+  //
+  // An answer that nobody waits for must not take the news along.
+  void Finish(uint64_t id, const CommandResult& answer, bool is_wanted = true) {
     const auto found = open_.find(id);
     if (found == open_.end()) {
       return;  // It has been answered, or ended.
@@ -207,16 +209,21 @@ class CommandRegistry::State final
          {"duration_ms", std::chrono::duration_cast<std::chrono::milliseconds>(
                              core_->Now() - call.started)
                              .count()}}};
-    Tell(event, call.guard->MayBeTold(), result.error ? "error" : "result",
-         result.error ? ErrorJson(*result.error) : result.value);
-    call.guard->AddEvents(result);
+    const bool may_be_told = call.guard->MayBeTold() && !answer.is_private;
+    // People hear what it was. The caller may get less.
+    const CommandResult& told = may_be_told ? result : answer;
+    Tell(event, may_be_told, told.error ? "error" : "result",
+         told.error ? ErrorJson(*told.error) : told.value);
+    if (is_wanted) {
+      call.guard->AddEvents(result);
+    }
     call.done(result);
   }
 
   void Cancel(const std::string& plugin, uint64_t id) {
     const auto found = open_.find(id);
     if (found != open_.end() && found->second.plugin == plugin) {
-      Finish(id, Cancelled());
+      Finish(id, Cancelled(), false);
     }
   }
 
@@ -231,7 +238,7 @@ class CommandRegistry::State final
       }
     }
     for (const uint64_t id : ending) {
-      Finish(id, ShuttingDown());
+      Finish(id, ShuttingDown(), false);
     }
   }
 
