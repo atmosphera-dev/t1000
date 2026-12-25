@@ -17,6 +17,7 @@ option(T1000_RUST "Build the Rust workspace in rust/" ON)
 
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)
+find_package(Boost 1.83 CONFIG REQUIRED)
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
@@ -28,9 +29,14 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/api/access.cc
+  src/api/connection.cc
   src/api/frames.cc
+  src/api/listener.cc
   src/api/outbox.cc
   src/api/protocol.cc
+  src/api/server.cc
+  src/api/unix_server.cc
   src/commands/event_bus.cc
   src/commands/json.cc
   src/commands/list_command.cc
@@ -59,12 +65,19 @@ target_include_directories(t1000_core PUBLIC src)
 target_link_libraries(t1000_core PUBLIC
   t1000_plugin_interface nlohmann_json::nlohmann_json Threads::Threads
   ${CMAKE_DL_LIBS})
+target_link_libraries(t1000_core PRIVATE Boost::headers)
+target_compile_definitions(t1000_core PRIVATE T1000_VERSION="${PROJECT_VERSION}")
 t1000_enable_warnings(t1000_core)
 
 include(CTest)
 if(T1000_SANITIZE)
   target_compile_options(t1000_core PUBLIC -fsanitize=${T1000_SANITIZE})
   target_link_options(t1000_core PUBLIC -fsanitize=${T1000_SANITIZE})
+  if(T1000_SANITIZE STREQUAL "thread")
+    # The thread sanitizer does not know fences, and GCC warns of them. Asio also
+    # has locks where it hands work from one thread to another.
+    target_compile_definitions(t1000_core PRIVATE BOOST_ASIO_DISABLE_FENCED_BLOCK)
+  endif()
   if(BUILD_TESTING)
     add_subdirectory(tests)
   endif()

@@ -8,6 +8,7 @@
 #include <thread>
 #include <utility>
 
+#include "api/access.h"
 #include "cli/exit_codes.h"
 #include "config/config.h"
 #include "engine/alloy_engine.h"
@@ -104,7 +105,12 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
         return std::make_shared<AlloyEngine>(std::move(core));
       },
       SessionOptionsFrom(read.config), WriteLog);
-  const auto problem = service.Start(plugins.sources);
+  auto problem = service.Start(plugins.sources);
+  if (!problem) {
+    problem = service.OfferApi(
+        read.config.api,
+        {RuntimeDirectory(std::getenv("XDG_RUNTIME_DIR"), geteuid())});
+  }
   if (!problem) {
     std::cout << ReadyLine(file, plugins.sources.size()) << std::endl;
     signals.Wait();

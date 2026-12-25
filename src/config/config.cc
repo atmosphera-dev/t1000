@@ -108,6 +108,28 @@ McpConfig ReadMcp(const Json& json, const std::filesystem::path& directory) {
   return mcp;
 }
 
+bool ReadSwitch(const Json& json, const std::string& key) {
+  if (!json.is_boolean()) {
+    throw ConfigError(key + " must be true or false");
+  }
+  return json;
+}
+
+ApiOptions ReadApi(const Json& json) {
+  RequireObject(json, "api");
+  RequireKnownKeys(json, "api.", {"socket"});
+  ApiOptions api;
+  if (json.contains("socket")) {
+    const Json& socket = json["socket"];
+    RequireObject(socket, "api.socket");
+    RequireKnownKeys(socket, "api.socket.", {"enabled"});
+    if (socket.contains("enabled")) {
+      api.socket = ReadSwitch(socket["enabled"], "api.socket.enabled");
+    }
+  }
+  return api;
+}
+
 PluginFile ReadPlugin(const Json& json,
                       const std::string& key,
                       const std::filesystem::path& directory) {
@@ -126,13 +148,16 @@ PluginFile ReadPlugin(const Json& json,
 
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
-  RequireKnownKeys(json, "", {"sessions", "mcp", "plugins"});
+  RequireKnownKeys(json, "", {"sessions", "mcp", "api", "plugins"});
   Config config;
   if (json.contains("sessions")) {
     ReadSessions(json["sessions"], config);
   }
   if (json.contains("mcp")) {
     config.mcp = ReadMcp(json["mcp"], directory);
+  }
+  if (json.contains("api")) {
+    config.api = ReadApi(json["api"]);
   }
   const Json plugins = json.value("plugins", Json::array());
   if (!plugins.is_array()) {

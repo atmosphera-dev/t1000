@@ -2,6 +2,8 @@
 
 Any program can use a running T1000: open sessions, go to pages, and hear what
 happens. This document is all you need to write a client.
+[examples/t1000_client.py](examples/t1000_client.py) is a small one in Python that
+needs nothing else.
 
 **Protocol version 0 is unstable.** It may change with every release of T1000. The
 `hello` below tells a client whether it and T1000 understand each other.

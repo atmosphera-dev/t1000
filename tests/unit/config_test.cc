@@ -23,6 +23,7 @@ TEST(ParseConfigTest, HasDefaults) {
   EXPECT_EQ(result.config.max_sessions, 0u);
   EXPECT_EQ(result.config.mcp.enabled, std::nullopt);
   EXPECT_EQ(result.config.mcp.settings, Json::object());
+  EXPECT_TRUE(result.config.api.socket);
   EXPECT_TRUE(result.config.plugins.empty());
 }
 
@@ -39,6 +40,17 @@ TEST(ParseConfigTest, GivesTheMcpPluginItsSettings) {
                                               {"token_file", "/etc/t"},
                                               {"hosts", {"a"}},
                                               {"origins", Json::array()}}));
+}
+
+TEST(ParseConfigTest, ReadsThePublicApi) {
+  for (const char* text : {R"({"api": {}})", R"({"api": {"socket": {}}})",
+                           R"({"api": {"socket": {"enabled": true}}})"}) {
+    const ConfigResult result = ParseConfig(text, "/etc");
+    EXPECT_EQ(result.error, "");
+    EXPECT_TRUE(result.config.api.socket) << text;
+  }
+  EXPECT_FALSE(ParseConfig(R"({"api": {"socket": {"enabled": false}}})", "/etc")
+                   .config.api.socket);
 }
 
 TEST(ParseConfigTest, ReadsEveryKey) {
@@ -86,6 +98,13 @@ TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
       {R"({"mcp": {"token_file": 1}})", "mcp.token_file must be a text"},
       {R"({"mcp": {"hosts": "a"}})", "mcp.hosts must be a list"},
       {R"({"mcp": {"origins": ["a", 1]}})", "mcp.origins[1] must be a text"},
+      {R"({"api": []})", "api must be an object"},
+      {R"({"api": {"sockets": {}}})", "unknown key \"api.sockets\""},
+      {R"({"api": {"socket": false}})", "api.socket must be an object"},
+      {R"({"api": {"socket": {"path": "a"}}})",
+       "unknown key \"api.socket.path\""},
+      {R"({"api": {"socket": {"enabled": 1}}})",
+       "api.socket.enabled must be true or false"},
       {R"({"plugins": {}})", "plugins must be a list"},
       {R"({"plugins": ["a.so"]})", "plugins[0] must be an object"},
       {R"({"plugins": [{"path": "a"}, {}]})", "plugins[1].path must be"},

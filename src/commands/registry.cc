@@ -70,6 +70,10 @@ Json ErrorJson(const CommandError& error) {
   return json;
 }
 
+Event DescribeGoneCaller(const Caller& caller) {
+  return {"caller.gone", CallerJson(caller)};
+}
+
 bool IsWord(std::string_view text) {
   return !text.empty() && IsLowerCaseLetter(text[0]) &&
          std::all_of(text.begin(), text.end(), [](char character) {

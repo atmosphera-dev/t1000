@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Uses the public API of `t1000 serve` with the client from docs/examples.
+
+For the variables see serve_test.py.
+"""
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import unittest
+
+import serve_test
+from check_test import HANG_SECONDS, TITLE
+
+EXAMPLES = Path(__file__).parents[2] / "docs/examples"
+sys.path.insert(0, str(EXAMPLES))
+from t1000_client import Client, LocalSocket, T1000Error  # noqa: E402
+
+EXAMPLE = [sys.executable, "-B", str(EXAMPLES / "t1000_client.py")]
+AS_ROOT = ["sudo", "-n"]
+
+
+def can_be_root():
+    try:
+        return subprocess.run([*AS_ROOT, "true"], capture_output=True).returncode == 0
+    except FileNotFoundError:
+        return False
+
+
+def sockets_of(pid):
+    """What /proc calls the sockets this process has open."""
+    links = set()
+    for link in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            links.add(os.readlink(link))
+        except FileNotFoundError:
+            pass
+    return {link for link in links if link.startswith("socket:")}
+
+
+class ApiTest(serve_test.ServiceTestCase):
+    def api_socket(self):
+        return self.runtime / "t1000/api.sock"
+
+    def serve_api(self, **config):
+        service = self.serve("--config", self.write_config({"mcp": {"enabled": False},
+                                                            **config}))
+        service.wait_for(serve_test.READY)
+        return service
+
+    def connect(self, name="test", kind="agent"):
+        carrier = LocalSocket(str(self.api_socket()))
+        carrier.socket.settimeout(HANG_SECONDS)
+        client = Client(carrier, name, kind)
+        self.addCleanup(client.close)
+        return client
+
+    def open_tab(self, client):
+        session = client.call("session.open")["session"]
+        return session, client.call("tab.open", session=session)["tab"]
+
+    def assert_fails(self, code, call, *arguments, **parameters):
+        with self.assertRaises(T1000Error) as raised:
+            call(*arguments, **parameters)
+        self.assertEqual(raised.exception.code, code)
+
+    def assert_closed(self, client):
+        with self.assertRaises(ConnectionError):
+            client.carrier.receive()
+
+    def test_a_program_uses_a_session(self):
+        service = self.serve_api()
+        client = self.connect("program")
+        self.assertEqual(client.hello["version"], 0)
+        self.assertEqual(client.hello["caller"], "program #1")
+        client.call("events.subscribe", prefixes=["session.", "tab."])
+        session, tab = self.open_tab(client)
+        self.assertEqual(client.call("tab.goto", tab=tab, url=self.server.url("/")),
+                         {"status": 200, "title": TITLE})
+        self.assert_fails("unknown-tab", client.call, "tab.close", tab="none")
+        self.assert_fails("bad-parameters", client.call, "tab.close")
+        self.assert_fails("unknown-command", client.call, "tab.fly")
+        self.assertEqual(client.call("session.close", session=session), {"forced": False})
+        event = client.next_event()
+        self.assertEqual(event["name"], "session.ended")
+        self.assertEqual(event["data"]["session"], session)
+        self.assertEqual(event["data"]["reason"], "closed")
+        self.assert_stops(service)
+
+    def test_the_document_names_every_command(self):
+        service = self.serve_api()
+        document = (EXAMPLES.parent / "PUBLIC-API.md").read_text()
+        for command in self.connect().call("command.list")["commands"]:
+            self.assertIn(f"| `{command['name']}` |", document)
+        self.assert_stops(service)
+
+    def test_the_example_opens_a_page(self):
+        service = self.serve_api()
+        example = subprocess.run([*EXAMPLE, self.server.url("/")], env=self.environment,
+                                 capture_output=True, text=True, timeout=HANG_SECONDS)
+        self.assertEqual((example.stdout, example.stderr), (f"200 {TITLE}\n", ""))
+        self.assertEqual(self.connect().call("session.list"), {"sessions": []})
+        self.assert_stops(service)
+
+    def test_two_clients_share_the_sessions(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        person = self.connect("person", "person")
+        person.call("events.subscribe", prefixes=["call.started", "caller."])
+        session, tab = self.open_tab(agent)
+        agent.start("tab.goto", tab=tab, url=self.server.url("/held"))
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        # The first one still waits.
+        sessions = person.call("session.list")["sessions"]
+        self.assertEqual([known["session"] for known in sessions], [session])
+        self.assertEqual(person.next_event()["data"]["caller"],
+                         {"label": agent.hello["caller"], "kind": "agent"})
+        agent.close()
+        while (event := person.next_event())["name"] != "caller.gone":
+            pass
+        self.assertEqual(event["data"], {"label": agent.hello["caller"], "kind": "agent"})
+        # What it has opened stays.
+        self.assertEqual(person.call("session.close", session=session), {"forced": False})
+        self.assert_stops(service)
+
+    def test_guests_do_not_get_the_connections(self):
+        service = self.serve_api()
+        client = self.connect()
+        self.open_tab(client)
+        own = sockets_of(service.process.pid)
+        guests = self.guests()
+        self.assertTrue(own and guests)
+        listening = {f"socket:[{line.split()[6]}]"
+                     for line in Path("/proc/net/unix").read_text().splitlines()
+                     if line.endswith(str(self.api_socket()))}
+        # The one that listens, and this client's.
+        self.assertEqual(len(listening & own), 2)
+        for pid in guests:
+            self.assertFalse(listening & sockets_of(pid), guests[pid])
+        self.assert_stops(service)
+
+    @unittest.skipUnless(can_be_root(), "needs sudo without a password")
+    def test_refuses_another_user(self):
+        service = self.serve_api()
+        example = subprocess.run(
+            [*AS_ROOT, "env", f"XDG_RUNTIME_DIR={self.runtime}", *EXAMPLE],
+            capture_output=True, text=True, timeout=HANG_SECONDS)
+        self.assertEqual(example.returncode, 1)
+        self.assertIn("Only the user who runs T1000", example.stderr)
+        service.wait_for("[api] refused a client of another user")
+        self.assertEqual(self.connect().hello["caller"], "test #1")
+        self.assert_stops(service)
+
+    def test_stops_during_a_call(self):
+        service = self.serve_api()
+        client = self.connect()
+        _, tab = self.open_tab(client)
+        client.start("tab.goto", tab=tab, url=self.server.url("/held"))
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        service.process.send_signal(signal.SIGTERM)
+        self.assert_fails("shutting-down", client.finish)
+        self.assert_closed(client)
+        self.assertEqual(service.finish(), 0)
+        self.assertEqual(self.guests(), {}, "guest processes left running")
+        self.assertFalse(self.api_socket().exists())
+
+    def test_only_one_service_has_the_socket(self):
+        first = self.serve_api()
+        config = {"mcp": {"enabled": False}}
+        self.assert_refuses(self.serve("--config", self.write_config(config)), 1,
+                            "Cannot offer the public API: another T1000")
+        off = self.serve_api(api={"socket": {"enabled": False}})
+        self.connect()
+        first.process.kill()  # This one cannot remove its socket.
+        first.finish()
+        second = self.serve_api()
+        self.connect()
+        self.assert_stops(second)
+        self.assert_stops(off)
+
+
+if __name__ == "__main__":
+    unittest.main()

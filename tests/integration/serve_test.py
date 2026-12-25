@@ -71,7 +71,9 @@ class Service:
         return self.finish()
 
 
-class ServeTest(unittest.TestCase):
+class ServiceTestCase(unittest.TestCase):
+    """Starts services, with a page server for them, and checks how they end."""
+
     def setUp(self):
         self.already_running = guest_processes()
         directory = tempfile.TemporaryDirectory()
@@ -139,6 +141,8 @@ class ServeTest(unittest.TestCase):
             self.assertIn(part, output)
         self.assertNotIn(READY, output)
 
+
+class ServeTest(ServiceTestCase):
     def test_runs_without_a_configuration(self):
         service = self.serve()
         self.assertEqual(service.wait_for(READY),
