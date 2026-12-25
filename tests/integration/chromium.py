@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Drives a headless Chromium over its DevTools protocol.
+
+$T1000_CHROMIUM names the program.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import urllib.request
+
+from web_client import WebSocket
+
+# Bits of "modifiers" in key events.
+CONTROL = 2
+
+
+class Chromium:
+    """A browser with one page."""
+
+    def __init__(self, timeout):
+        self.directory = tempfile.TemporaryDirectory()
+        profile = Path(self.directory.name)
+        self.process = subprocess.Popen(
+            [os.environ["T1000_CHROMIUM"], "--headless=new", "--remote-debugging-port=0",
+             f"--user-data-dir={profile}", "--no-first-run", "--disable-gpu",
+             "--window-size=1000,900", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        port = self.read_port()
+        # Its processes may write at any time, and must not wait for a reader.
+        self.reader = threading.Thread(target=self.process.stderr.read, daemon=True)
+        self.reader.start()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list",
+                                    timeout=timeout) as answer:
+            (page,) = [target for target in json.load(answer) if target["type"] == "page"]
+        self.socket = WebSocket(page["webSocketDebuggerUrl"], timeout)
+        self.last_id = 0
+        self.errors = []  # Of the page.
+        self.call("Runtime.enable")
+        self.call("Page.enable")
+
+    def read_port(self):
+        lines = []
+        for line in self.process.stderr:
+            lines.append(line)
+            if line.startswith("DevTools listening on "):
+                return line.split(":")[2].split("/")[0]
+        raise AssertionError("Chromium did not start:\n" + "".join(lines))
+
+    def call(self, method, **params):
+        self.last_id += 1
+        self.socket.send(json.dumps({"id": self.last_id, "method": method, "params": params}))
+        while True:
+            message = json.loads(self.socket.receive())
+            if message.get("method") == "Runtime.exceptionThrown":
+                self.errors.append(message["params"]["exceptionDetails"])
+            if message.get("id") == self.last_id:
+                if "error" in message:
+                    raise AssertionError(f"{method}: {message['error']}")
+                return message["result"]
+
+    def run(self, script):
+        """What this JavaScript gives, also if it is a promise."""
+        answer = self.call("Runtime.evaluate", expression=script, awaitPromise=True,
+                           returnByValue=True)
+        if "exceptionDetails" in answer:
+            raise AssertionError(f"{script}: {answer['exceptionDetails']}")
+        return answer["result"].get("value")
+
+    def mouse(self, kind, x, y, **more):
+        self.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, **more)
+
+    def click(self, x, y, count=1):
+        self.mouse("mouseMoved", x, y)
+        for clicks in range(1, count + 1):
+            for kind in ("mousePressed", "mouseReleased"):
+                self.mouse(kind, x, y, button="left", clickCount=clicks)
+
+    def click_on(self, element):
+        """On the element with this ID."""
+        place = self.run(f"""(() => {{
+            const box = document.getElementById({json.dumps(element)}).getBoundingClientRect();
+            return {{x: box.x + box.width / 2, y: box.y + box.height / 2}};
+        }})()""")
+        self.click(place["x"], place["y"])
+
+    def key(self, key, code, text="", **more):
+        for kind in ("keyDown", "keyUp"):
+            typed = {"text": text} if text and kind == "keyDown" else {}
+            self.call("Input.dispatchKeyEvent", type=kind, key=key, code=code, **typed, **more)
+
+    def compose(self, text):
+        """As an input method does it: first a part, then all of it."""
+        self.call("Input.imeSetComposition", text=text[:1], selectionStart=1, selectionEnd=1)
+        self.call("Input.insertText", text=text)
+
+    def paste(self, text):
+        self.call("Browser.grantPermissions",
+                  permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
+        self.run(f"navigator.clipboard.writeText({json.dumps(text)})")
+        control = {"key": "Control", "code": "ControlLeft"}
+        self.call("Input.dispatchKeyEvent", type="rawKeyDown", modifiers=CONTROL, **control)
+        self.call("Input.dispatchKeyEvent", type="rawKeyDown", modifiers=CONTROL, key="v",
+                  code="KeyV", commands=["paste"])
+        self.call("Input.dispatchKeyEvent", type="keyUp", modifiers=CONTROL, key="v",
+                  code="KeyV")
+        self.call("Input.dispatchKeyEvent", type="keyUp", **control)
+
+    def close(self):
+        self.socket.close()
+        self.process.terminate()
+        self.process.wait()
+        # Ends with the last process that has the pipe. Until then they may still write
+        # to the directory.
+        self.reader.join()
+        self.process.stderr.close()
+        self.directory.cleanup()

@@ -178,9 +178,12 @@ if(T1000_NODE)
       viewer/session_test.mjs
       viewer/suffixes_test.mjs
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-else()
-  message(WARNING "Without Node.js, the tests of the viewer are left out. Set "
-    "T1000_NODE to where it is.")
+endif()
+find_program(T1000_CHROMIUM
+  NAMES chromium chromium-browser google-chrome google-chrome-stable)
+if(NOT T1000_NODE OR NOT T1000_CHROMIUM)
+  message(WARNING "Without Node.js and Chromium, some tests of the viewer are "
+    "left out. Set T1000_NODE and T1000_CHROMIUM to where they are.")
 endif()
 
 add_test(NAME version COMMAND t1000 --version)
@@ -237,6 +240,20 @@ T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
 T1000_RUST=$<BOOL:${T1000_RUST}>"
   RUN_SERIAL ON
   TIMEOUT 900)
+
+if(T1000_CHROMIUM)
+  add_test(NAME integration.viewer_page
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/integration/viewer_page_test.py" -v)
+  set_tests_properties(integration.viewer_page PROPERTIES
+    LABELS integration
+    ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_CHROMIUM=${T1000_CHROMIUM}"
+    RUN_SERIAL ON
+    TIMEOUT 900)
+endif()
 
 add_executable(t1000_session_tests
   integration/engine_order_test.cc

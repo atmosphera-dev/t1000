@@ -18,8 +18,8 @@ sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
   libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 ```
 
-The tests of the viewer also need Node.js 20 or newer (Debian: `nodejs`). Without it
-CMake says so and leaves these tests out.
+The tests of the viewer also need Node.js 20 or newer (Debian: `nodejs`) and
+Chromium or Chrome. Without them CMake says so and leaves these tests out.
 
 ## Build
 
@@ -86,7 +86,9 @@ skips them, and `ctest` runs them as `integration.mcp`.
 `viewer/` has the JavaScript modules of the page for people who watch and help.
 Browsers load them as they are: there is no build step, and nothing comes from
 elsewhere. A module gets what it needs from who uses it, and tells of news by calling
-back. `node --test tests/viewer/*_test.mjs` runs their unit tests.
+back. `node --test tests/viewer/*_test.mjs` runs their unit tests, and
+`integration.viewer_page` uses them in a headless browser with the bare page in
+`tests/viewer/page`.
 
 ### After a change of the plugin interface
 

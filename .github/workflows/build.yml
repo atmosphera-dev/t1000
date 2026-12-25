@@ -94,7 +94,9 @@ jobs:
         run: rustup toolchain install
 
       - name: Look for what the tests of the viewer need
-        run: node --version
+        run: |
+          node --version
+          google-chrome --version
 
       - name: Build
         run: |
