@@ -3,6 +3,8 @@
 #include "read_video.h"
 
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -53,10 +55,21 @@ ReadPicture ToPicture(const AVFrame& frame, int64_t ms) {
                            frame.color_range == AVCOL_RANGE_JPEG,
                            sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16,
                            1 << 16);
-  uint8_t* out[] = {picture.bgra.data()};
-  const int stride[] = {frame.width * 4};
-  sws_scale(colors.get(), frame.data, frame.linesize, 0, frame.height, out,
-            stride);
+  // The converter writes a little past the end of a row, for which a frame of
+  // FFmpeg has room.
+  const Owned<AVFrame> out(av_frame_alloc());
+  out->width = frame.width;
+  out->height = frame.height;
+  out->format = AV_PIX_FMT_BGR0;
+  av_frame_get_buffer(out.get(), 0);
+  sws_scale(colors.get(), frame.data, frame.linesize, 0, frame.height,
+            out->data, out->linesize);
+  const size_t row = static_cast<size_t>(frame.width) * 4;
+  for (int y = 0; y < frame.height; ++y) {
+    std::memcpy(picture.bgra.data() + y * row,
+                out->data[0] + static_cast<ptrdiff_t>(y) * out->linesize[0],
+                row);
+  }
   return picture;
 }
 
