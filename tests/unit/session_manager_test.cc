@@ -1320,6 +1320,77 @@ TEST_F(PageFollowingTest, ShowsNothingAfterTheManagerWasDestroyed) {
   EXPECT_FALSE(called);
 }
 
+TEST_F(PageFollowingTest, ACallStillOnItsWayDoesNotKeepFollowersAlive) {
+  Load(1);
+  Send(Page(1, 1, "A"));
+  bool called = false;
+  for (const std::string& tab : {tab_, std::string("t-unknown")}) {
+    manager_->FollowPage(
+        tab, [&](const PageView&) { return called = true; },
+        [&](PageError) { called = true; });
+  }
+  manager_->Touch(tab_);
+  manager_.reset();
+  Run();
+  EXPECT_FALSE(called);
+}
+
+// One of two followers destroys the manager, so the other hears no more.
+class DestroyingFollowersTest : public PageFollowingTest {
+ protected:
+  void SetUp() override {
+    PageFollowingTest::SetUp();
+    Load(1);
+    Send(Page(1, 1, "A"));
+    for (int i = 0; i < 2; ++i) {
+      manager_->FollowPage(
+          tab_,
+          [this](const PageView&) {
+            Hear();
+            return false;
+          },
+          [this](PageError) { Hear(); });
+    }
+    Run();
+    heard_ = 0;
+    destroys_ = true;
+  }
+
+  void Hear() {
+    ++heard_;
+    if (destroys_) {
+      manager_.reset();
+    }
+  }
+
+  int heard_ = 0;
+  bool destroys_ = false;
+};
+
+TEST_F(DestroyingFollowersTest, WhenThePageChanges) {
+  Send(Page(2, 1, "B"));
+  EXPECT_EQ(heard_, 1);
+}
+
+TEST_F(DestroyingFollowersTest, WhenTheTabIsClosed) {
+  manager_->CloseTab(tab_, [](const CloseResult&) {});
+  Run();
+  EXPECT_EQ(heard_, 1);
+}
+
+TEST_F(SessionManagerTest, AnObserverMayDestroyTheManager) {
+  int heard = 0;
+  for (int i = 0; i < 2; ++i) {
+    manager_->AddObserver([&](const SessionEvent&) {
+      ++heard;
+      manager_.reset();
+    });
+  }
+  OpenSession();
+  EndSession(0, "failed");
+  EXPECT_EQ(heard, 1);
+}
+
 TEST_F(PageFollowingTest, CanBeStopped) {
   Load(1);
   Send(Page(1, 1, "A"));

@@ -63,9 +63,10 @@ class SessionManager {
                      std::function<void(const LocateResult&)> done);
 
   // Shows |follower| the page as it is now and after every change, until it
-  // returns true, on the core thread. It must not block, but may call the
-  // manager. If there is no such tab or it ends, |ended| is called instead, for
-  // the last time. Neither is called once the manager is destroyed.
+  // returns true, on the core thread. There is nothing to show while the tab
+  // has no page. It must not block, but may call or destroy the manager. If
+  // there is no such tab or it ends, |ended| is called instead, for the last
+  // time. Neither is called once the manager is destroyed.
   PageFollowerId FollowPage(const std::string& tab,
                             PageFollower follower,
                             std::function<void(PageError)> ended);

@@ -138,6 +138,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   uint64_t NewId() { return ++last_id_; }
 
+  // The manager is destroyed. This lives on while a call or an event is under
+  // way, but tells observers and followers nothing more. From any thread.
+  void Abandon() { abandoned_ = true; }
+
   void OpenSession(const SessionOptions& options, OpenSessionDone done) {
     if (shutting_down_) {
       return RefuseSession(OpenSessionError::kShuttingDown, std::move(done));
@@ -272,7 +276,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                   std::function<void(PageError)> ended) {
     const auto [session, tab] = FindTab(handle);
     if (const auto error = WhyNoPage(handle, tab)) {
-      return ended(*error);
+      return EndFollower({std::move(follow), std::move(ended)}, *error);
     }
     session->last_use = core_->Now();
     tab->followers[id] = {std::move(follow), std::move(ended)};
@@ -606,8 +610,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
           tab.page, tab.refs,
           [&tab](const std::string& ref) { return Resolve(tab, ref); }, known,
           IsLoading(tab)};
-      std::erase_if(tab.followers, [&view](const auto& follower) {
-        return follower.second.follow(view);
+      // One of them may destroy the manager.
+      std::erase_if(tab.followers, [this, &view](const auto& follower) {
+        return !abandoned_ && follower.second.follow(view);
       });
     }
     if (known || tab.followers.empty()) {
@@ -840,7 +845,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     StopTimer(tab.follow_timer);
     for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
-      follower.ended(PageError::kClosed);
+      EndFollower(follower, PageError::kClosed);
+    }
+  }
+
+  void EndFollower(const Follower& follower, PageError error) const {
+    if (!abandoned_) {
+      follower.ended(error);
     }
   }
 
@@ -939,7 +950,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     core_->Post([weak = weak_from_this(), event = std::move(event)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->observers_) {
-          observer(event);
+          if (!state->abandoned_) {
+            observer(event);
+          }
         }
       }
     });
@@ -989,6 +1002,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   const std::shared_ptr<Engine> engine_;
   const SessionManagerOptions options_;
   std::atomic<uint64_t> last_id_{0};
+  std::atomic<bool> abandoned_{false};
   std::map<std::string, Session> sessions_;
   // Where a tab is: its session and view.
   std::map<std::string, std::pair<std::string, EngineViewId>> tabs_;
@@ -1006,7 +1020,9 @@ SessionManager::SessionManager(std::shared_ptr<TaskQueue> core,
     : core_(std::move(core)),
       state_(std::make_shared<State>(core_, std::move(engine), options)) {}
 
-SessionManager::~SessionManager() = default;
+SessionManager::~SessionManager() {
+  state_->Abandon();
+}
 
 void SessionManager::OpenSession(const SessionOptions& options,
                                  OpenSessionDone done) {
@@ -1059,11 +1075,9 @@ PageFollowerId SessionManager::FollowPage(
     PageFollower follower,
     std::function<void(PageError)> ended) {
   const PageFollowerId id = state_->NewId();
-  core_->Post([weak = std::weak_ptr(state_), id, tab,
-               follower = std::move(follower), ended = std::move(ended)] {
-    if (const auto state = weak.lock()) {
-      state->FollowPage(id, tab, follower, ended);
-    }
+  core_->Post([state = state_, id, tab, follower = std::move(follower),
+               ended = std::move(ended)] {
+    state->FollowPage(id, tab, follower, ended);
   });
   return id;
 }
