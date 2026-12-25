@@ -13,16 +13,33 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
+option(T1000_RUST "Build the Rust workspace in rust/" ON)
+
 find_package(Threads REQUIRED)
+find_package(nlohmann_json 3.11 REQUIRED)
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
 endfunction()
 
+# All a plugin needs.
+add_library(t1000_plugin_interface INTERFACE)
+target_include_directories(t1000_plugin_interface INTERFACE include)
+
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/commands/event_bus.cc
+  src/commands/json.cc
+  src/commands/list_command.cc
+  src/commands/registry.cc
+  src/commands/schema.cc
+  src/commands/session_commands.cc
+  src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/engine/view_geometry.cc
+  src/feed/picture.cc
+  src/feed/tab_feed.cc
   src/files/byte_store.cc
   src/files/downloads.cc
   src/files/picked_files.cc
@@ -39,14 +56,20 @@ add_library(t1000_core STATIC
   src/page/snapshot.cc
   src/page/text.cc
   src/page/tree.cc
-  src/engine/view_geometry.cc
-  src/feed/picture.cc
-  src/feed/tab_feed.cc
+  src/plugins/delivery_queue.cc
+  src/plugins/host.cc
+  src/plugins/loader.cc
+  src/plugins/plugin.cc
+  src/serve/forcible_engine.cc
+  src/serve/service.cc
+  src/serve/stop_signals.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
 target_include_directories(t1000_core PUBLIC src)
-target_link_libraries(t1000_core PUBLIC Threads::Threads)
+target_link_libraries(t1000_core PUBLIC
+  t1000_plugin_interface nlohmann_json::nlohmann_json Threads::Threads
+  ${CMAKE_DL_LIBS})
 t1000_enable_warnings(t1000_core)
 
 include(CTest)
@@ -75,9 +98,19 @@ add_library(t1000_app STATIC
   src/engine/alloy_page_update.cc
   src/engine/cursor_name.cc
   src/engine/landlock.cc
+  src/serve/serve.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
+
+target_compile_definitions(t1000_app PRIVATE
+  T1000_WITH_MCP=$<BOOL:${T1000_RUST}>)
+
+if(T1000_RUST)
+  include(cmake/Rust.cmake)
+  t1000_add_rust_workspace()
+  t1000_stage_mcp_plugin()
+endif()
 
 add_executable(t1000 src/main.cc)
 target_compile_definitions(t1000 PRIVATE T1000_VERSION="${PROJECT_VERSION}")

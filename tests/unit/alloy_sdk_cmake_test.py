@@ -131,7 +131,12 @@ class AlloySdkTest(CMakeTest):
         name = "packaging/alloy-guest.apparmor.in"
         staged = self.work / "build/dist" / name
         self.assertEqual(staged.read_text(), "A")
-        (self.default / name).write_text("B")
+        template = self.default / name
+        template.write_text("B")
+        # The build may have ended in the same tick of the kernel's file clock.
+        # An equal date would not count as a change.
+        later = template.stat().st_mtime + 1
+        os.utime(template, (later, later))
         self.build()
         self.assertEqual(staged.read_text(), "B")
 

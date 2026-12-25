@@ -25,7 +25,7 @@ use crate::{
     connection::{Connection, connection_lost, refusal},
     event_stream::{EventReader, append_within},
     failure::{Failure, MESSAGE_LIMIT},
-    headers::{SESSION_ID, message_headers},
+    headers::{Introduction, SESSION_ID, message_headers},
     lines::{read_lines, write_lines},
     message::{Call, Message, ServiceMessage, read_client_message},
 };
@@ -51,7 +51,7 @@ pub async fn run(
     let relay = Arc::new(Relay {
         connection,
         output: output_lines,
-        settled_version: Mutex::default(),
+        introduction: Mutex::default(),
     });
     let finished = tokio::select! {
         () = relay.relay_lines(lines) => true,
@@ -73,9 +73,7 @@ pub async fn run(
 struct Relay {
     connection: Connection,
     output: mpsc::Sender<String>,
-    /// What the answer to `initialize` said. Only clients that speak
-    /// 2025-11-25 or older send it.
-    settled_version: Mutex<Option<String>>,
+    introduction: Mutex<Introduction>,
 }
 
 impl Relay {
@@ -154,7 +152,7 @@ impl Relay {
             let response = self.connection.post(self.headers(call)?, line).await?;
             return self.read_answer(id, response).await;
         }
-        let headers = message_headers(call, None)?;
+        let headers = message_headers(call, &Introduction::default())?;
         let response = self.connection.post(headers, line).await?;
         if response.headers().contains_key(SESSION_ID) {
             return Err(Failure::no_answer(
@@ -164,7 +162,10 @@ impl Relay {
         }
         let answer = self.read_answer(id, response).await?;
         if let Some(version) = answer.negotiated_version() {
-            *self.settled_version() = Some(version.to_owned());
+            *self.introduction() = Introduction {
+                version: Some(version.to_owned()),
+                client: call.client.clone(),
+            };
         }
         Ok(answer)
     }
@@ -186,12 +187,12 @@ impl Relay {
     }
 
     fn headers(&self, call: &Call) -> Result<HeaderMap, Failure> {
-        message_headers(call, self.settled_version().as_deref())
+        message_headers(call, &self.introduction())
     }
 
-    fn settled_version(&self) -> MutexGuard<'_, Option<String>> {
-        let version = self.settled_version.lock();
-        version.unwrap_or_else(PoisonError::into_inner)
+    fn introduction(&self) -> MutexGuard<'_, Introduction> {
+        let introduction = self.introduction.lock();
+        introduction.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Reads up to the answer and passes on the messages before it.

@@ -5,8 +5,8 @@ T1000 is an agent-first headless browser built on
 to do work on the web and to test web development. It has no windows of its own;
 people can watch, and help when the agent asks.
 
-**Status:** early development. The only command so far checks whether T1000 can
-run on your machine.
+**Status:** early development. Agents can open sessions and tabs over MCP and go
+to pages. They cannot read or use the pages yet.
 
 ## Check your machine
 
@@ -37,6 +37,97 @@ and reports what happened.
 
 Guests need user namespaces, and Landlock ABI 3 or newer (Linux 6.2) for the
 write protection.
+
+## Run it
+
+```sh
+build/dist/lib/t1000 serve
+```
+
+This starts T1000 with its MCP server and the plugins your configuration names,
+prints one line when it is ready, and runs until it gets SIGTERM or SIGINT
+(Ctrl+C). It then closes all sessions. A second signal ends them without waiting
+for their pages.
+
+The configuration is `~/.config/t1000/config.json` (or in `$XDG_CONFIG_HOME`), or
+the file you give with `--config FILE`. Everything in it is optional, and comments
+are allowed:
+
+```jsonc
+{
+  "sessions": {
+    "idle_timeout_minutes": 480, // Close a session nobody uses. 0: never
+    "max": 0                     // Sessions open at a time. 0: no limit
+  },
+  "mcp": {
+    "enabled": true,             // false: no MCP server
+    "listen": "127.0.0.1",       // See "Use it from other machines"
+    "port": 0                    // 0: any free port
+  },
+  "plugins": [
+    // Started in this order. A relative path starts at this file.
+    {"path": "/opt/t1000/example.so", "config": {"what": "the plugin needs"}}
+  ]
+}
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | It was stopped by a signal |
+| 1 | A plugin did not load or start; the message says which and why |
+| 2 | Wrong arguments or configuration |
+| 3 | `libcef.so` is not the Alloy build T1000 was made for |
+
+Plugins run inside T1000 with all its rights, so only use ones you trust.
+
+## Connect an agent
+
+Agents use T1000 over MCP. The easiest way is `t1000-mcp-stdio`, which MCP clients
+start as a program and which finds the running T1000 by itself:
+
+```json
+{"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}
+```
+
+The build puts it into `build/rust/release/`, or `build/rust/debug/` for a Debug build.
+See [docs/MCP-STDIO.md](docs/MCP-STDIO.md).
+
+Clients that speak Streamable HTTP can connect directly. T1000 writes the address
+and an access token to `$XDG_RUNTIME_DIR/t1000/mcp.json`, which only you can read.
+Both are new after every start, unless you set `mcp.port` and `mcp.token_file`.
+Every request needs the header `Authorization: Bearer TOKEN`. Whoever has the token
+can use all sessions. T1000 supports MCP 2026-07-28 and older clients, without MCP
+sessions.
+
+Only one T1000 of a user can offer MCP at a time. A second one needs
+`"mcp": {"enabled": false}`.
+
+### Use it from other machines
+
+T1000 only listens on its own machine unless you name another address:
+
+| Key in `mcp` | Meaning |
+|---|---|
+| `listen` | The address to listen on, or a name for it. `0.0.0.0` for all |
+| `port` | A fixed port |
+| `token_file` | A file with a token of your own, one line of printable ASCII |
+| `hosts` | More names clients use for this machine. Needed with `0.0.0.0`: requests with an unknown name in `Host` are refused |
+| `origins` | Web pages that may connect, like `https://example.com:443`. All others are refused |
+
+T1000 speaks HTTP without TLS, so the token crosses the network readable. Put a
+proxy with TLS in front, or use a VPN or an SSH tunnel.
+
+## Write a plugin
+
+A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
+describes the interface, and is all a plugin in C needs. The interface is version
+0: it may change with every release.
+
+| Language | Use | Example |
+|---|---|---|
+| C11 | `include/t1000/plugin.h` | [tests/plugins/visit.c](tests/plugins/visit.c) |
+| C++17 | `include/t1000/plugin.hpp` | [tests/plugins/visit.cc](tests/plugins/visit.cc) |
+| Rust | the crate in [rust/t1000-plugin](rust/t1000-plugin) | [rust/t1000-plugin/examples/visit.rs](rust/t1000-plugin/examples/visit.rs) |
 
 ## License
 

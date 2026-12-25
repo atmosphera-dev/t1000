@@ -1,0 +1,58 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "serve/serve.h"
+
+#include <gtest/gtest.h>
+
+#include "cli/exit_codes.h"
+
+namespace t1000 {
+namespace {
+
+TEST(ServeTest, NeedsTheRightAlloyBeforeAnythingElse) {
+  ServeOptions options;
+  options.config = "/no/such/file";
+  EXPECT_EQ(Serve(options, MakeAbiStatus("other", "expected")),
+            kExitWrongAlloyBuild);
+  EXPECT_EQ(Serve(options, MakeAbiStatus("same", "same")),
+            kExitWrongConfiguration);
+}
+
+TEST(ChooseConfigFileTest, OnlyTheUsualFileMayBeMissing) {
+  EXPECT_EQ(ChooseConfigFile("/no/such/file", "/dev/null"), "/no/such/file");
+  EXPECT_EQ(ChooseConfigFile("", "/dev/null"), "/dev/null");
+  EXPECT_EQ(ChooseConfigFile("", "/no/such/file"), std::nullopt);
+  EXPECT_EQ(ChooseConfigFile("", std::nullopt), std::nullopt);
+}
+
+TEST(ChoosePluginsTest, AddsTheOneForMcpLast) {
+  Config config;
+  config.plugins = {{"/a.so", {}}};
+  config.mcp.settings = {{"port", 7}};
+  const auto plugins = ChoosePlugins(config, "/opt/lib", true);
+  ASSERT_EQ(plugins.size(), 2u);
+  EXPECT_EQ(plugins[0].path, "/a.so");
+  EXPECT_EQ(plugins[1].path, "/opt/lib/plugins/t1000-mcp.so");
+  EXPECT_EQ(plugins[1].config, Json({{"port", 7}}));
+}
+
+TEST(ChoosePluginsTest, DoesWhatTheConfigurationSays) {
+  Config config;
+  EXPECT_TRUE(ChoosePlugins(config, "/opt/lib", false).empty());
+  config.mcp.enabled = false;
+  EXPECT_TRUE(ChoosePlugins(config, "/opt/lib", true).empty());
+  config.mcp.enabled = true;
+  EXPECT_EQ(ChoosePlugins(config, "/opt/lib", false).size(), 1u);
+}
+
+TEST(ReadyLineTest, SaysWhatIsRunning) {
+  EXPECT_EQ(ReadyLine("/a/config.json", 2),
+            "t1000 is ready (plugins: 2, configuration: /a/config.json)");
+  EXPECT_EQ(ReadyLine(std::nullopt, 0),
+            "t1000 is ready (plugins: 0, configuration: none)");
+  EXPECT_EQ(ReadyLine("/a\nb\r.json", 0),
+            "t1000 is ready (plugins: 0, configuration: /a\\nb\\r.json)");
+}
+
+}  // namespace
+}  // namespace t1000
