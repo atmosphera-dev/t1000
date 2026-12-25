@@ -13,6 +13,7 @@ add_library(t1000_recorder STATIC
   picture.cc
   png.cc
   sound.cc
+  store.cc
   text_diff.cc
   video.cc
   webm_file.cc

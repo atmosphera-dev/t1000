@@ -14,6 +14,7 @@ add_executable(t1000_recorder_tests
   png_test.cc
   read_video.cc
   sound_test.cc
+  store_test.cc
   text_diff_test.cc
   video_test.cc
 )

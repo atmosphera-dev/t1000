@@ -14,6 +14,10 @@
 // five
 //             more, and the step "after" when it can. Prints the problem and
 //             how many steps were lost.
+//
+// For "recording", FOLDER is the folder with all recordings: a step and a
+// picture every 50 ms of session time, for ever. Prints how many steps are
+// written.
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -23,9 +27,11 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "history.h"
 #include "samples.h"
+#include "store.h"
 #include "video.h"
 
 namespace t1000::recorder {
@@ -141,6 +147,25 @@ int WriteHistoryToFullDisk(const std::string& folder) {
   return 0;
 }
 
+int RecordAllForEver(const std::string& folder) {
+  const Store store(folder);
+  RecordingOptions options;
+  options.video = true;
+  const Store::Started started = store.Start(options);
+  Recording& recording = *started.recording;
+  for (uint64_t i = 1;; ++i) {
+    const auto time = static_cast<int64_t>(i) * kStepUs;
+    recording.AddPicture(time, PaintNoise(i, 64, 48));
+    Step step = MakeStep(i, "step");
+    step.start_us = step.end_us = time;
+    recording.AddStep(std::move(step));
+    while (store.Read(recording.id())->Summarize()["counts"]["steps"] < i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::cout << i << std::endl;
+  }
+}
+
 }  // namespace
 }  // namespace t1000::recorder
 
@@ -155,6 +180,9 @@ int main(int argc, char** argv) {
     }
     if (what == "video-full") {
       return t1000::recorder::RecordToFullDisk(argv[2]);
+    }
+    if (what == "recording") {
+      return t1000::recorder::RecordAllForEver(argv[2]);
     }
     if (what == "history") {
       return t1000::recorder::WriteHistoryForEver(argv[2]);
