@@ -29,7 +29,7 @@ uint32_t ModifierOf(const KeyInput& key);
 
 // What a keyboard sends for |key| while |key.held| is held, whether that
 // belongs to the same chord or not: Shift changes the character, and there is
-// none with Control, Alt or Meta.
+// none with Control, Alt or Meta. One that is |as_typed| stays as it is.
 std::optional<KeyInput> WhileHeld(KeyInput key);
 
 enum class KeyStroke { kPress, kDown, kUp };

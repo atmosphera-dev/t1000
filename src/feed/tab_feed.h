@@ -81,6 +81,7 @@ class TabFeed final : public EngineViewStream {
   using SoundTaker = std::function<void(const std::shared_ptr<const Sound>&)>;
   SubscriberId Listen(SoundTaker take);
   void StopListening(SubscriberId listener);
+  bool HasEnded() const;
 
   // The tab has ended. Lets go of its pictures; others may still hold them.
   void End();

@@ -79,7 +79,7 @@ class Page(BaseHTTPRequestHandler):
         if self.path == "/held":
             self.server.held.set()
             self.server.release.wait(HANG_SECONDS)
-        body = (COLOR_PAGE if self.path == "/color" else PAGE).encode()
+        body = self.server.pages.get(self.path, PAGE).encode()
         try:
             self.send_response(404 if self.path == "/missing" else 200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -99,6 +99,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Page)
         self.requests = []
+        self.pages = {"/color": COLOR_PAGE}  # All others are PAGE.
         self.held = threading.Event()
         self.release = threading.Event()
 

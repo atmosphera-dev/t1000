@@ -1,0 +1,597 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "api/input.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "live_test.h"
+#include "print_input.h"
+
+namespace t1000 {
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+
+// Pictures 1 to 9 show a page of 1000 x 500 at half its size.
+std::optional<PictureSize> HalfSize(uint64_t number) {
+  return number < 10 ? std::optional(PictureSize{500, 250, 1000, 500})
+                     : std::nullopt;
+}
+
+CommandError Problem(const std::string& method, const Json& parameters) {
+  const auto read = ReadLiveInput(method, parameters, HalfSize);
+  const auto* const error = std::get_if<CommandError>(&read);
+  return error ? *error : CommandError{"none", "", {}};
+}
+
+ViewPoint PointOf(double x, double y) {
+  const auto read = ReadLiveInput(
+      "input.pointer", {{"action", "move"}, {"picture", 1}, {"x", x}, {"y", y}},
+      HalfSize);
+  return std::get<PointAt>(std::get<TabInput>(std::get<LiveAction>(read)))
+      .point;
+}
+
+TEST(ReadLiveInputTest, FindsThePlaceOnThePage) {
+  const auto at = [](double x, double y) {
+    const ViewPoint point = PointOf(x, y);
+    return std::pair(point.x, point.y);
+  };
+  EXPECT_EQ(at(0, 0), std::pair(0, 0));
+  EXPECT_EQ(at(10, 20.5), std::pair(20, 41));
+  EXPECT_EQ(at(499.9, 249.9), std::pair(999, 499));
+  // A drag may leave the picture.
+  EXPECT_EQ(at(-5, 1e300), std::pair(0, 499));
+}
+
+TEST(ReadLiveInputTest, SaysWhatIsWrong) {
+  const Json good = {{"action", "down"}, {"picture", 1}, {"x", 1}, {"y", 1}};
+  const std::vector<std::pair<const char*, Json>> wrong = {
+      {"action", "press"}, {"action", nullptr}, {"picture", 10},
+      {"picture", 0},      {"picture", "1"},    {"x", nullptr},
+      {"y", "1"},          {"button", "side"},  {"clicks", 4},
+      {"clicks", 1.5}};
+  EXPECT_EQ(Problem("input.pointer", good).code, "none");
+  for (const auto& [name, value] : wrong) {
+    Json parameters = good;
+    parameters[name] = value;
+    const CommandError error = Problem("input.pointer", parameters);
+    EXPECT_EQ(error.code, "bad-parameters") << name << value;
+    EXPECT_EQ(error.details, Json({{"field", name}})) << value;
+  }
+  EXPECT_EQ(Problem("input.wheel", {{"down", "1"}}).details["field"], "down");
+  EXPECT_EQ(Problem("input.key", {{"key", "a"}}).details["field"], "action");
+  EXPECT_EQ(Problem("input.key", {{"action", "up"}}).details["field"], "key");
+  EXPECT_EQ(Problem("input.text", {{"text", 1}}).details["field"], "text");
+  EXPECT_EQ(Problem("input.paste", {{"text", std::string(2 << 20, 'x')}})
+                .details["field"],
+            "text");
+}
+
+TEST(ReadLiveInputTest, IgnoresKeysThatItDoesNotKnow) {
+  const auto read = ReadLiveInput(
+      "input.key", {{"action", "down"}, {"key", "Dead"}, {"code", "KeyA"}},
+      HalfSize);
+  EXPECT_TRUE(std::holds_alternative<NoInput>(std::get<LiveAction>(read)));
+}
+
+class InputNotesTest : public testing::Test {
+ protected:
+  void Press(int x, int y, int to_x, int to_y, int clicks = 1) {
+    notes_.Add(1, "t1",
+               TabInput(HoldButton{{x, y}, MouseButton::kLeft, true, clicks}));
+    notes_.Add(1, "t1", TabInput(PointAt{{to_x, to_y}}));
+    notes_.Add(
+        1, "t1",
+        TabInput(HoldButton{{to_x, to_y}, MouseButton::kLeft, false, clicks}));
+  }
+  void Key(const std::string& name, bool types = false, uint64_t period = 1) {
+    KeyEvent key;
+    key.name = name;
+    key.types = types;
+    key.key.character = types ? 'x' : 0;
+    notes_.Add(period, "t1", TabInput(key));
+    key.down = false;
+    notes_.Add(period, "t1", TabInput(key));
+  }
+  void Hold(bool down) {
+    KeyEvent key;
+    key.key.windows_code = 17;
+    key.name = "Control";
+    key.down = down;
+    notes_.Add(1, "t1", TabInput(key));
+  }
+  Lines Written() {
+    notes_.Flush();
+    return std::exchange(written_, {});
+  }
+
+  Lines written_;
+  InputNotes notes_{[this](uint64_t period,
+                           const std::string& tab,
+                           const std::string& kind,
+                           std::map<std::string, std::string> details) {
+    std::string line = std::to_string(period) + " " + kind;
+    if (tab != "t1") {
+      line += " in " + tab;
+    }
+    for (const auto& [name, value] : details) {
+      line += " " + name + "=" + value;
+    }
+    written_.push_back(line);
+  }};
+};
+
+TEST_F(InputNotesTest, TellsClicksFromDrags) {
+  Press(5, 6, 7, 6);
+  Press(5, 6, 5, 6, 2);
+  Press(5, 6, 50, 6);
+  EXPECT_EQ(Written(),
+            (Lines{"1 input.click x=5 y=6", "1 input.click count=2 x=5 y=6",
+                   "1 input.drag to_x=50 to_y=6 x=5 y=6"}));
+}
+
+TEST_F(InputNotesTest, PutsLettersTogether) {
+  for (const char* letter : {"h", "i", " ", "\u00e9"}) {
+    Key(letter, true);
+  }
+  notes_.Add(1, "t1", TabInput(TypeText{"\u4f60"}));
+  Key("Enter");
+  Key("Backspace");
+  Key("Backspace");
+  Key("b", true);
+  EXPECT_EQ(
+      Written(),
+      (Lines{"1 input.type text=hi \u00e9\u4f60", "1 input.press keys=Enter",
+             "1 input.press keys=Backspace times=2", "1 input.type text=b"}));
+}
+
+TEST_F(InputNotesTest, NamesWhatIsHeld) {
+  Hold(true);
+  Key("c");
+  Press(1, 2, 1, 2);
+  Hold(false);
+  Key("c", true);
+  EXPECT_EQ(Written(), (Lines{"1 input.press keys=Control+c",
+                              "1 input.click held=Control x=1 y=2",
+                              "1 input.type text=c"}));
+}
+
+TEST_F(InputNotesTest, AddsUpAScroll) {
+  notes_.Add(1, "t1", TabInput(TurnWheel{{1, 1}, 0, 100, ""}));
+  notes_.Add(1, "t1", TabInput(PointAt{{2, 2}}));
+  notes_.Add(1, "t1", TabInput(TurnWheel{{2, 2}, 5, -30, ""}));
+  notes_.Add(1, "t1", PasteText{"p"});
+  EXPECT_EQ(Written(),
+            (Lines{"1 input.scroll down=70 right=5", "1 input.paste text=p"}));
+}
+
+TEST_F(InputNotesTest, AddsUpFarScrolls) {
+  for (int i = 0; i < 3000; ++i) {
+    notes_.Add(1, "t1", TabInput(TurnWheel{{1, 1}, 0, 1'000'000, ""}));
+  }
+  EXPECT_EQ(Written(), Lines{"1 input.scroll down=3000000000 right=0"});
+}
+
+TEST_F(InputNotesTest, NeverMixesPeriods) {
+  Key("a", true, 1);
+  Key("b", true, 2);
+  EXPECT_EQ(Written(), (Lines{"1 input.type text=a", "2 input.type text=b"}));
+}
+
+TEST_F(InputNotesTest, NeverMixesTabs) {
+  notes_.Add(1, "t1", TabInput(TypeText{"a"}));
+  notes_.Add(1, "t2", TabInput(TypeText{"b"}));
+  EXPECT_EQ(Written(),
+            (Lines{"1 input.type text=a", "1 input.type in t2 text=b"}));
+}
+
+TEST_F(InputNotesTest, ForgetsWhatIsHeld) {
+  Hold(true);
+  notes_.LetGo();
+  Press(1, 2, 1, 2);
+  EXPECT_EQ(Written(), Lines{"1 input.click x=1 y=2"});
+}
+
+// With the queue of the session behind it.
+class LiveInputTest : public LiveTest {
+ protected:
+  auto& Inputs() { return engine->sessions.at(0)->inputs; }
+
+  void SetUp() override {
+    OpenTab();
+    GoTo("A page");
+    Draw(1280, 800);
+    id_ = Watch(ann_);
+    Said(kPerson);
+    AcceptInput();
+    said_before_ = Inputs().size();
+  }
+
+  // Without an answer.
+  void Send(const std::string& method, Json parameters, bool run = true) {
+    parameters["subscription"] = id_;
+    live_->Handle(ann_, method, parameters, {});
+    if (run) {
+      Run();
+    }
+  }
+  void Pointer(const std::string& action, int x, bool run = true) {
+    Send("input.pointer",
+         {{"action", action}, {"picture", 1}, {"x", x}, {"y", 0}}, run);
+  }
+  void Key(const std::string& action,
+           const std::string& key,
+           const std::string& code) {
+    Send("input.key", {{"action", action}, {"key", key}, {"code", code}});
+  }
+  void Type(const std::string& key, const std::string& code) {
+    Key("down", key, code);
+    Key("up", key, code);
+  }
+
+  // What the engine has got since the last time, all of it accepted.
+  Lines Sent() {
+    AcceptInput();
+    Lines lines;
+    for (size_t i = said_before_; i < Inputs().size(); ++i) {
+      if (!std::holds_alternative<FocusInput>(Inputs()[i].input)) {
+        lines.push_back(Describe(Inputs()[i].input));
+      }
+    }
+    said_before_ = Inputs().size();
+    return lines;
+  }
+  // The "input." events that agents can see, without what they all have.
+  Lines Noted() {
+    Pass(seconds(1));
+    Lines lines;
+    for (const Event& event : std::exchange(emitted_, {})) {
+      if (event.name.starts_with("input.")) {
+        Json data = event.data;
+        for (const char* name : {"by", "by_kind", "number", "session", "tab"}) {
+          EXPECT_TRUE(data.contains(name)) << name;
+          data.erase(name);
+        }
+        lines.push_back(event.name + " " + ToText(data));
+      }
+    }
+    return lines;
+  }
+
+  const LiveClient ann_ = Client(kPerson);
+  uint64_t id_ = 0;
+  size_t said_before_ = 0;
+};
+
+TEST_F(LiveInputTest, ClicksAndTypes) {
+  Pointer("down", 10);
+  Pointer("up", 10);
+  Type("h", "KeyH");
+  Key("down", "Shift", "ShiftLeft");
+  Type("I", "KeyI");
+  Key("up", "Shift", "ShiftLeft");
+  EXPECT_EQ(Sent(), (Lines{"move 10,0", "down 10,0 left x1 l", "move 10,0 l",
+                           "up 10,0 left x1", "key down 72", "char 104",
+                           "key up 72", "key down 16 S", "key down 73 S",
+                           "char 73 S", "key up 73 S", "key up 16"}));
+  EXPECT_EQ(Noted(), (Lines{R"(input.click {"x":"10","y":"0"})",
+                            R"(input.type {"text":"hI"})"}));
+  EXPECT_EQ(Said(kPerson), Lines{});
+}
+
+TEST_F(LiveInputTest, MergesOnlyMovesThatWait) {
+  Pointer("move", 1, false);
+  Pointer("move", 2, false);
+  Pointer("move", 3, false);
+  Pointer("down", 4, false);
+  Pointer("move", 5, false);
+  Pointer("up", 6, false);
+  Pointer("up", 6, false);
+  Run();
+  // The first is on its way at once; 2 and 3 become one.
+  EXPECT_EQ(Sent(), (Lines{"move 1,0", "move 3,0", "move 4,0",
+                           "down 4,0 left x1 l", "move 5,0 l", "move 6,0 l",
+                           "up 6,0 left x1", "move 6,0", "up 6,0 left x1"}));
+}
+
+TEST_F(LiveInputTest, AddsUpTheWheelWithItsFractions) {
+  for (int i = 0; i < 8; ++i) {
+    Send("input.wheel", {{"picture", 1}, {"x", 1}, {"y", 1}, {"down", 0.75}});
+    AcceptInput();
+  }
+  EXPECT_EQ(Noted(), Lines{R"(input.scroll {"down":"6","right":"0"})"});
+}
+
+TEST_F(LiveInputTest, AWheelThatWaitsDoesNotTurnTooFar) {
+  Pointer("move", 1);  // On its way, so the rest waits.
+  for (int i = 0; i < 3000; ++i) {
+    Send("input.wheel",
+         {{"picture", 1}, {"x", 1}, {"y", 0}, {"right", 1e6}, {"down", -1e6}},
+         false);
+  }
+  Run();
+  EXPECT_EQ(Sent(),
+            (Lines{"move 1,0", "move 1,0", "wheel 1,0 by 1000000,-1000000"}));
+}
+
+TEST_F(LiveInputTest, NamesTheTabOfEachText) {
+  Type("a", "KeyA");
+  AcceptInput();
+  const std::string first = tab_;
+  const CallAnswer opened = Ask("tab.open", {{"session", session_}});
+  Engine().OnViewReady(2);
+  Engine().OnViewGeometry(2, 1);
+  Engine().OnNavigationComplete(2, 1, document_, 200);
+  Run();
+  tab_ = opened.value()["tab"];
+  Draw(1280, 800, 1, 1);
+  id_ = Watch(ann_);
+  Type("b", "KeyB");
+  AcceptInput(2);
+  Pass(seconds(1));
+  Lines texts;
+  for (const Event& event : emitted_) {
+    if (event.name == "input.type") {
+      texts.push_back(std::string(event.data["tab"] == first ? "1" : "2") +
+                      " " + event.data["text"].get<std::string>());
+    }
+  }
+  EXPECT_EQ(texts, (Lines{"1 a", "2 b"}));
+}
+
+TEST_F(LiveInputTest, CommandKeysTypeNothing) {
+  Key("down", "Control", "ControlLeft");
+  Type("a", "KeyA");
+  Key("up", "Control", "ControlLeft");
+  EXPECT_EQ(Sent().size(), 4u);
+  EXPECT_EQ(Noted(), Lines{R"(input.press {"keys":"Control+a"})"});
+}
+
+TEST_F(LiveInputTest, TypesWhatThePersonsKeyboardSays) {
+  // A French keyboard, where digits need Shift and "a" is at the place of "q".
+  Type("a", "KeyQ");
+  Key("down", "Shift", "ShiftLeft");
+  Type("1", "Digit1");
+  Key("up", "Shift", "ShiftLeft");
+  Lines typed;
+  for (const std::string& line : Sent()) {
+    if (line.starts_with("char ")) {
+      typed.push_back(line);
+    }
+  }
+  EXPECT_EQ(typed, (Lines{"char 97", "char 49 S"}));
+}
+
+TEST_F(LiveInputTest, TakesWhatALayoutMakesWithAltGraph) {
+  Key("down", "Control", "ControlLeft");  // Windows sends this with it.
+  Key("down", "AltGraph", "AltRight");
+  Type("@", "KeyQ");
+  Key("up", "AltGraph", "AltRight");
+  Key("up", "Control", "ControlLeft");
+  EXPECT_EQ(Sent().size(), 3u);
+  EXPECT_EQ(Noted(), Lines{R"(input.type {"text":"@"})"});
+}
+
+TEST_F(LiveInputTest, PastesThroughTheClipboard) {
+  Send("input.paste", {{"text", "secret plan"}});
+  EXPECT_EQ(Sent().size(), 4u);
+  EXPECT_EQ(Ask("clipboard.read", {{"session", session_}}).value()["text"],
+            "secret plan");
+  EXPECT_EQ(Noted(), Lines{R"(input.paste {"text":"secret plan"})"});
+}
+
+TEST_F(LiveInputTest, KeepsThePastedTextUntilThePageHasIt) {
+  const auto clipboard = [this] {
+    return CallAs(kPerson, "clipboard.read", {{"session", session_}}).value();
+  };
+  bool called = false;
+  const auto take = [this, &called] {
+    engine->sessions.at(0)->requests()->OnClipboardRead(
+        1, ClipboardBuffer::kCopyPaste, "text/plain");
+    Run();
+    Pass(milliseconds(249));
+    EXPECT_FALSE(called) << "the browser may still look at it";
+    Pass(milliseconds(1));
+  };
+  Blindfold(true, kPerson);
+  Send("input.paste", {{"text", "first"}});
+  Type("x", "KeyX");
+  Send("input.paste", {{"text", "second"}});
+  live_->CallInOrder(kPerson, {{"session", session_}}, [&] {
+    called = true;
+    // Empties the clipboard.
+    CallAs(kPerson, "blindfold.off", {{"session", session_}});
+  });
+  AcceptInput();
+  EXPECT_EQ(Sent().size(), 7u) << "keys need no clipboard";
+  EXPECT_EQ(clipboard()["text"], "first");
+  take();
+  AcceptInput();
+  EXPECT_EQ(clipboard()["text"], "second");
+  EXPECT_FALSE(called);
+  take();
+  EXPECT_TRUE(called);
+}
+
+TEST_F(LiveInputTest, GoesOnIfThePageDoesNotTakeAPaste) {
+  bool called = false;
+  Send("input.paste", {{"text", "p"}});
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [&called] { called = true; });
+  AcceptInput();
+  EXPECT_FALSE(called);
+  Pass(seconds(2));
+  EXPECT_TRUE(called);
+  // Nor if it has never got the keys.
+  called = false;
+  Send("input.paste", {{"text", "p"}});
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [&called] { called = true; });
+  Pass(seconds(30));
+  EXPECT_TRUE(called);
+}
+
+TEST_F(LiveInputTest, AnswersIfAsked) {
+  const CallAnswer answer =
+      Do(ann_, "input.text", {{"subscription", id_}, {"text", "x"}});
+  EXPECT_FALSE(answer);
+  AcceptInput();
+  EXPECT_EQ(answer.value(), Json::object());
+  EXPECT_EQ(
+      Do(ann_, "input.text", {{"subscription", 99}, {"text", "x"}}).code(),
+      "unknown-subscription");
+  EXPECT_EQ(Do(ann_, "input.text", {{"subscription", id_}}).code(),
+            "bad-parameters");
+  EXPECT_EQ(
+      Do(ann_, "input.text", {{"subscription", id_}, {"text", ""}}).code(), "");
+}
+
+TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
+  Pointer("down", 1);
+  AcceptInput();
+  Sent();
+  Key("down", "a", "KeyA");  // Nobody accepts it.
+  Key("up", "a", "KeyA");
+  Pointer("move", 2);
+  Pointer("move", 3);
+  Pass(seconds(30));
+  ASSERT_EQ(failures_.size(), 1u);
+  EXPECT_EQ(failures_[0]["code"], "no-answer");
+  EXPECT_EQ(failures_[0]["lost"], 4);
+  EXPECT_EQ(failures_[0]["subscription"], id_);
+  EXPECT_FALSE(failures_[0]["message"].empty());
+  // The key may have arrived all the same, so it goes up like the button.
+  EXPECT_EQ(Sent(), (Lines{"key down 65 l", "key up 65 l", "up 1,0 left x1"}));
+}
+
+TEST_F(LiveInputTest, LetsGoOfAKeyWhoseReleaseWasLost) {
+  Key("down", "Control", "ControlLeft");
+  EXPECT_EQ(Sent(), Lines{"key down 17 C"});
+  Key("up", "Control", "ControlLeft");  // Nobody accepts it.
+  Pass(seconds(30));
+  EXPECT_EQ(Sent(), (Lines{"key up 17", "key up 17"}));
+  Type("a", "KeyA");
+  EXPECT_EQ(Sent(), (Lines{"key down 65", "char 97", "key up 65"}));
+  EXPECT_EQ(Noted(), Lines{R"(input.type {"text":"a"})"});
+}
+
+TEST_F(LiveInputTest, LetsGoOfAKeyWhoseReleaseMetAnotherPage) {
+  Key("down", "Control", "ControlLeft");
+  Sent();
+  Key("up", "Control", "ControlLeft");
+  Engine().OnInputDone(1, ++accepted_, "retired");
+  Load("Another page");
+  Draw(1280, 800);
+  Sent();
+  Pointer("down", 1);
+  Pointer("up", 1);
+  EXPECT_EQ(Sent(), (Lines{"move 1,0", "down 1,0 left x1 l", "move 1,0 l",
+                           "up 1,0 left x1"}));
+  EXPECT_EQ(Noted(), Lines{R"(input.click {"x":"1","y":"0"})"});
+}
+
+TEST_F(LiveInputTest, ACommandWaitsForTheInputBeforeIt) {
+  Ask("help.ask", {{"session", session_}, {"reason", "Type."}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  Type("a", "KeyA");
+  bool called = false;
+  live_->CallInOrder(kPerson, {{"session", session_}}, [&] {
+    called = true;
+    EXPECT_EQ(CallAs(kPerson, "help.give-back", {{"session", session_}}).code(),
+              "");
+  });
+  bool other = false;
+  live_->CallInOrder(kPerson, Json::object(), [&other] { other = true; });
+  Run();
+  EXPECT_FALSE(called);
+  EXPECT_TRUE(other) << "it is not about the session";
+  AcceptInput();
+  EXPECT_TRUE(called);
+  // The agent is told of it, although the letters might have gone on.
+  const Json help = Ask("help.status", {{"session", session_}}).value();
+  EXPECT_NE(ToText(help["actions"]).find(R"("text":"a")"), std::string::npos)
+      << help;
+}
+
+TEST_F(LiveInputTest, NothingWaitsAtTheEnd) {
+  Type("a", "KeyA");
+  int called = 0;
+  live_->CallInOrder(kPerson, {{"tab", tab_}}, [&called] { ++called; });
+  EXPECT_EQ(called, 0);
+  live_->StopWaiting();
+  EXPECT_EQ(called, 1);
+  live_->CallInOrder(kPerson, {{"tab", tab_}}, [&called] { ++called; });
+  EXPECT_EQ(called, 2);
+}
+
+TEST_F(LiveInputTest, AgentsHearNothingOfABlindfoldedText) {
+  Type("a", "KeyA");
+  AcceptInput();
+  Blindfold(true, kPerson);
+  Type("b", "KeyB");
+  AcceptInput();
+  Pass(seconds(2));
+  Blindfold(false, kPerson);
+  Type("c", "KeyC");
+  AcceptInput();
+  EXPECT_EQ(Noted(), (Lines{R"(input.type {"text":"a"})",
+                            R"(input.type {"text":"c"})"}));
+  Lines people;
+  for (const Event& event : people_heard_) {
+    if (event.name == "input.type") {
+      people.push_back(event.data["text"]);
+    }
+  }
+  EXPECT_EQ(people, (Lines{"a", "b", "c"}));
+}
+
+TEST_F(LiveInputTest, AnAgentWaitsWhileAPersonHelps) {
+  const LiveClient claude = Client(kAgent);
+  const uint64_t id = Watch(claude);
+  Ask("help.ask", {{"session", session_}, {"reason", "Type."}});
+  EXPECT_EQ(
+      Do(claude, "input.text", {{"subscription", id}, {"text", "x"}}).code(),
+      "helping");
+  EXPECT_EQ(Sent(), Lines{});
+}
+
+TEST_F(LiveInputTest, LetsGoWhenTheSubscriptionEnds) {
+  Key("down", "Shift", "ShiftLeft");
+  AcceptInput();
+  Sent();
+  Do(ann_, "pictures.unsubscribe", {{"subscription", id_}});
+  EXPECT_EQ(Sent().size(), 1u);
+}
+
+TEST_F(LiveInputTest, WhatWasSentBeforeTheEndStillArrives) {
+  Key("down", "Shift", "ShiftLeft");
+  Key("down", "A", "KeyA");
+  Do(ann_, "pictures.unsubscribe", {{"subscription", id_}});
+  EXPECT_EQ(Sent(), (Lines{"key down 16 S", "key down 65 S", "char 65 S",
+                           "key up 65", "key up 16"}));
+}
+
+TEST_F(LiveInputTest, GoesOnAfterThePageHasChanged) {
+  Pointer("move", 1);
+  Type("a", "KeyA");
+  Load("Another page");
+  Draw(1280, 800);
+  AcceptInput();
+  Pass(milliseconds(10));
+  AcceptInput();
+  EXPECT_EQ(failures_.size(), 0u) << "only a move was lost";
+  EXPECT_EQ(Noted(), Lines{R"(input.type {"text":"a"})"});
+}
+
+}  // namespace
+}  // namespace t1000

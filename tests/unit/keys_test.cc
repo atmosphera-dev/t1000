@@ -108,5 +108,15 @@ TEST(KeysTest, KeysHaveTheirPlaceOnTheKeyboard) {
   EXPECT_EQ(ParseKeys("V")->key.plain_character, u'v');
 }
 
+TEST(WhileHeldTest, LeavesWhatAPersonTyped) {
+  KeyInput key;
+  key.kind = KeyInput::Kind::kCharacter;
+  key.character = key.plain_character = '1';
+  key.held = kShiftHeld;
+  EXPECT_EQ(WhileHeld(key)->character, '!');
+  key.as_typed = true;
+  EXPECT_EQ(WhileHeld(key)->character, '1');
+}
+
 }  // namespace
 }  // namespace t1000

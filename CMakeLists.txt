@@ -22,6 +22,9 @@ find_package(nlohmann_json 3.11 REQUIRED)
 find_package(Boost 1.83 CONFIG REQUIRED)
 find_library(T1000_TURBOJPEG_LIBRARY turbojpeg REQUIRED)
 find_path(T1000_TURBOJPEG_INCLUDE turbojpeg.h REQUIRED)
+# Not required: live pictures can be WebP with it.
+find_library(T1000_WEBP_LIBRARY webp)
+find_path(T1000_WEBP_INCLUDE webp/encode.h)
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
@@ -36,8 +39,11 @@ add_library(t1000_core STATIC
   src/api/access.cc
   src/api/connection.cc
   src/api/frames.cc
+  src/api/input.cc
   src/api/listener.cc
+  src/api/live.cc
   src/api/outbox.cc
+  src/api/pictures.cc
   src/api/protocol.cc
   src/api/server.cc
   src/api/unix_server.cc
@@ -81,6 +87,7 @@ add_library(t1000_core STATIC
   src/input/input_queue.cc
   src/input/keys.cc
   src/input/tab_input.cc
+  src/input/web_key.cc
   src/page/actions.cc
   src/page/bounds.cc
   src/page/refs.cc
@@ -114,6 +121,13 @@ target_link_libraries(t1000_core PUBLIC
   "${T1000_TURBOJPEG_LIBRARY}" ${CMAKE_DL_LIBS})
 target_link_libraries(t1000_core PRIVATE Boost::headers)
 target_compile_definitions(t1000_core PRIVATE T1000_VERSION="${PROJECT_VERSION}")
+if(T1000_WEBP_LIBRARY AND T1000_WEBP_INCLUDE)
+  target_include_directories(t1000_core PRIVATE "${T1000_WEBP_INCLUDE}")
+  target_link_libraries(t1000_core PRIVATE "${T1000_WEBP_LIBRARY}")
+  target_compile_definitions(t1000_core PRIVATE T1000_WITH_WEBP=1)
+else()
+  target_compile_definitions(t1000_core PRIVATE T1000_WITH_WEBP=0)
+endif()
 t1000_enable_warnings(t1000_core)
 
 if(T1000_RECORDER)

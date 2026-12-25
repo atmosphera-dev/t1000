@@ -1,0 +1,351 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "api/live.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <map>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "api/server.h"
+#include "api_client.h"
+#include "api_web_client.h"
+#include "live_test.h"
+#include "temporary_directory.h"
+
+namespace t1000 {
+namespace {
+
+class LiveTabsTest : public LiveTest {};
+
+TEST_F(LiveTabsTest, KnowsItsMethods) {
+  EXPECT_TRUE(LiveTabs::IsMethod("pictures.subscribe"));
+  EXPECT_TRUE(LiveTabs::IsMethod("pictures.next"));
+  EXPECT_FALSE(LiveTabs::IsMethod("pictures.fly"));
+  EXPECT_FALSE(LiveTabs::IsMethod("session.list"));
+}
+
+TEST_F(LiveTabsTest, ShowsATab) {
+  OpenTab();
+  GoTo("A page");
+  Draw(1280, 800);
+  const LiveClient ann = Client(kPerson);
+  const CallAnswer answer = Do(ann, "pictures.subscribe", {{"tab", tab_}});
+  EXPECT_EQ(answer.value(), Json({{"subscription", 1}, {"format", "bgra"}}));
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+  DrawLater();
+  EXPECT_EQ(Said(kPerson), Lines{});
+  Next(ann, 1);
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, SaysWhyItCannotShowATab) {
+  const LiveClient ann = Client(kPerson);
+  EXPECT_EQ(Do(ann, "pictures.subscribe", {{"tab", "none"}}).code(),
+            "unknown-tab");
+  EXPECT_EQ(Do(ann, "pictures.subscribe", Json::object()).code(),
+            "bad-parameters");
+  EXPECT_EQ(Do(ann, "pictures.next", {{"subscription", 1}}).code(),
+            "unknown-subscription");
+  OpenTab();
+  Ask("session.close", {{"session", session_}});
+  Engine().OnClosed("closed");
+  Run();
+  EXPECT_EQ(Do(ann, "pictures.subscribe", {{"tab", tab_}}).code(),
+            "session-ended");
+}
+
+TEST_F(LiveTabsTest, LendsAtMostThreePictures) {
+  OpenTab();
+  GoTo("A page");
+  const LiveClient ann = Client(kPerson);
+  const uint64_t id = Watch(ann);
+  for (int i = 0; i < 5; ++i) {
+    Next(ann, id);
+    DrawLater();
+  }
+  EXPECT_EQ(Said(kPerson).size(), 3u);
+  Do(ann, "pictures.release", {{"subscription", id}, {"picture", 9}});
+  EXPECT_EQ(Said(kPerson).size(), 0u) << "it does not have that one";
+  Do(ann, "pictures.release", {{"subscription", id}, {"picture", 2}});
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, CountsLentPicturesAlsoAfterTheirSubscription) {
+  OpenTab();
+  GoTo("A page");
+  Draw(1280, 800);
+  const LiveClient ann = Client(kPerson);
+  for (int i = 0; i < 3; ++i) {
+    const uint64_t id = Watch(ann);
+    Do(ann, "pictures.unsubscribe", {{"subscription", id}});
+  }
+  EXPECT_EQ(Said(kPerson).size(), 3u);
+  Watch(ann);
+  EXPECT_EQ(Said(kPerson), Lines{});
+  Do(ann, "pictures.release", {{"subscription", 1}, {"picture", 1}});
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, DoesNotLendOnTheWebSocket) {
+  OpenTab();
+  GoTo("A page");
+  const LiveClient ann = Client(kPerson, false);
+  const uint64_t id = Watch(ann);
+  for (int i = 0; i < 5; ++i) {
+    DrawLater();
+    Next(ann, id);
+  }
+  EXPECT_EQ(Said(kPerson).size(), 5u);
+}
+
+// Pictures take a while to be made.
+class SlowPicturesTest : public LiveTest {
+ protected:
+  void SetUp() override {
+    MakePicturesOn(slow_);
+    OpenTab();
+    GoTo("A page");
+    Draw(1280, 800);
+  }
+  void WatchFourTimes(const LiveClient& client) {
+    for (int i = 0; i < 4; ++i) {
+      Watch(client);
+    }
+  }
+  // All that are being made now are ready.
+  void Finish() {
+    slow_->RunDue();
+    Run();
+  }
+
+  const std::shared_ptr<TaskQueue> slow_ = std::make_shared<TaskQueue>();
+};
+
+TEST_F(SlowPicturesTest, LendsAtMostThreeToAllSubscriptions) {
+  const LiveClient ann = Client(kPerson);
+  WatchFourTimes(ann);
+  Finish();
+  Finish();
+  EXPECT_EQ(Said(kPerson).size(), 3u);
+  Do(ann, "pictures.release", {{"subscription", 1}, {"picture", 1}});
+  Finish();
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+}
+
+TEST_F(SlowPicturesTest, ASubscriptionThatEndsLeavesItsRoomToTheOthers) {
+  const LiveClient ann = Client(kPerson);
+  WatchFourTimes(ann);
+  Do(ann, "pictures.unsubscribe", {{"subscription", 2}});
+  Finish();
+  Finish();
+  EXPECT_EQ(Said(kPerson).size(), 3u);
+}
+
+TEST_F(SlowPicturesTest, OnlyFilesAreCounted) {
+  WatchFourTimes(Client(kPerson, false));
+  Finish();
+  EXPECT_EQ(Said(kPerson).size(), 4u);
+}
+
+TEST_F(LiveTabsTest, OnlyPeopleSeeUnderABlindfold) {
+  OpenTab();
+  GoTo("A page");
+  const LiveClient ann = Client(kPerson);
+  const LiveClient claude = Client(kAgent);
+  Watch(ann);
+  Watch(claude);
+  Blindfold(true, kPerson);
+  DrawLater();
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+  EXPECT_EQ(Said(kAgent), Lines{});
+  EXPECT_EQ(Do(claude, "pictures.subscribe", {{"tab", tab_}}).code(),
+            "blindfolded");
+  Blindfold(false, kPerson);
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, GivingBackEndsTheBlindfoldForWhoWatches) {
+  OpenTab();
+  GoTo("A page");
+  Watch(Client(kAgent));
+  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  Blindfold(true, kPerson);
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{});
+  CallAs(kPerson, "help.give-back", {{"session", session_}});
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, SaysThatTheTabIsGone) {
+  OpenTab();
+  const LiveClient ann = Client(kPerson);
+  const uint64_t id = Watch(ann);
+  Ask("tab.close", {{"tab", tab_}});
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(Said(kPerson), Lines{"pictures.ended"});
+  EXPECT_EQ(Do(ann, "pictures.next", {{"subscription", id}}).code(),
+            "unknown-subscription");
+}
+
+TEST_F(LiveTabsTest, ForgetsAClient) {
+  OpenTab();
+  GoTo("A page");
+  Watch(Client(kPerson));
+  live_->Forget(kPerson);
+  DrawLater();
+  EXPECT_EQ(Said(kPerson), Lines{});
+  // One that leaves before its subscription is there.
+  live_->Handle(Client(kPerson), "pictures.subscribe", {{"tab", tab_}}, {});
+  live_->Forget(kPerson);
+  Run();
+  EXPECT_EQ(Said(kPerson), Lines{});
+}
+
+TEST_F(LiveTabsTest, KeepsTheSessionInUse) {
+  OpenTab();
+  const LiveClient ann = Client(kPerson);
+  const uint64_t id = Watch(ann);
+  const auto unused = [this] {
+    return Ask("session.list").value()["sessions"][0]["unused_seconds"];
+  };
+  Pass(std::chrono::seconds(100));
+  EXPECT_EQ(unused(), 0);
+  Do(ann, "pictures.unsubscribe", {{"subscription", id}});
+  Pass(std::chrono::seconds(100));
+  EXPECT_EQ(unused(), 100);
+}
+
+// The whole way, with real threads and sockets.
+class LiveServerTest : public testing::Test {
+ protected:
+  LiveServerTest() {
+    On([this] {
+      services_.manager->OpenSession(
+          {}, [this](const OpenSessionResult& opened) {
+            services_.manager->OpenTab(
+                opened.session, {},
+                [this](const OpenTabResult& tab) { tab_.set_value(tab.tab); });
+            On([this] { Events().OnViewReady(1); });
+          });
+      On([this] {
+        Events().OnPrepared({}, {});
+        Events().OnStateChanged("ACTIVE");
+      });
+    });
+    registry_ = std::make_shared<CommandRegistry>(core_.queue(), events_);
+    server_ = std::make_unique<ApiServer>(
+        core_.queue(), registry_, events_,
+        LiveTabs::Create(services_, *events_, background_.queue()),
+        [](const Caller&) {}, [](const std::string&) {});
+    ApiOptions options;
+    options.websocket.emplace();
+    EXPECT_EQ(server_->Start(options, {runtime_.path()}), std::nullopt);
+  }
+  ~LiveServerTest() override {
+    server_.reset();
+    background_.Stop();
+    core_.Stop();
+  }
+
+  void On(std::function<void()> task) { core_.queue()->Post(std::move(task)); }
+  EngineSessionEvents& Events() { return *engine_->sessions.at(0)->events(); }
+
+  void Draw() {
+    PictureInfo info;
+    info.sequence = ++sequence_;
+    info.width = 64;
+    info.height = 32;
+    info.stride = 256;
+    engine_->sessions.at(0)->streams.at(0)->OnPicture(
+        info, [](uint8_t* pixels, size_t size) {
+          std::fill_n(pixels, size, uint8_t{0x40});
+          return true;
+        });
+  }
+
+  const TemporaryDirectory runtime_;
+  CoreThread core_;
+  CoreThread background_;
+  const std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
+  const SessionServices services_ = MakeSessionServices(
+      core_.queue(),
+      core_.queue(),
+      std::make_shared<SessionManager>(core_.queue(), engine_));
+  const std::shared_ptr<EventBus> events_ =
+      std::make_shared<EventBus>(core_.queue());
+  std::shared_ptr<CommandRegistry> registry_;
+  std::unique_ptr<ApiServer> server_;
+  std::promise<std::string> tab_;
+  uint64_t sequence_ = 0;
+};
+
+TEST_F(LiveServerTest, SendsFilesOnTheUnixSocket) {
+  const std::string tab = tab_.get_future().get();
+  UnixTestClient client(runtime_.path() / "t1000/api.sock");
+  client.SayHello("ann", "person");
+  EXPECT_EQ(client.Ask({{"id", 1},
+                        {"method", "pictures.subscribe"},
+                        {"params", {{"tab", tab}}}})["result"]["format"],
+            "bgra");
+  Draw();
+  EXPECT_EQ(client.Read().value_or(Json())["method"], "pictures.resized");
+  for (int number = 1; number <= 6; ++number) {
+    const Json message = client.Read().value_or(Json());
+    EXPECT_EQ(message["method"], "picture");
+    EXPECT_EQ(message["params"]["picture"], number);
+    const UniqueFd file = client.TakeFile();
+    std::string pixels(64 * 32 * 4, 'x');
+    EXPECT_EQ(pread(file.get(), pixels.data(), pixels.size(), 0),
+              ssize_t(pixels.size()));
+    EXPECT_EQ(pixels, std::string(pixels.size(), '\x40'));
+    client.Send({{"method", "pictures.release"},
+                 {"params", {{"subscription", 1}, {"picture", number}}}});
+    client.Send(
+        {{"method", "pictures.next"}, {"params", {{"subscription", 1}}}});
+    Draw();
+  }
+}
+
+TEST_F(LiveServerTest, SendsBinaryFramesOnTheWebSocket) {
+  const std::string tab = tab_.get_future().get();
+  const auto access = ParseJson([this] {
+    std::ostringstream text;
+    text << std::ifstream(runtime_.path() / "t1000/api.json").rdbuf();
+    return text.str();
+  }());
+  WebTestClient client(
+      (*access)["url"],
+      {{"Authorization", "Bearer " + (*access)["token"].get<std::string>()}});
+  client.Ask(
+      {{"id", 0},
+       {"method", "hello"},
+       {"params", {{"versions", {0}}, {"name", "ann"}, {"kind", "person"}}}});
+  EXPECT_EQ(client.Ask({{"id", 1},
+                        {"method", "pictures.subscribe"},
+                        {"params", {{"tab", tab}}}})["result"]["format"],
+            "jpeg");
+  Draw();
+  EXPECT_EQ(client.Read().value_or(Json())["method"], "pictures.resized");
+  EXPECT_NE(client.ReadBinary().find("\"picture\":1"), std::string::npos);
+  // Text again after it.
+  EXPECT_EQ(client.Ask({{"id", 2},
+                        {"method", "pictures.next"},
+                        {"params", {{"subscription", 1}}}})["result"],
+            Json::object());
+  Draw();
+  EXPECT_NE(client.ReadBinary().find("\"picture\":2"), std::string::npos);
+}
+
+}  // namespace
+}  // namespace t1000

@@ -85,6 +85,14 @@ Json StepProperty(const char* description) {
   return property;
 }
 
+// Viewers need these to show what there is. Steps and pictures say the same,
+// but a title counts from when T1000 hears of it: it may be from under a
+// blindfold.
+bool IsNewsForViewers(std::string_view event) {
+  return event == "session.opened" || event == "tab.opened" ||
+         event == "tab.address" || event == "tab.title";
+}
+
 // The picture as the recorder uses it. It keeps T1000's until it goes.
 Picture Read(const std::shared_ptr<const t1000_picture>& given) {
   const auto part = [&given](const t1000_pixels& pixels) {
@@ -208,8 +216,6 @@ class RecorderPlugin final : public plugin::Plugin {
   // Guarded by |mutex_|.
   std::map<std::string, Active> active_;  // By session.
   std::map<std::string, Tabs> tabs_;      // The same.
-  // Calls that open a tab, with their session.
-  std::map<uint64_t, std::string> openers_;
 
   std::optional<Worker> worker_;  // Last: its thread uses the rest.
 };
@@ -293,7 +299,7 @@ void RecorderPlugin::OnEvent(std::string_view name, std::string_view json) {
   }
   std::lock_guard lock(mutex_);
   if (name == "call.finished") {
-    bool waiting = !openers_.empty();
+    bool waiting = false;
     for (const auto& [session, active] : active_) {
       waiting |= active.recording->HasOpenCalls();
     }
@@ -330,9 +336,6 @@ void RecorderPlugin::OnStarted(const Json& data) {
     // This will fail, and there is nothing to see.
     call.tab.clear();
   }
-  if (command == "tab.open" || command == "popup.accept") {
-    openers_[call.id] = session;
-  }
   if (call.acts && !call.tab.empty()) {
     tabs.active = call.tab;
   }
@@ -347,12 +350,6 @@ void RecorderPlugin::OnFinished(const Json& data) {
     const auto found = data.find(name);
     return found == data.end() ? Json() : *found;
   };
-  if (const auto opener = openers_.extract(id); !opener.empty()) {
-    const std::string tab = TextOf(part("result"), "tab");
-    if (!tab.empty()) {
-      tabs_[opener.mapped()].active = tab;
-    }
-  }
   for (auto& [session, active] : active_) {
     if (active.recording->WaitsFor(id)) {
       active.recording->FinishCall({id, data.at("time_us"), part("result"),
@@ -375,7 +372,7 @@ void RecorderPlugin::OnSessionEvent(std::string_view name, Json data) {
   if (Active* const active = Find(session)) {
     if (name == "blindfold.on" || name == "blindfold.off") {
       active->recording->SetBlindfold(time_us, name == "blindfold.on");
-    } else {
+    } else if (!IsNewsForViewers(name)) {
       data.erase("session");
       data.erase("time_us");
       data.erase("number");
@@ -386,6 +383,15 @@ void RecorderPlugin::OnSessionEvent(std::string_view name, Json data) {
     } else if (name == "session.ended") {
       End(std::move(*active), time_us, {});
       active_.erase(session);
+    }
+  }
+  // What a person does in a viewer is no call, and calls under a blindfold are
+  // hidden, but not that there is another tab. Input is told of a moment later.
+  if ((name == "tab.opened" || name.starts_with("input.")) && !tab.empty() &&
+      !tabs_[session].ended.contains(tab)) {
+    tabs_[session].active = tab;
+    if (Active* const active = Find(session)) {
+      active->recording->SetActiveTab(tab, time_us);
     }
   }
   if (name == "session.ended") {

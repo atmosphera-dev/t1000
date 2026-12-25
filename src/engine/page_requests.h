@@ -138,9 +138,12 @@ class PageRequests {
   virtual void OnClipboardRead(EngineViewId view,
                                ClipboardBuffer buffer,
                                const std::string& format) = 0;
-  virtual const ClipboardContents& Clipboard(ClipboardBuffer buffer) const = 0;
-  // Never 0, and another number after every change.
-  virtual uint64_t ClipboardVersion(ClipboardBuffer buffer) const = 0;
+  // What the page in |view| may have of it now. Views can differ in that.
+  virtual const ClipboardContents& Clipboard(EngineViewId view,
+                                             ClipboardBuffer buffer) const = 0;
+  // Never 0, and another number after every change of that.
+  virtual uint64_t ClipboardVersion(EngineViewId view,
+                                    ClipboardBuffer buffer) const = 0;
 
   // The engine itself has given one of the fixed answers above.
   virtual void OnAnswered(EngineViewId view, std::string_view answer) = 0;

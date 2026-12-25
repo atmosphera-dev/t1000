@@ -127,8 +127,9 @@ class WebClient final : public ApiCarrier,
   }
 
   void Send(ApiMessage message) override {
+    socket_.binary(message->binary);
     socket_.async_write(
-        boost::asio::buffer(*message),
+        boost::asio::buffer(message->data),
         [self = shared_from_this(), message](const error_code& error, size_t) {
           if (error) {
             self->Close();
@@ -173,7 +174,6 @@ class WebClient final : public ApiCarrier,
     socket_.set_option(timeouts);
     // One frame for each message.
     socket_.auto_fragment(false);
-    socket_.text(true);
     socket_.async_accept(request,
                          [self = shared_from_this()](const error_code& error) {
                            if (error) {

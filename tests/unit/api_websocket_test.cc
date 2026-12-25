@@ -83,7 +83,10 @@ class ApiWebSocketTest : public testing::Test {
   const std::shared_ptr<CommandRegistry> registry_ =
       std::make_shared<CommandRegistry>(core_.queue(), events_);
   ApiServer server_{
-      core_.queue(), registry_, events_,
+      core_.queue(),
+      registry_,
+      events_,
+      nullptr,
       [this](const Caller& caller) { journal_.Add(caller.label + " left"); },
       [this](const std::string& line) { journal_.Add(line); }};
   std::string url_;
@@ -309,7 +312,7 @@ TEST_F(ApiWebSocketTest, UsesTheTokenAndThePortOfItsSettings) {
   server_.Stop();
 
   ApiServer second(
-      core_.queue(), registry_, events_, [](const Caller&) {},
+      core_.queue(), registry_, events_, nullptr, [](const Caller&) {},
       [](const std::string&) {});
   options.port = static_cast<uint16_t>(std::stoi(port));
   EXPECT_EQ(second.Start({.socket = false, .websocket = options}, environment_),

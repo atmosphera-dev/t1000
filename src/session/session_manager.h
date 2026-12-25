@@ -64,6 +64,10 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // An agent is about to do something other than input that the tab's page can
+  // answer by reading the clipboard, see SessionFiles. Input counts by itself.
+  void AgentActed(const std::string& tab);
+
   // The downloads, file pickers and clipboard of an open session, or null. Use
   // them on the core thread only. They may be kept, but are empty once the
   // session is closing.
@@ -170,11 +174,12 @@ class SessionManager {
   // RemoveObserver() reaches the core thread.
   ObserverId AddObserver(SessionObserver observer);
   void RemoveObserver(ObserverId observer);
-  // For what pages ask for. RemoveObserver() removes it too.
+  // For what pages ask for, and for news. RemoveObserver() removes them too.
   ObserverId AddNoticeObserver(NoticeObserver observer);
+  ObserverId AddNewsObserver(NewsObserver observer);
 
   // Observers are told of an event some time after it has happened. |period| is
-  // asked for SessionEvent::period or PageNotice::period right then, on the
+  // asked for the |period| of an event, notice or news right then, on the
   // core thread, with the session. It must not block or call the manager.
   void StampEvents(std::function<uint64_t(const std::string&)> period);
 

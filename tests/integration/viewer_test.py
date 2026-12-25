@@ -1,0 +1,359 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Watches the tabs of `t1000 serve` as a viewer does, over both connections.
+
+For the variables see serve_test.py.
+"""
+import unittest
+from pathlib import Path
+
+import api_test
+from check_test import COLOR
+from serve_test import WITH_RECORDER
+
+# A button that colors the page, and a field that colors it when the right text is in.
+FORM = """<!doctype html><title>form</title><style>
+html { background: rgb(1, 2, 3) }
+button, input { position: absolute; left: 200px; width: 400px; height: 40px }
+button { top: 100px } input { top: 200px }
+</style><button>Press</button><input><script>
+const color = value => document.documentElement.style.background = value;
+document.querySelector("button").onclick = event => color(event.detail == 2 ? "yellow" : "blue");
+document.querySelector("input").oninput = event => {
+  if (event.target.value == "H\u00e9llo W\u00f6rld") color("lime");
+};
+document.querySelector("input").onkeydown = event => {
+  if (event.key == "Enter") color("red");
+};
+</script>"""
+
+
+def color_at(about, pixels, x, y):
+    """Red, green and blue of a pixel of a "bgra" picture."""
+    start = (y * about["width"] + x) * 4
+    blue, green, red, _ = pixels[start:start + 4]
+    return red, green, blue
+
+
+class ViewerTestCase(api_test.ApiTestCase):
+    def serve_web(self):
+        return self.serve_api(api={"websocket": {"enabled": True}})
+
+    def show(self, client, path):
+        """Open a page in a new tab."""
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        return session, tab
+
+    def watch(self, viewer, tab, **wishes):
+        return viewer.call("pictures.subscribe", tab=tab, **wishes)["subscription"]
+
+    def picture_with(self, viewer, x, y, color):
+        """Look at pictures until one has this color there."""
+        while True:
+            about, pixels = viewer.next_picture()
+            if color_at(about, pixels, x, y) == color:
+                return about
+
+
+class WatchTest(ViewerTestCase):
+    def test_shows_the_pixels_of_a_still_page(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/color")
+        # The second one comes long after the page has drawn itself.
+        for name in ("one", "two"):
+            viewer = self.connect(name, "person")
+            self.watch(viewer, tab)
+            about = self.picture_with(viewer, 640, 400, COLOR)
+            self.assertEqual((about["width"], about["height"], about["format"]),
+                             (1280, 800, "bgra"))
+            self.assertEqual((about["page_width"], about["page_height"]), (1280, 800))
+        self.assert_stops(service)
+
+    def test_shows_images_over_the_websocket(self):
+        service = self.serve_web()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/color")
+        viewer = self.connect_web()
+        self.watch(viewer, tab, max_width=640)
+        about, image = viewer.next_picture()
+        self.assertEqual((about["width"], about["height"], about["format"]),
+                         (640, 400, "jpeg"))
+        self.assertTrue(image.startswith(b"\xff\xd8\xff") and image.endswith(b"\xff\xd9"))
+        self.assert_stops(service)
+
+    def test_follows_changes_of_the_tab(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/")
+        viewer = self.connect("viewer", "person")
+        self.watch(viewer, tab)
+        viewer.next_picture()
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        self.picture_with(viewer, 640, 400, COLOR)
+        agent.call("tab.resize", tab=tab, width=400, height=300, scale=2)
+        while (about := viewer.next_picture()[0])["page_width"] != 400:
+            pass
+        self.assertEqual((about["width"], about["height"], about["page_height"]),
+                         (800, 600, 300))
+        agent.call("tab.close", tab=tab)
+        with self.assertRaisesRegex(ConnectionError, "the tab is gone"):
+            while True:
+                viewer.next_picture()
+        self.assert_stops(service)
+
+    def test_a_blindfold_is_for_agents(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/")
+        viewer = self.connect("viewer", "person")
+        self.watch(viewer, tab)
+        self.watch(agent, tab)
+        viewer.call("blindfold.on", session=session)
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        self.picture_with(viewer, 640, 400, COLOR)
+        self.assert_fails("blindfolded", agent.call, "pictures.subscribe", tab=tab)
+        # What the agent has got until now is from before.
+        while agent.others:
+            message = agent.others.pop(0)
+            if message["method"] == "picture":
+                about = message["params"]
+                pixels = agent.carrier.take_picture(about)
+                self.assertNotEqual(color_at(about, pixels, 640, 400), COLOR)
+        self.assert_stops(service)
+
+
+class Person:
+    """The smallest viewer: shows one tab, and passes on what a person does there."""
+
+    def __init__(self, test, client, tab, **wishes):
+        self.test = test
+        self.client = client
+        self.subscription = test.watch(client, tab, **wishes)
+        self.about, _ = client.next_picture()
+
+    def pointer(self, action, x, y, **more):
+        """At a place of the page, given as it is without any scaling."""
+        scale = self.about["width"] / self.about["page_width"]
+        self.client.notify("input.pointer", subscription=self.subscription, action=action,
+                           picture=self.about["picture"], x=x * scale, y=y * scale, **more)
+
+    def click(self, x, y, **more):
+        for action in ("move", "down", "up"):
+            self.pointer(action, x, y, **more)
+
+    def key(self, key, code):
+        for action in ("down", "up"):
+            self.client.notify("input.key", subscription=self.subscription, action=action,
+                               key=key, code=code)
+
+    def text(self, method, text):
+        self.client.notify(f"input.{method}", subscription=self.subscription, text=text)
+
+    def wait_for(self, color):
+        self.about = self.test.picture_with(self.client, 20, 20, color)
+
+
+class HelpTest(ViewerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.pages["/form"] = FORM
+
+    def test_a_person_helps(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, _ = self.show(agent, "/form")
+        agent.call("help.ask", session=session, reason="Greet the world.")
+
+        # A viewer that starts now finds what there is, and where it is needed.
+        viewer = self.connect("viewer", "person")
+        viewer.call("events.subscribe",
+                    prefixes=["session.", "tab.", "help.", "blindfold.", "input."])
+        (known,) = viewer.call("session.list")["sessions"]
+        (tab,) = known["tabs"]
+        self.assertEqual((tab["title"], tab["url"]), ("form", self.server.url("/form")))
+        self.assertEqual(known["help"]["reason"], "Greet the world.")
+        self.assertFalse(known["blindfold"])
+
+        person = Person(self, viewer, tab["tab"])
+        viewer.call("help.take", session=session)
+        person.click(400, 120)
+        person.wait_for((0, 0, 255))
+        person.click(400, 220)
+        person.key("H", "KeyH")
+        person.key("\u00e9", "Digit2")
+        person.key("l", "KeyL")
+        person.key("l", "KeyL")
+        person.text("text", "o ")
+        person.text("paste", "W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        person.key("Enter", "Enter")
+        # Right behind the last key: it has to arrive before the session is given back.
+        viewer.call("help.give-back", session=session)
+        person.wait_for((255, 0, 0))
+
+        help_given = agent.call("help.status", session=session)
+        self.assertEqual(help_given["state"], "given-back")
+        done = [(action["event"], action.get("text") or action.get("keys"))
+                for action in help_given["actions"] if action["event"].startswith("input.")]
+        self.assertEqual(done, [("input.click", None), ("input.click", None),
+                                ("input.type", "H\u00e9llo "), ("input.paste", "W\u00f6rld"),
+                                ("input.press", "Enter")])
+        self.assert_stops(service)
+
+    def test_a_person_types_under_a_blindfold(self):
+        service = self.serve_web()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        agent.call("events.subscribe", prefixes=[""])
+        agent.call("help.ask", session=session, reason="Log in.")
+        viewer = self.connect_web()
+        watcher = self.connect("watcher", "person")
+        self.watch(watcher, tab)
+        person = Person(self, viewer, tab, max_width=640)
+        self.assertEqual(person.about["width"], 640)
+        viewer.call("help.take", session=session)
+        viewer.call("blindfold.on", session=session)
+        person.click(400, 220)
+        person.text("text", "H\u00e9llo W\u00f6rld")
+        self.picture_with(watcher, 20, 20, (0, 255, 0))
+        viewer.call("help.give-back", session=session)
+        self.assertTrue(agent.call("help.status", session=session)["note"].endswith(
+            "A blindfold hides some or all of what the person did."))
+        self.assertNotIn("llo", str(agent.events))
+        self.assert_stops(service)
+
+    def test_people_get_what_a_blindfold_hides(self):
+        self.server.pages["/bank"] = FORM.replace("</button>", """</button>
+            <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
+               href="data:text/plain,4711" download="statement.txt">Statement</a>""")
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        agent.call("events.subscribe", prefixes=[""])
+        viewer = self.connect("viewer", "person")
+        viewer.call("events.subscribe", prefixes=["tab.", "input.", "clipboard.", "download."])
+        person = Person(self, viewer, tab)
+
+        viewer.call("blindfold.on", session=session)
+        address = self.server.url("/bank")
+        viewer.call("tab.goto", tab=tab, url=address)
+        person.wait_for((1, 2, 3))
+        person.click(400, 220)
+        person.text("paste", "H\u00e9llo W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        self.assertEqual(viewer.call("clipboard.read", session=session)["text"],
+                         "H\u00e9llo W\u00f6rld")
+        person.click(220, 315)
+        heard = {}
+        while "download.ended" not in heard:
+            event = viewer.next_event()
+            heard[event["name"]] = event["data"]
+        self.assertEqual(heard["tab.address"]["url"], address)
+        self.assertEqual(heard["download.ended"]["name"], "statement.txt")
+        viewer.call("blindfold.off", session=session)
+
+        # People find all of it afterwards but the clipboard, and agents nothing.
+        (download,) = viewer.call("download.list", session=session)["downloads"]
+        self.assertEqual(viewer.call("download.read", session=session,
+                                     download=download["download"])["text"], "4711")
+        self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], address)
+        self.assertEqual(viewer.call("clipboard.read", session=session), {"empty": True})
+        found = [agent.call("session.list"), agent.call("download.list", session=session),
+                 agent.call("clipboard.read", session=session),
+                 agent.call("events.read", session=session), agent.events]
+        for secret in ("/bank", "statement", "4711", "llo W"):
+            self.assertNotIn(secret, str(found))
+        # The connection of the person goes on as before.
+        viewer.events.clear()
+        person.click(400, 220)
+        while viewer.next_event()["name"] != "input.click":
+            pass
+        self.assert_stops(service)
+
+    def test_a_private_paste_arrives_before_the_session_is_given_back(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        for _ in range(5):
+            agent.call("tab.goto", tab=tab, url=self.server.url("/form"))
+            agent.call("help.ask", session=session, reason="Log in.")
+            viewer = self.connect("viewer", "person")
+            person = Person(self, viewer, tab)
+            viewer.call("help.take", session=session)
+            viewer.call("blindfold.on", session=session)
+            person.click(400, 220)
+            person.text("paste", "H\u00e9llo W\u00f6rld")
+            # This empties the clipboard.
+            viewer.call("help.give-back", session=session)
+            person.wait_for((0, 255, 0))
+            viewer.close()
+        self.assert_stops(service)
+
+    def test_what_is_held_goes_up_when_the_viewer_leaves(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        self.server.pages["/button"] = FORM.replace("</script>", """
+            document.onmousedown = () => color("blue");
+            document.onmouseup = () => color("lime");
+            </script>""")
+        _, tab = self.show(agent, "/button")
+        self.watch(agent, tab)
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        person.pointer("down", 700, 500)
+        self.picture_with(agent, 20, 20, (0, 0, 255))
+        viewer.close()
+        self.picture_with(agent, 20, 20, (0, 255, 0))
+        self.assert_stops(service)
+
+
+@unittest.skipUnless(WITH_RECORDER, "built without the recorder")
+class RecordingTest(ViewerTestCase):
+    def test_a_recording_has_only_what_agents_may_see_of_a_viewer(self):
+        self.server.pages["/bank"] = FORM
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/color")
+        agent.call("tab.open", session=session)
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        recording = agent.call("recording.start", session=session)
+        person.click(20, 20)
+
+        viewer.call("blindfold.on", session=session)
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/bank"))
+        person.wait_for((1, 2, 3))
+        person.click(400, 220)
+        person.text("paste", "H\u00e9llo W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        # What is still there would be seen by all.
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        viewer.call("blindfold.off", session=session)
+
+        viewer.call("session.list")
+        person.about = self.picture_with(viewer, 640, 400, COLOR)
+        agent.call("page.read", tab=tab)
+        viewer.call("events.subscribe", prefixes=["input."])
+        person.click(30, 30)
+        viewer.next_event()
+        agent.call("page.press", tab=tab, keys="Tab")
+        stopped = agent.call("recording.stop", session=session)
+        self.assertNotIn("problems", stopped)
+        files = {file: file.read_bytes() for file in Path(recording["folder"]).rglob("*")
+                 if file.is_file()}
+        self.assertGreaterEqual(len(files), 4)
+        for secret in ("/bank", "llo W"):
+            for file, content in files.items():
+                self.assertNotIn(secret.encode(), content, file)
+        lines = agent.call("recording.steps", recording=stopped["recording"])["steps"]
+        told = [line.get("command") or line.get("type") or line["kind"] for line in lines]
+        self.assertEqual([line for line in told if not line.startswith("page.loaded")],
+                         ["input.click", "paused", "blindfold.on", "resumed", "page.read",
+                          "input.click", "page.press"])
+        self.assert_stops(service)
+
+
+if __name__ == "__main__":
+    unittest.main()

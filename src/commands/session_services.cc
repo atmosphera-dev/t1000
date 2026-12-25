@@ -9,12 +9,6 @@
 #include "session/journal_feed.h"
 
 namespace t1000 {
-namespace {
-
-const std::string kAgentInput = "agent ";
-
-}  // namespace
-
 SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
                                     std::shared_ptr<TaskQueue> background,
                                     std::shared_ptr<SessionManager> manager) {
@@ -56,15 +50,6 @@ void LetGoOf(const SessionServices& services, const Caller& caller) {
           manager->ReleaseInput(session.session, name);
         }
       });
-}
-
-std::string InputCaller(const Caller& caller) {
-  return (caller.kind == CallerKind::kPerson ? "person " : kAgentInput) +
-         caller.label;
-}
-
-bool IsInputOfAgent(const std::string& name) {
-  return name.starts_with(kAgentInput);
 }
 
 }  // namespace t1000

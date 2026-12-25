@@ -33,6 +33,12 @@ void ForwardCursors(SessionManager& manager,
                     std::shared_ptr<Sharing> sharing,
                     std::shared_ptr<EventBus> events);
 
+// Emits "session.opened", "tab.opened", "tab.address" and "tab.title" for those
+// who show the sessions to somebody; what a blindfold hides for people only.
+void ForwardNews(SessionManager& manager,
+                 std::shared_ptr<Sharing> sharing,
+                 std::shared_ptr<EventBus> events);
+
 // What the commands and events say for each thing the manager may tell:
 CommandResult DescribeOpenedSession(const OpenSessionResult& opened);
 CommandResult DescribeOpenedTab(const OpenTabResult& opened);

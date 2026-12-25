@@ -73,9 +73,10 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   EXPECT_EQ(list[0]["storage"], "memory");
   EXPECT_EQ(list[0]["state"], "open");
   EXPECT_EQ(list[0]["unused_seconds"], 0);
-  EXPECT_EQ(
-      list[0]["tabs"],
-      Json::array({{{"tab", tab}, {"state", "open"}, {"title", "A page"}}}));
+  EXPECT_EQ(list[0]["tabs"], Json::array({{{"tab", tab},
+                                           {"state", "open"},
+                                           {"title", "A page"},
+                                           {"url", "http://a/"}}}));
 
   const CallAnswer closed_tab = Call("tab.close", {{"tab", tab}});
   Engine(0).OnViewClosed(1, "closed");
@@ -85,8 +86,10 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   Engine(0).OnClosed("closed");
   Run();
   EXPECT_EQ(closed.value(), Json({{"forced", false}}));
-  EXPECT_EQ(EventNames(), (std::vector<std::string>{"page.loaded", "tab.ended",
-                                                    "session.ended"}));
+  EXPECT_EQ(EventNames(),
+            (std::vector<std::string>{"session.opened", "tab.opened",
+                                      "tab.address", "tab.title", "page.loaded",
+                                      "tab.ended", "session.ended"}));
   EXPECT_EQ(Call("session.close", {{"session", session}}).code(), "");
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
 }
@@ -273,6 +276,127 @@ TEST_F(SessionCommandsTest, TellsOfTheCursorButNotUnderABlindfold) {
   for (const Event& event : emitted_) {
     EXPECT_NE(event.name, "tab.cursor");
   }
+}
+
+// What a viewer hears and sees of a session.
+class ViewerNewsTest : public SessionCommandTest {
+ protected:
+  // The names and texts of the news, of those who may see all or of agents.
+  static std::vector<std::string> News(std::vector<Event>& heard) {
+    std::vector<std::string> lines;
+    for (const Event& event : std::exchange(heard, {})) {
+      for (const char* name : {"name", "url", "title"}) {
+        if (event.data.contains(name) && event.data.contains("session") &&
+            !event.name.starts_with("popup.")) {
+          lines.push_back(event.name + " " +
+                          event.data[name].get<std::string>());
+        }
+      }
+      if (event.name == "tab.opened") {
+        lines.push_back(event.name);
+      }
+    }
+    return lines;
+  }
+  Json List(const Caller& caller = kPerson) {
+    return CallAs(caller, "session.list").value()["sessions"][0];
+  }
+};
+
+TEST_F(ViewerNewsTest, TellsWhatThereIsToWatch) {
+  OpenTab({{"name", "shopping"}});
+  EXPECT_FALSE(List()["tabs"][0].contains("url"));
+  GoTo("Shop");
+  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
+                                "session.opened shopping", "tab.opened",
+                                "tab.address http://a/", "tab.title Shop"}));
+  EXPECT_EQ(List()["tabs"][0]["url"], "http://a/");
+  EXPECT_EQ(List()["name"], "shopping");
+}
+
+TEST_F(ViewerNewsTest, HidesAddressAndTitleFromAgentsUnderABlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true, kPerson);
+  emitted_.clear();
+  people_heard_.clear();
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://bank/"}});
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{});
+  EXPECT_EQ(
+      News(people_heard_),
+      (std::vector<std::string>{"tab.address http://bank/", "tab.title Bank"}));
+  EXPECT_FALSE(List(kAgent)["tabs"][0].contains("url"));
+  EXPECT_EQ(List(kPerson)["tabs"][0]["url"], "http://bank/");
+}
+
+TEST_F(ViewerNewsTest, KnowsTheAddressOfAPopup) {
+  OpenTab();
+  GoTo("Shop");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  const std::string popup = services.journals->Read(session_, 0)
+                                .entries.back()
+                                .event.details.at("popup");
+  emitted_.clear();
+  Ask("popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
+                                "tab.opened", "tab.address http://pay/"}));
+  EXPECT_EQ(List()["tabs"][1]["url"], "http://pay/");
+}
+
+TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true, kPerson);
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://bank/"}});
+  Load("Bank");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  ASSERT_EQ(people_heard_.back().name, "popup.offered");
+  const std::string popup = people_heard_.back().data["popup"];
+  Blindfold(false, kPerson);
+  emitted_.clear();
+  people_heard_.clear();
+  // The person accepts it when agents may see again.
+  CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{"tab.opened"});
+  EXPECT_EQ(News(people_heard_), (std::vector<std::string>{
+                                     "tab.opened", "tab.address http://pay/"}));
+  const Json for_agents = List(kAgent)["tabs"];
+  EXPECT_EQ(for_agents.size(), 2u);
+  for (const Json& tab : for_agents) {
+    EXPECT_FALSE(tab.contains("url")) << tab;
+  }
+  emitted_.clear();
+  const Json tabs = List(kPerson)["tabs"];
+  EXPECT_EQ(tabs[0]["url"], "http://bank/");
+  EXPECT_EQ(tabs[1]["url"], "http://pay/");
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("http://"), std::string::npos)
+        << event.name << " " << event.data;
+  }
+  // The next one is for all again.
+  GoTo("Shop");
+  EXPECT_EQ(List(kAgent)["tabs"][0]["url"], "http://a/");
+}
+
+TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
+  OpenTab();
+  EXPECT_FALSE(List().contains("help"));
+  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  EXPECT_EQ(List()["help"], Json({{"state", "waiting"},
+                                  {"reason", "Log in."},
+                                  {"asked_by", "claude"}}));
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  EXPECT_EQ(List()["help"]["state"], "taken");
+  EXPECT_EQ(List()["help"]["helper"], "Ann");
+  CallAs(kPerson, "help.give-back", {{"session", session_}});
+  EXPECT_FALSE(List().contains("help"));
 }
 
 TEST(DescribeSessionsTest, NamesEveryState) {

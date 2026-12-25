@@ -260,14 +260,15 @@ CommandDefinition WriteClipboardCommand(const SessionServices& services) {
       {{"text", TextProperty("The text.")},
        {"html", TextProperty("The same with its format, for pages that take "
                              "that.")}},
-      {"text"}, [](SessionFiles& files, const Caller&, const Json& parameters) {
+      {"text"},
+      [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         ClipboardContents contents;
         contents.formats["text/plain"] = parameters["text"];
         if (parameters.contains("html")) {
           contents.formats["text/html"] = parameters["html"];
         }
         // The names of the formats are right, so there is only one error.
-        return files.WriteClipboard(std::move(contents))
+        return files.WriteClipboard(caller, std::move(contents))
                    ? Failed("too-large",
                             "The clipboard holds at most " +
                                 std::to_string(kClipboardLimit >> 20) +

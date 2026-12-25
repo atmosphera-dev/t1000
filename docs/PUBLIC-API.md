@@ -1,7 +1,7 @@
 # T1000's public API
 
-Any program can use a running T1000: open sessions, go to pages, and hear what
-happens. This document is all you need to write a client.
+Any program can use a running T1000: open sessions, go to pages, hear what happens, watch,
+and pass on what a person does. This document is all you need to write a client.
 [examples/t1000_client.py](examples/t1000_client.py) is a small one in Python that
 needs nothing else.
 
@@ -45,7 +45,7 @@ Show the token in one of two ways:
 - as `token` in the parameters of the `hello`, which web pages have to use because
   they cannot set headers.
 
-Each message is one text frame, in both directions. T1000 sends no parts of messages
+Each message is one text frame, in both directions. Live pictures come as binary frames. T1000 sends no parts of messages
 but accepts them. A client that has not said `hello` 30 seconds after it connected is cut
 off, and at most 64 such clients can be there at a time: one more, and the oldest of them
 is cut off. T1000 sends a ping after about 2.5 minutes without a sign of life, and cuts the
@@ -92,7 +92,7 @@ does the same.
 | Field | Meaning |
 |---|---|
 | `id` | A string or an integer of your choice. The answer has the same one |
-| `method` | `hello`, `events.subscribe`, or the name of a command |
+| `method` | `hello`, `events.subscribe`, a method of "Live pictures" or "A person's input", or the name of a command |
 | `params` | An object. Can be left out if it is empty |
 
 T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
@@ -122,7 +122,8 @@ one, wait for its answer.
  "params": {"name": "tab.crashed", "data": {"session": "s-1", "tab": "t-1"}}}
 ```
 
-`event` is the only `method` T1000 sends. Ignore others.
+Besides `event`, T1000 sends messages about live pictures and input, which are described
+there. Ignore others.
 
 ## Say hello
 
@@ -142,7 +143,8 @@ The first message must be this request:
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "result": {"version": 0, "unstable": true,
- "t1000": "0.1.0", "features": ["commands", "events"], "caller": "my-viewer #3"}}
+ "t1000": "0.1.0", "features": ["commands", "events", "pictures", "input"],
+ "caller": "my-viewer #3"}}
 ```
 
 | Result | Meaning |
@@ -150,7 +152,7 @@ The first message must be this request:
 | `version` | The version to speak from now on: the newest that both know |
 | `unstable` | `true` if this version may still change |
 | `t1000` | The version of T1000 |
-| `features` | What this T1000 offers. `commands` and `events` are described here. Ignore names you do not know |
+| `features` | What this T1000 offers. `commands`, `events`, `pictures` and `input` are described here. Ignore names you do not know |
 | `caller` | The name of this connection inside T1000. No other connection has the same |
 
 If anything is wrong with the first message, T1000 answers with an error and closes
@@ -179,7 +181,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
@@ -231,7 +233,10 @@ from the start of the recording.
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
-of `tab`, `state` and `title`. A `state` is `starting`, `open` or `closing`.
+of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
+or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
+For an agent, an address from under a blindfold is left out, also when that is over. A
+`state` is `starting`, `open` or `closing`.
 `protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
 `limits`, which describe how the session is locked in.
 
@@ -268,7 +273,11 @@ connection gets no events.
 
 | Event | `data` |
 |---|---|
+| `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
+| `tab.opened` | `session`, `tab` |
+| `tab.address` | `session`, `tab`, `url`: somebody has asked for this address |
+| `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
@@ -277,7 +286,7 @@ connection gets no events.
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
-| `input.*` | `session`, `tab`, `by`, `by_kind`, and the parameters of what a person did with `page.act` and the like |
+| `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
@@ -293,10 +302,15 @@ session has a blindfold, only clients of the kind `person` get the events about 
 pages; these have no `number`. Agents get what is left.
 
 What a session keeps from under a blindfold stays hidden from agents when that is over:
-downloads, file pickers and popups. An event about a call by a person who gets such a
-thing has `hidden` instead of the result for them. The clipboard is emptied when the
+addresses, downloads, file pickers and popups. An event about a call by a person who gets
+such a thing has `hidden` instead of the result for them. The clipboard is emptied when the
 blindfold ends, if its content was copied under it. A person who still needs the text
 copies it again.
+
+While the blindfold is on, a page gets such content only for a person: the last input of
+its tab must be a person's, and no agent may have acted on the tab since the copy. To all
+other pages the clipboard is empty. A person who wants to paste there copies it again. An
+agent can still paste what it has written itself with `clipboard.write`.
 
 T1000 believes a client that says it is a person. So do not give the API's token, or
 the account that T1000 runs as, to an agent that must not see what a blindfold hides.
@@ -308,10 +322,188 @@ and `number`. In an error it is `data.events`.
 Events and answers come in the order in which T1000 learned of them. The
 `call.finished` of a call comes before its answer.
 
+## Live pictures
+
+A client can watch a tab. This is made for programs that show it to a person.
+
+```json
+{"jsonrpc": "2.0", "id": 3, "method": "pictures.subscribe",
+ "params": {"tab": "t-1", "formats": ["webp", "jpeg"], "max_width": 1280, "rate": 30}}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `tab` | The tab to watch |
+| `formats`? | What the client can take, the best first. T1000 uses the first one that it has for this connection. Without it: `bgra` on the Unix socket and `jpeg` on the WebSocket |
+| `max_width`?, `max_height`? | T1000 makes larger pictures smaller, in proportion, before it sends them. In pixels |
+| `rate`? | The most pictures in a second, 1 to 60. Without it: 30 |
+
+| Format | Where | What it is |
+|---|---|---|
+| `bgra` | Unix socket | Pixels without compression: 4 bytes each, blue, green, red and alpha, the rows from the top without space between them. The colors are already multiplied by alpha |
+| `jpeg` | Both | A JPEG file. Transparent pages lie on white |
+| `webp` | Both, if this T1000 was built with it | A WebP file, smaller but slower to make |
+
+The result has the `subscription`, a number to use in what follows, and the `format`. If
+T1000 has none of the formats, the error is `no-format`, and `details.formats` has those it
+has.
+
+The first picture comes at once, also of a page that does not change. A tab that has not
+shown any page yet sends its first picture when it does. An open drop-down list is part of
+the picture.
+
+### Get the next one
+
+T1000 sends one picture and then waits until the client asks for another:
+
+```json
+{"jsonrpc": "2.0", "method": "pictures.next", "params": {"subscription": 1}}
+```
+
+The next picture comes when the tab shows something new, and is the newest there is then.
+What came between is skipped. So a slow client gets fewer pictures, never old ones. Each
+`pictures.next` stands for one picture. Over a long distance, ask for two or three
+at the start, so that the next one is already on its way while you draw.
+
+`pictures.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
+
+These three have nothing to say in an answer, so leave out the `id`. With an `id` the
+result is `{}`.
+
+### On the WebSocket
+
+Each picture is one binary frame. No other binary frames come from T1000.
+
+| Bytes | Content |
+|---|---|
+| 4 | The length of the description, an unsigned number, most significant byte first |
+| That many | The description, JSON in UTF-8 |
+| The rest | The picture |
+
+### On the Unix socket
+
+Each picture is a message like an event, and its pixels or its file are in shared memory:
+
+```json
+{"jsonrpc": "2.0", "method": "picture",
+ "params": {"subscription": 1, "picture": 5, "format": "bgra", "size": 4096000,
+            "width": 1280, "height": 800, "page_width": 1280, "page_height": 800}}
+```
+
+A file descriptor comes with the first byte of this message (with its length, that is), as
+`SCM_RIGHTS`. Read with `recvmsg` all the time, put the descriptors you get into a queue,
+and take the oldest for each `picture`. It is a sealed memfd with `size` bytes, which nobody
+can change any more: map it for reading, and close it when you are done.
+
+Then say so. At most 3 pictures can be with a client; T1000 sends no more until one is back:
+
+```json
+{"jsonrpc": "2.0", "method": "pictures.release", "params": {"subscription": 1, "picture": 5}}
+```
+
+This also works after the subscription has ended.
+
+### The description
+
+| Field | Meaning |
+|---|---|
+| `subscription` | The number from the result of `pictures.subscribe` |
+| `picture` | The number of the picture, from 1 in each subscription |
+| `format` | As above |
+| `size` | How many bytes the picture has |
+| `width`, `height` | Of the picture, in pixels |
+| `page_width`, `page_height` | Of what the tab shows, in CSS pixels |
+
+Two messages tell what else happens to a subscription:
+
+| `method` | `params` | When |
+|---|---|---|
+| `pictures.resized` | `subscription`, `width`, `height`, `page_width`, `page_height` | Before the first picture, and before each one with another size |
+| `pictures.ended` | `subscription` | The tab is gone. Nothing more comes |
+
+While a session has a blindfold, people go on seeing. For agents, `pictures.subscribe` ends as
+`blindfolded`, and those who watch already get no pictures until it is over.
+
+A session does not end for lack of use while somebody watches one of its tabs.
+
+## A person's input
+
+These messages pass on what a person does with a mouse and a keyboard. They are meant for
+the tab the person is looking at, so all of them have its `subscription`. Leave out the
+`id`: a moving mouse then costs one short message for each step, and nothing comes back.
+
+| Method | Parameters besides `subscription` |
+|---|---|
+| `input.pointer` | `action` (`move`, `down` or `up`), `picture`, `x`, `y`, `button`? (`left`, `middle` or `right`), `clicks`? |
+| `input.wheel` | `picture`, `x`, `y`, `right`?, `down`? |
+| `input.key` | `action` (`down` or `up`), `key`, `code` |
+| `input.text` | `text` |
+| `input.paste` | `text` |
+
+- **Positions** are in pixels of the picture that the person saw, from its upper left corner,
+  and `picture` is its number. T1000 finds the place on the page, whatever size the picture
+  had. Fractions are fine. `right` and `down` say how far the wheel moves the page, in the
+  same pixels; less than 0 is left and up.
+- **Clicks:** send `down` and `up`. `clicks` is 2 for the second click of a double-click and 3
+  for the third of three, for `down` and for `up`. Without it: 1.
+- **Keys** have the names that browsers use: `key` and `code` of a `KeyboardEvent`, so a web
+  page can pass on what it gets. Send `down` again while a key repeats. The `key` counts for
+  what is typed, so every keyboard layout works; `code` says which key it was.
+  Keys that T1000 does not know are ignored.
+- **Text** goes in where the cursor is, at once and in any script. Use it for what an input
+  method or a phone's keyboard has composed, and leave out keys with the names `Process`,
+  `Dead` and `Unidentified`.
+- **Paste** puts the text into the clipboard of the session and presses Control+v there. Do not
+  send the keys of the person's own Control+v as well.
+
+Everything arrives in the order in which it was sent, also with commands like `help.give-back`
+in between, and nothing of an agent gets into the middle of it. If the page is slow, moves and
+turns of the wheel that still wait are put together. Clicks, keys and text never are.
+After an `input.paste`, such a command and another paste wait until the page has the text,
+a quarter of a second as a rule, and 2 seconds if the page does not want it.
+
+What is held when the client leaves or the subscription ends is let go of; input that was sent
+before `pictures.unsubscribe` still arrives. If your window loses
+the keyboard, send `up` for the keys that are down.
+
+If something could not be passed on, this comes, because there is no answer that could say so:
+
+```json
+{"jsonrpc": "2.0", "method": "input.failed",
+ "params": {"subscription": 1, "code": "no-answer", "message": "The page is too busy to take input. ...",
+            "lost": 4}}
+```
+
+A message with wrong parameters is not told about in this way. While you write a client,
+send an `id`: then you get an answer, once the browser has taken the input.
+
+What still waited is then dropped too, and held keys and buttons are let go of: `lost` is how
+many messages that were. The codes are those of `page.click` below, and `helping` for an
+agent while a person helps.
+
+The agent can see what a person did, unless there is a blindfold: as the events
+`input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
+letters come together as one text, and the steps of a moving mouse are left out.
+
+## A viewer, step by step
+
+1. Connect, and say `hello` with the `kind` `person`.
+2. `events.subscribe` with `session.`, `tab.`, `page.`, `help.` and `blindfold.`, then
+   `session.list`. Events that came in between may tell what the list has already.
+3. Show the sessions by `name`, with the `title` and `url` of their tabs. A `help` in the list,
+   or the event `help.asked`, says where somebody is wanted, and why.
+4. `pictures.subscribe` for the tab the person chooses, and draw what comes.
+5. `help.take`. Now the agent waits. Pass on what the person does as `input.`.
+6. `blindfold.on` hides the session from agents while the person types something private.
+7. `help.give-back`. This also ends the blindfold.
+
+[examples/t1000_client.py](examples/t1000_client.py) can take pictures on the Unix socket.
+
 ## Read all the time
 
 T1000 never waits for a client, so read even when you expect nothing.
 
+- **Pictures** wait for you: see "Live pictures".
 - **Events:** if more than 1000 wait for a client, the oldest go. An `events.dropped`
   comes in their place and says how many went. You get it whatever your prefixes are.
 - **Answers** are never dropped while the connection lasts. If 64 MiB or more already wait for a client when the
@@ -360,6 +552,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
+| `pictures.*`, `input.*` | `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |

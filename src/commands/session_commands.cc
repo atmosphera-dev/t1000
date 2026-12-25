@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "commands/event_json.h"
+#include "commands/help_commands.h"
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -234,6 +235,9 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
       result.tells = FirstOf(EventOf(outcome), tab, before);
       reply(result);
     };
+    if (call.caller.kind == CallerKind::kAgent) {
+      services.manager->AgentActed(tab);
+    }
     services.manager->GoToUrl(
         tab, call.parameters["url"],
         [services, tab, read, answer](const NavigationResult& navigation) {
@@ -395,24 +399,33 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
     for (const TabInfo& tab : session.tabs) {
       Json described = {{"tab", tab.tab}, {"state", StateName(tab.state)}};
       if (may_see) {
-        const bool shown =
-            !tab.title_is_private || caller.kind == CallerKind::kPerson;
-        described["title"] = shown ? tab.title : "";
-        has_private |= tab.title_is_private;
+        const bool is_person = caller.kind == CallerKind::kPerson;
+        described["title"] =
+            is_person || !tab.title_is_private ? tab.title : "";
+        if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
+          described["url"] = tab.url;
+        }
+        has_private |= tab.title_is_private || tab.url_is_private;
       }
       tabs.push_back(std::move(described));
     }
-    list.push_back(
-        {{"session", session.session},
-         {"blindfold", sharing.HasBlindfold(session.session)},
-         {"name", session.name},
-         {"storage", StorageName(session.storage)},
-         {"state", StateName(session.state)},
-         {"protection", ProtectionJson(session.protection)},
-         {"tabs", std::move(tabs)},
-         {"unused_seconds",
-          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
-              .count()}});
+    Json shown = {
+        {"session", session.session},
+        {"blindfold", sharing.HasBlindfold(session.session)},
+        {"name", session.name},
+        {"storage", StorageName(session.storage)},
+        {"state", StateName(session.state)},
+        {"protection", ProtectionJson(session.protection)},
+        {"tabs", std::move(tabs)},
+        {"unused_seconds",
+         std::chrono::duration_cast<std::chrono::seconds>(session.unused)
+             .count()}};
+    const HelpInfo help = sharing.Help(caller, session.session);
+    if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
+      shown["help"] = HelpJson(help);
+      shown["help"].erase("note");  // For agents who have asked.
+    }
+    list.push_back(std::move(shown));
   }
   CommandResult result = Succeeded({{"sessions", std::move(list)}});
   result.is_private = has_private;
@@ -475,6 +488,42 @@ void ForwardCursors(SessionManager& manager,
                    {"cursor", event.cursor}},
                   hidden ? EventReaders::kPeople : EventReaders::kAll});
   });
+}
+
+void ForwardNews(SessionManager& manager,
+                 std::shared_ptr<Sharing> sharing,
+                 std::shared_ptr<EventBus> events) {
+  manager.AddNewsObserver(
+      [sharing = std::move(sharing),
+       events = std::move(events)](const SessionNews& news) {
+        Event event{"", {{"session", news.session}}};
+        if (!news.tab.empty()) {
+          event.data["tab"] = news.tab;
+        }
+        switch (news.kind) {
+          case SessionNews::Kind::kSessionOpened:
+            event.name = "session.opened";
+            event.data["name"] = news.text;
+            return events->Emit(event);
+          case SessionNews::Kind::kTabOpened:
+            event.name = "tab.opened";
+            return events->Emit(event);
+          case SessionNews::Kind::kAddressAsked:
+            event.name = "tab.address";
+            event.data["url"] = news.text;
+            break;
+          case SessionNews::Kind::kTitleChanged:
+            event.name = "tab.title";
+            event.data["title"] = news.text;
+            break;
+        }
+        // These tell of the page.
+        if (sharing->HasBlindfold(news.session) ||
+            sharing->Period(news.session) != news.period) {
+          event.readers = EventReaders::kPeople;
+        }
+        events->Emit(event);
+      });
 }
 
 }  // namespace t1000

@@ -39,6 +39,12 @@ const PRIVATE: &str = "<!doctype html><title>Yours</title>
 <button onclick=\"box.select();document.execCommand('copy')\">Copy it</button>
 <a href=/private.csv>Statement</a><textarea id=box>";
 
+/// Has a paste button of its own.
+const PASTE: &str = "<!doctype html><title>Paste</title><label>Field <input></label>
+<button onclick=\"navigator.clipboard.readText().then(
+text=>out.textContent='Got <'+text+'>',error=>out.textContent='No: '+error)\">Paste here</button>
+<p id=out>";
+
 const OPENER: &str = "<!doctype html><title>Opener</title>
 <button onclick=\"window.open('/welcome?you')\">Open</button>";
 
@@ -64,6 +70,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
                            Content-Disposition: attachment; filename=statement.csv\r\n";
             return (headers, SECRET.to_owned());
         }
+        "/paste" => PASTE.to_owned(),
         "/ticker" => TICKER.to_owned(),
         "/report.csv" => {
             let headers = "Content-Type: text/csv\r\n\

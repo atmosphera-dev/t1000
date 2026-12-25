@@ -60,8 +60,8 @@ jobs:
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             apparmor cmake fonts-dejavu-core g++ libboost-dev libgtest-dev \
-            libpng-dev libturbojpeg0-dev ninja-build nlohmann-json3-dev \
-            pkg-config python3 zstd \
+            libpng-dev libturbojpeg0-dev libwebp-dev ninja-build \
+            nlohmann-json3-dev pkg-config python3 zstd \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev \
             libswscale-dev \
             libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \

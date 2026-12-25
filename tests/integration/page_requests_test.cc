@@ -531,7 +531,7 @@ TEST_F(PageRequestsTest, RefusesACopyThatIsTooLargeAndKeepsTheOldOne) {
   const auto guest = OpenGuest();
   ASSERT_TRUE(guest);
   guest->With([](SessionFiles& files) {
-    return files.WriteClipboard({{{"text/plain", "before"}}, ""});
+    return files.WriteClipboard(kPerson, {{{"text/plain", "before"}}, ""});
   });
   const auto page = OpenPage(
       *guest,
@@ -573,6 +573,7 @@ TEST_F(PageRequestsTest, EditsWithTheClipboardOfTheSession) {
 
   EXPECT_FALSE(guest->With([](SessionFiles& files) {
     return files.WriteClipboard(
+        kPerson,
         {{{"text/plain", "\u20ac"}, {"text/html", "<i>\u20ac</i>"}}, ""});
   }));
   page->Edit(MENU_ID_PASTE);

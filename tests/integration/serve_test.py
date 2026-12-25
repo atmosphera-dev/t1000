@@ -84,6 +84,7 @@ class ServiceTestCase(unittest.TestCase):
         self.runtime = self.home / "run"
         self.runtime.mkdir()
         self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.home),
+                            "XDG_DATA_HOME": str(self.home),
                             "XDG_RUNTIME_DIR": str(self.runtime)}
         self.server = Server()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()

@@ -6,14 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <memory>
-#include <string>
 #include <utility>
 
-namespace t1000 {
+#include "api/packet.h"
 
-// Shared, because an event goes to many clients.
-using ApiMessage = std::shared_ptr<const std::string>;
+namespace t1000 {
 
 struct OutboxLimits {
   size_t max_events = 1000;  // At least 1.

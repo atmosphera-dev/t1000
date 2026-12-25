@@ -43,6 +43,7 @@ constexpr uint32_t kRed = 0xc02010;
 constexpr uint32_t kGreen = 0x10a030;
 constexpr uint32_t kBlue = 0x2030d0;
 constexpr char kSecret[] = "correct-horse";
+const Caller kAnn{"Ann", CallerKind::kPerson};
 
 class RecorderPluginTest : public testing::Test {
  protected:
@@ -52,6 +53,11 @@ class RecorderPluginTest : public testing::Test {
                              &t1000_plugin_entry,
                              {{"folder", folder_.path()}}}}),
               std::nullopt);
+    events_->AddObserverForPeopleToo([this](const Event& event) {
+      if (event.name == "popup.offered") {
+        popup_ = event.data["popup"];
+      }
+    });
     clock_->Set(0, 0);
     session_ = OpenSession();
     tab_ = OpenTab();
@@ -98,7 +104,7 @@ class RecorderPluginTest : public testing::Test {
     return Get(Begin(command, parameters));
   }
   Json CallAsPerson(const std::string& command, const Json& parameters) {
-    return Get(Begin(command, parameters, {"Ann", CallerKind::kPerson}));
+    return Get(Begin(command, parameters, kAnn));
   }
   std::string CodeOf(const std::string& command, const Json& parameters) {
     const Json answer = Call(command, parameters);
@@ -206,6 +212,23 @@ class RecorderPluginTest : public testing::Test {
         folder_ / (recording + "/video-" + std::to_string(number) + ".webm"));
   }
 
+  // A letter for each picture that is not like the one before, and "-" for "Not
+  // recorded".
+  std::string Colors(const std::string& recording) {
+    std::string colors;
+    for (const recorder::ReadPicture& picture : Video(recording).pictures) {
+      const char color = Shows(picture, kRed)       ? 'r'
+                         : Shows(picture, kGreen)   ? 'g'
+                         : Shows(picture, kBlue)    ? 'b'
+                         : Shows(picture, 0x606060) ? '-'
+                                                    : '?';
+      if (colors.empty() || colors.back() != color) {
+        colors += color;
+      }
+    }
+    return colors;
+  }
+
   // What the lines of the history are about, in their order.
   std::vector<std::string> History(const std::string& recording) {
     std::vector<std::string> kinds;
@@ -263,6 +286,7 @@ class RecorderPluginTest : public testing::Test {
   const std::shared_ptr<SessionClock> clock_ = std::make_shared<SessionClock>();
   std::string session_;
   std::string tab_;
+  std::string popup_;  // The last one offered.
   uint64_t document_ = 0;
   uint64_t request_ = 0;
   uint64_t sequence_ = 0;
@@ -380,19 +404,8 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
 
   EXPECT_FALSE(IsAnywhere(kSecret));
   EXPECT_TRUE(IsAnywhere("Shop again"));
-  const ReadVideo video = Video(recording);
-  std::string colors;
-  for (const recorder::ReadPicture& picture : video.pictures) {
-    const char color = Shows(picture, kRed)       ? 'r'
-                       : Shows(picture, kGreen)   ? 'g'
-                       : Shows(picture, 0x606060) ? '-'
-                                                  : '?';
-    if (colors.empty() || colors.back() != color) {
-      colors += color;
-    }
-  }
   // Also not again what the page showed before the blindfold.
-  EXPECT_EQ(colors, "r-g");
+  EXPECT_EQ(Colors(recording), "r-g");
   EXPECT_EQ(History(recording),
             (std::vector<std::string>{"paused", "blindfold.on withheld",
                                       "tab.goto withheld", "resumed", "event",
@@ -473,22 +486,17 @@ TEST_F(RecorderPluginTest, GoesOnWithAnOpenTabWhenTheActiveOneCloses) {
   LetTimePass();
   Show(kBlue);
   LetTimePass();
-  // A call for a tab that is gone does not bring it back.
+  // Neither a call for a tab that is gone brings it back, nor what a person
+  // did there, which is told of a moment later.
+  OnCore([&] {
+    services_.sharing->Note(session_, services_.sharing->Period(session_),
+                            {"input.click", popup, {{"x", "1"}}});
+  });
   EXPECT_EQ(CodeOf("tab.goto", {{"tab", popup}, {"url", "http://b/"}}),
             "closed");
   Show(kRed);
   StopRecording();
-  std::string colors;
-  for (const recorder::ReadPicture& picture : Video(recording).pictures) {
-    const char color = Shows(picture, kRed)     ? 'r'
-                       : Shows(picture, kGreen) ? 'g'
-                       : Shows(picture, kBlue)  ? 'b'
-                                                : '?';
-    if (colors.empty() || colors.back() != color) {
-      colors += color;
-    }
-  }
-  EXPECT_EQ(colors, "rgrbr");
+  EXPECT_EQ(Colors(recording), "rgrbr");
 }
 
 TEST_F(RecorderPluginTest, CanStartUnderABlindfold) {
@@ -554,6 +562,69 @@ TEST_F(RecorderPluginTest, KeepsNothingThatAPersonFindsLater) {
   const std::vector<std::string> history = History(recording);
   EXPECT_EQ(
       std::count(history.begin(), history.end(), "download.read withheld"), 1);
+}
+
+// Addresses, titles, popups, the clipboard and what a person types into a
+// viewer, which is told of only later.
+TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
+  const std::string secret_url = std::string("http://") + kSecret + "/";
+  const Json session = {{"session", session_}};
+  GoTo("http://a/", "Shop", kRed);
+  const std::string recording = StartRecording();
+  Blindfold(true);
+  const uint64_t period = services_.sharing->Period(session_);
+  const Pending going =
+      Begin("tab.goto", {{"tab", tab_}, {"url", secret_url}}, kAnn);
+  OnCore([&] {
+    Engine().OnTitleChanged(1, ++document_, kSecret);
+    Engine().OnNavigationComplete(1, ++request_, document_, 200);
+    Engine().OnPopupOffered(1, 7, secret_url);
+  });
+  EXPECT_EQ(Get(going)["title"], kSecret);
+  CallAsPerson("clipboard.write", {{"session", session_}, {"text", kSecret}});
+  const std::string popup = popup_;
+  Blindfold(false);
+  OnCore([&] {
+    services_.sharing->Note(session_, period,
+                            {"input.paste", tab_, {{"text", kSecret}}});
+  });
+  const Json list = CallAsPerson("session.list", Json::object());
+  EXPECT_EQ(list["sessions"][0]["tabs"][0]["url"], secret_url);
+  const Pending accepting = Begin("popup.accept", {{"popup", popup}}, kAnn);
+  OnCore(
+      [this] { Engine().OnViewReady(engine_->sessions.back()->views.back()); });
+  EXPECT_TRUE(Get(accepting).contains("tab"));
+  CallAsPerson("clipboard.read", session);
+  CallAsPerson("events.read", session);
+  StopRecording();
+  EXPECT_FALSE(IsAnywhere(kSecret));
+}
+
+TEST_F(RecorderPluginTest, FollowsWhatAPersonDoesInAViewer) {
+  GoTo("http://a/", "Shop", kRed);
+  OpenTab();
+  Show(kGreen, NowUs(), 64, 1);
+  const std::string recording = StartRecording();
+  // Live input is no call.
+  OnCore([this] {
+    services_.sharing->Note(session_, services_.sharing->Period(session_),
+                            {"input.click", tab_, {{"x", "1"}}});
+  });
+  LetTimePass();
+  // One that is opened under a blindfold is the active one after it.
+  Blindfold(true);
+  const Pending opening = Begin("tab.open", {{"session", session_}}, kAnn);
+  OnCore(
+      [this] { Engine().OnViewReady(engine_->sessions.back()->views.back()); });
+  Get(opening);
+  LetTimePass();
+  Blindfold(false);
+  Show(kBlue, NowUs(), 64, 2);
+  StopRecording();
+  EXPECT_EQ(Colors(recording), "gr-b");
+  EXPECT_EQ(History(recording),
+            (std::vector<std::string>{"event", "paused",
+                                      "blindfold.on withheld", "resumed"}));
 }
 
 TEST_F(RecorderPluginTest, HoldsWhatIsAskedFor) {

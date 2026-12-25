@@ -6,9 +6,11 @@
 #include <gtest/gtest.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -69,7 +71,7 @@ class UnixTestClient {
         return ReadTestMessage(*message);
       }
       char bytes[65536];
-      const ssize_t size = recv(socket_.get(), bytes, sizeof(bytes), 0);
+      const ssize_t size = Receive(bytes, sizeof(bytes));
       if (size <= 0) {
         EXPECT_TRUE(size == 0 || errno == ECONNRESET) << std::strerror(errno);
         return std::nullopt;
@@ -94,8 +96,37 @@ class UnixTestClient {
 
   void Leave() { socket_ = UniqueFd(); }
 
+  // The oldest file that has come along and was not taken yet.
+  UniqueFd TakeFile() {
+    if (files_.empty()) {
+      return UniqueFd();
+    }
+    UniqueFd file = std::move(files_.front());
+    files_.pop_front();
+    return file;
+  }
+
  private:
+  ssize_t Receive(char* bytes, size_t max) {
+    iovec data = {bytes, max};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+    msghdr message = {};
+    message.msg_iov = &data;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof(control);
+    const ssize_t size = recvmsg(socket_.get(), &message, MSG_CMSG_CLOEXEC);
+    if (const cmsghdr* const header = CMSG_FIRSTHDR(&message);
+        size > 0 && header) {
+      int file = -1;
+      std::memcpy(&file, CMSG_DATA(header), sizeof(file));
+      files_.emplace_back(file);
+    }
+    return size;
+  }
+
   UniqueFd socket_;
+  std::deque<UniqueFd> files_;
   FrameReader reader_;
 };
 

@@ -23,6 +23,21 @@ class AfterBlindfoldTest : public SessionCommandTest {
   void SetUp() override {
     OpenTab();
     GoTo("Shop", {Make(2, "button", "Buy")});
+    Draw(1280, 800);
+  }
+
+  // Input that has reached the page.
+  void Press(const Caller& caller, const std::string& keys = "Control+v") {
+    const CallAnswer answer =
+        CallAs(caller, "page.press", {{"tab", tab_}, {"keys", keys}});
+    AcceptInput();
+    EXPECT_EQ(answer.code(), "");
+  }
+
+  // What the page would paste.
+  std::string Pasted(ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste) {
+    const auto& formats = Page()->Clipboard(1, buffer).formats;
+    return formats.contains("text/plain") ? formats.at("text/plain") : "";
   }
 
   Json In(Json more = Json::object()) const {
@@ -160,11 +175,6 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
     const Json sessions = Ask("session.list").value()["sessions"];
     EXPECT_EQ(sessions[0]["blindfold"], false);
   }
-  // What a page would paste.
-  std::string Pasted(ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste) {
-    const auto& formats = Page()->Clipboard(buffer).formats;
-    return formats.contains("text/plain") ? formats.at("text/plain") : "";
-  }
 };
 
 TEST_P(ClipboardAfterBlindfoldTest, IsEmptyIfItWasPrivate) {
@@ -173,14 +183,15 @@ TEST_P(ClipboardAfterBlindfoldTest, IsEmptyIfItWasPrivate) {
   EXPECT_EQ(Pasted(), "before");
   Copy(kSecret);
   Copy(kSecret, ClipboardBuffer::kSelection);
+  Press(kPerson);
   EXPECT_EQ(Pasted(), kSecret);
   EXPECT_EQ(CallAs(kPerson, "clipboard.read", In()).value()["text"], kSecret);
   const uint64_t version =
-      Page()->ClipboardVersion(ClipboardBuffer::kCopyPaste);
+      Page()->ClipboardVersion(1, ClipboardBuffer::kCopyPaste);
   TurnOff();
   EXPECT_EQ(Pasted(), "");
   EXPECT_EQ(Pasted(ClipboardBuffer::kSelection), "");
-  EXPECT_NE(Page()->ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
+  EXPECT_NE(Page()->ClipboardVersion(1, ClipboardBuffer::kCopyPaste), version);
   for (const Caller& caller : {kAgent, kPerson}) {
     EXPECT_EQ(CallAs(caller, "clipboard.read", In()).value()["empty"], true);
   }
@@ -224,6 +235,48 @@ INSTANTIATE_TEST_SUITE_P(
                {{"help.give-back", kPerson}}}),
     [](const testing::TestParamInfo<WayOut>& one) { return one.param.name; });
 
+TEST_F(AfterBlindfoldTest, OnlyAPersonPastesWhatWasCopiedUnderIt) {
+  Copy("open");
+  Blindfold(true);
+  Press(kAgent);
+  EXPECT_EQ(Pasted(), "open") << "it was there before";
+  Copy(kSecret);
+  const size_t before = emitted_.size();
+  EXPECT_EQ(Pasted(), "");
+  Press(kPerson);
+  EXPECT_EQ(Pasted(), kSecret);
+  Press(kAgent);
+  EXPECT_EQ(Pasted(), "");
+  // The page does not even learn that there is something, so no event tells.
+  Page()->OnClipboardRead(1, ClipboardBuffer::kCopyPaste, "text/plain");
+  Run();
+  EXPECT_NE(people_heard_.back().name, "clipboard.read");
+  // The page may read it only now, for the agent's input. Copying it again
+  // helps.
+  Press(kPerson);
+  EXPECT_EQ(Pasted(), "");
+  Copy(kSecret);
+  EXPECT_EQ(Pasted(), kSecret);
+  // A page can also read it when it loads.
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/reads"}});
+  EXPECT_EQ(Pasted(), "");
+  Blindfold(false);
+  EXPECT_FALSE(Has(AllForAgents(before), kSecret));
+}
+
+TEST_F(AfterBlindfoldTest, AnAgentPastesWhatItWroteUnderIt) {
+  Blindfold(true);
+  Ask("clipboard.write", In({{"text", "mine"}}));
+  Press(kAgent);
+  EXPECT_EQ(Pasted(), "mine");
+  CallAs(kPerson, "clipboard.write", In({{"text", kSecret}}));
+  Press(kAgent);
+  EXPECT_EQ(Pasted(), "");
+  // What the agent marks and copies on a page it cannot see, is not its own.
+  Copy(kSecret);
+  EXPECT_EQ(Pasted(), "");
+}
+
 TEST_F(AfterBlindfoldTest, TheEndOfTheSessionLeavesNoClipboard) {
   const auto page = Page();
   Blindfold(true);
@@ -233,7 +286,7 @@ TEST_F(AfterBlindfoldTest, TheEndOfTheSessionLeavesNoClipboard) {
   Run();
   for (const auto buffer :
        {ClipboardBuffer::kCopyPaste, ClipboardBuffer::kSelection}) {
-    EXPECT_TRUE(!page || page->Clipboard(buffer).formats.empty());
+    EXPECT_TRUE(!page || page->Clipboard(1, buffer).formats.empty());
   }
 }
 
