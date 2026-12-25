@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "session/journal.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/task_queue.h"
+#include "fake_engine.h"
+#include "session/journal_feed.h"
+#include "session/session_manager.h"
+
+namespace t1000 {
+namespace {
+
+using Kinds = std::vector<std::string>;
+
+Kinds KindsOf(const JournalPage& page) {
+  Kinds kinds;
+  for (const JournalEntry& entry : page.entries) {
+    kinds.push_back(entry.event.kind);
+  }
+  return kinds;
+}
+
+void AddMany(SessionJournals& journals, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    journals.Add("s-1", {"n" + std::to_string(i + 1), "", {}});
+  }
+}
+
+TEST(SessionJournalTest, KnowsNothingAboutASessionWithoutEvents) {
+  const SessionJournals journals;
+  const JournalPage page = journals.Read("s-1", 0);
+  EXPECT_TRUE(page.entries.empty());
+  EXPECT_EQ(page.dropped, 0u);
+  EXPECT_EQ(page.last, 0u);
+  EXPECT_FALSE(journals.HasEnded("s-1"));
+}
+
+TEST(SessionJournalTest, KeepsAnyKindWithItsTabAndDetails) {
+  SessionJournals journals;
+  journals.Add("s-1", {"weather.changed", "t-1", {{"to", "rain"}}});
+  const JournalPage page = journals.Read("s-1", 0);
+  ASSERT_EQ(page.entries.size(), 1u);
+  EXPECT_EQ(page.entries[0].number, 1u);
+  EXPECT_EQ(page.entries[0].event.kind, "weather.changed");
+  EXPECT_EQ(page.entries[0].event.tab, "t-1");
+  EXPECT_EQ(page.entries[0].event.details.at("to"), "rain");
+}
+
+TEST(SessionJournalTest, GivesWhatCameAfterANumber) {
+  SessionJournals journals;
+  AddMany(journals, 3);
+  EXPECT_EQ(KindsOf(journals.Read("s-1", 1)), (Kinds{"n2", "n3"}));
+  EXPECT_EQ(journals.Read("s-1", 1).entries[0].number, 2u);
+  EXPECT_EQ(journals.Read("s-1", 1).last, 3u);
+  EXPECT_TRUE(journals.Read("s-1", 3).entries.empty());
+  EXPECT_TRUE(journals.Read("s-1", 99).entries.empty());
+  EXPECT_EQ(journals.Read("s-1", 99).last, 3u);
+}
+
+TEST(SessionJournalTest, ReadingTakesNothingAway) {
+  SessionJournals journals;
+  AddMany(journals, 2);
+  journals.Read("s-1", 0);
+  EXPECT_EQ(KindsOf(journals.Read("s-1", 0)), (Kinds{"n1", "n2"}));
+}
+
+TEST(SessionJournalTest, CountsEachSessionByItself) {
+  SessionJournals journals;
+  AddMany(journals, 2);
+  journals.Add("s-2", {"other", "", {}});
+  EXPECT_EQ(KindsOf(journals.Read("s-2", 0)), Kinds{"other"});
+  EXPECT_EQ(journals.Read("s-2", 0).last, 1u);
+  EXPECT_EQ(journals.Read("s-1", 0).last, 2u);
+}
+
+TEST(SessionJournalTest, SaysHowManyWereDropped) {
+  constexpr size_t kMax = SessionJournals::kMaxEntries;
+  SessionJournals journals;
+  AddMany(journals, kMax);
+  EXPECT_EQ(journals.Read("s-1", 0).dropped, 0u);
+  EXPECT_EQ(journals.Read("s-1", 0).entries.size(), kMax);
+  journals.Add("s-1", {"more", "", {}});
+  journals.Add("s-1", {"newest", "", {}});
+  const JournalPage all = journals.Read("s-1", 0);
+  EXPECT_EQ(all.dropped, 2u);
+  EXPECT_EQ(all.entries.size(), kMax);
+  EXPECT_EQ(all.entries.front().number, 3u);
+  EXPECT_EQ(all.entries.front().event.kind, "n3");
+  EXPECT_EQ(all.entries.back().event.kind, "newest");
+  EXPECT_EQ(journals.Read("s-1", 1).dropped, 1u) << "this caller has seen one";
+  EXPECT_EQ(journals.Read("s-1", 2).dropped, 0u);
+  EXPECT_EQ(journals.Read("s-1", 2).entries.size(), kMax);
+}
+
+TEST(SessionJournalTest, KeepsOnlyTheLastEntryOfAnEndedSession) {
+  SessionJournals journals;
+  AddMany(journals, 3);
+  journals.End("s-1", {"session.ended", "", {}});
+  EXPECT_TRUE(journals.HasEnded("s-1"));
+  journals.Add("s-1", {"late", "", {}});
+  journals.End("s-1", {"again", "", {}});
+  const JournalPage page = journals.Read("s-1", 1);
+  EXPECT_EQ(KindsOf(page), Kinds{"session.ended"});
+  EXPECT_EQ(page.entries[0].number, 4u);
+  EXPECT_EQ(page.dropped, 2u);
+}
+
+// From the session manager into the journals.
+
+TEST(DescribeForJournalTest, NamesTheEventsOfTheSessionManager) {
+  SessionEvent event;
+  event.session = "s-1";
+  event.tab = "t-1";
+  event.kind = SessionEvent::Kind::kTabCrashed;
+  EXPECT_EQ(DescribeForJournal(event).kind, "tab.crashed");
+  EXPECT_EQ(DescribeForJournal(event).tab, "t-1");
+  EXPECT_TRUE(DescribeForJournal(event).details.empty());
+  event.kind = SessionEvent::Kind::kTabEnded;
+  EXPECT_EQ(DescribeForJournal(event).kind, "tab.ended");
+  event.kind = SessionEvent::Kind::kSessionEnded;
+  event.engine_reason = "failed badly";
+  EXPECT_EQ(DescribeForJournal(event).kind, "session.ended");
+  EXPECT_EQ(DescribeForJournal(event).details.at("engine_reason"),
+            "failed badly");
+}
+
+TEST(DescribeForJournalTest, SaysWhySomethingEnded) {
+  const auto reason = [](EndReason end) {
+    SessionEvent event;
+    event.reason = end;
+    return DescribeForJournal(event).details.at("reason");
+  };
+  EXPECT_EQ(reason(EndReason::kClosed), "closed");
+  EXPECT_EQ(reason(EndReason::kIdle), "idle");
+  EXPECT_EQ(reason(EndReason::kShutdown), "shutdown");
+  EXPECT_EQ(reason(EndReason::kFailed), "failed");
+}
+
+TEST(KeepJournalsTest, WritesDownWhatTheManagerTells) {
+  const auto queue = std::make_shared<TaskQueue>();
+  const auto engine = std::make_shared<FakeEngine>();
+  const auto journals = std::make_shared<SessionJournals>();
+  SessionManager manager(queue, engine);
+  KeepJournals(manager, journals);
+
+  std::string session;
+  manager.OpenSession(
+      {}, [&](const OpenSessionResult& opened) { session = opened.session; });
+  queue->RunDue();
+  const auto events = engine->sessions.at(0)->events();
+  events->OnPrepared({}, {});
+  events->OnStateChanged("ACTIVE");
+  queue->RunDue();
+  std::string tab;
+  manager.OpenTab(session, {},
+                  [&](const OpenTabResult& opened) { tab = opened.tab; });
+  queue->RunDue();
+  events->OnViewReady(1);
+  events->OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  events->OnViewClosed(1, "closed");
+  queue->RunDue();
+
+  const JournalPage page = journals->Read(session, 0);
+  EXPECT_EQ(KindsOf(page), (Kinds{"tab.crashed", "tab.ended"}));
+  EXPECT_EQ(page.entries.at(0).event.tab, tab);
+
+  events->OnClosed("failed");
+  queue->RunDue();
+  EXPECT_TRUE(journals->HasEnded(session));
+  const JournalPage end = journals->Read(session, page.last);
+  EXPECT_EQ(KindsOf(end), Kinds{"session.ended"});
+  EXPECT_EQ(end.entries.at(0).event.details.at("reason"), "failed");
+  EXPECT_EQ(end.dropped, 0u);
+}
+
+}  // namespace
+}  // namespace t1000

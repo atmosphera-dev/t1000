@@ -23,6 +23,8 @@ endfunction()
 add_library(t1000_core STATIC
   src/core/task_queue.cc
   src/session/ids.cc
+  src/session/journal.cc
+  src/session/journal_feed.cc
   src/session/session_manager.cc
 )
 target_include_directories(t1000_core PUBLIC src)
