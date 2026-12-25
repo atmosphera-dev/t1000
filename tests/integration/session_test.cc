@@ -362,7 +362,13 @@ TEST_F(SessionTest, ShutsDownWithSessionsOpenAndOneStarting) {
   const std::string session = OpenSession();
   ASSERT_NE(session, "");
   ExpectLoads(OpenTab(session), "/page/open", "open");
-  Pending<OpenSessionResult> starting = StartSession();
+  // Both calls come from one core task, so the new session cannot become ready
+  // between them.
+  Pending<OpenSessionResult> starting;
+  core_->queue()->Post([&] {
+    manager_->OpenSession({}, starting.Function());
+    manager_->Shutdown([] {});
+  });
   ShutDown();
   EXPECT_EQ(starting.Get().error, OpenSessionError::kClosed);
   EXPECT_TRUE(Children().empty());
