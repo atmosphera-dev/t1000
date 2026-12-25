@@ -193,6 +193,17 @@ class SessionManagerTest : public testing::Test {
     Run();
   }
 
+  Answer<ResizeTabResult> Resize(const std::string& tab, const ViewSize& size) {
+    Answer<ResizeTabResult> answer;
+    manager_->ResizeTab(tab, size, answer.Function());
+    Run();
+    return answer;
+  }
+
+  void ReportSize(EngineViewId view, const ViewSize& size) {
+    Engine(0, [&](auto& events) { events.OnViewResized(view, size); });
+  }
+
   std::vector<SessionInfo> List() {
     Answer<std::vector<SessionInfo>> answer;
     manager_->ListSessions(answer.Function());
@@ -999,6 +1010,66 @@ TEST_F(SessionManagerTest, GivesTheFeedOfAnOpenTabOnly) {
   CloseTab(tab);
   EXPECT_FALSE(FeedOf(tab));
   EXPECT_TRUE(feed->Take(feed->Subscribe([] {})).ended);
+}
+
+// Resizing.
+
+TEST_F(SessionManagerTest, ResizesATab) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto answer = Resize(tab, {800, 600, 2});
+  EXPECT_TRUE(Asked(0, "resize 800x600"));
+  EXPECT_FALSE(answer) << "asked is not done yet";
+  ReportSize(1, {800, 600, 2});
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+  ReportSize(1, {800, 600, 2});
+}
+
+TEST_F(SessionManagerTest, ANewerSizeSupersedesTheOneBeforeIt) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = Resize(tab, {800, 600});
+  const auto second = Resize(tab, {1024, 768});
+  const auto third = Resize(tab, {1024, 768});
+  ReportSize(1, {1024, 768});
+  EXPECT_EQ(first->error, ResizeTabError::kSuperseded);
+  EXPECT_FALSE(second->error);
+  EXPECT_FALSE(third->error);
+}
+
+TEST_F(SessionManagerTest, RefusesASizeItCannotHave) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  EXPECT_EQ(Resize(tab, {0, 600})->error, ResizeTabError::kBadSize);
+  EXPECT_EQ(Resize(tab, {4000, 4000, 2})->error, ResizeTabError::kBadSize);
+  EXPECT_EQ(StartTab(session, {4000, 4000, 2})->error, OpenTabError::kBadSize);
+  EXPECT_EQ(Resize("t-none", {800, 600})->error, ResizeTabError::kUnknownTab);
+}
+
+TEST_F(SessionManagerTest, ResizesOnlyAnOpenTab) {
+  const std::string session = OpenSession();
+  StartTab(session);
+  const std::string starting = List().at(0).tabs.at(0).tab;
+  EXPECT_EQ(Resize(starting, {800, 600})->error, ResizeTabError::kNotReady);
+  const std::string tab = OpenTab(session);
+  const auto waiting = Resize(tab, {800, 600});
+  CloseTab(tab);
+  ASSERT_TRUE(waiting);
+  EXPECT_EQ(waiting->error, ResizeTabError::kClosed);
+  EXPECT_EQ(Resize(tab, {800, 600})->error, ResizeTabError::kClosed);
+  EndView(0, 2);
+  EXPECT_EQ(Resize(tab, {800, 600})->error, ResizeTabError::kClosed);
+}
+
+TEST_F(SessionManagerTest, PassesTheCursorOn) {
+  const std::string tab = OpenTab(OpenSession());
+  Engine(0, [](auto& events) { events.OnCursorChanged(1, "pointer"); });
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kCursorChanged);
+  EXPECT_EQ(events_[0].tab, tab);
+  EXPECT_EQ(events_[0].cursor, "pointer");
+  CloseTab(tab);
+  Engine(0, [](auto& events) { events.OnCursorChanged(1, "text"); });
+  EXPECT_EQ(events_.size(), 1u);
 }
 
 }  // namespace

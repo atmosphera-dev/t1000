@@ -191,5 +191,16 @@ TEST_F(SessionTest, LeavesNothingBehindAfterTwentyRounds) {
       << "files before " << files << ", after " << OpenFileCount();
 }
 
+TEST_F(SessionTest, TellsTheCursorOverALink) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/link", "link");
+  PointAtFirstTab(tab, false);
+  const SessionEvent event = WaitForEvent(SessionEvent::Kind::kCursorChanged);
+  EXPECT_EQ(event.tab, tab);
+  EXPECT_EQ(event.cursor, "pointer");
+}
+
 }  // namespace
 }  // namespace t1000

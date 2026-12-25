@@ -45,6 +45,12 @@ class SessionManager {
                const TabOptions& options,
                std::function<void(const OpenTabResult&)> done);
 
+  // Completes when the page has the new viewport. The next fresh picture shows
+  // it.
+  void ResizeTab(const std::string& tab,
+                 const ViewSize& size,
+                 std::function<void(const ResizeTabResult&)> done);
+
   // Completes once the page has loaded or failed.
   void GoToUrl(const std::string& tab,
                const std::string& url,

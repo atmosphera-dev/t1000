@@ -17,6 +17,7 @@ namespace {
 
 using OpenSessionDone = std::function<void(const OpenSessionResult&)>;
 using OpenTabDone = std::function<void(const OpenTabResult&)>;
+using ResizeDone = std::function<void(const ResizeTabResult&)>;
 using NavigationDone = std::function<void(const NavigationResult&)>;
 using PictureDone = std::function<void(const PictureResult&)>;
 using FeedDone = std::function<void(const std::shared_ptr<TabFeed>&)>;
@@ -29,6 +30,8 @@ struct Tab {
   LifeState state = LifeState::kStarting;
   bool was_open = false;
   OpenTabDone opened;  // Set while the tab is starting.
+  // Those not completed yet, in the order they were asked for.
+  std::vector<std::pair<ViewSize, ResizeDone>> resizes;
   std::map<uint64_t, NavigationDone> requests;  // Those not completed yet.
   uint64_t latest_request = 0;
   uint64_t title_document = 0;
@@ -62,6 +65,10 @@ EngineSessionOptions ForEngine(const SessionOptions& options) {
   engine.storage = options.storage;
   engine.allow_unprotected = options.allow_unprotected;
   return engine;
+}
+
+ViewSize SizeOf(const TabOptions& options) {
+  return {options.width, options.height, options.scale};
 }
 
 // Why a session that nobody closed ended before it was ready.
@@ -168,7 +175,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                            : OpenTabError::kClosed,
                        std::move(done));
     }
-    const ViewSize size{options.width, options.height};
+    const ViewSize size = SizeOf(options);
     if (!PixelsOf(size)) {
       return RefuseTab(OpenTabError::kBadSize, std::move(done));
     }
@@ -185,6 +192,28 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     tab.feed = std::move(feed);
     tab.opened = std::move(done);
     tabs_[tab.handle] = {handle, view};
+  }
+
+  void ResizeTab(const std::string& handle,
+                 const ViewSize& size,
+                 ResizeDone done) {
+    const auto [session, tab] = FindTab(handle);
+    if (!tab) {
+      return Report(done, ResizeTabResult{ended_.contains(handle)
+                                              ? ResizeTabError::kClosed
+                                              : ResizeTabError::kUnknownTab});
+    }
+    if (tab->state != LifeState::kOpen) {
+      return Report(done, ResizeTabResult{tab->state == LifeState::kStarting
+                                              ? ResizeTabError::kNotReady
+                                              : ResizeTabError::kClosed});
+    }
+    if (!PixelsOf(size)) {
+      return Report(done, ResizeTabResult{ResizeTabError::kBadSize});
+    }
+    session->last_use = core_->Now();
+    tab->resizes.emplace_back(size, std::move(done));
+    session->engine->ResizeView(tab->view, size);
   }
 
   void GoToUrl(const std::string& handle,
@@ -366,6 +395,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         state.RequestCompleted(session, tab, request, document, status);
       });
     }
+    void OnViewResized(EngineViewId view, const ViewSize& size) override {
+      ForTab(view, [&](State& state, Session&, Tab& tab) {
+        state.TabResized(tab, size);
+      });
+    }
+    void OnCursorChanged(EngineViewId view, const std::string& name) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.CursorChanged(session, tab, name);
+      });
+    }
 
    private:
     template <typename Action>
@@ -502,6 +541,28 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
   }
 
+  void TabResized(Tab& tab, const ViewSize& size) {
+    for (const auto& [wanted, done] : std::exchange(tab.resizes, {})) {
+      ResizeTabResult result;
+      if (!SameSize(wanted, size)) {
+        result.error = ResizeTabError::kSuperseded;
+      }
+      Report(done, std::move(result));
+    }
+  }
+
+  void CursorChanged(const Session& session,
+                     const Tab& tab,
+                     const std::string& name) {
+    if (tab.state != LifeState::kOpen) {
+      return;
+    }
+    SessionEvent event = EventOf(SessionEvent::Kind::kCursorChanged, session);
+    event.tab = tab.handle;
+    event.cursor = name;
+    Announce(std::move(event));
+  }
+
   // Ending things:
 
   // The one way a session starts to end. Everything still going on in it
@@ -540,6 +601,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     for (const auto& [request, done] : std::exchange(tab.requests, {})) {
       Report(done, Unfinished(navigation));
+    }
+    for (const auto& [size, done] : std::exchange(tab.resizes, {})) {
+      Report(done, ResizeTabResult{ResizeTabError::kClosed});
     }
     tab.feed->End();
   }
@@ -656,6 +720,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
   }
 
+  static SessionEvent EventOf(SessionEvent::Kind kind, const Session& session) {
+    SessionEvent event;
+    event.kind = kind;
+    event.session = session.handle;
+    return event;
+  }
+
   // Looking up:
 
   Session* FindSession(const std::string& handle) {
@@ -728,6 +799,14 @@ void SessionManager::OpenTab(const std::string& session,
                              OpenTabDone done) {
   core_->Post([state = state_, session, options, done = std::move(done)] {
     state->OpenTab(session, options, done);
+  });
+}
+
+void SessionManager::ResizeTab(const std::string& tab,
+                               const ViewSize& size,
+                               ResizeDone done) {
+  core_->Post([state = state_, tab, size, done = std::move(done)] {
+    state->ResizeTab(tab, size, done);
   });
 }
 

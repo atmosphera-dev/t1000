@@ -53,6 +53,7 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/cursor_name.cc
   src/engine/landlock.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)

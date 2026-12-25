@@ -42,12 +42,31 @@ TEST(PixelsOfTest, RefusesWhatDoesNotFitTheBudget) {
 }
 
 TEST(ViewGeometryTest, HasReachedOnlyTheWantedSize) {
-  const ViewGeometry geometry({640, 480, 1.1});
+  ViewGeometry geometry({640, 480, 1.1});
   EXPECT_FALSE(geometry.Reached({640, 480, 1}));
   EXPECT_FALSE(geometry.Reached({641, 480, 1.1}));
   EXPECT_FALSE(geometry.Reached({640, 481, 1.1}));
   EXPECT_TRUE(geometry.Reached({640, 480, 1.1}));
   EXPECT_TRUE(geometry.Reached({640, 480, static_cast<float>(1.1)}));
+}
+
+TEST(ViewGeometryTest, AsksOnceAndThenWaitsForTheReport) {
+  ViewGeometry geometry({640, 480});
+  EXPECT_FALSE(geometry.Want({800, 600})) << "it still starts";
+  EXPECT_FALSE(geometry.Reached({640, 480}));
+  EXPECT_FALSE(geometry.Want({1024, 768})) << "asked already";
+  EXPECT_FALSE(geometry.Reached({800, 600})) << "only the last one counts";
+  EXPECT_TRUE(geometry.Reached({1024, 768}));
+  EXPECT_TRUE(geometry.Want({1024, 768})) << "asks again, for a new picture";
+  EXPECT_TRUE(geometry.Reached({1024, 768}));
+}
+
+TEST(ViewGeometryTest, AsksAgainIfTheRequestGotLost) {
+  ViewGeometry geometry({640, 480});
+  EXPECT_TRUE(geometry.Reached({640, 480}));
+  EXPECT_TRUE(geometry.Want({800, 600}));
+  EXPECT_FALSE(geometry.Reached({640, 480})) << "the page changed meanwhile";
+  EXPECT_TRUE(geometry.Reached({800, 600}));
 }
 
 }  // namespace

@@ -64,9 +64,12 @@ std::string ColorPage(const std::string& color) {
          "</title><style>body{background:" + color + "}</style>";
 }
 
+// Its title says what it sees of its viewport.
 std::string QuartersPage() {
   return "<!doctype html><title>quarters</title><style>"
          "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
+         "<script>(onresize=()=>{document.title=`${innerWidth}x${innerHeight}"
+         "@${devicePixelRatio}`})()</script>"
          "<div style='background:rgb(200,30,60)'></div>"
          "<div style='background:rgb(20,160,70)'></div>"
          "<div style='background:rgb(40,80,220)'></div>"
@@ -90,6 +93,8 @@ std::string Response(const std::string& path, const std::string& request) {
                 "};step()");
   } else if (path == "/empty") {
     status = "204 No Content";
+  } else if (path == "/link") {
+    body = Page("link") + "<a href=/page/next style='position:fixed;inset:0'>";
   } else if (path == "/held") {
     body = Page("held");
   } else if (path == "/set-cookie") {

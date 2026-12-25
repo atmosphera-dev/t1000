@@ -44,18 +44,22 @@ bool SameSize(const ViewSize& a, const ViewSize& b);
 // after such a change, so a report of another size means: ask again.
 class ViewGeometry {
  public:
+  // A view that starts reports its size without being asked.
   explicit ViewGeometry(const ViewSize& wanted) : wanted_(wanted) {}
 
   const ViewSize& wanted() const { return wanted_; }
 
-  // Takes a report. True if the view has the wanted size; otherwise the caller
+  // Changes what is wanted. True if the caller has to ask Alloy for it. If not,
+  // a report is still to come, and Reached() will tell what to do.
+  bool Want(const ViewSize& size);
+
+  // Takes a report. True if the view has the wanted size. If not, the caller
   // has to ask for it.
-  bool Reached(const ViewSize& reported) const {
-    return SameSize(reported, wanted_);
-  }
+  bool Reached(const ViewSize& reported);
 
  private:
   ViewSize wanted_;
+  bool awaits_report_ = true;
 };
 
 }  // namespace t1000

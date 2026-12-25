@@ -55,6 +55,20 @@ struct ProtectionReached {
 // Chosen by the caller, unique in its session.
 using EngineViewId = uint64_t;
 
+// The left mouse button, or the mouse without one.
+enum class PointerAction { kMove, kDown, kUp };
+
+struct PointerInput {
+  // As in the picture that shows the target. The engine refuses input for a
+  // view that has changed since.
+  uint64_t document = 0;
+  uint64_t generation = 0;
+  Surface surface = Surface::kPage;
+  int x = 0;  // In CSS pixels from the corner of the surface.
+  int y = 0;
+  PointerAction action = PointerAction::kMove;
+};
+
 // In CSS pixels from the upper left corner of the view.
 struct ViewRect {
   int x = 0;
@@ -109,6 +123,16 @@ class EngineSessionEvents {
                                     uint64_t request,
                                     uint64_t document,
                                     int status) = 0;
+
+  // A ready view has the size asked for last. May come more than once.
+  virtual void OnViewResized(EngineViewId, const ViewSize&) {}
+  // The mouse cursor over the view, as its CSS name or "custom".
+  virtual void OnCursorChanged(EngineViewId, const std::string&) {}
+  // What became of input: "accepted" if the browser took it, which does not say
+  // that the page reacted.
+  virtual void OnInputDone(EngineViewId,
+                           uint64_t /*input*/,
+                           const std::string& /*outcome*/) {}
 };
 
 // Methods return at once; events tell what became of it. Destroying a session
@@ -129,6 +153,14 @@ class EngineSession {
   // ready or does not accept the URL. A new request supersedes the previous
   // one, which then completes with kNavigationAborted.
   virtual uint64_t Navigate(EngineViewId view, const std::string& url) = 0;
+  // For a ready view with a stream. PixelsOf(size) must have a value.
+  // OnViewResized() follows. If the size is changed again before that, only the
+  // last one counts. Asking for the size the view has makes a new picture.
+  virtual void ResizeView(EngineViewId view, const ViewSize& size) = 0;
+  // An ID that grows with every input in this view, for OnInputDone(), or 0 if
+  // the engine did not take it.
+  virtual uint64_t SendPointer(EngineViewId view,
+                               const PointerInput& input) = 0;
   virtual void CloseView(EngineViewId view) = 0;
   // Pages may delay this.
   virtual void Close() = 0;

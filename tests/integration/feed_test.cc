@@ -27,6 +27,16 @@ auto HasColor(const Color& color) {
   };
 }
 
+bool ShowsQuarters(const FeedPicture& picture) {
+  const Picture& page = *picture.page;
+  const int x = page.info().width / 4;
+  const int y = page.info().height / 4;
+  return ColorAt(page, x, y) == Color{200, 30, 60, 255} &&
+         ColorAt(page, 3 * x, y) == Color{20, 160, 70, 255} &&
+         ColorAt(page, x, 3 * y) == Color{40, 80, 220, 255} &&
+         ColorAt(page, 3 * x, 3 * y) == Color{250, 210, 10, 255};
+}
+
 // The memory of this process that is really there, in bytes.
 size_t ResidentMemory() {
   std::ifstream file("/proc/self/statm");
@@ -135,6 +145,34 @@ TEST_F(FeedTest, PicturesOutliveTheirSessionAndReturnTheirMemory) {
   held.clear();
   // Something else may have grown meanwhile, but not much.
   EXPECT_LT(ResidentMemory(), before - bytes / 10 * 9);
+}
+
+TEST_F(FeedTest, ResizesATabToAnotherScale) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session, {600, 500, 1.5});
+  Follower follower(FeedOf(tab));
+  EXPECT_TRUE(EndedAs(GoTo(tab, "/quarters"), NavigationOutcome::kLoaded));
+  const FeedPicture before = follower.WaitFor(ShowsQuarters);
+  EXPECT_EQ(before.page->info().width, 900);
+  EXPECT_EQ(before.page->info().height, 750);
+  EXPECT_TRUE(WaitForTitle(tab, "600x500@1.5"));
+
+  Pending<ResizeTabResult> resized;
+  manager_->ResizeTab(tab, {400, 300, 2}, resized.Function());
+  EXPECT_FALSE(resized.Get().error);
+  const PictureResult after = LatestPicture(tab, {.fresh = true});
+  ASSERT_FALSE(after.error);
+  EXPECT_EQ(after.picture.page->info().width, 800);
+  EXPECT_EQ(after.picture.page->info().height, 600);
+  EXPECT_EQ(after.picture.page->info().scale, 2);
+  EXPECT_TRUE(WaitForTitle(tab, "400x300@2"));
+  if (!ShowsQuarters(after.picture)) {
+    follower.WaitFor([](const FeedPicture& picture) {
+      return !picture.stale && ShowsQuarters(picture);
+    });
+  }
+  EXPECT_TRUE(CloseTab(tab).known);
 }
 
 TEST_F(FeedTest, KeepsTheLastPictureOfAPageThatCrashed) {
