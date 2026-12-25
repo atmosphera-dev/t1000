@@ -14,6 +14,7 @@ set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
 option(T1000_RUST "Build the Rust workspace in rust/" ON)
+option(T1000_RECORDER "Build the recorder, which needs FFmpeg" ON)
 
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)
@@ -57,6 +58,10 @@ target_link_libraries(t1000_core PUBLIC
   t1000_plugin_interface nlohmann_json::nlohmann_json Threads::Threads
   ${CMAKE_DL_LIBS})
 t1000_enable_warnings(t1000_core)
+
+if(T1000_RECORDER)
+  add_subdirectory(plugins/recorder)
+endif()
 
 include(CTest)
 if(T1000_SANITIZE)

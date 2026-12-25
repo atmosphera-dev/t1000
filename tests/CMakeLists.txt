@@ -68,6 +68,10 @@ target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
 
+if(T1000_RECORDER)
+  add_subdirectory(recorder)
+endif()
+
 if(T1000_SANITIZE)
   return()
 endif()
