@@ -77,6 +77,7 @@ set_tests_properties(integration.check PROPERTIES
 
 add_executable(t1000_session_tests
   integration/page_requests_test.cc
+  integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
   integration/page_server.cc

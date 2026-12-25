@@ -48,6 +48,9 @@ class PageTest : public testing::Test {
   }
 
   void TearDown() override {
+    if (!manager_) {
+      return;  // SetUp() has stopped before that.
+    }
     Wait<bool>([&](auto done) { manager_->Shutdown([done] { done(true); }); });
     core_->Stop();
   }
@@ -82,7 +85,12 @@ class PageTest : public testing::Test {
   std::string Body(const ReadPageOptions& options = {}) {
     const ReadPageResult result = Read(options);
     EXPECT_FALSE(result.error);
-    return result.text.substr(result.text.find("\n\n") + 2);
+    const size_t header = result.text.find("\n\n");
+    if (header == std::string::npos) {
+      ADD_FAILURE() << "no header: " << result.text;
+      return "";
+    }
+    return result.text.substr(header + 2);
   }
 
   // The page as soon as it has this text in it.
@@ -214,8 +222,12 @@ fetch('/held').then(() => {
   EXPECT_EQ(Locate("e1").error, PageError::kStaleReference);
   const std::string body = Body();
   EXPECT_EQ(body.find("\"One\""), std::string::npos);
-  EXPECT_LT(body.find("\"Zero\""), body.find("\"Two\" [ref=e2]"));
-  EXPECT_LT(body.find("\"Two\" [ref=e2]"), body.find("\"Three\""));
+  const size_t zero = body.find("\"Zero\"");
+  const size_t second = body.find("\"Two\" [ref=e2]");
+  const size_t three = body.find("\"Three\"");
+  EXPECT_NE(three, std::string::npos) << body;
+  EXPECT_LT(zero, second) << body;
+  EXPECT_LT(second, three) << body;
 }
 
 TEST_F(PageTest, AnotherPageMakesReferencesStale) {

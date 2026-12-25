@@ -1197,6 +1197,42 @@ TEST_F(PageReadingTest, AsksForAStalePageAndSaysIfItStaysSo) {
   EXPECT_TRUE(Shows(*answer, "- button \"Save\""));
 }
 
+TEST_F(PageReadingTest, NeverTellsThePageBeforeAsThisOne) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  Read();
+  Load(2);
+  const auto page = Read();
+  const auto place = Locate("e1");
+  ReadPageOptions options;
+  options.root = "e1";
+  const auto element = Read(options);
+  Pass(seconds(5));
+  ASSERT_TRUE(page);
+  EXPECT_FALSE(Shows(*page, "Old"));
+  EXPECT_TRUE(Shows(*page, "There is no page yet."));
+  ASSERT_TRUE(place);
+  EXPECT_EQ(place->error, PageError::kStaleReference);
+  ASSERT_TRUE(element);
+  EXPECT_EQ(element->error, PageError::kStaleReference);
+  Send(Page(2, 2, "New"));
+  EXPECT_TRUE(Shows(*Read(), "- button \"New\""));
+}
+
+TEST_F(PageReadingTest, AStalePageDoesNotCountAsOneWithoutItsFrames) {
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  for (int i = 0; i < 2; ++i) {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  }
+  Read();
+  Pass(seconds(5));
+  Element host = Make(3, "iframe", "Ad");
+  host.node.child_frame = "ad";
+  Send(WholePage(2, {MakeFrame("main", Make(1, "rootWebArea", "", {host}))}));
+  EXPECT_FALSE(Read()) << "the frame may still come";
+}
+
 TEST_F(PageReadingTest, SaysThatThePageIsStillLoading) {
   Load(1);
   Send(Page(1, 1, "Save"));

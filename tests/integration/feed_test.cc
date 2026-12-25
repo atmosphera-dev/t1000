@@ -95,15 +95,16 @@ TEST_F(FeedTest, NeverMixesThePicturesOfTwoTabs) {
   EXPECT_TRUE(EndedAs(blue_page.Get(), NavigationOutcome::kLoaded));
   Follower red_follower(FeedOf(red));
   Follower blue_follower(FeedOf(blue));
-  const auto check = [](const std::string& tab, const Color& other) {
+  const auto check = [](const std::string& tab, const Color& own,
+                        const Color& other) {
     return [=](const FeedPicture& picture) {
       EXPECT_EQ(picture.page->tab(), tab);
       EXPECT_FALSE(HasColor(other)(picture));
-      return !HasColor({255, 255, 255, 255})(picture);
+      return HasColor(own)(picture);
     };
   };
-  EXPECT_TRUE(HasColor(kRed)(red_follower.WaitFor(check(red, kBlue))));
-  EXPECT_TRUE(HasColor(kBlue)(blue_follower.WaitFor(check(blue, kRed))));
+  EXPECT_TRUE(red_follower.WaitFor(check(red, kRed, kBlue)).page);
+  EXPECT_TRUE(blue_follower.WaitFor(check(blue, kBlue, kRed)).page);
 }
 
 TEST_F(FeedTest, PicturesOutliveTheirSessionAndReturnTheirMemory) {
