@@ -236,6 +236,7 @@ typedef struct t1000_host_api {
    *    "additionalProperties": false}
    *
    * "enum", "minimum", "maximum", "description" and "required" may be left out.
+   * A whole number counts as an integer in any spelling: 8.0 arrives as 8.
    *
    * When: from start() on, until T1000 shuts down.
    * Returns: T1000_OK; T1000_E_INVALID if the name or the schema is not as
@@ -284,10 +285,12 @@ typedef struct t1000_host_api {
    * still open and needs another answer. T1000_OK means that T1000 has taken
    * the answer; the caller may be gone by then.
    *
-   * When: from start() on, until stop() has returned. Calls not answered by
-   * then end with the error "shutting-down". Returns: T1000_OK; T1000_E_INVALID
-   * if |outcome| or |json| is not as described; T1000_E_NO_CALL;
-   * T1000_E_NOT_RUNNING.
+   * When: from start() on, until stop() has returned. A call not answered by
+   * then ends with the error "shutting-down": when the plugin that made it
+   * stops, or at the latest when all plugins have stopped.
+   *
+   * Returns: T1000_OK; T1000_E_INVALID if |outcome| or |json| is not as
+   * described; T1000_E_NO_CALL; T1000_E_NOT_RUNNING.
    */
   t1000_status (*reply)(t1000_host* host,
                         uint64_t call,

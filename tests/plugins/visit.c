@@ -51,8 +51,8 @@ static char* copy_text(t1000_string text) {
 
 /*
  * The string member |name| of |json| as it is written there, with its escapes,
- * or NULL. Good enough for the simple objects here; use a JSON library
- * elsewhere.
+ * or NULL. It stops at any quote, so it only works for simple URLs, without
+ * quotes in them. Use a JSON library elsewhere.
  */
 static char* copy_member(t1000_string json, const char* name) {
   char* const all = copy_text(json);
