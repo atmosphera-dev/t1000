@@ -138,6 +138,9 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     EngineViewId view = 0;
     std::string caller;
     Input release;
+    // One of our own operations is about to let go of it. Until the engine has
+    // taken that, it is down.
+    bool releasing = false;
   };
 
   struct Operation {
@@ -158,8 +161,10 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     bool outdated = false;
     bool news = false;  // Since then.
     InputError otherwise = InputError::kNoAnswer;
-    std::string detail;           // The engine's last word.
-    std::vector<Input> releases;  // For what it pressed and still holds.
+    std::string detail;  // The engine's last word.
+    // For what it pressed and still holds. If it is one of our own: for what it
+    // still has to let go of.
+    std::vector<Input> releases;
     std::set<int> held_before;  // Modifiers it needs, which were down already.
   };
 
@@ -200,6 +205,10 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // Ends with |error| those that wait and for which |ends| is true.
   void DropWaiting(const std::function<bool(const Operation&)>& ends,
                    InputError error);
+  // Forgets the holds that |releases| are for.
+  void DropHolds(EngineViewId view,
+                 const std::string& caller,
+                 const std::vector<Input>& releases);
   // Puts the releases of what |caller| holds in front of everything else.
   void ReleaseHolds(const std::string& caller);
   void PutReleasesFirst(EngineViewId view,

@@ -854,11 +854,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                         const std::string& ref,
                         ElementStep step) {
     return [this, session, view, ref, step = std::move(step)]() -> StepResult {
-      const Tab& tab = sessions_.at(session).tabs.at(view);
+      Session& owner = sessions_.at(session);
+      Tab& tab = owner.tabs.at(view);
       const RefResult found = Resolve(tab, ref);
       if (found.state == RefState::kUnknown) {
         return InputResult{InputError::kUnknownReference, ""};
       }
+      RequestLostPage(owner, tab);
       // While the page is described anew, it may just not be there yet.
       const bool is_current = !tab.page.stale() && tab.page.Root() &&
                               tab.page.geometry() == tab.geometry;
@@ -1220,9 +1222,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // After |page_limit| those who follow the page have to make do with what is
   // known of it, like its readers.
   void WaitForAllOfThePage(Session& session, Tab& tab) {
-    if (tab.page.stale() && !tab.page_requested) {
-      RequestPage(session, tab);
-    }
+    RequestLostPage(session, tab);
     tab.follow_timer =
         StartTimer(options_.page_limit, session.handle,
                    [view = tab.view, document = tab.page.document()](
@@ -1331,9 +1331,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (IsPageKnown(*tab)) {
       return read(*session, *tab);
     }
-    if (tab->page.stale() && !tab->page_requested) {
-      RequestPage(*session, *tab);
-    }
+    RequestLostPage(*session, *tab);
     const uint64_t id = NewId();
     PageReader& reader = tab->readers[id];
     reader.read = std::move(read);
@@ -1419,6 +1417,14 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       RequestPage(session, tab);
     }
     ShowPage(session, tab);  // Asks again after a while.
+  }
+
+  // For somebody who needs the page: asks for it if an update was lost and
+  // nobody has asked since.
+  void RequestLostPage(Session& session, Tab& tab) {
+    if (tab.page.stale() && !tab.page_requested) {
+      RequestPage(session, tab);
+    }
   }
 
   void RequestPage(Session& session, Tab& tab) {

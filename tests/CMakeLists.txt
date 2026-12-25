@@ -134,6 +134,7 @@ endif()
 find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
 add_executable(t1000_unit_tests
+  integration/page_server.cc
   integration/processes.cc
   unit/abi_check_test.cc
   unit/alloy_input_test.cc
@@ -144,6 +145,7 @@ add_executable(t1000_unit_tests
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
+  unit/page_server_test.cc
   unit/processes_test.cc
   unit/renderer_crash_test.cc
   unit/report_test.cc

@@ -21,10 +21,13 @@ uint64_t ParseRef(std::string_view ref) {
 }
 
 // A snapshot tells such text on the line of the element itself. Boxes without a
-// meaning do not count as elements. Looks at the first ones only: an element
-// with more inside has lines of its own for that.
+// meaning do not count as elements. Inside of a control or a heading nothing
+// does but other controls, and their names are text there. Looks at the first
+// ones only: an element with more inside has lines of its own for that.
 std::string TextInside(const PageTree& tree, const NodePlace& place) {
   constexpr size_t kMostNodes = 100;
+  const RoleKind own = LookUpRole(place.node->role).kind;
+  const bool takes_all = IsControl(own) || own == RoleKind::kHeading;
   std::string text;
   std::vector<NodePlace> left = {place};
   for (size_t seen = 0; !left.empty() && seen < kMostNodes; ++seen) {
@@ -34,7 +37,12 @@ std::string TextInside(const PageTree& tree, const NodePlace& place) {
     if (kind == RoleKind::kText) {
       text += next.node->name + "\n";
     } else if (next.node == place.node || next.node->ignored ||
-               kind == RoleKind::kStructure) {
+               kind == RoleKind::kStructure ||
+               (takes_all && !IsControl(kind) &&
+                kind != RoleKind::kDecoration)) {
+      if (takes_all && next.node != place.node && !next.node->ignored) {
+        text += next.node->name + "\n";
+      }
       const std::vector<NodePlace> inside = tree.ChildrenOf(next);
       left.insert(left.end(), inside.rbegin(), inside.rend());
     }

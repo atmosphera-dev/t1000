@@ -2164,6 +2164,28 @@ TEST_F(PageInputTest, WaitsWhileThePageIsDescribedAnew) {
   EXPECT_FALSE(answer->error);
 }
 
+TEST_F(PageInputTest, AsksForAPageWhoseDescriptionWasLostTwice) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  for (int i = 0; i < 2; ++i) {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  }
+  const auto requests = [this] {
+    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
+                      "request page");
+  };
+  const auto before = requests();
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_TRUE(AcceptAll().empty());
+  EXPECT_EQ(requests(), before + 1);
+  ChangeGeometry(1);
+  EXPECT_EQ(requests(), before + 1) << "one is on its way";
+  Describe(1, {Make(2, "button", "Save")});
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
 TEST_F(PageInputTest, ChoosesInADropDownList) {
   const auto list = [](const std::string& state) {
     return Make(2, "comboBoxSelect", "Size",

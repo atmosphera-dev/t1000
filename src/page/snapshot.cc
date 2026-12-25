@@ -207,11 +207,6 @@ bool HasValue(RoleKind kind) {
          kind == RoleKind::kGauge;
 }
 
-bool IsControl(RoleKind kind) {
-  return kind == RoleKind::kControl || kind == RoleKind::kField ||
-         kind == RoleKind::kChoice;
-}
-
 // Builds the lines of a page, from the inside out.
 class Teller {
  public:
