@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/page_requests.h"
+
 namespace t1000 {
 
 // What the core needs from a browser engine, without any type of that engine.
@@ -47,9 +49,6 @@ struct ProtectionReached {
   std::string sandbox;
   std::string limits;
 };
-
-// Chosen by the caller, unique in its session.
-using EngineViewId = uint64_t;
 
 // The events of one session. OnClosed() is the last one, after everything the
 // session owned is gone.
@@ -100,6 +99,12 @@ class EngineSession {
   virtual void Close() = 0;
   // Does not wait for pages. Also valid after Close().
   virtual void Terminate() = 0;
+
+  // Who takes the requests of pages in the views created from now on. Without
+  // it, or once it is gone, the engine refuses them.
+  virtual void HandlePageRequests(std::weak_ptr<PageRequests> requests) = 0;
+  // Tells the pages of all views that the clipboard has changed.
+  virtual void AnnounceClipboardChange() = 0;
 };
 
 class Engine {

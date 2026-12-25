@@ -6,7 +6,9 @@
 #include <map>
 #include <utility>
 
+#include "engine/alloy_page_requests.h"
 #include "engine/landlock.h"
+#include "include/alloy/alloy_guest_integration.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/internal/cef_types.h"
 
@@ -94,8 +96,11 @@ class SessionBridge final : public AlloyGuestSessionHandler {
 
 class ViewBridge final : public AlloyGuestViewHandler {
  public:
-  ViewBridge(Bridge bridge, EngineViewId id)
-      : bridge_(std::move(bridge)), id_(id) {}
+  // |prepare| gets the view when it exists, before it goes anywhere.
+  ViewBridge(Bridge bridge,
+             EngineViewId id,
+             std::function<void(AlloyGuestView&)> prepare)
+      : bridge_(std::move(bridge)), id_(id), prepare_(std::move(prepare)) {}
   ViewBridge(const ViewBridge&) = delete;
   ViewBridge& operator=(const ViewBridge&) = delete;
 
@@ -113,6 +118,7 @@ class ViewBridge final : public AlloyGuestViewHandler {
  private:
   const Bridge bridge_;
   const EngineViewId id_;
+  const std::function<void(AlloyGuestView&)> prepare_;
 
   IMPLEMENT_REFCOUNTING(ViewBridge);
 };
@@ -150,7 +156,13 @@ class AlloySession final : public EngineSession,
 
   bool CreateView(EngineViewId view, int width, int height) override {
     if (!session_ ||
-        !session_->CreateView(width, height, new ViewBridge(Link(), view))) {
+        !session_->CreateView(
+            width, height,
+            new ViewBridge(Link(), view,
+                           [view, core = core_,
+                            requests = requests_](AlloyGuestView& created) {
+                             StartPageRequests(created, view, core, requests);
+                           }))) {
       return false;
     }
     views_.emplace(view, View());
@@ -184,6 +196,20 @@ class AlloySession final : public EngineSession,
   void Terminate() override {
     if (session_) {
       session_->Terminate();
+    }
+  }
+
+  void HandlePageRequests(std::weak_ptr<PageRequests> requests) override {
+    requests_ = std::move(requests);
+  }
+
+  void AnnounceClipboardChange() override {
+    for (const auto& [id, view] : views_) {
+      const auto integration =
+          view.view ? view.view->GetIntegration() : nullptr;
+      if (integration) {
+        integration->ClipboardChanged();
+      }
     }
   }
 
@@ -228,6 +254,7 @@ class AlloySession final : public EngineSession,
 
   const std::shared_ptr<TaskQueue> core_;
   const std::weak_ptr<EngineSessionEvents> events_;
+  std::weak_ptr<PageRequests> requests_;
   CefRefPtr<AlloyGuestSession> session_;
   std::map<EngineViewId, View> views_;
 };
@@ -261,6 +288,7 @@ void SessionBridge::OnClosed(CefRefPtr<AlloyGuestSession>,
 }
 
 void ViewBridge::OnReady(CefRefPtr<AlloyGuestView> view) {
+  prepare_(*view);
   bridge_.Post(
       [id = id_, view](AlloySession& session) { session.ViewReady(id, view); });
 }

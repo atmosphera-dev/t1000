@@ -4,8 +4,12 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_executable(t1000_core_tests
+  unit/byte_store_test.cc
+  unit/downloads_test.cc
   unit/ids_test.cc
+  unit/picked_files_test.cc
   unit/print_types_test.cc
+  unit/session_files_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/task_queue_test.cc
@@ -24,6 +28,7 @@ find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 add_executable(t1000_unit_tests
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_page_requests_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
@@ -62,6 +67,7 @@ set_tests_properties(integration.check PROPERTIES
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
+  integration/page_requests_test.cc
   integration/page_server.cc
   integration/processes.cc
   integration/session_test.cc

@@ -39,8 +39,17 @@ class FakeEngineSession final : public EngineSession {
   void CloseView(EngineViewId) override { calls.push_back("close view"); }
   void Close() override { calls.push_back("close"); }
   void Terminate() override { calls.push_back("terminate"); }
+  void HandlePageRequests(std::weak_ptr<PageRequests> receiver) override {
+    page_requests_ = std::move(receiver);
+  }
+  void AnnounceClipboardChange() override {
+    calls.push_back("clipboard changed");
+  }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
+  std::shared_ptr<PageRequests> requests() const {
+    return page_requests_.lock();
+  }
 
   const EngineSessionOptions options;
   bool accepts = true;
@@ -51,6 +60,7 @@ class FakeEngineSession final : public EngineSession {
 
  private:
   const std::weak_ptr<EngineSessionEvents> events_;
+  std::weak_ptr<PageRequests> page_requests_;
   std::map<EngineViewId, uint64_t> requests_;
 };
 

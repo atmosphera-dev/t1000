@@ -19,7 +19,9 @@
 #include "alloy/abi_check.h"
 #include "core/task_queue.h"
 #include "engine/alloy_engine.h"
+#include "notices.h"
 #include "page_server.h"
+#include "print_files.h"
 #include "print_types.h"
 #include "processes.h"
 #include "renderer_crash.h"
@@ -255,6 +257,140 @@ TEST_F(SessionTest, AnEmptyAnswerIsAbortedAndLeavesTheTabUsable) {
   EXPECT_EQ(empty.status, kNavigationAborted);
   EXPECT_EQ(EventCount(), 0u);
   ExpectLoads(tab, "/page/after", "after");
+}
+
+// Collects the notices of a manager and hands out the files of its sessions.
+class FilesClient {
+ public:
+  explicit FilesClient(SessionManager& manager) : manager_(manager) {
+    manager_.AddNoticeObserver(
+        [notices = notices_](const std::string&, const PageNotice& notice) {
+          notices->Add(notice);
+        });
+  }
+
+  Notices& notices() { return *notices_; }
+
+  // What |use| returns for the session's files. A default value, and a failed
+  // test, if there are none.
+  template <typename Use>
+  auto With(const std::string& session, const Use& use) {
+    using Result = decltype(use(std::declval<SessionFiles&>()));
+    Pending<Result> result;
+    manager_.GetFiles(session, [use, done = result.Function()](
+                                   const std::shared_ptr<SessionFiles>& files) {
+      EXPECT_TRUE(files);
+      done(files ? use(*files) : Result());
+    });
+    return result.Get();
+  }
+
+  // The whole file, read in chunks.
+  std::string Read(const std::string& session, DownloadId download) {
+    std::string content;
+    while (true) {
+      const DownloadChunk chunk = With(session, [&](SessionFiles& files) {
+        return files.ReadDownload(download, content.size(), 1'000'000);
+      });
+      EXPECT_FALSE(chunk.error);
+      if (chunk.error || chunk.bytes.empty()) {
+        return content;
+      }
+      content += chunk.bytes;
+    }
+  }
+
+ private:
+  SessionManager& manager_;
+  const std::shared_ptr<Notices> notices_ = std::make_shared<Notices>();
+};
+
+TEST_F(SessionTest, KeepsDownloadsOfAnySize) {
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/page/start", "start");
+  size_t count = 0;
+  for (const size_t size : {size_t{0}, size_t{1}, size_t{5'000'000}}) {
+    ++count;
+    const std::string bytes = std::to_string(size);
+    const auto result = GoTo(tab, "/download/" + bytes + "/report.pdf");
+    EXPECT_TRUE(EndedAs(result, NavigationOutcome::kAborted));
+    const PageNotice notice = client.notices().Wait("download.ended", count);
+    EXPECT_EQ(notice.tab, tab);
+    EXPECT_EQ(notice.details, (std::map<std::string, std::string>{
+                                  {"download", std::to_string(count)},
+                                  {"name", "report.pdf"},
+                                  {"type", "application/pdf"},
+                                  {"size", bytes},
+                                  {"state", "complete"}}));
+    EXPECT_TRUE(client.Read(session, count) == PageServer::FileContent(size));
+  }
+  const auto list = client.With(
+      session, [](SessionFiles& files) { return files.ListDownloads(); });
+  ASSERT_EQ(list.size(), 3u);
+  EXPECT_EQ(list[2].offer.url, server_.Url("/download/5000000/report.pdf"));
+  ExpectLoads(tab, "/page/after", "after");
+}
+
+TEST_F(SessionTest, TakesADownloadInATabWithoutAPage) {
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  GoTo(OpenTab(session), "/download/10/a.txt");
+  EXPECT_EQ(client.notices().Wait("download.ended").details["state"],
+            "complete");
+  EXPECT_EQ(client.Read(session, 1), PageServer::FileContent(10));
+}
+
+TEST_F(SessionTest, ADownloadOverTheLimitFailsAndLeavesRoomForOthers) {
+  SessionManagerOptions options;
+  options.download_limit = 1'000'000;
+  Start(options);
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/page/start", "start");
+  GoTo(tab, "/download/1000001/large.bin");
+  EXPECT_EQ(client.notices().Wait("download.ended").details["reason"],
+            "too-large");
+  GoTo(tab, "/download/1000000/fits.bin");
+  EXPECT_EQ(client.notices().Wait("download.ended", 2).details["state"],
+            "complete");
+  EXPECT_TRUE(client.Read(session, 2) == PageServer::FileContent(1'000'000));
+}
+
+TEST_F(SessionTest, ADownloadThatIsCutOffFails) {
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/page/start", "start");
+  GoTo(tab, "/cut-off/1000000/half.bin");
+  PageNotice notice = client.notices().Wait("download.ended");
+  EXPECT_EQ(notice.details["reason"], "interrupted");
+  EXPECT_EQ(notice.details["size"], "0");
+}
+
+TEST_F(SessionTest, ADownloadEndsWithItsPage) {
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/page/start", "start");
+  GoTo(tab, "/slow/1000000/slow.bin");
+  client.notices().Wait("download.started");
+  ExpectLoads(tab, "/page/next", "next");
+  PageNotice notice = client.notices().Wait("download.ended");
+  EXPECT_EQ(notice.details["reason"], "page-gone");
+
+  GoTo(tab, "/slow/1000000/slow.bin");
+  client.notices().Wait("download.started", 2);
+  CloseTab(tab);
+  notice = client.notices().Wait("download.ended", 2);
+  EXPECT_EQ(notice.details["reason"], "page-gone");
 }
 
 TEST_F(SessionTest, TabsOfOneSessionShareCookiesAndSessionsDoNot) {

@@ -18,6 +18,7 @@ namespace {
 using OpenSessionDone = std::function<void(const OpenSessionResult&)>;
 using OpenTabDone = std::function<void(const OpenTabResult&)>;
 using NavigationDone = std::function<void(const NavigationResult&)>;
+using FilesDone = std::function<void(const std::shared_ptr<SessionFiles>&)>;
 using CloseDone = std::function<void(const CloseResult&)>;
 
 struct Tab {
@@ -45,6 +46,7 @@ struct Session {
   ProtectionReached protection;
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
+  std::shared_ptr<SessionFiles> files;
   std::map<EngineViewId, Tab> tabs;  // View IDs grow, so this is in order.
   EngineViewId last_view = 0;
   TaskQueue::TimePoint last_use;
@@ -129,6 +131,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     session.opened = std::move(done);
     session.engine = std::move(engine);
     session.events = std::move(events);
+    session.files = MakeFiles(handle);
+    session.engine->HandlePageRequests(session.files);
     session.last_use = core_->Now();
     StartIdleTimer(session, options_.idle_timeout);
   }
@@ -178,6 +182,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     tab.view = view;
     tab.opened = std::move(done);
     tabs_[tab.handle] = {handle, view};
+    session->files->AddTab(view, tab.handle);
   }
 
   void GoToUrl(const std::string& handle,
@@ -201,6 +206,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     tab->latest_request = request;
     tab->requests[request] = std::move(done);
+  }
+
+  void GetFiles(const std::string& handle, const FilesDone& done) {
+    Session* const session = FindSession(handle);
+    std::shared_ptr<SessionFiles> files;
+    if (session && session->state == LifeState::kOpen) {
+      session->last_use = core_->Now();
+      files = session->files;
+    }
+    Report(done, std::move(files));
   }
 
   void CloseTab(const std::string& handle, CloseDone done) {
@@ -265,7 +280,14 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     observers_[id] = std::move(observer);
   }
 
-  void RemoveObserver(ObserverId id) { observers_.erase(id); }
+  void AddNoticeObserver(ObserverId id, NoticeObserver observer) {
+    notice_observers_[id] = std::move(observer);
+  }
+
+  void RemoveObserver(ObserverId id) {
+    observers_.erase(id);
+    notice_observers_.erase(id);
+  }
 
   void Shutdown(std::function<void()> done) {
     shutting_down_ = true;
@@ -349,6 +371,24 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     const std::weak_ptr<State> state_;
     const std::string session_;
   };
+
+  std::shared_ptr<SessionFiles> MakeFiles(const std::string& handle) {
+    SessionFiles::Callbacks callbacks;
+    callbacks.notice = [weak = weak_from_this(), handle](PageNotice notice) {
+      if (const auto state = weak.lock()) {
+        state->AnnounceNotice(handle, std::move(notice));
+      }
+    };
+    callbacks.clipboard_changed = [weak = weak_from_this(), handle] {
+      const auto state = weak.lock();
+      Session* const session = state ? state->FindSession(handle) : nullptr;
+      if (session) {
+        session->engine->AnnounceClipboardChange();
+      }
+    };
+    return std::make_shared<SessionFiles>(options_.download_limit,
+                                          std::move(callbacks));
+  }
 
   // What the engine says:
 
@@ -473,6 +513,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     session.state = LifeState::kClosing;
     session.end_reason = reason;
     StopTimer(session.idle_timer);
+    session.files->End();
     const bool failed = reason == EndReason::kFailed;
     if (session.opened && !failed) {
       ReportOpened(session, OpenSessionError::kClosed);
@@ -507,6 +548,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (const CloseDone& done : tab.closers) {
       Report(done, CloseResult{true, session.forced});
     }
+    session.files->RemoveTab(tab.view);
     ended_.insert(tab.handle);
     tabs_.erase(tab.handle);
     session.tabs.erase(EngineViewId(tab.view));
@@ -600,6 +642,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     });
   }
 
+  void AnnounceNotice(const std::string& session, PageNotice notice) {
+    core_->Post([weak = weak_from_this(), session, notice = std::move(notice)] {
+      if (const auto state = weak.lock()) {
+        for (const auto& [id, observer] : state->notice_observers_) {
+          observer(session, notice);
+        }
+      }
+    });
+  }
+
   void ReportShutdown() {
     if (shutting_down_ && sessions_.empty()) {
       for (std::function<void()>& done : std::exchange(shutdowns_, {})) {
@@ -650,6 +702,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Handles that existed, to tell them from unknown ones.
   std::set<std::string> ended_;
   std::map<ObserverId, SessionObserver> observers_;
+  std::map<ObserverId, NoticeObserver> notice_observers_;
   bool shutting_down_ = false;
   std::vector<std::function<void()>> shutdowns_;
 };
@@ -691,6 +744,12 @@ void SessionManager::GoToUrl(const std::string& tab,
   });
 }
 
+void SessionManager::GetFiles(const std::string& session, FilesDone done) {
+  core_->Post([state = state_, session, done = std::move(done)] {
+    state->GetFiles(session, done);
+  });
+}
+
 void SessionManager::CloseTab(const std::string& tab, CloseDone done) {
   core_->Post([state = state_, tab, done = std::move(done)] {
     state->CloseTab(tab, done);
@@ -723,6 +782,14 @@ ObserverId SessionManager::AddObserver(SessionObserver observer) {
   const ObserverId id = state_->NewId();
   core_->Post([state = state_, id, observer = std::move(observer)] {
     state->AddObserver(id, observer);
+  });
+  return id;
+}
+
+ObserverId SessionManager::AddNoticeObserver(NoticeObserver observer) {
+  const ObserverId id = state_->NewId();
+  core_->Post([state = state_, id, observer = std::move(observer)] {
+    state->AddNoticeObserver(id, observer);
   });
   return id;
 }

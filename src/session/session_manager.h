@@ -50,6 +50,12 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // The downloads, file pickers and clipboard of an open session, or null. Use
+  // them on the core thread only. They may be kept, but are empty once the
+  // session is closing.
+  void GetFiles(const std::string& session,
+                std::function<void(const std::shared_ptr<SessionFiles>&)> done);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to
@@ -74,6 +80,8 @@ class SessionManager {
   // RemoveObserver() reaches the core thread.
   ObserverId AddObserver(SessionObserver observer);
   void RemoveObserver(ObserverId observer);
+  // For what pages ask for. RemoveObserver() removes it too.
+  ObserverId AddNoticeObserver(NoticeObserver observer);
 
   // Closes all sessions and opens no more. Completes when the engine has let go
   // of all of them.

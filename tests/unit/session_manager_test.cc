@@ -173,6 +173,13 @@ class SessionManagerTest : public testing::Test {
     return *answer;
   }
 
+  std::shared_ptr<SessionFiles> FilesOf(const std::string& session) {
+    Answer<std::shared_ptr<SessionFiles>> answer;
+    manager_->GetFiles(session, answer.Function());
+    Run();
+    return *answer;
+  }
+
   void Touch(const std::string& handle) {
     manager_->Touch(handle);
     Run();
@@ -754,7 +761,91 @@ TEST_F(SessionManagerTest, ACompletionMayCallTheManager) {
   EXPECT_TRUE(closed);
 }
 
+// What pages ask for.
+
+TEST_F(SessionManagerTest, HasFilesForOpenSessionsOnly) {
+  const auto starting = StartSession();
+  EXPECT_FALSE(FilesOf("s-unknown"));
+  const std::string session = OpenSession();
+  const std::string other = OpenSession();
+  const auto files = FilesOf(session);
+  ASSERT_TRUE(files);
+  EXPECT_EQ(FilesOf(session), files);
+  EXPECT_NE(FilesOf(other), files);
+  files->WriteClipboard({{{"text/plain", "x"}}, ""});
+  EXPECT_TRUE(FilesOf(other)->ReadClipboard().formats.empty());
+  CloseSession(session);
+  EXPECT_FALSE(FilesOf(session));
+  EXPECT_TRUE(files->ReadClipboard().formats.empty());
+}
+
+TEST_F(SessionManagerTest, TellsWhatPagesAskFor) {
+  std::vector<std::string> notices;
+  const ObserverId observer = manager_->AddNoticeObserver(
+      [&](const std::string& session, const PageNotice& notice) {
+        notices.push_back(session + " " + notice.tab + " " + notice.kind);
+      });
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const EngineViewId view = fake(0).views.at(0);
+  const auto requests = fake(0).requests();
+  ASSERT_TRUE(requests);
+  requests->OnAnswered(view, kMenuRefused);
+  EXPECT_TRUE(notices.empty()) << "told from inside a call";
+  Run();
+  EXPECT_EQ(notices, Calls{session + " " + tab + " menu.refused"});
+  manager_->RemoveObserver(observer);
+  Run();
+  requests->OnAnswered(view, kMenuRefused);
+  Run();
+  EXPECT_EQ(notices.size(), 1u);
+}
+
+TEST_F(SessionManagerTest, TellsPagesThatTheClipboardChanged) {
+  const std::string session = OpenSession();
+  OpenSession();
+  FilesOf(session)->WriteClipboard({{{"text/plain", "x"}}, ""});
+  EXPECT_TRUE(Asked(0, "clipboard changed"));
+  EXPECT_FALSE(Asked(1, "clipboard changed"));
+}
+
+TEST_F(SessionManagerTest, LimitsTheDownloadsOfASession) {
+  SessionManagerOptions options;
+  options.download_limit = 3;
+  Create(options);
+  const std::string session = OpenSession();
+  OpenTab(session);
+  const auto requests = fake(0).requests();
+  requests->OnDownload(fake(0).views.at(0), "key", {});
+  EXPECT_TRUE(requests->OnDownloadBytes("key", 0, "abc"));
+  EXPECT_FALSE(requests->OnDownloadBytes("key", 3, "d"));
+  EXPECT_EQ(FilesOf(session)->ListDownloads().at(0).failure,
+            DownloadFailure::kTooLarge);
+}
+
+TEST_F(SessionManagerTest, APickerEndsWithItsTab) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const EngineViewId view = fake(0).views.at(0);
+  fake(0).requests()->OnFilePicker(view, 1, {}, [](const auto&) {});
+  const auto files = FilesOf(session);
+  ASSERT_EQ(files->ListPickers().size(), 1u);
+  EXPECT_EQ(files->ListPickers()[0].tab, tab);
+  CloseTab(tab);
+  EndView(0, view);
+  EXPECT_TRUE(files->ListPickers().empty());
+}
+
 // Closing for lack of use.
+
+TEST_F(SessionManagerTest, AskingForFilesIsUse) {
+  const std::string session = OpenSession();
+  Pass(hours(7));
+  FilesOf(session);
+  Pass(hours(7));
+  EXPECT_EQ(List().size(), 1u);
+  EXPECT_FALSE(Asked(0, "close"));
+}
 
 TEST_F(SessionManagerTest, ClosesASessionNobodyUsesForEightHours) {
   OpenSession();

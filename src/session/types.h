@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/engine.h"
+#include "files/session_files.h"
 
 namespace t1000 {
 
@@ -22,6 +23,8 @@ struct SessionManagerOptions {
   std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
   // Zero: no limit.
   size_t max_sessions = 0;
+  // How many bytes the downloads of one session may take in memory together.
+  uint64_t download_limit = uint64_t{512} << 20;
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -156,6 +159,8 @@ struct SessionEvent {
 
 using ObserverId = uint64_t;
 using SessionObserver = std::function<void(const SessionEvent&)>;
+using NoticeObserver =
+    std::function<void(const std::string& session, const PageNotice&)>;
 
 }  // namespace t1000
 

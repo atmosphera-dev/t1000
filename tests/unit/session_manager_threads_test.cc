@@ -56,6 +56,8 @@ class QuickSession final : public EngineSession {
     Send([](auto& receiver) { receiver.OnClosed("closed"); });
   }
   void Terminate() override {}
+  void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
+  void AnnounceClipboardChange() override {}
 
  private:
   void Send(std::function<void(EngineSessionEvents&)> event) {

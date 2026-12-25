@@ -5,6 +5,8 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -20,14 +22,26 @@ namespace t1000 {
 //   /cookie      a page titled with the cookies the browser sent, or "none"
 //   /held        does not answer until Release()
 //   /hang        a page that never finishes unloading
+//   /download/SIZE/NAME  a file to download, with FileContent(SIZE)
+//   /cut-off/SIZE/NAME   the same, but the connection ends in the middle
+//   /slow/SIZE/NAME      the same, but the second half waits for Release()
+//   /upload      keeps the body of a POST request
+// What other paths show is up to the test.
 class PageServer {
  public:
+  static std::string FileContent(size_t size);
+
   PageServer();
   PageServer(const PageServer&) = delete;
   PageServer& operator=(const PageServer&) = delete;
   ~PageServer();
 
   std::string Url(const std::string& path) const;
+
+  // |html| is what |path| shows from now on.
+  void SetPage(const std::string& path, const std::string& html);
+  // The bodies posted to /upload so far.
+  std::vector<std::string> Uploads();
 
   // False if the browser has not asked for /held in time.
   bool WaitForHeldRequest();
@@ -36,13 +50,17 @@ class PageServer {
  private:
   void Accept();
   void Serve(int connection);
+  void ServeFile(int connection, const std::string& path);
+  std::string Response(const std::string& path, const std::string& request);
 
   int listener_ = -1;
   int port_ = 0;
   std::mutex mutex_;
   std::condition_variable changed_;
-  bool held_ = false;                     // Guarded by |mutex_|.
-  bool released_ = false;                 // Guarded by |mutex_|.
+  bool held_ = false;                         // Guarded by |mutex_|.
+  bool released_ = false;                     // Guarded by |mutex_|.
+  std::map<std::string, std::string> pages_;  // Guarded by |mutex_|.
+  std::vector<std::string> uploads_;          // Guarded by |mutex_|.
   std::vector<std::thread> connections_;  // Used by |acceptor_| until it ends.
   std::thread acceptor_;
 };

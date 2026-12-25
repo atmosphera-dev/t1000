@@ -1,0 +1,269 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "files/session_files.h"
+
+#include <gtest/gtest.h>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "print_files.h"
+
+namespace t1000 {
+namespace {
+
+constexpr EngineViewId kView = 1;
+constexpr EngineViewId kOtherView = 2;
+constexpr uint64_t kLimit = 100;
+
+using Details = std::map<std::string, std::string>;
+
+// What a page was told.
+struct Answers {
+  int count = 0;
+  std::optional<PickedFiles> last;
+};
+
+class SessionFilesTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    files_.AddTab(kView, "tab");
+    files_.AddTab(kOtherView, "other");
+  }
+
+  void Offer(uint64_t request,
+             PickerKind kind = PickerKind::kFile,
+             EngineViewId view = kView) {
+    PickerOffer offer;
+    offer.kind = kind;
+    offer.accept = {"image/*", ".pdf"};
+    files_.OnFilePicker(view, request, offer,
+                        [this](const std::optional<PickedFiles>& picked) {
+                          ++answers_.count;
+                          answers_.last = picked;
+                        });
+  }
+
+  void ExpectNotice(const std::string& kind,
+                    const std::string& tab,
+                    const Details& details) {
+    ASSERT_FALSE(notices_.empty());
+    EXPECT_EQ(notices_.back().kind, kind);
+    EXPECT_EQ(notices_.back().tab, tab);
+    EXPECT_EQ(notices_.back().details, details);
+  }
+
+  static ClipboardContents Text(const std::string& text) {
+    return {{{"text/plain", text}}, ""};
+  }
+
+  Answers answers_;
+  std::vector<PageNotice> notices_;
+  int clipboard_changes_ = 0;
+  SessionFiles files_{
+      kLimit,
+      {[this](PageNotice notice) { notices_.push_back(notice); },
+       [this] { ++clipboard_changes_; }}};
+};
+
+TEST_F(SessionFilesTest, TellsOfADownloadFromStartToEnd) {
+  EXPECT_TRUE(files_.OnDownload(kView, "key", {"a.txt", "text/plain", "u"}));
+  ExpectNotice("download.started", "tab",
+               {{"download", "1"}, {"name", "a.txt"}, {"type", "text/plain"}});
+  EXPECT_TRUE(files_.OnDownloadResized("key", 0));
+  EXPECT_TRUE(files_.OnDownloadBytes("key", 0, "hello"));
+  EXPECT_EQ(files_.DownloadSize("key"), 5u);
+  EXPECT_EQ(files_.DownloadBytes("key", 1, 2), "el");
+  EXPECT_EQ(notices_.size(), 1u);
+  EXPECT_TRUE(files_.OnDownloadComplete("key"));
+  ExpectNotice("download.ended", "tab",
+               {{"download", "1"},
+                {"name", "a.txt"},
+                {"type", "text/plain"},
+                {"state", "complete"},
+                {"size", "5"}});
+  EXPECT_FALSE(files_.DownloadSize("key"));
+  EXPECT_EQ(files_.ReadDownload(1, 0, 10).bytes, "hello");
+}
+
+TEST_F(SessionFilesTest, TellsOnceWhyADownloadFailed) {
+  const std::vector<std::pair<DownloadFailure, std::string>> reasons = {
+      {DownloadFailure::kInterrupted, "interrupted"},
+      {DownloadFailure::kCancelled, "cancelled"},
+      {DownloadFailure::kPageGone, "page-gone"}};
+  for (const auto& [failure, name] : reasons) {
+    notices_.clear();
+    files_.OnDownload(kView, name, {});
+    files_.OnDownloadFailed(name, failure);
+    files_.OnDownloadFailed(name, DownloadFailure::kPageGone);
+    ASSERT_EQ(notices_.size(), 2u);
+    EXPECT_EQ(notices_[1].details["state"], "failed");
+    EXPECT_EQ(notices_[1].details["reason"], name);
+  }
+}
+
+TEST_F(SessionFilesTest, TellsOnceThatADownloadIsTooLarge) {
+  files_.OnDownload(kView, "key", {});
+  EXPECT_FALSE(files_.OnDownloadBytes("key", 0, std::string(kLimit + 1, 'x')));
+  EXPECT_FALSE(files_.OnDownloadBytes("key", 0, "x"));
+  EXPECT_FALSE(files_.OnDownloadResized("key", 0));
+  EXPECT_FALSE(files_.OnDownloadComplete("key"));
+  files_.OnDownloadFailed("key", DownloadFailure::kInterrupted);
+  ASSERT_EQ(notices_.size(), 2u);
+  EXPECT_EQ(notices_[1].details["reason"], "too-large");
+  files_.OnDownload(kView, "other", {});
+  EXPECT_FALSE(files_.OnDownloadResized("other", kLimit + 1));
+  EXPECT_EQ(notices_.back().details["reason"], "too-large");
+}
+
+TEST_F(SessionFilesTest, RefusesADownloadItKnows) {
+  EXPECT_TRUE(files_.OnDownload(kView, "key", {}));
+  EXPECT_FALSE(files_.OnDownload(kView, "key", {}));
+  EXPECT_EQ(notices_.size(), 1u);
+}
+
+TEST_F(SessionFilesTest, AnswersAPicker) {
+  Offer(7);
+  ExpectNotice(
+      "filepicker.opened", "tab",
+      {{"picker", "1"}, {"kind", "file"}, {"accept", "image/*, .pdf"}});
+  ASSERT_EQ(files_.ListPickers().size(), 1u);
+  EXPECT_EQ(files_.ListPickers()[0].id, 1u);
+  EXPECT_EQ(files_.ListPickers()[0].tab, "tab");
+  EXPECT_FALSE(files_.AnswerPicker(1, {{"a.txt", "", "secret"}}));
+  ExpectNotice("filepicker.ended", "tab",
+               {{"picker", "1"},
+                {"state", "answered"},
+                {"names", "a.txt"},
+                {"files", "1"},
+                {"size", "6"}});
+  EXPECT_EQ(answers_.count, 1);
+  ASSERT_TRUE(answers_.last);
+  EXPECT_EQ(answers_.last->at(0)->content, "secret");
+  EXPECT_TRUE(files_.ListPickers().empty());
+  EXPECT_EQ(files_.AnswerPicker(1, {{"a.txt", "", ""}}),
+            PickerError::kUnknownPicker);
+  // Alloy tells of every request that ended, also of this one.
+  files_.OnFilePickerGone(kView, 7);
+  EXPECT_EQ(notices_.size(), 2u);
+}
+
+TEST_F(SessionFilesTest, APickerWaitsAfterABadAnswer) {
+  Offer(7);
+  EXPECT_EQ(files_.AnswerPicker(1, {{"a", "", ""}, {"b", "", ""}}),
+            PickerError::kTooManyFiles);
+  EXPECT_EQ(answers_.count, 0);
+  EXPECT_EQ(notices_.size(), 1u);
+  EXPECT_FALSE(files_.AnswerPicker(1, {{"a", "", ""}}));
+  EXPECT_EQ(answers_.count, 1);
+}
+
+TEST_F(SessionFilesTest, RefusesAPicker) {
+  Offer(7, PickerKind::kFolder);
+  EXPECT_TRUE(files_.RefusePicker(1));
+  ExpectNotice("filepicker.ended", "tab",
+               {{"picker", "1"}, {"state", "refused"}});
+  EXPECT_EQ(answers_.count, 1);
+  EXPECT_FALSE(answers_.last);
+  EXPECT_FALSE(files_.RefusePicker(1));
+}
+
+TEST_F(SessionFilesTest, ForgetsAPickerWhosePageWentAway) {
+  // Requests are numbered in each view.
+  Offer(7);
+  Offer(7, PickerKind::kFiles, kOtherView);
+  files_.OnFilePickerGone(kOtherView, 8);
+  EXPECT_EQ(files_.ListPickers().size(), 2u);
+  files_.OnFilePickerGone(kOtherView, 7);
+  ExpectNotice("filepicker.ended", "other",
+               {{"picker", "2"}, {"state", "gone"}});
+  files_.RemoveTab(kView);
+  ExpectNotice("filepicker.ended", "tab", {{"picker", "1"}, {"state", "gone"}});
+  EXPECT_TRUE(files_.ListPickers().empty());
+  EXPECT_EQ(answers_.count, 0);
+}
+
+TEST_F(SessionFilesTest, SharesTheClipboardBetweenTabs) {
+  const uint64_t before = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  EXPECT_NE(before, 0u);
+  files_.OnClipboardWrite(kView, ClipboardBuffer::kCopyPaste, Text("copied"));
+  ExpectNotice("clipboard.written", "tab",
+               {{"formats", "text/plain"}, {"size", "6"}});
+  EXPECT_NE(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), before);
+  EXPECT_EQ(clipboard_changes_, 1);
+  EXPECT_EQ(files_.ReadClipboard().formats.at("text/plain"), "copied");
+  files_.OnClipboardRead(kOtherView, ClipboardBuffer::kCopyPaste, "text/plain");
+  ExpectNotice("clipboard.read", "other",
+               {{"format", "text/plain"}, {"size", "6"}});
+  files_.OnClipboardRead(kOtherView, ClipboardBuffer::kCopyPaste, "text/html");
+  EXPECT_EQ(notices_.size(), 2u);
+}
+
+TEST_F(SessionFilesTest, ReplacesTheWholeClipboard) {
+  files_.OnClipboardWrite(kView, ClipboardBuffer::kCopyPaste,
+                          {{{"text/html", "<b>"}, {"text/plain", "b"}}, "u"});
+  EXPECT_TRUE(files_.WriteClipboard(Text("mine")));
+  EXPECT_EQ(files_.ReadClipboard().formats, Text("mine").formats);
+  EXPECT_EQ(files_.ReadClipboard().source_url, "");
+  EXPECT_EQ(clipboard_changes_, 2);
+}
+
+TEST_F(SessionFilesTest, RefusesFormatNamesThatPagesCannotRead) {
+  files_.WriteClipboard(Text("before"));
+  for (const std::string name : {"", "\u00e9", "a\x01\xff"}) {
+    EXPECT_FALSE(files_.WriteClipboard({{{name, "x"}}, ""}));
+  }
+  EXPECT_FALSE(files_.WriteClipboard({{{std::string("a\0", 2), "x"}}, ""}));
+  EXPECT_EQ(files_.ReadClipboard().formats, Text("before").formats);
+}
+
+TEST_F(SessionFilesTest, KeepsTheSelectionApart) {
+  files_.WriteClipboard(Text("copied"));
+  const uint64_t version = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  files_.OnClipboardWrite(kView, ClipboardBuffer::kSelection, Text("marked"));
+  EXPECT_TRUE(notices_.empty());
+  EXPECT_EQ(files_.ReadClipboard().formats, Text("copied").formats);
+  EXPECT_EQ(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
+  EXPECT_EQ(files_.Clipboard(ClipboardBuffer::kSelection).formats,
+            Text("marked").formats);
+}
+
+TEST_F(SessionFilesTest, TellsOfFixedAnswers) {
+  files_.OnAnswered(kView, kMenuRefused);
+  ExpectNotice("menu.refused", "tab", {});
+}
+
+TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
+  files_.OnDownload(kView, "done", {});
+  files_.OnDownloadBytes("done", 0, "x");
+  files_.OnDownloadComplete("done");
+  files_.OnDownload(kView, "running", {});
+  Offer(7);
+  files_.WriteClipboard(Text("copied"));
+  const uint64_t version = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  notices_.clear();
+  clipboard_changes_ = 0;
+  files_.End();
+  EXPECT_TRUE(files_.ListDownloads().empty());
+  EXPECT_TRUE(files_.ListPickers().empty());
+  EXPECT_TRUE(files_.ReadClipboard().formats.empty());
+  EXPECT_NE(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
+
+  EXPECT_FALSE(files_.OnDownloadBytes("running", 0, "x"));
+  EXPECT_FALSE(files_.OnDownload(kView, "new", {}));
+  files_.OnDownloadFailed("running", DownloadFailure::kPageGone);
+  EXPECT_EQ(answers_.count, 0);
+  Offer(8);
+  EXPECT_EQ(answers_.count, 1);
+  EXPECT_FALSE(answers_.last);
+  files_.OnClipboardWrite(kView, ClipboardBuffer::kCopyPaste, Text("late"));
+  EXPECT_TRUE(files_.WriteClipboard(Text("late")));
+  files_.OnAnswered(kView, kMenuRefused);
+  EXPECT_TRUE(files_.ReadClipboard().formats.empty());
+  EXPECT_TRUE(notices_.empty());
+  EXPECT_EQ(clipboard_changes_, 0);
+}
+
+}  // namespace
+}  // namespace t1000
