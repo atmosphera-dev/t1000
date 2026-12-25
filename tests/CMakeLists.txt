@@ -36,6 +36,7 @@ add_executable(t1000_core_tests
   unit/forcible_engine_test.cc
   unit/ids_test.cc
   unit/json_test.cc
+  unit/list_command_test.cc
   unit/page_bounds_test.cc
   unit/page_refs_test.cc
   unit/page_snapshot_test.cc
@@ -159,3 +160,24 @@ gtest_discover_tests(t1000_session_tests
   TEST_PREFIX integration.
   DISCOVERY_TIMEOUT 60
   PROPERTIES LABELS integration RUN_SERIAL ON TIMEOUT 900)
+
+if(T1000_RUST)
+  # A directory of its own: with the test's packages, Cargo would otherwise build
+  # the plugin differently from what is shipped.
+  set(mcp_test "${CARGO}" test --locked --package t1000-mcp --test service
+    --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml"
+    --target-dir "${PROJECT_BINARY_DIR}/rust-tests")
+  add_custom_target(mcp_test ALL
+    COMMAND ${mcp_test} --no-run
+    COMMENT "Building the MCP test"
+    VERBATIM)
+  add_dependencies(mcp_test rust_workspace)
+  add_test(NAME integration.mcp
+    COMMAND ${mcp_test} -- --ignored --test-threads=1 --nocapture)
+  set_tests_properties(integration.mcp PROPERTIES
+    LABELS integration
+    ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio"
+    RUN_SERIAL ON
+    TIMEOUT 900)
+endif()

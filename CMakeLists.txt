@@ -30,6 +30,7 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 add_library(t1000_core STATIC
   src/commands/event_bus.cc
   src/commands/json.cc
+  src/commands/list_command.cc
   src/commands/registry.cc
   src/commands/schema.cc
   src/commands/session_commands.cc
@@ -89,9 +90,13 @@ add_library(t1000_app STATIC
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
 
+target_compile_definitions(t1000_app PRIVATE
+  T1000_WITH_MCP=$<BOOL:${T1000_RUST}>)
+
 if(T1000_RUST)
   include(cmake/Rust.cmake)
   t1000_add_rust_workspace()
+  t1000_stage_mcp_plugin()
 endif()
 
 add_executable(t1000 src/main.cc)

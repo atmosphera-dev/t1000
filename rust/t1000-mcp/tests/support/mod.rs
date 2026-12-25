@@ -1,0 +1,245 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A page server, a running T1000 and MCP clients for it.
+
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+
+use rmcp::{
+    RoleClient,
+    model::{
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
+        ProtocolVersion,
+    },
+    service::{ClientLifecycleMode, ClientServiceExt, RunningService},
+    transport::{
+        StreamableHttpClientTransport, TokioChildProcess,
+        streamable_http_client::StreamableHttpClientTransportConfig,
+    },
+};
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+    process::{Child, Command},
+    sync::Notify,
+    time::timeout,
+};
+
+/// Only something that is stuck takes this long.
+const PATIENCE: Duration = Duration::from_secs(150);
+
+pub async fn within<T>(work: impl Future<Output = T>) -> T {
+    timeout(PATIENCE, work).await.expect("it is stuck")
+}
+
+/// Serves a page at `/`. `/held` gets no answer.
+pub struct Pages {
+    port: u16,
+    held: Arc<Notify>,
+}
+
+impl Pages {
+    pub async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let held = Arc::new(Notify::new());
+        let notify = held.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(answer(stream, notify.clone()));
+            }
+        });
+        Self { port, held }
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    pub async fn wait_until_held(&self) {
+        within(self.held.notified()).await;
+    }
+}
+
+async fn answer(mut stream: TcpStream, held: Arc<Notify>) {
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let Ok(byte) = stream.read_u8().await else {
+            return;
+        };
+        request.push(byte);
+    }
+    if request.starts_with(b"GET /held ") {
+        held.notify_one();
+        // Until the browser leaves.
+        let _ = stream.read_u8().await;
+        return;
+    }
+    let page = "<!doctype html><title>A page</title><p>Hello";
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{page}",
+        page.len()
+    );
+    let _ = stream.write_all(answer.as_bytes()).await;
+}
+
+/// The directories of one user, for T1000 and for its clients.
+pub struct Home(tempfile::TempDir);
+
+impl Home {
+    pub fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    pub async fn start_t1000(&self) -> T1000 {
+        let mut process = Command::new(program("T1000"))
+            .arg("serve")
+            .env("XDG_RUNTIME_DIR", self.0.path())
+            .env("XDG_CONFIG_HOME", self.0.path())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(process.stdout.take().unwrap()).lines();
+        let ready = within(output.next_line()).await.unwrap();
+        assert!(ready.expect("no ready line").contains("is ready"));
+        T1000 { process }
+    }
+
+    pub fn access_file(&self) -> PathBuf {
+        self.0.path().join("t1000/mcp.json")
+    }
+
+    pub fn access(&self, key: &str) -> String {
+        let content = fs::read_to_string(self.access_file()).unwrap();
+        let content: Value = serde_json::from_str(&content).unwrap();
+        content[key].as_str().unwrap().to_owned()
+    }
+
+    /// A client that speaks HTTP.
+    pub async fn connect(&self, name: &str) -> Client {
+        let config = StreamableHttpClientTransportConfig::with_uri(self.access("url"))
+            .auth_header(self.access("token"));
+        let transport = StreamableHttpClientTransport::from_config(config);
+        let service = client_config(name).serve_with_lifecycle(transport, current());
+        Client(within(service).await.unwrap())
+    }
+
+    /// A client that starts `t1000-mcp-stdio`.
+    pub async fn connect_through_stdio(
+        &self,
+        name: &str,
+        lifecycle: ClientLifecycleMode,
+    ) -> Client {
+        let mut wrapper = Command::new(program("T1000_MCP_STDIO"));
+        wrapper.env("XDG_RUNTIME_DIR", self.0.path());
+        let transport = TokioChildProcess::new(wrapper).unwrap();
+        let service = client_config(name).serve_with_lifecycle(transport, lifecycle);
+        Client(within(service).await.unwrap())
+    }
+}
+
+fn program(variable: &str) -> PathBuf {
+    env::var_os(variable)
+        .unwrap_or_else(|| panic!("${variable} must name the program; run this with ctest"))
+        .into()
+}
+
+fn client_config(name: &str) -> ClientConfig {
+    ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new(name, "1.0"),
+    )
+}
+
+pub fn current() -> ClientLifecycleMode {
+    ClientLifecycleMode::Discover {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+    }
+}
+
+pub struct T1000 {
+    process: Child,
+}
+
+impl T1000 {
+    /// Sends SIGTERM.
+    pub async fn ask_to_stop(&self) {
+        let process = self.process.id().unwrap().to_string();
+        let killed = Command::new("kill").arg(process).status().await.unwrap();
+        assert!(killed.success());
+    }
+
+    /// Waits for the end, which has to be a clean one.
+    pub async fn finish(mut self) {
+        let status = within(self.process.wait()).await.unwrap();
+        assert!(status.success(), "{status}");
+    }
+
+    pub async fn stop(self) {
+        self.ask_to_stop().await;
+        self.finish().await;
+    }
+}
+
+pub struct Client(RunningService<RoleClient, ClientConfig>);
+
+impl Client {
+    pub async fn tool_names(&self) -> Vec<String> {
+        let tools = within(self.0.list_all_tools()).await.unwrap();
+        tools.into_iter().map(|tool| tool.name.into()).collect()
+    }
+
+    pub async fn call(&self, tool: &str, arguments: Value) -> CallToolResult {
+        let Value::Object(arguments) = arguments else {
+            panic!("{arguments} is not an object");
+        };
+        let request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
+        within(self.0.call_tool(request)).await.unwrap()
+    }
+
+    /// The structured result of a call that has to work.
+    pub async fn result(&self, tool: &str, arguments: Value) -> Value {
+        let result = self.call(tool, arguments).await;
+        assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
+        result.structured_content.unwrap()
+    }
+
+    /// The text of a call that has to fail.
+    pub async fn error(&self, tool: &str, arguments: Value) -> String {
+        let result = self.call(tool, arguments).await;
+        assert_eq!(result.is_error, Some(true), "{tool}: {result:?}");
+        result.content[0].as_text().unwrap().text.clone()
+    }
+
+    /// Opens a session with a tab, and returns both handles.
+    pub async fn open_tab(&self) -> (Value, Value) {
+        let session = self.result("session_open", serde_json::json!({})).await["session"].clone();
+        let tab = self
+            .result("tab_open", serde_json::json!({"session": session}))
+            .await["tab"]
+            .clone();
+        (session, tab)
+    }
+}
+
+/// The process IDs of all guests on this machine.
+pub fn guests() -> BTreeSet<PathBuf> {
+    let processes = fs::read_dir("/proc").unwrap().flatten();
+    processes
+        .map(|entry| entry.path())
+        .filter(|directory| is_guest(directory))
+        .collect()
+}
+
+fn is_guest(directory: &Path) -> bool {
+    fs::read_to_string(directory.join("comm")).is_ok_and(|name| name.starts_with("alloy_guest"))
+}

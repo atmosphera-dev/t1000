@@ -34,6 +34,16 @@ std::optional<CommandResult> ReadAnswer(int32_t outcome,
                                         std::string_view json,
                                         std::string& problem);
 
+// Reads who a call is for. Without |caller| it is the plugin itself, an agent
+// named |id|. Nothing if it is not as described at t1000_caller; |problem| then
+// says why.
+std::optional<Caller> ReadCaller(const t1000_caller* caller,
+                                 const std::string& id,
+                                 std::string& problem);
+
+// Nothing if it is not one of T1000_FOR_*.
+std::optional<Audience> ReadAudience(int32_t audience);
+
 // One line of the log: "[ID] message", with the level if it is not information.
 std::string LogLine(const std::string& id,
                     int32_t level,
@@ -78,9 +88,11 @@ class Plugin {
   t1000_status Subscribe(std::string_view prefix);
   t1000_status RegisterCommand(std::string_view name,
                                std::string_view description,
-                               std::string_view schema);
+                               std::string_view schema,
+                               int32_t audience);
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
+                    const t1000_caller* caller,
                     t1000_completion done,
                     void* user_data);
   t1000_status Reply(uint64_t call, int32_t outcome, std::string_view json);

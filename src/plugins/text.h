@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "session/caller.h"
 #include "t1000/plugin.h"
 
 namespace t1000 {
@@ -23,6 +24,12 @@ inline std::string ToString(t1000_string text) {
 // Valid as long as |text| is.
 inline t1000_string Borrow(std::string_view text) {
   return {text.data(), text.size()};
+}
+
+// Valid as long as |caller| is.
+inline t1000_caller Borrow(const Caller& caller) {
+  return {Borrow(caller.label),
+          caller.kind == CallerKind::kPerson ? T1000_PERSON : T1000_AGENT, 0};
 }
 
 }  // namespace t1000

@@ -161,6 +161,19 @@ TEST_F(ServiceTest, GivesPluginsTheCommandsAndEventsOfSessions) {
   EXPECT_TRUE(journal_.WaitFor("session.ended"));
 }
 
+TEST_F(ServiceTest, ListsTheCommands) {
+  Start();
+  EXPECT_EQ(plugin_.Register("one.run"), T1000_OK);
+  std::vector<std::string> names;
+  const Json list = Call("command.list");
+  for (const Json& command : list["commands"]) {
+    names.push_back(command["name"]);
+  }
+  EXPECT_EQ(names,
+            (Lines{"command.list", "one.run", "session.close", "session.list",
+                   "session.open", "tab.close", "tab.goto", "tab.open"}));
+}
+
 TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {
   ASSERT_NO_FATAL_FAILURE(Start());
   Call("session.open");

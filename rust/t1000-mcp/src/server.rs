@@ -1,0 +1,329 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The MCP server: Streamable HTTP on one address, for holders of the token.
+
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{
+        StatusCode,
+        header::{AUTHORIZATION, HeaderMap, USER_AGENT, WWW_AUTHENTICATE},
+        request::Parts,
+    },
+    middleware::{Next, from_fn_with_state},
+    response::{IntoResponse, Response},
+    serve::ListenerExt,
+};
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler,
+    model::{
+        CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
+    transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
+    },
+};
+use serde_json::Value;
+use t1000_plugin::{Caller, CallerKind};
+use tokio::{
+    runtime::{Builder, Runtime},
+    task::JoinHandle,
+    time::timeout,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    core::{CommandError, Core, run},
+    result::{describe_error, describe_result},
+    settings::Settings,
+    tools::{Tools, command_name},
+};
+
+const INSTRUCTIONS: &str = include_str!("instructions.txt");
+const PATH: &str = "/mcp";
+/// As much as `t1000-mcp-stdio` relays.
+const REQUEST_LIMIT: usize = 64 * 1024 * 1024;
+/// How long answers may take to leave when T1000 stops. Every call has its answer
+/// by then, so only a client that does not read needs this.
+const LEAVE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Runs on threads of its own.
+pub struct Server {
+    runtime: Runtime,
+    url: String,
+    serving: JoinHandle<()>,
+    /// Takes no new connections and lets the open ones finish.
+    closing: CancellationToken,
+    /// Ends the streams that would stay open.
+    ending: CancellationToken,
+}
+
+impl Server {
+    pub fn start(core: impl Core, settings: &Settings, token: String) -> Result<Self, String> {
+        let (listener, address) = listen(&settings.listen, settings.port)?;
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("t1000-mcp")
+            .enable_all()
+            .build()
+            .map_err(|error| format!("cannot start threads: {error}"))?;
+        let closing = CancellationToken::new();
+        let ending = CancellationToken::new();
+        let router = router(core, settings, token, ending.clone());
+        let entered = runtime.enter();
+        let listener = tokio::net::TcpListener::from_std(listener)
+            .map_err(|error| format!("cannot use the socket: {error}"))?
+            // Without this, the end of a short answer can wait for the client.
+            .tap_io(|connection| drop(connection.set_nodelay(true)));
+        drop(entered);
+        let closed = closing.clone().cancelled_owned();
+        let serving = runtime.spawn(async move {
+            // This only returns when it is told to.
+            let _ = axum::serve(listener, router)
+                .with_graceful_shutdown(closed)
+                .await;
+        });
+        Ok(Self {
+            runtime,
+            url: format!("http://{}{PATH}", reachable(address)),
+            serving,
+            closing,
+            ending,
+        })
+    }
+
+    /// Where programs on this machine reach it.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Lets the answers leave, then ends everything.
+    pub fn stop(mut self) {
+        self.closing.cancel();
+        let serving = &mut self.serving;
+        self.runtime.block_on(async {
+            if timeout(LEAVE_TIMEOUT, &mut *serving).await.is_err() {
+                self.ending.cancel();
+                let _ = timeout(LEAVE_TIMEOUT, serving).await;
+            }
+        });
+        self.runtime.shutdown_timeout(LEAVE_TIMEOUT);
+    }
+}
+
+fn listen(name: &str, port: u16) -> Result<(TcpListener, SocketAddr), String> {
+    let open = || {
+        let listener = TcpListener::bind((name, port))?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        Ok((listener, address))
+    };
+    open().map_err(|error: std::io::Error| {
+        format!(
+            "cannot listen on {name}, port {port}: {error}. Change mcp.listen or mcp.port in \
+             the configuration"
+        )
+    })
+}
+
+/// A program cannot connect to "all addresses".
+fn reachable(mut address: SocketAddr) -> SocketAddr {
+    if address.ip().is_unspecified() {
+        address.set_ip(match address.ip() {
+            IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    address
+}
+
+fn router(
+    core: impl Core,
+    settings: &Settings,
+    token: String,
+    ending: CancellationToken,
+) -> Router {
+    let agent_side = AgentSide(Arc::new(Shared {
+        core: Box::new(core),
+        tools: Mutex::default(),
+    }));
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_allowed_hosts(settings.allowed_hosts())
+        .with_allowed_origins(settings.origins.clone())
+        .enforce_origin_validation()
+        .with_max_request_body_bytes(REQUEST_LIMIT)
+        .with_cancellation_token(ending);
+    let service = StreamableHttpService::new(
+        move || Ok(agent_side.clone()),
+        Arc::new(NeverSessionManager::default()),
+        config,
+    );
+    Router::new()
+        .route_service(PATH, service)
+        .layer(from_fn_with_state(Arc::from(token), require_token))
+}
+
+async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
+    if has_token(request.headers(), &token) {
+        return next.run(request).await;
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        [(WWW_AUTHENTICATE, "Bearer")],
+        "T1000 needs its access token, as \"Authorization: Bearer TOKEN\". Programs of the same \
+         user find it in $XDG_RUNTIME_DIR/t1000/mcp.json.\n",
+    )
+        .into_response()
+}
+
+fn has_token(headers: &HeaderMap, token: &str) -> bool {
+    let given = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '));
+    given.is_some_and(|(scheme, given)| {
+        scheme.eq_ignore_ascii_case("bearer") && is_same_secret(given.trim(), token)
+    })
+}
+
+/// Takes as long for a nearly right secret as for a wrong one.
+fn is_same_secret(given: &str, secret: &str) -> bool {
+    let pairs = given.bytes().zip(secret.bytes());
+    let difference = pairs.fold(0, |all, (a, b)| std::hint::black_box(all | (a ^ b)));
+    given.len() == secret.len() && difference == 0
+}
+
+/// What agents talk to. Every request gets a copy.
+#[derive(Clone)]
+struct AgentSide(Arc<Shared>);
+
+struct Shared {
+    core: Box<dyn Core>,
+    /// As of the last `command.list`. Commands never change or go away, so only a
+    /// tool that is not in here is worth another look.
+    tools: Mutex<Arc<Tools>>,
+}
+
+impl Shared {
+    fn known_tools(&self) -> Arc<Tools> {
+        let tools = self.tools.lock();
+        tools.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    async fn read_tools(&self) -> Result<Arc<Tools>, CommandError> {
+        let list = run(&*self.core, None, "command.list", "{}").await?;
+        let tools = Tools::from_command_list(list).map_err(|error| CommandError {
+            code: "failed".to_owned(),
+            message: format!("T1000 gave a list of commands that is not as expected: {error}"),
+            details: None,
+        })?;
+        let tools = Arc::new(tools);
+        *self.tools.lock().unwrap_or_else(PoisonError::into_inner) = tools.clone();
+        Ok(tools)
+    }
+
+    async fn tools_with(&self, name: &str) -> Result<Arc<Tools>, CommandError> {
+        let known = self.known_tools();
+        if known.contains(name) {
+            Ok(known)
+        } else {
+            self.read_tools().await
+        }
+    }
+
+    async fn call(
+        &self,
+        caller: &Caller,
+        request: CallToolRequestParams,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let tools = match self.tools_with(&request.name).await {
+            Ok(tools) => tools,
+            Err(error) => return Ok(describe_error(error, &self.known_tools()).into()),
+        };
+        if !tools.contains(&request.name) {
+            let message = format!(
+                "There is no tool {:?}. List the tools again to see what there is.",
+                request.name
+            );
+            return Err(ErrorData::invalid_params(message, None));
+        }
+        let command = command_name(&request.name);
+        let parameters = Value::Object(request.arguments.unwrap_or_default()).to_string();
+        let result = run(&*self.core, Some(caller), &command, &parameters).await;
+        Ok(match result {
+            Ok(result) => describe_result(result),
+            Err(error) => describe_error(error, &tools),
+        }
+        .into())
+    }
+}
+
+impl ServerHandler for AgentSide {
+    fn get_info(&self) -> ServerConfig {
+        let version = env!("CARGO_PKG_VERSION");
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("t1000", version).with_title("T1000"))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        match self.0.read_tools().await {
+            Ok(tools) => Ok(ListToolsResult::with_all_items(tools.list())),
+            Err(error) => Err(ErrorData::internal_error(error.message, None)),
+        }
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let caller = caller_of(&context);
+        tokio::select! {
+            response = self.0.call(&caller, request) => response,
+            // The agent does not wait any more, so nobody reads this.
+            () = context.ct.cancelled() => Err(ErrorData::internal_error("cancelled", None)),
+        }
+    }
+}
+
+/// Since 2026-07-28 every request names the client. Older clients say it only in
+/// `initialize`, and the requests after that show no more than their `User-Agent`.
+/// `t1000-mcp-stdio` puts the client's name there.
+fn caller_of(context: &RequestContext<RoleServer>) -> Caller {
+    let client = context.meta.client_info().map(|client| client.name);
+    let headers = context
+        .extensions
+        .get::<Parts>()
+        .map(|parts| &parts.headers);
+    Caller {
+        label: client
+            .or_else(|| headers.and_then(user_agent_name))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "mcp-client".to_owned()),
+        kind: CallerKind::Agent,
+    }
+}
+
+/// `Claude Code` of `Claude Code/2.1 (cli)`.
+fn user_agent_name(headers: &HeaderMap) -> Option<String> {
+    let agent = String::from_utf8_lossy(headers.get(USER_AGENT)?.as_bytes());
+    let name = agent.split('/').next()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests;

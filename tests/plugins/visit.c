@@ -111,8 +111,8 @@ static void call_next(visit* current,
                       const char* parameters,
                       t1000_completion done) {
   plugin* const self = current->owner;
-  if (self->api->call(self->host, text_of(command), text_of(parameters), done,
-                      current) != T1000_OK) {
+  if (self->api->call(self->host, text_of(command), text_of(parameters), NULL,
+                      done, current) != T1000_OK) {
     keep_result(current, T1000_ERROR,
                 text_of("{\"code\":\"shutting-down\","
                         "\"message\":\"T1000 is shutting down.\"}"));
@@ -201,7 +201,8 @@ static t1000_status start(void* data) {
         text_of("Goes to a URL in a session of its own."),
         text_of("{\"type\":\"object\",\"properties\":{\"url\":{\"type\":"
                 "\"string\"}},\"required\":[\"url\"],"
-                "\"additionalProperties\":false}"));
+                "\"additionalProperties\":false}"),
+        T1000_FOR_AGENTS);
   }
   if (status != T1000_OK) {
     self->api->set_error(self->host, text_of("T1000 refused the set-up"));
@@ -227,8 +228,10 @@ static void on_event(void* data, t1000_string name, t1000_string json) {
 static void on_command(void* data,
                        uint64_t call,
                        t1000_string command,
-                       t1000_string parameters) {
+                       t1000_string parameters,
+                       const t1000_caller* caller) {
   (void)command; /* There is only one. */
+  (void)caller;
   start_visit(data, call, copy_member(parameters, "url"));
 }
 

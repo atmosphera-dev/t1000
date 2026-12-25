@@ -24,6 +24,7 @@ struct ScriptedPlugin {
                      const std::string& command,
                      const std::string& parameters)>
       on_command = [](uint64_t, const std::string&, const std::string&) {};
+  std::string last_caller;  // Of the last command: "person Ann".
 
   // Set before create() runs:
   std::string config;
@@ -42,9 +43,10 @@ struct ScriptedPlugin {
   t1000_status Register(std::string_view name,
                         std::string_view schema =
                             R"({"type":"object","properties":{},)"
-                            R"("additionalProperties":false})") const {
+                            R"("additionalProperties":false})",
+                        int32_t audience = T1000_FOR_AGENTS) const {
     return api->register_command(host, Borrow(name), Borrow("For the test."),
-                                 Borrow(schema));
+                                 Borrow(schema), audience);
   }
   t1000_status Reply(uint64_t call,
                      std::string_view json,
@@ -55,11 +57,12 @@ struct ScriptedPlugin {
   // |done| gets the text, after "error " if it is an error.
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
-                    std::function<void(const std::string&)> done) const {
+                    std::function<void(const std::string&)> done,
+                    const t1000_caller* caller = nullptr) const {
     using Done = std::function<void(const std::string&)>;
     auto* const kept = new Done(std::move(done));
     const t1000_status status = api->call(
-        host, Borrow(command), Borrow(parameters),
+        host, Borrow(command), Borrow(parameters), caller,
         [](void* user_data, int32_t outcome, t1000_string json) {
           auto* const mine = static_cast<Done*>(user_data);
           (*mine)((outcome == T1000_RESULT ? "" : "error ") + ToString(json));
@@ -91,9 +94,13 @@ struct ScriptedEntry {
       [](void* self,
          uint64_t call,
          t1000_string command,
-         t1000_string parameters) {
-        static_cast<ScriptedPlugin*>(self)->on_command(call, ToString(command),
-                                                       ToString(parameters));
+         t1000_string parameters,
+         const t1000_caller* caller) {
+        auto* const mine = static_cast<ScriptedPlugin*>(self);
+        mine->last_caller =
+            (caller->kind == T1000_PERSON ? "person " : "agent ") +
+            ToString(caller->label);
+        mine->on_command(call, ToString(command), ToString(parameters));
       },
       nullptr,
   };

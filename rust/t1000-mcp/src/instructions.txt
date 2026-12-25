@@ -1,0 +1,6 @@
+T1000 is a browser for agents. It has no window.
+1. Open a session with session_open, open a tab in it with tab_open, and go to a page with tab_goto.
+2. Tabs of one session share cookies and logins. Sessions share nothing: open one for each separate task or login.
+3. Session and tab handles stay valid until they are closed, also after you reconnect. session_list shows all sessions, also those of other agents.
+4. When a call fails, its message says what to do next.
+5. Close your session with session_close when you are done.

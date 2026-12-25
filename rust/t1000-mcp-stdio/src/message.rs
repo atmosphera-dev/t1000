@@ -14,6 +14,9 @@ pub struct Call {
     pub name: Option<String>,
     /// The protocol version, which every message names since 2026-07-28.
     pub version: Option<String>,
+    /// The client's `name/version`. Only `initialize` says it here; since
+    /// 2026-07-28 the service finds it in every message.
+    pub client: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -55,6 +58,7 @@ pub fn read_client_message(line: &[u8]) -> Result<Message, (Failure, Option<Valu
         method: method.to_owned(),
         name: named_target(method, params),
         version: declared_version(params),
+        client: introduced_client(method, params),
     };
     match id {
         Some(id) => Ok(Message::Request { id, call }),
@@ -90,6 +94,19 @@ fn declared_version(params: Option<&Value>) -> Option<String> {
         .get("_meta")?
         .get("io.modelcontextprotocol/protocolVersion")?;
     Some(version.as_str()?.to_owned())
+}
+
+fn introduced_client(method: &str, params: Option<&Value>) -> Option<String> {
+    if method != "initialize" {
+        return None;
+    }
+    let client = params?.get("clientInfo")?;
+    let text = |key: &str| client.get(key).and_then(Value::as_str);
+    Some(format!(
+        "{}/{}",
+        text("name")?,
+        text("version").unwrap_or("0")
+    ))
 }
 
 fn cancelled_request(method: &str, params: Option<&Value>) -> Option<Value> {
@@ -173,6 +190,7 @@ mod tests {
                     method: "tools/call".into(),
                     name: Some("open".into()),
                     version: Some("2026-07-28".into()),
+                    client: None,
                 },
             })
         );
@@ -192,6 +210,21 @@ mod tests {
         assert_eq!(target("tasks/update").as_deref(), Some("t"));
         assert_eq!(target("tasks/cancel").as_deref(), Some("t"));
         assert_eq!(target("tools/list"), None);
+    }
+
+    #[test]
+    fn initialize_introduces_the_client() {
+        let client = |method: &str, info: Value| {
+            call_of(json!({"id": 1, "method": method, "params": {"clientInfo": info}})).client
+        };
+        let info = json!({"name": "Agent One", "version": "2.1"});
+        let introduced = client("initialize", info.clone());
+        assert_eq!(introduced.as_deref(), Some("Agent One/2.1"));
+        assert_eq!(client("tools/call", info), None);
+        let nameless = client("initialize", json!({"version": "2.1"}));
+        assert_eq!(nameless, None);
+        let odd = client("initialize", json!({"name": "a", "version": 2}));
+        assert_eq!(odd.as_deref(), Some("a/0"));
     }
 
     #[test]

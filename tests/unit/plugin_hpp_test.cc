@@ -46,7 +46,10 @@ class TestPlugin final : public t1000::plugin::Plugin {
   }
   void OnCommand(uint64_t call,
                  std::string_view command,
-                 std::string_view) override {
+                 std::string_view,
+                 const t1000_caller& caller) override {
+    host_.LogInfo("called by " +
+                  std::string(t1000::plugin::View(caller.label)));
     if (command == "cpp.throw") {
       throw std::runtime_error("command");
     }
@@ -101,11 +104,13 @@ TEST_F(PluginHppTest, KeepsExceptionsInsideThePlugin) {
       log_.WaitFor("[cpp] error: a completion threw: unknown exception"));
   core_.queue()->Post([this] { events_->Emit({"test.a", Json::object()}); });
   EXPECT_TRUE(log_.WaitFor("[cpp] error: OnEvent() threw: test.a"));
-  registry_->Call("test", "cpp.throw", Json::object(),
+  EXPECT_TRUE(log_.WaitFor("[cpp] called by cpp"));
+  registry_->Call("test", {"Ann"}, "cpp.throw", Json::object(),
                   [this](const CommandResult& result) {
                     log_.Add("answer " + result.error->code);
                   });
   EXPECT_TRUE(log_.WaitFor("[cpp] error: OnCommand() threw: command"));
+  EXPECT_TRUE(log_.WaitFor("[cpp] called by Ann"));
   EXPECT_TRUE(log_.WaitFor("answer failed"));
   host_.Stop();
   EXPECT_TRUE(log_.WaitFor("[cpp] error: Stop() threw: stop"));

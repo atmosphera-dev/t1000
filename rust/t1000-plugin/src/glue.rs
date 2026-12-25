@@ -8,6 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use t1000_plugin_sys as sys;
 
+use crate::caller::Caller;
 use crate::text::{borrow, view};
 use crate::{Call, Host, Plugin, Problem};
 
@@ -169,12 +170,19 @@ unsafe extern "C" fn on_command<P: Plugin>(
     call: u64,
     command: sys::t1000_string,
     parameters: sys::t1000_string,
+    caller: *const sys::t1000_caller,
 ) {
     // SAFETY: called by T1000 as `instance()` needs it, with valid texts.
-    let (running, command, parameters) =
-        unsafe { (instance::<P>(this), view(command), view(parameters)) };
+    let (running, command, parameters, caller) = unsafe {
+        (
+            instance::<P>(this),
+            view(command),
+            view(parameters),
+            Caller::read(&*caller),
+        )
+    };
     // A panic drops the call, which answers it.
-    let call = Call::new(running.host, call);
+    let call = Call::new(running.host, call, caller);
     running.guard("on_command()", |plugin| {
         plugin.on_command(&command, &parameters, call);
     });
