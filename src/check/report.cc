@@ -14,13 +14,68 @@ std::string UnicodeEscape(unsigned char code) {
   return std::string("\\u00") + kHex[code >> 4] + kHex[code & 15];
 }
 
-// U+0080 to U+009F are control characters, encoded as C2 80 to C2 9F.
-bool IsC1Control(std::string_view text, size_t index) {
-  if (index + 1 >= text.size() || text[index] != '\xc2') {
-    return false;
+struct Utf8Sequence {
+  size_t length;  // Bytes to consume, also if invalid.
+  bool valid;
+};
+
+// The bytes that may follow a UTF-8 lead byte. The narrower ranges for the
+// first of them rule out overlong forms, surrogates and values above U+10FFFF.
+struct Utf8Tail {
+  size_t count;
+  unsigned char first_min;
+  unsigned char first_max;
+};
+
+std::optional<Utf8Tail> TailAfter(unsigned char lead) {
+  if (lead < 0x80) {
+    return Utf8Tail{0, 0, 0};
   }
-  const auto next = static_cast<unsigned char>(text[index + 1]);
-  return next >= 0x80 && next <= 0x9f;
+  if (lead >= 0xc2 && lead <= 0xdf) {
+    return Utf8Tail{1, 0x80, 0xbf};
+  }
+  if (lead >= 0xe0 && lead <= 0xef) {
+    return Utf8Tail{2, static_cast<unsigned char>(lead == 0xe0 ? 0xa0 : 0x80),
+                    static_cast<unsigned char>(lead == 0xed ? 0x9f : 0xbf)};
+  }
+  if (lead >= 0xf0 && lead <= 0xf4) {
+    return Utf8Tail{3, static_cast<unsigned char>(lead == 0xf0 ? 0x90 : 0x80),
+                    static_cast<unsigned char>(lead == 0xf4 ? 0x8f : 0xbf)};
+  }
+  return std::nullopt;
+}
+
+// |text| must not be empty.
+Utf8Sequence FirstUtf8Sequence(std::string_view text) {
+  const auto tail = TailAfter(static_cast<unsigned char>(text[0]));
+  if (!tail) {
+    return {1, false};
+  }
+  for (size_t i = 1; i <= tail->count; ++i) {
+    const unsigned char min = i == 1 ? tail->first_min : 0x80;
+    const unsigned char max = i == 1 ? tail->first_max : 0xbf;
+    if (i >= text.size() || static_cast<unsigned char>(text[i]) < min ||
+        static_cast<unsigned char>(text[i]) > max) {
+      return {i, false};
+    }
+  }
+  return {tail->count + 1, true};
+}
+
+// |character| is one valid UTF-8 sequence.
+std::string EscapeCharacter(std::string_view character) {
+  const auto lead = static_cast<unsigned char>(character[0]);
+  if (lead == '"' || lead == '\\') {
+    return "\\" + std::string(character);
+  }
+  if (lead < 0x20 || lead == 0x7f) {
+    return UnicodeEscape(lead);
+  }
+  // U+0080 to U+009F are control characters, encoded as C2 80 to C2 9F.
+  if (lead == 0xc2 && static_cast<unsigned char>(character[1]) <= 0x9f) {
+    return UnicodeEscape(static_cast<unsigned char>(character[1]));
+  }
+  return std::string(character);
 }
 
 const char* JsonBool(bool value) {
@@ -95,18 +150,11 @@ std::string PageText(const NavigationOutcome& page) {
 
 std::string JsonString(std::string_view text) {
   std::string json = "\"";
-  for (size_t i = 0; i < text.size(); ++i) {
-    const auto byte = static_cast<unsigned char>(text[i]);
-    if (byte == '"' || byte == '\\') {
-      json += '\\';
-      json += text[i];
-    } else if (byte < 0x20 || byte == 0x7f) {
-      json += UnicodeEscape(byte);
-    } else if (IsC1Control(text, i)) {
-      json += UnicodeEscape(static_cast<unsigned char>(text[++i]));
-    } else {
-      json += text[i];
-    }
+  while (!text.empty()) {
+    const Utf8Sequence next = FirstUtf8Sequence(text);
+    json += next.valid ? EscapeCharacter(text.substr(0, next.length))
+                       : std::string("\\ufffd");
+    text.remove_prefix(next.length);
   }
   return json + "\"";
 }

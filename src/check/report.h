@@ -10,8 +10,9 @@
 
 namespace t1000 {
 
-// |text| (UTF-8) as a quoted JSON string. Control characters are escaped, so
-// it is also safe to print page-supplied text to a terminal this way.
+// |text| as a quoted JSON string. Invalid UTF-8 becomes U+FFFD. Control
+// characters are escaped, so it is also safe to print page-supplied text to a
+// terminal this way.
 std::string JsonString(std::string_view text);
 
 std::string TextReport(const GuestCheckResult& result);

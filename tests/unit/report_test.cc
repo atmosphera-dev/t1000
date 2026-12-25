@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "check/report.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 namespace t1000 {
@@ -36,7 +40,36 @@ TEST(JsonStringTest, EscapesWhatJsonAndTerminalsNeed) {
 TEST(JsonStringTest, EscapesC1ControlsButKeepsOtherUtf8) {
   EXPECT_EQ(JsonString("\xc2\x9b"), "\"\\u009b\"");
   EXPECT_EQ(JsonString("\xc2\xa9 \xc3\xa9"), "\"\xc2\xa9 \xc3\xa9\"");
-  EXPECT_EQ(JsonString("\xc2"), "\"\xc2\"");
+}
+
+TEST(JsonStringTest, KeepsValidMultiByteText) {
+  // The first and last characters of every UTF-8 length, and the neighbors of
+  // the surrogates.
+  for (const char* text :
+       {"\xc2\xa0", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80",
+        "\xef\xbf\xbf", "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf"}) {
+    EXPECT_EQ(JsonString(text), "\"" + std::string(text) + "\"");
+  }
+}
+
+TEST(JsonStringTest, ReplacesInvalidUtf8) {
+  const std::string bad = "\\ufffd";
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"\x80", bad},                      // Stray continuation byte.
+      {"\xff", bad},                      // Never a lead byte.
+      {"\xc2", bad},                      // Cut off at the end.
+      {"\xe2\x82", bad},                  // Cut off at the end.
+      {"\xe2\x82\"", bad + "\\\""},       // Cut off by another character.
+      {"\xf0\x9f\x98 ", bad + " "},       // Cut off by another character.
+      {"\xc0\xaf", bad + bad},            // Overlong.
+      {"\xe0\x80\xaf", bad + bad + bad},  // Overlong.
+      {"\xed\xa0\x80", bad + bad + bad},  // Surrogate.
+      {"\xf4\x90\x80\x80", bad + bad + bad + bad},  // Above U+10FFFF.
+      {"a\xff\xc3\xa9", "a" + bad + "\xc3\xa9"},
+  };
+  for (const auto& [text, expected] : cases) {
+    EXPECT_EQ(JsonString(text), "\"" + expected + "\"");
+  }
 }
 
 TEST(JsonReportTest, WorkingPage) {
