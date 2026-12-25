@@ -5,11 +5,15 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "check/screenshot.h"
 #include "engine/alloy_engine.h"
+#include "feed/settled.h"
+#include "feed/tab_feed.h"
 
 namespace t1000 {
 namespace {
@@ -45,7 +49,10 @@ class GuestCheck final : public EngineSessionEvents,
              Done done)
       : core_(std::move(core)),
         result_(std::move(result)),
-        done_(std::move(done)) {}
+        done_(std::move(done)),
+        feed_(result_.options.screenshot.empty()
+                  ? nullptr
+                  : std::make_shared<TabFeed>("check")) {}
   GuestCheck(const GuestCheck&) = delete;
   GuestCheck& operator=(const GuestCheck&) = delete;
 
@@ -85,7 +92,7 @@ class GuestCheck final : public EngineSessionEvents,
     result_.session.active = true;
     if (!result_.navigation) {
       FinishWork();
-    } else if (!session_->CreateView(kView, kViewSize, nullptr)) {
+    } else if (!session_->CreateView(kView, kViewSize, feed_)) {
       FailView();
     }
   }
@@ -125,7 +132,17 @@ class GuestCheck final : public EngineSessionEvents,
     if (document != 0 && document == title_document_) {
       result_.navigation->title = title_;
     }
-    FinishWork();
+    if (feed_ && status >= 0) {
+      WhenSettled(core_, feed_, {},
+                  [check = weak_from_this()](
+                      const std::optional<FeedPicture>& picture) {
+                    if (const auto alive = check.lock()) {
+                      alive->TakePicture(picture);
+                    }
+                  });
+    } else {
+      FinishWork();
+    }
   }
 
  private:
@@ -135,6 +152,13 @@ class GuestCheck final : public EngineSessionEvents,
         (*alive.*step)();
       }
     });
+  }
+
+  void TakePicture(const std::optional<FeedPicture>& picture) {
+    if (!result_.session.timed_out) {
+      result_.picture = picture;
+      FinishWork();
+    }
   }
 
   void FinishWork() {
@@ -167,6 +191,7 @@ class GuestCheck final : public EngineSessionEvents,
   const std::shared_ptr<TaskQueue> core_;
   GuestCheckResult result_;
   const Done done_;
+  const std::shared_ptr<TabFeed> feed_;  // Null without a screenshot.
   std::shared_ptr<GuestCheck> self_;
   std::shared_ptr<EngineSession> session_;
   bool work_done_ = false;
@@ -189,6 +214,11 @@ GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
   });
   GuestCheckResult facts = result.get_future().get();
   core.Stop();
+  if (facts.picture) {
+    facts.screenshot_error =
+        SaveScreenshot(facts.options.screenshot, *facts.picture);
+    SetFailure(facts);
+  }
   return facts;
 }
 

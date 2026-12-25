@@ -51,6 +51,14 @@ class SessionManager {
                  const ViewSize& size,
                  std::function<void(const ResizeTabResult&)> done);
 
+  // Makes a tab of a popup, with the page it already has. Its page still knows
+  // the one that opened it. Completes when the popup's address has answered.
+  void AcceptPopup(const std::string& popup,
+                   const TabOptions& options,
+                   std::function<void(const OpenTabResult&)> done);
+  void RefusePopup(const std::string& popup,
+                   std::function<void(const CloseResult&)> done);
+
   // Completes once the page has loaded or failed.
   void GoToUrl(const std::string& tab,
                const std::string& url,
@@ -63,8 +71,8 @@ class SessionManager {
                 std::function<void(const std::shared_ptr<SessionFiles>&)> done);
 
   // The page as text, with references to its elements. Waits a moment for a
-  // page that has just loaded or changed its size, but not for one that is
-  // still loading.
+  // page that has just loaded or changed its size, or that nobody asked for,
+  // like a popup's, but not for one that GoToUrl() is still loading.
   void ReadPage(const std::string& tab,
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);

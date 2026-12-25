@@ -184,6 +184,7 @@ TEST(DescribeOpenedSessionTest, GivesTheReasonOfTheEngine) {
 TEST(DescribeOpenedTabTest, HasACodeForEveryError) {
   const std::vector<std::pair<OpenTabError, std::string>> codes = {
       {OpenTabError::kUnknownSession, "unknown-session"},
+      {OpenTabError::kUnknownPopup, "unknown-popup"},
       {OpenTabError::kNotReady, "not-ready"},
       {OpenTabError::kBadSize, "bad-parameters"},
       {OpenTabError::kFailed, "tab-failed"},
@@ -224,13 +225,13 @@ TEST(DescribeSessionEventTest, SaysWhatHappenedAndWhy) {
   event.kind = SessionEvent::Kind::kTabCrashed;
   event.session = "s-1";
   event.tab = "t-1";
-  EXPECT_EQ(DescribeSessionEvent(event)->name, "tab.crashed");
-  EXPECT_EQ(DescribeSessionEvent(event)->data,
+  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.crashed");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
             Json({{"session", "s-1"}, {"tab", "t-1"}}));
   event.kind = SessionEvent::Kind::kTabEnded;
   event.engine_reason = "closed";
-  EXPECT_EQ(DescribeSessionEvent(event)->name, "tab.ended");
-  EXPECT_EQ(DescribeSessionEvent(event)->data,
+  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.ended");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
             Json({{"session", "s-1"},
                   {"tab", "t-1"},
                   {"reason", "closed"},
@@ -245,13 +246,34 @@ TEST(DescribeSessionEventTest, SaysWhatHappenedAndWhy) {
   };
   for (const auto& [reason, name] : reasons) {
     event.reason = reason;
-    const Event described = *DescribeSessionEvent(event);
+    const Event described = DescribeSessionEvent(event);
     EXPECT_EQ(described.name, "session.ended");
     EXPECT_EQ(described.data["reason"], name);
     EXPECT_FALSE(described.data.contains("tab"));
   }
+}
+
+TEST(DescribeSessionEventTest, TellsOfPopupsAndTheCursor) {
+  SessionEvent event;
+  event.session = "s-1";
+  event.tab = "t-1";
   event.kind = SessionEvent::Kind::kCursorChanged;
-  EXPECT_FALSE(DescribeSessionEvent(event));
+  event.cursor = "pointer";
+  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.cursor");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
+            Json({{"session", "s-1"}, {"tab", "t-1"}, {"cursor", "pointer"}}));
+  event.popup = "p-1";
+  event.url = "http://a/";
+  event.kind = SessionEvent::Kind::kPopupOffered;
+  EXPECT_EQ(DescribeSessionEvent(event).name, "popup.offered");
+  EXPECT_EQ(DescribeSessionEvent(event).data, Json({{"session", "s-1"},
+                                                    {"tab", "t-1"},
+                                                    {"popup", "p-1"},
+                                                    {"url", "http://a/"}}));
+  event.kind = SessionEvent::Kind::kPopupEnded;
+  EXPECT_EQ(DescribeSessionEvent(event).name, "popup.ended");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
+            Json({{"session", "s-1"}, {"tab", "t-1"}, {"popup", "p-1"}}));
 }
 
 TEST(DescribeSessionsTest, NamesEveryState) {

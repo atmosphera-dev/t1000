@@ -266,12 +266,18 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
   switch (error) {
     case OpenTabError::kUnknownSession:
       return UnknownSession();
+    case OpenTabError::kUnknownPopup:
+      return Failed("unknown-popup", "There is no such popup.");
     case OpenTabError::kNotReady:
       return Failed("not-ready",
                     "The session is still starting. Wait until session.open "
                     "has returned.");
     case OpenTabError::kBadSize:
-      return Failed("bad-parameters", "Width and height must be at least 1.");
+      return Failed("bad-parameters",
+                    "Width and height must be at least 1 and at most " +
+                        std::to_string(kMaxPictureSide) +
+                        ", and the tab may have at most " +
+                        std::to_string(kMaxPicturePixels) + " pixels.");
     case OpenTabError::kFailed:
       return Failed("tab-failed",
                     "The session could not open a tab. Try again, or open a "
@@ -371,27 +377,33 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions) {
   return Succeeded({{"sessions", std::move(list)}});
 }
 
-std::optional<Event> DescribeSessionEvent(const SessionEvent& event) {
+Event DescribeSessionEvent(const SessionEvent& event) {
   Json data = {{"session", event.session}};
-  const auto ended = [&](const char* name) {
-    data["reason"] = ReasonName(event.reason);
-    data["engine_reason"] = event.engine_reason;
-    return Event{name, std::move(data)};
-  };
-  // Without a default, so that the compiler asks about each new kind.
+  if (event.kind != SessionEvent::Kind::kSessionEnded) {
+    data["tab"] = event.tab;
+  }
   switch (event.kind) {
     case SessionEvent::Kind::kTabCrashed:
-      data["tab"] = event.tab;
-      return Event{"tab.crashed", std::move(data)};
-    case SessionEvent::Kind::kTabEnded:
-      data["tab"] = event.tab;
-      return ended("tab.ended");
-    case SessionEvent::Kind::kSessionEnded:
-      return ended("session.ended");
+      return {"tab.crashed", std::move(data)};
     case SessionEvent::Kind::kCursorChanged:
-      return std::nullopt;
+      data["cursor"] = event.cursor;
+      return {"tab.cursor", std::move(data)};
+    case SessionEvent::Kind::kPopupOffered:
+      data["popup"] = event.popup;
+      data["url"] = event.url;
+      return {"popup.offered", std::move(data)};
+    case SessionEvent::Kind::kPopupEnded:
+      data["popup"] = event.popup;
+      return {"popup.ended", std::move(data)};
+    case SessionEvent::Kind::kTabEnded:
+    case SessionEvent::Kind::kSessionEnded:
+      break;
   }
-  return std::nullopt;
+  data["reason"] = ReasonName(event.reason);
+  data["engine_reason"] = event.engine_reason;
+  return {event.kind == SessionEvent::Kind::kTabEnded ? "tab.ended"
+                                                      : "session.ended",
+          std::move(data)};
 }
 
 void RegisterSessionCommands(CommandRegistry& registry,
@@ -408,9 +420,7 @@ void RegisterSessionCommands(CommandRegistry& registry,
 void ForwardSessionEvents(SessionManager& manager,
                           std::shared_ptr<EventBus> events) {
   manager.AddObserver([events = std::move(events)](const SessionEvent& event) {
-    if (const auto described = DescribeSessionEvent(event)) {
-      events->Emit(*described);
-    }
+    events->Emit(DescribeSessionEvent(event));
   });
 }
 

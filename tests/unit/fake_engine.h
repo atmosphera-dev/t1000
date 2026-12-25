@@ -43,6 +43,20 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("resize " + std::to_string(size.width) + "x" +
                     std::to_string(size.height));
   }
+  bool AcceptPopup(EnginePopupId popup,
+                   EngineViewId view,
+                   const ViewSize&,
+                   std::shared_ptr<EngineViewStream> stream) override {
+    calls.push_back("accept popup " + std::to_string(popup));
+    if (accepts_popups) {
+      views.push_back(view);
+      streams.push_back(std::move(stream));
+    }
+    return accepts_popups;
+  }
+  void RefusePopup(EnginePopupId popup) override {
+    calls.push_back("refuse popup " + std::to_string(popup));
+  }
   void CloseView(EngineViewId) override { calls.push_back("close view"); }
   void Close() override { calls.push_back("close"); }
   void Terminate() override { calls.push_back("terminate"); }
@@ -82,6 +96,7 @@ class FakeEngineSession final : public EngineSession {
     Input input;
   };
   std::vector<SentInput> inputs;  // The number of the first one is 1.
+  bool accepts_popups = true;
   std::vector<std::string> calls;
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.

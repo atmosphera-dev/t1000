@@ -46,6 +46,13 @@ class TestSession final : public EngineSession {
                   std::shared_ptr<EngineViewStream>) override {
     return false;
   }
+  bool AcceptPopup(EnginePopupId,
+                   EngineViewId,
+                   const ViewSize&,
+                   std::shared_ptr<EngineViewStream>) override {
+    return false;
+  }
+  void RefusePopup(EnginePopupId) override {}
   uint64_t Navigate(EngineViewId, const std::string&) override { return 0; }
   void ResizeView(EngineViewId, const ViewSize&) override {}
   void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
