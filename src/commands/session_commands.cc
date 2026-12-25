@@ -307,6 +307,11 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
                         "). Check the address, and that the server can be "
                         "reached from this machine.",
                     {{"status", navigation.status}});
+    case NavigationOutcome::kAborted:
+      return Failed("aborted",
+                    "The request ended without a page, as for a download or an "
+                    "empty answer. If a page should be there, go to it again: "
+                    "it may have crashed.");
     case NavigationOutcome::kCrashed:
       return Failed("crashed",
                     "The page crashed. Go to it again; if the whole session "

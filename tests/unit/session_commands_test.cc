@@ -199,6 +199,7 @@ TEST(DescribeOpenedTabTest, HasACodeForEveryError) {
 TEST(DescribeNavigationTest, HasACodeForEveryError) {
   const std::vector<std::pair<NavigationOutcome, std::string>> codes = {
       {NavigationOutcome::kNetworkError, "network-error"},
+      {NavigationOutcome::kAborted, "aborted"},
       {NavigationOutcome::kCrashed, "crashed"},
       {NavigationOutcome::kSuperseded, "superseded"},
       {NavigationOutcome::kClosed, "closed"},

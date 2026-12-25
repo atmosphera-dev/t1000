@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <ostream>
+#include <vector>
 
 #include "session/types.h"
 
@@ -46,6 +48,7 @@ inline void PrintTo(NavigationOutcome outcome, std::ostream* out) {
   switch (outcome) {
     T1000_PRINT_NAME(NavigationOutcome, kLoaded);
     T1000_PRINT_NAME(NavigationOutcome, kNetworkError);
+    T1000_PRINT_NAME(NavigationOutcome, kAborted);
     T1000_PRINT_NAME(NavigationOutcome, kCrashed);
     T1000_PRINT_NAME(NavigationOutcome, kSuperseded);
     T1000_PRINT_NAME(NavigationOutcome, kClosed);
@@ -89,14 +92,21 @@ inline void PrintTo(const NavigationResult& result, std::ostream* out) {
 }
 
 // For EXPECT_TRUE(). A failure shows the whole result, not just the outcome.
-inline testing::AssertionResult EndedAs(const NavigationResult& result,
-                                        NavigationOutcome expected) {
-  if (result.outcome == expected) {
+inline testing::AssertionResult EndedAsOneOf(
+    const NavigationResult& result,
+    const std::vector<NavigationOutcome>& expected) {
+  if (std::find(expected.begin(), expected.end(), result.outcome) !=
+      expected.end()) {
     return testing::AssertionSuccess();
   }
   return testing::AssertionFailure()
          << "expected " << testing::PrintToString(expected) << ", got "
          << testing::PrintToString(result);
+}
+
+inline testing::AssertionResult EndedAs(const NavigationResult& result,
+                                        NavigationOutcome expected) {
+  return EndedAsOneOf(result, {expected});
 }
 
 }  // namespace t1000

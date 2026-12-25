@@ -64,6 +64,8 @@ std::string Response(const std::string& path, const std::string& request) {
   std::string body;
   if (path.starts_with("/page/")) {
     body = Page(path.substr(6));
+  } else if (path == "/empty") {
+    status = "204 No Content";
   } else if (path == "/held") {
     body = Page("held");
   } else if (path == "/set-cookie") {

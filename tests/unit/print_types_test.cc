@@ -25,16 +25,18 @@ TEST(PrintTypesTest, PrintsNames) {
 
 TEST(PrintTypesTest, AWrongOutcomeShowsTheWholeResult) {
   NavigationResult result;
-  result.outcome = NavigationOutcome::kNetworkError;
+  result.outcome = NavigationOutcome::kAborted;
   result.status = -3;
   result.document = 2;
   result.title = "Title";
-  EXPECT_TRUE(EndedAs(result, NavigationOutcome::kNetworkError));
+  EXPECT_TRUE(EndedAs(result, NavigationOutcome::kAborted));
   const testing::AssertionResult wrong =
       EndedAs(result, NavigationOutcome::kLoaded);
   EXPECT_FALSE(wrong);
+  EXPECT_TRUE(EndedAsOneOf(
+      result, {NavigationOutcome::kLoaded, NavigationOutcome::kAborted}));
   EXPECT_STREQ(wrong.message(),
-               "expected kLoaded, got kNetworkError, status -3, document 2, "
+               "expected { kLoaded }, got kAborted, status -3, document 2, "
                "title \"Title\"");
 }
 
