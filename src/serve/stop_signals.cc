@@ -3,6 +3,7 @@
 #include "serve/stop_signals.h"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -29,14 +30,10 @@ void Require(bool worked, const char* what) {
 
 // Only calls what is allowed in a signal handler. A full pipe holds thousands
 // of signals already, so one that does not fit changes nothing.
-void Write(int file, char byte) {
-  const int error = errno;
-  [[maybe_unused]] const ssize_t size = write(file, &byte, 1);
-  errno = error;
-}
-
 void HandleSignal(int) {
-  Write(write_end, kSignal);
+  const int error = errno;
+  [[maybe_unused]] const ssize_t size = write(write_end, &kSignal, 1);
+  errno = error;
 }
 
 }  // namespace
@@ -74,7 +71,12 @@ bool StopSignals::Wait() {
 }
 
 void StopSignals::Release() {
-  Write(pipe_[1], kRelease);
+  // Unlike a signal, this must not get lost if the pipe is full.
+  while (write(pipe_[1], &kRelease, 1) != 1) {
+    Require(errno == EAGAIN || errno == EINTR, "t1000: write");
+    pollfd space = {pipe_[1], POLLOUT, 0};
+    Require(poll(&space, 1, -1) >= 0 || errno == EINTR, "t1000: poll");
+  }
 }
 
 }  // namespace t1000

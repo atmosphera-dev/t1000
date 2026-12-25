@@ -29,6 +29,20 @@ TEST(StopSignalsTest, WakesTheThreadThatWaits) {
   EXPECT_TRUE(signal);
 }
 
+TEST(StopSignalsTest, ReleaseArrivesAfterMoreSignalsThanFit) {
+  StopSignals signals;
+  for (int i = 0; i < 70'000; ++i) {  // A pipe holds 65536.
+    raise(SIGTERM);
+  }
+  std::thread releaser([&] { signals.Release(); });
+  int seen = 0;
+  while (signals.Wait()) {
+    ++seen;
+  }
+  releaser.join();
+  EXPECT_GT(seen, 0);
+}
+
 TEST(StopSignalsTest, RestoresTheHandlers) {
   signal(SIGTERM, SIG_IGN);
   {

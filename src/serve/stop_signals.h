@@ -20,7 +20,8 @@ class StopSignals {
   // instead once Release() was called. For one thread at a time.
   bool Wait();
 
-  // Makes Wait() return false when it has reported the signals before this.
+  // Makes Wait() return false when it has reported the signals before this. If
+  // very many are waiting, this waits until Wait() has taken some.
   void Release();
 
  private:
