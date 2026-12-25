@@ -36,7 +36,9 @@ class QuickSession final : public EngineSession {
     Send([](auto& receiver) { receiver.OnStateChanged("ACTIVE"); });
     return true;
   }
-  bool CreateView(EngineViewId view, int, int) override {
+  bool CreateView(EngineViewId view,
+                  const ViewSize&,
+                  std::shared_ptr<EngineViewStream>) override {
     Send([view](auto& receiver) { receiver.OnViewReady(view); });
     return true;
   }

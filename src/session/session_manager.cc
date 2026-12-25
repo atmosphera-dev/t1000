@@ -163,12 +163,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                            : OpenTabError::kClosed,
                        std::move(done));
     }
-    if (options.width <= 0 || options.height <= 0) {
+    const ViewSize size{options.width, options.height};
+    if (!PixelsOf(size)) {
       return RefuseTab(OpenTabError::kBadSize, std::move(done));
     }
     session->last_use = core_->Now();
     const EngineViewId view = ++session->last_view;
-    if (!session->engine->CreateView(view, options.width, options.height)) {
+    if (!session->engine->CreateView(view, size, nullptr)) {
       return RefuseTab(OpenTabError::kFailed, std::move(done));
     }
     Tab& tab = session->tabs[view];

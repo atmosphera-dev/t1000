@@ -5,9 +5,11 @@ include(GoogleTest)
 
 add_executable(t1000_core_tests
   unit/ids_test.cc
+  unit/picture_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/task_queue_test.cc
+  unit/view_geometry_test.cc
 )
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
@@ -56,6 +58,7 @@ set_tests_properties(integration.check PROPERTIES
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
+  integration/engine_test.cc
   integration/page_server.cc
   integration/processes.cc
   integration/session_test.cc

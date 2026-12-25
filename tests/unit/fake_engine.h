@@ -24,9 +24,11 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("accept");
     return accepts;
   }
-  bool CreateView(EngineViewId view, int width, int height) override {
-    calls.push_back("create " + std::to_string(width) + "x" +
-                    std::to_string(height));
+  bool CreateView(EngineViewId view,
+                  const ViewSize& size,
+                  std::shared_ptr<EngineViewStream>) override {
+    calls.push_back("create " + std::to_string(size.width) + "x" +
+                    std::to_string(size.height));
     if (creates_views) {
       views.push_back(view);
     }

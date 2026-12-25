@@ -5,15 +5,19 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "engine/view_geometry.h"
+#include "feed/picture.h"
 
 namespace t1000 {
 
 // What the core needs from a browser engine, without any type of that engine.
 // Everything here is used on the core thread only: the core calls there, and an
-// engine posts its events there.
+// engine posts its events there. The one exception is EngineViewStream.
 
 inline constexpr std::string_view kWriteProtection = "data-writes-denied";
 inline constexpr std::string_view kNoProtection = "unavailable";
@@ -51,6 +55,31 @@ struct ProtectionReached {
 // Chosen by the caller, unique in its session.
 using EngineViewId = uint64_t;
 
+// In CSS pixels from the upper left corner of the view.
+struct ViewRect {
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+};
+
+// Takes what one view shows. Called on a thread of the engine's, one call at a
+// time, in the order things happened. Other views do not wait for it, but this
+// one does.
+class EngineViewStream {
+ public:
+  virtual ~EngineViewStream() = default;
+
+  // Pictures from now on are of this generation. It changes with the size, and
+  // also when the view goes to another page, its page crashes, or a drop-down
+  // list opens, moves or closes.
+  virtual void OnGeometry(uint64_t generation, const ViewSize& size) = 0;
+  // Where the open drop-down list is, or nothing when there is none.
+  virtual void OnDropDown(const std::optional<ViewRect>& bounds) = 0;
+  // A complete picture of one surface. |read| works only during the call.
+  virtual void OnPicture(const PictureInfo& info, const PixelReader& read) = 0;
+};
+
 // The events of one session. OnClosed() is the last one, after everything the
 // session owned is gone.
 class EngineSessionEvents {
@@ -64,7 +93,8 @@ class EngineSessionEvents {
   virtual void OnClosed(const std::string& reason) = 0;
 
   // Each created view gets OnViewReady(), unless it is closed before, and one
-  // OnViewClosed(), its last event.
+  // OnViewClosed(), its last event. A ready view has its size, and its stream
+  // is running.
   virtual void OnViewReady(EngineViewId view) = 0;
   virtual void OnViewClosed(EngineViewId view, const std::string& reason) = 0;
   // A loaded document's title arrives before its completion.
@@ -90,7 +120,11 @@ class EngineSession {
   // False if the session is not waiting to be accepted, or already over.
   virtual bool Accept() = 0;
   // False if the session is not active; there are no events for |view| then.
-  virtual bool CreateView(EngineViewId view, int width, int height) = 0;
+  // PixelsOf(size) must have a value. A view without a |stream| makes no
+  // pictures, and its scale must be 1.
+  virtual bool CreateView(EngineViewId view,
+                          const ViewSize& size,
+                          std::shared_ptr<EngineViewStream> stream) = 0;
   // An ID that grows with every request in this view, or 0 if the view is not
   // ready or does not accept the URL. A new request supersedes the previous
   // one, which then completes with kNavigationAborted.

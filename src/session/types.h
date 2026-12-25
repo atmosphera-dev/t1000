@@ -58,6 +58,7 @@ struct OpenSessionResult {
 // Opening a tab.
 
 struct TabOptions {
+  // The viewport. See kMaxPicturePixels for the largest one.
   int width = 1280;
   int height = 800;
 };

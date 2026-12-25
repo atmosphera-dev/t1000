@@ -58,12 +58,23 @@ std::string Page(const std::string& title, const std::string& script = "") {
          "</script><p>Hello";
 }
 
+std::string QuartersPage() {
+  return "<!doctype html><title>quarters</title><style>"
+         "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
+         "<div style='background:rgb(200,30,60)'></div>"
+         "<div style='background:rgb(20,160,70)'></div>"
+         "<div style='background:rgb(40,80,220)'></div>"
+         "<div style='background:rgb(250,210,10)'></div>";
+}
+
 std::string Response(const std::string& path, const std::string& request) {
   std::string status = "200 OK";
   std::string headers;
   std::string body;
   if (path.starts_with("/page/")) {
     body = Page(path.substr(6));
+  } else if (path == "/quarters") {
+    body = QuartersPage();
   } else if (path == "/held") {
     body = Page("held");
   } else if (path == "/set-cookie") {
