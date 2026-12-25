@@ -76,6 +76,19 @@ std::string QuartersPage() {
          "<div style='background:rgb(250,210,10)'></div>";
 }
 
+// The list opens below or above the select box, in one color except for the
+// option under the mouse.
+std::string SelectPage() {
+  std::string options;
+  for (int i = 0; i < 6; ++i) {
+    options += "<option>&nbsp;";
+  }
+  return "<!doctype html><title>select</title><style>body{background:"
+         "rgb(200,30,60)}select{position:fixed;inset:45vh 25vw;width:50vw}"
+         "option{background:rgb(20,160,70)}</style><select>" +
+         options + "</select>";
+}
+
 std::string Response(const std::string& path, const std::string& request) {
   std::string status = "200 OK";
   std::string headers;
@@ -93,6 +106,8 @@ std::string Response(const std::string& path, const std::string& request) {
                 "};step()");
   } else if (path == "/empty") {
     status = "204 No Content";
+  } else if (path == "/select") {
+    body = SelectPage();
   } else if (path == "/link") {
     body = Page("link") + "<a href=/page/next style='position:fixed;inset:0'>";
   } else if (path == "/held") {

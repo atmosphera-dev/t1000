@@ -27,12 +27,17 @@ ParsedArguments ParseCheckArguments(
       arguments.check.allow_unprotected = true;
     } else if (word == "--json") {
       arguments.json = true;
-    } else if (word == "--url" || word == "--timeout") {
+    } else if (word == "--url" || word == "--timeout" ||
+               word == "--screenshot") {
       if (++i == words.size() || words[i].empty()) {
         return ParseError(std::string(word) + " needs a value");
       }
       if (word == "--url") {
         arguments.check.url = words[i];
+        continue;
+      }
+      if (word == "--screenshot") {
+        arguments.check.screenshot = words[i];
         continue;
       }
       const auto timeout = ParseTimeout(words[i]);
@@ -43,6 +48,9 @@ ParsedArguments ParseCheckArguments(
     } else {
       return ParseError("unknown argument: " + std::string(word));
     }
+  }
+  if (!arguments.check.screenshot.empty() && arguments.check.url.empty()) {
+    return ParseError("--screenshot needs --url");
   }
   ParsedArguments parsed;
   parsed.arguments = std::move(arguments);
@@ -82,7 +90,7 @@ ParsedArguments ParseArguments(const std::vector<std::string_view>& words) {
 std::string UsageText() {
   return "usage: t1000 --version\n"
          "       t1000 check [--url URL] [--allow-unprotected] [--json]\n"
-         "                   [--timeout SECONDS]\n";
+         "                   [--timeout SECONDS] [--screenshot FILE]\n";
 }
 
 }  // namespace t1000

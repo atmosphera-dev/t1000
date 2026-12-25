@@ -11,6 +11,9 @@
 #include <thread>
 #include <vector>
 
+#include "feed/compose.h"
+#include "feed/encode.h"
+#include "read_png.h"
 #include "session_fixture.h"
 
 namespace t1000 {
@@ -172,6 +175,58 @@ TEST_F(FeedTest, ResizesATabToAnotherScale) {
       return !picture.stale && ShowsQuarters(picture);
     });
   }
+  EXPECT_TRUE(CloseTab(tab).known);
+}
+
+Color PixelOf(const Image& image, int x, int y) {
+  const uint8_t* const pixel =
+      image.pixels.data() + size_t{4} * (size_t{1} * y * image.width + x);
+  return {pixel[2], pixel[1], pixel[0], pixel[3]};
+}
+
+TEST_F(FeedTest, AScreenshotHasTheExactColors) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  Follower follower(FeedOf(tab));
+  EXPECT_TRUE(EndedAs(GoTo(tab, "/quarters"), NavigationOutcome::kLoaded));
+  const FeedPicture picture = follower.WaitFor(ShowsQuarters);
+  ASSERT_TRUE(picture.page);
+  const Image image = ReadPng(EncodePng(Compose(picture)));
+  ASSERT_EQ(image.width, 1280);
+  ASSERT_EQ(image.height, 800);
+  EXPECT_EQ(PixelOf(image, 320, 200), (Color{200, 30, 60, 255}));
+  EXPECT_EQ(PixelOf(image, 960, 200), (Color{20, 160, 70, 255}));
+  EXPECT_EQ(PixelOf(image, 320, 600), (Color{40, 80, 220, 255}));
+  EXPECT_EQ(PixelOf(image, 960, 600), (Color{250, 210, 10, 255}));
+  EXPECT_TRUE(CloseTab(tab).known);
+}
+
+TEST_F(FeedTest, AScreenshotShowsAnOpenDropDownList) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session, {640, 480, 2});
+  Follower follower(FeedOf(tab));
+  ExpectLoads(tab, "/select", "select");
+  PointAtFirstTab(tab, true);
+  const FeedPicture open = follower.WaitFor(
+      [](const FeedPicture& picture) { return !!picture.drop_down; });
+  ASSERT_TRUE(open.drop_down);
+  const Image image = Compose(open);
+  const ViewRect& list = open.drop_down_bounds;
+  EXPECT_GT(list.width, 200);
+  EXPECT_GT(list.height, 50);
+  // In the last of the six options.
+  const int x = 2 * (list.x + list.width / 2);
+  const int y = 2 * list.y + 2 * list.height * 11 / 12;
+  EXPECT_EQ(PixelOf(image, x, y), (Color{20, 160, 70, 255}));
+  EXPECT_EQ(ColorAt(*open.page, x, y), (Color{200, 30, 60, 255}))
+      << "the page itself has no list";
+  EXPECT_EQ(PixelOf(image, 5, 5), (Color{200, 30, 60, 255}));
+  PointAtFirstTab(tab, true);
+  follower.WaitFor([](const FeedPicture& picture) {
+    return !picture.drop_down && !picture.stale;
+  });
   EXPECT_TRUE(CloseTab(tab).known);
 }
 

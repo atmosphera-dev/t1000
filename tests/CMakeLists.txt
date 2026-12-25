@@ -4,11 +4,14 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_executable(t1000_core_tests
+  unit/compose_test.cc
+  unit/encode_test.cc
   unit/ids_test.cc
   unit/picture_test.cc
   unit/print_types_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
+  unit/settled_test.cc
   unit/tab_feed_test.cc
   unit/task_queue_test.cc
   unit/view_geometry_test.cc
@@ -36,6 +39,7 @@ add_executable(t1000_unit_tests
   unit/renderer_crash_test.cc
   unit/report_test.cc
   unit/result_test.cc
+  unit/screenshot_test.cc
 )
 target_include_directories(t1000_unit_tests PRIVATE . integration)
 target_link_libraries(t1000_unit_tests PRIVATE t1000_app GTest::gtest_main)

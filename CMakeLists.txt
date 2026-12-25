@@ -13,7 +13,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
+find_package(PNG REQUIRED)
 find_package(Threads REQUIRED)
+find_library(T1000_TURBOJPEG_LIBRARY turbojpeg REQUIRED)
+find_path(T1000_TURBOJPEG_INCLUDE turbojpeg.h REQUIRED)
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
@@ -23,13 +26,17 @@ endfunction()
 add_library(t1000_core STATIC
   src/core/task_queue.cc
   src/engine/view_geometry.cc
+  src/feed/compose.cc
+  src/feed/encode.cc
   src/feed/picture.cc
+  src/feed/settled.cc
   src/feed/tab_feed.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
-target_include_directories(t1000_core PUBLIC src)
-target_link_libraries(t1000_core PUBLIC Threads::Threads)
+target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
+target_link_libraries(t1000_core
+  PUBLIC PNG::PNG Threads::Threads "${T1000_TURBOJPEG_LIBRARY}")
 t1000_enable_warnings(t1000_core)
 
 include(CTest)
@@ -50,6 +57,7 @@ add_library(t1000_app STATIC
   src/check/guest_check.cc
   src/check/report.cc
   src/check/result.cc
+  src/check/screenshot.cc
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc

@@ -19,6 +19,8 @@ namespace t1000 {
 //   /quarters    four areas: rgb(200,30,60) and rgb(20,160,70), and below them
 //                rgb(40,80,220) and rgb(250,210,10). Titled after the size
 //                the page sees, like "1280x800@1"
+//   /select      a select box in the middle of an rgb(200,30,60) page. Its list
+//                is rgb(20,160,70)
 //   /link        one link that fills the page
 //   /empty       no page: status 204
 //   /missing     the same with status 404

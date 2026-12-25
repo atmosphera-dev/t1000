@@ -11,12 +11,14 @@
 
 #include "alloy/abi_check.h"
 #include "engine/engine.h"
+#include "feed/tab_feed.h"
 
 namespace t1000 {
 
 struct GuestCheckOptions {
   std::string url;  // Empty: start a session without opening a page.
   bool allow_unprotected = false;
+  std::string screenshot;  // A PNG file to write. Empty: none. Needs a URL.
   std::chrono::seconds timeout{60};
 };
 
@@ -31,6 +33,7 @@ enum class FailureReason {
   kRendererCrashed,
   kNetworkError,
   kHttpError,
+  kScreenshotFailed,
   kTimeout,
 };
 
@@ -66,6 +69,9 @@ struct GuestCheckResult {
   std::vector<std::string> capabilities;
   SessionOutcome session;
   std::optional<NavigationOutcome> navigation;  // Set when a URL was given.
+  // Of the loaded page, if a screenshot was asked for.
+  std::optional<FeedPicture> picture;
+  std::string screenshot_error;  // Why the file could not be written.
   std::optional<Failure> failure;
 };
 
