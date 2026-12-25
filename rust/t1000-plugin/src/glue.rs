@@ -84,10 +84,14 @@ fn describe_panic(panic: &(dyn Any + Send)) -> &str {
 
 /// Runs a part of the start. Tells the host why it failed.
 fn try_start<T>(host: Host, action: impl FnOnce() -> Result<T, Problem>) -> Option<T> {
-    // The text is made in there because the plugin's error may panic, too.
-    let reason = match contain(|| action().map_err(|problem| problem.to_string())) {
+    let reason = match contain(action) {
         Ok(Ok(value)) => return Some(value),
-        Ok(Err(problem)) => problem,
+        Ok(Err(problem)) => {
+            let text = contain(|| problem.to_string());
+            // Not in one step: a panic while another one unwinds ends the process.
+            let _ = contain(|| drop(problem));
+            text.unwrap_or_else(|panic| format!("its error panicked: {panic}"))
+        }
         Err(panic) => format!("it panicked: {panic}"),
     };
     host.set_error(&reason);

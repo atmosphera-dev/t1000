@@ -128,7 +128,7 @@ impl Drop for WorstPanic {
     }
 }
 
-/// An error that cannot even say what it is.
+/// An error that cannot say what it is, and cannot be dropped either.
 #[derive(Debug)]
 struct WorstProblem;
 
@@ -139,6 +139,12 @@ impl std::fmt::Display for WorstProblem {
 }
 
 impl std::error::Error for WorstProblem {}
+
+impl Drop for WorstProblem {
+    fn drop(&mut self) {
+        panic!("no end");
+    }
+}
 
 /// Does what its configuration says.
 struct TestPlugin {
@@ -305,7 +311,7 @@ fn says_why_it_does_not_start() {
         ("create fails", "no disk"),
         ("create panics", "it panicked: no disk"),
         ("create panics worst", "it panicked: no reason given"),
-        ("create fails worst", "it panicked: no words"),
+        ("create fails worst", "its error panicked: no words"),
     ] {
         let running = Running::create(config);
         assert_eq!(running.status, sys::T1000_E_FAILED);
