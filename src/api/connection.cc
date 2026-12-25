@@ -6,6 +6,8 @@
 #include <utility>
 #include <variant>
 
+#include "api/access.h"
+
 namespace t1000 {
 namespace {
 
@@ -19,8 +21,12 @@ CommandResult FailedWith(const CommandError& error) {
 
 ApiConnection::ApiConnection(ApiHost& host,
                              ApiCarrier& carrier,
+                             std::string token,
                              const OutboxLimits& limits)
-    : host_(host), carrier_(carrier), outbox_(limits) {}
+    : host_(host),
+      carrier_(carrier),
+      token_(std::move(token)),
+      outbox_(limits) {}
 
 bool ApiConnection::Reads() const {
   return state_ == State::kGreeting || state_ == State::kOpen;
@@ -43,6 +49,12 @@ void ApiConnection::OnMessage(std::string_view text) {
     Greet(request);
   } else {
     Handle(std::move(request));
+  }
+}
+
+void ApiConnection::OnBadMessage(const std::string& problem) {
+  if (Reads()) {
+    Fail({}, {"bad-message", problem, {}});
   }
 }
 
@@ -96,6 +108,15 @@ void ApiConnection::Greet(const ApiRequest& request) {
   }
   if (request.id.is_null()) {
     return Fail({}, {"bad-message", "The \"hello\" needs an \"id\".", {}});
+  }
+  // Before anything else, so that a stranger learns nothing.
+  if (!token_.empty() &&
+      !IsSameSecret(ReadApiHelloToken(request.parameters), token_)) {
+    return Fail(request.id,
+                {"wrong-token",
+                 "The \"hello\" needs the right \"token\". Programs of the "
+                 "same user find it in $XDG_RUNTIME_DIR/t1000/api.json.",
+                 {}});
   }
   const auto read = ReadApiHello(request.parameters);
   if (const auto* const error = std::get_if<CommandError>(&read)) {

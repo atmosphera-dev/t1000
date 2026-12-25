@@ -24,6 +24,7 @@ TEST(ParseConfigTest, HasDefaults) {
   EXPECT_EQ(result.config.mcp.enabled, std::nullopt);
   EXPECT_EQ(result.config.mcp.settings, Json::object());
   EXPECT_TRUE(result.config.api.socket);
+  EXPECT_FALSE(result.config.api.websocket);
   EXPECT_TRUE(result.config.plugins.empty());
 }
 
@@ -51,6 +52,34 @@ TEST(ParseConfigTest, ReadsThePublicApi) {
   }
   EXPECT_FALSE(ParseConfig(R"({"api": {"socket": {"enabled": false}}})", "/etc")
                    .config.api.socket);
+}
+
+TEST(ParseConfigTest, TurnsTheWebSocketOnOnlyIfAsked) {
+  for (const char* text : {R"({"api": {"websocket": {}}})",
+                           R"({"api": {"websocket": {"port": 1}}})",
+                           R"({"api": {"websocket": {"enabled": false}}})"}) {
+    const ConfigResult result = ParseConfig(text, "/etc");
+    EXPECT_EQ(result.error, "");
+    EXPECT_FALSE(result.config.api.websocket) << text;
+  }
+  const ConfigResult usual =
+      ParseConfig(R"({"api": {"websocket": {"enabled": true}}})", "/etc");
+  ASSERT_TRUE(usual.config.api.websocket) << usual.error;
+  EXPECT_EQ(usual.config.api.websocket->listen, "127.0.0.1");
+  EXPECT_EQ(usual.config.api.websocket->port, 0);
+  EXPECT_EQ(usual.config.api.websocket->token_file, std::nullopt);
+  const ConfigResult all = ParseConfig(R"({"api": {"websocket": {
+    "enabled": true, "listen": "box.lan", "port": 65535, "token_file": "t",
+    "hosts": ["a"], "origins": ["https://b"]
+  }}})",
+                                       "/etc/t1000");
+  ASSERT_TRUE(all.config.api.websocket) << all.error;
+  EXPECT_EQ(all.config.api.websocket->listen, "box.lan");
+  EXPECT_EQ(all.config.api.websocket->port, 65535);
+  EXPECT_EQ(all.config.api.websocket->token_file, "/etc/t1000/t");
+  EXPECT_EQ(all.config.api.websocket->hosts, std::vector<std::string>{"a"});
+  EXPECT_EQ(all.config.api.websocket->origins,
+            std::vector<std::string>{"https://b"});
 }
 
 TEST(ParseConfigTest, ReadsEveryKey) {
@@ -105,6 +134,15 @@ TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
        "unknown key \"api.socket.path\""},
       {R"({"api": {"socket": {"enabled": 1}}})",
        "api.socket.enabled must be true or false"},
+      {R"({"api": {"websocket": true}})", "api.websocket must be an object"},
+      {R"({"api": {"websocket": {"url": 1}}})",
+       "unknown key \"api.websocket.url\""},
+      {R"({"api": {"websocket": {"enabled": "yes"}}})",
+       "api.websocket.enabled must be true or false"},
+      {R"({"api": {"websocket": {"port": -1}}})",
+       "api.websocket.port must be a whole number from 0 to 65535"},
+      {R"({"api": {"websocket": {"origins": [""]}}})",
+       "api.websocket.origins[0] must be a text"},
       {R"({"plugins": {}})", "plugins must be a list"},
       {R"({"plugins": ["a.so"]})", "plugins[0] must be an object"},
       {R"({"plugins": [{"path": "a"}, {}]})", "plugins[1].path must be"},

@@ -6,6 +6,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -23,6 +24,8 @@ namespace t1000 {
 struct ApiEnvironment {
   std::filesystem::path runtime_directory;
   uid_t user = geteuid();  // Who may use the socket.
+  // How long a WebSocket stays open for somebody who does not say hello.
+  std::chrono::steady_clock::duration hello_limit = std::chrono::seconds(30);
 };
 
 // Offers the commands and events to other programs, as docs/PUBLIC-API.md

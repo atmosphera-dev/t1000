@@ -115,6 +115,14 @@ TEST(ReadApiHelloTest, NamesItsVersionsToAClientWithOthers) {
   }
 }
 
+TEST(ReadApiHelloTokenTest, IsEmptyIfThereIsNone) {
+  EXPECT_EQ(ReadApiHelloToken({{"token", "secret"}}), "secret");
+  for (const Json& none :
+       {Json(), Json::array(), Json::object(), Json{{"token", 1}}}) {
+    EXPECT_EQ(ReadApiHelloToken(none), "") << none;
+  }
+}
+
 TEST(ReadApiSubscriptionTest, ReadsPrefixes) {
   using Prefixes = std::vector<std::string>;
   EXPECT_EQ(

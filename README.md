@@ -65,7 +65,8 @@ are allowed:
     "port": 0                    // 0: any free port
   },
   "api": {
-    "socket": {"enabled": true}  // false: no socket for other programs
+    "socket": {"enabled": true},    // false: no socket for other programs
+    "websocket": {"enabled": false} // See "Use it from other programs"
   },
   "plugins": [
     // Started in this order. A relative path starts at this file.
@@ -125,7 +126,13 @@ proxy with TLS in front, or use a VPN or an SSH tunnel.
 Any program of the same user can connect to `$XDG_RUNTIME_DIR/t1000/api.sock`, call
 all commands and hear what happens. [docs/PUBLIC-API.md](docs/PUBLIC-API.md) describes
 the protocol, and [docs/examples/t1000_client.py](docs/examples/t1000_client.py) is a
-small client in Python. Only one T1000 of a user can have the socket at a time.
+small client in Python. Only one T1000 of a user can offer the API at a time.
+
+Web pages and programs on other machines need a WebSocket, which is off unless you
+set `api.websocket.enabled`. T1000 then writes its address and an access token to
+`$XDG_RUNTIME_DIR/t1000/api.json`. `api.websocket` has the same keys as `mcp`:
+`listen`, `port`, `token_file`, `hosts` and `origins`, with the meaning described under
+"Use it from other machines" above. It has no TLS either.
 
 ## Write a plugin
 

@@ -58,8 +58,10 @@ class ApiCarrier {
 // Belongs to its carrier.
 class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
  public:
+  // |token| is what the hello must show. Empty: nothing.
   ApiConnection(ApiHost& host,
                 ApiCarrier& carrier,
+                std::string token = "",
                 const OutboxLimits& limits = {});
   ApiConnection(const ApiConnection&) = delete;
   ApiConnection& operator=(const ApiConnection&) = delete;
@@ -71,6 +73,9 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
   bool Reads() const;
   size_t MaxMessage() const;
   void OnMessage(std::string_view text);
+  // Something came that is no message at all.
+  void OnBadMessage(const std::string& problem);
+  bool HasSaidHello() const { return greeted_; }
   void OnSent();
   // Nothing more goes in or out. Does nothing the second time.
   void OnClosed();
@@ -105,6 +110,7 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
 
   ApiHost& host_;
   ApiCarrier& carrier_;
+  const std::string token_;
   Outbox outbox_;
   State state_ = State::kGreeting;
   bool sending_ = false;

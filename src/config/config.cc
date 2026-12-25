@@ -75,39 +75,6 @@ void RequireTexts(const Json& json, const std::string& what) {
   }
 }
 
-McpConfig ReadMcp(const Json& json, const std::filesystem::path& directory) {
-  RequireObject(json, "mcp");
-  RequireKnownKeys(
-      json, "mcp.",
-      {"enabled", "listen", "port", "token_file", "hosts", "origins"});
-  McpConfig mcp;
-  mcp.settings = json;
-  mcp.settings.erase("enabled");
-  if (json.contains("enabled")) {
-    if (!json["enabled"].is_boolean()) {
-      throw ConfigError("mcp.enabled must be true or false");
-    }
-    mcp.enabled = json["enabled"];
-  }
-  if (json.contains("listen")) {
-    RequireText(json["listen"], "mcp.listen");
-  }
-  if (json.contains("port")) {
-    ReadCount(json["port"], "mcp.port", UINT16_MAX);
-  }
-  if (json.contains("token_file")) {
-    RequireText(json["token_file"], "mcp.token_file");
-    mcp.settings["token_file"] =
-        (directory / json["token_file"].get<std::string>()).lexically_normal();
-  }
-  for (const char* list : {"hosts", "origins"}) {
-    if (json.contains(list)) {
-      RequireTexts(json[list], std::string("mcp.") + list);
-    }
-  }
-  return mcp;
-}
-
 bool ReadSwitch(const Json& json, const std::string& key) {
   if (!json.is_boolean()) {
     throw ConfigError(key + " must be true or false");
@@ -115,9 +82,67 @@ bool ReadSwitch(const Json& json, const std::string& key) {
   return json;
 }
 
-ApiOptions ReadApi(const Json& json) {
+// What the MCP server and the WebSocket both have. |prefix| is where |json| is,
+// like "mcp.".
+void RequireNetworkSettings(const Json& json, const std::string& prefix) {
+  RequireKnownKeys(
+      json, prefix,
+      {"enabled", "listen", "port", "token_file", "hosts", "origins"});
+  for (const char* text : {"listen", "token_file"}) {
+    if (json.contains(text)) {
+      RequireText(json[text], prefix + text);
+    }
+  }
+  if (json.contains("port")) {
+    ReadCount(json["port"], prefix + "port", UINT16_MAX);
+  }
+  for (const char* list : {"hosts", "origins"}) {
+    if (json.contains(list)) {
+      RequireTexts(json[list], prefix + list);
+    }
+  }
+}
+
+McpConfig ReadMcp(const Json& json, const std::filesystem::path& directory) {
+  RequireObject(json, "mcp");
+  RequireNetworkSettings(json, "mcp.");
+  McpConfig mcp;
+  mcp.settings = json;
+  mcp.settings.erase("enabled");
+  if (json.contains("enabled")) {
+    mcp.enabled = ReadSwitch(json["enabled"], "mcp.enabled");
+  }
+  if (json.contains("token_file")) {
+    mcp.settings["token_file"] =
+        (directory / json["token_file"].get<std::string>()).lexically_normal();
+  }
+  return mcp;
+}
+
+// Nothing if it is not turned on. Its settings must be right all the same.
+std::optional<WebSocketOptions> ReadWebSocket(
+    const Json& json,
+    const std::filesystem::path& directory) {
+  RequireObject(json, "api.websocket");
+  RequireNetworkSettings(json, "api.websocket.");
+  if (!json.contains("enabled") ||
+      !ReadSwitch(json["enabled"], "api.websocket.enabled")) {
+    return std::nullopt;
+  }
+  WebSocketOptions websocket;
+  websocket.listen = json.value("listen", websocket.listen);
+  websocket.port = json.value("port", websocket.port);
+  if (json.contains("token_file")) {
+    websocket.token_file = directory / json["token_file"].get<std::string>();
+  }
+  websocket.hosts = json.value("hosts", websocket.hosts);
+  websocket.origins = json.value("origins", websocket.origins);
+  return websocket;
+}
+
+ApiOptions ReadApi(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "api");
-  RequireKnownKeys(json, "api.", {"socket"});
+  RequireKnownKeys(json, "api.", {"socket", "websocket"});
   ApiOptions api;
   if (json.contains("socket")) {
     const Json& socket = json["socket"];
@@ -126,6 +151,9 @@ ApiOptions ReadApi(const Json& json) {
     if (socket.contains("enabled")) {
       api.socket = ReadSwitch(socket["enabled"], "api.socket.enabled");
     }
+  }
+  if (json.contains("websocket")) {
+    api.websocket = ReadWebSocket(json["websocket"], directory);
   }
   return api;
 }
@@ -157,7 +185,7 @@ Config ReadAll(const Json& json, const std::filesystem::path& directory) {
     config.mcp = ReadMcp(json["mcp"], directory);
   }
   if (json.contains("api")) {
-    config.api = ReadApi(json["api"]);
+    config.api = ReadApi(json["api"], directory);
   }
   const Json plugins = json.value("plugins", Json::array());
   if (!plugins.is_array()) {

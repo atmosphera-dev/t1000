@@ -101,6 +101,12 @@ std::variant<ApiHello, CommandError> ReadApiHello(const Json& parameters) {
                   kind == "person" ? CallerKind::kPerson : CallerKind::kAgent};
 }
 
+std::string ReadApiHelloToken(const Json& parameters) {
+  const Json token =
+      parameters.is_object() ? parameters.value("token", Json()) : Json();
+  return token.is_string() ? token.get<std::string>() : "";
+}
+
 std::variant<std::vector<std::string>, CommandError> ReadApiSubscription(
     const Json& parameters) {
   if (!parameters.is_object()) {

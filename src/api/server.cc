@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "api/listener.h"
 #include "api/protocol.h"
 #include "api/unix_server.h"
+#include "api/websocket_server.h"
 
 namespace t1000 {
 namespace {
@@ -63,26 +65,22 @@ class ApiServer::State final : private ApiHost {
 
   std::optional<std::string> Start(const ApiOptions& options,
                                    const ApiEnvironment& environment) {
-    if (!options.socket) {
+    if (!options.socket && !options.websocket) {
       return std::nullopt;
     }
-    std::string error;
-    place_ = ApiPlace::Claim(environment.runtime_directory, error);
-    if (!place_) {
-      return error;
+    std::string problem;
+    place_ = ApiPlace::Claim(environment.runtime_directory, problem);
+    if (place_ && options.socket) {
+      problem = OpenSocket(environment.user);
     }
-    UniqueFd socket = ListenOnUnixSocket(place_->socket(), error);
-    if (!socket) {
+    if (place_ && problem.empty() && options.websocket) {
+      problem = OpenWebSocket(*options.websocket, environment.hello_limit);
+    }
+    if (!problem.empty()) {
+      listeners_.clear();
       place_.reset();
-      return error;
+      return problem;
     }
-    unix_listener_ = std::make_unique<Listener>(
-        loop_->io, std::move(socket),
-        [this, user = environment.user](UniqueFd client) {
-          connections_.push_back(
-              ServeUnixClient(loop_->io, std::move(client), user, *this));
-        });
-    Log("programs of this user can connect to " + place_->socket().string());
     Run();
     return std::nullopt;
   }
@@ -93,7 +91,9 @@ class ApiServer::State final : private ApiHost {
   void BeginStop() {
     PostTo(loop_, [this] {
       stopping_ = true;
-      unix_listener_->Close();
+      for (const auto& listener : listeners_) {
+        listener->Close();
+      }
       const auto connections = connections_;
       for (const auto& connection : connections) {
         connection->Finish();
@@ -114,6 +114,61 @@ class ApiServer::State final : private ApiHost {
   }
 
  private:
+  // These return what is wrong, or "".
+
+  std::string OpenSocket(uid_t user) {
+    std::string problem;
+    UniqueFd socket = ListenOnUnixSocket(place_->socket(), problem);
+    if (socket) {
+      Listen(std::move(socket), [this, user](UniqueFd client) {
+        Add(ServeUnixClient(loop_->io, std::move(client), user, *this));
+      });
+      Log("programs of this user can connect to " + place_->socket().string());
+    }
+    return problem;
+  }
+
+  std::string OpenWebSocket(const WebSocketOptions& options,
+                            std::chrono::steady_clock::duration hello_limit) {
+    std::string problem;
+    std::string token = options.token_file
+                            ? ReadApiToken(*options.token_file, problem)
+                            : NewApiToken();
+    if (!problem.empty()) {
+      return problem;
+    }
+    TcpListener tcp = ListenOnTcp(options.listen, options.port);
+    if (!tcp.socket) {
+      return tcp.error;
+    }
+    if (const auto unwritten = place_->Publish(tcp.url, token)) {
+      return *unwritten;
+    }
+    const auto access =
+        std::make_shared<const WebAccess>(options, std::move(token));
+    Listen(std::move(tcp.socket), [this, access, hello_limit](UniqueFd client) {
+      ServeWebClient(loop_->io, std::move(client), access, hello_limit, *this,
+                     [this](std::shared_ptr<ApiConnection> connection) {
+                       Add(std::move(connection));
+                     });
+    });
+    Log("programs can connect to " + tcp.url + ", with the token in " +
+        place_->access_file().string());
+    return "";
+  }
+
+  void Listen(UniqueFd socket, Listener::OnClient on_client) {
+    listeners_.push_back(std::make_unique<Listener>(
+        loop_->io, std::move(socket), std::move(on_client)));
+  }
+
+  void Add(std::shared_ptr<ApiConnection> connection) {
+    connections_.push_back(connection);
+    if (stopping_) {
+      connection->Finish();
+    }
+  }
+
   void Run() {
     events_->AddObserver(
         [weak = std::weak_ptr(loop_), this](const Event& event) {
@@ -197,7 +252,7 @@ class ApiServer::State final : private ApiHost {
   const std::shared_ptr<Loop> loop_ = std::make_shared<Loop>();
   std::thread thread_;
   // Used on |thread_| only, once it runs:
-  std::unique_ptr<Listener> unix_listener_;
+  std::vector<std::unique_ptr<Listener>> listeners_;
   boost::asio::steady_timer leave_timer_{loop_->io};
   std::vector<std::shared_ptr<ApiConnection>> connections_;
   uint64_t last_number_ = 0;

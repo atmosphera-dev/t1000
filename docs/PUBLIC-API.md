@@ -10,6 +10,11 @@ needs nothing else.
 
 ## Connect
 
+Programs on the same machine use a Unix socket. Web pages and programs on other
+machines use a WebSocket, if the operator has turned it on. The messages are the same.
+
+### The Unix socket
+
 `t1000 serve` listens on the Unix stream socket `$XDG_RUNTIME_DIR/t1000/api.sock`
 (`/run/user/UID/t1000/api.sock` if the variable is not set). There is no token: the
 socket is open to programs of the same user and to nobody else.
@@ -21,6 +26,47 @@ of the JSON text only.
 ```
 00 00 00 08  {"id":1}
 ```
+
+### The WebSocket
+
+It is off unless `api.websocket.enabled` is `true` in T1000's configuration. T1000 then
+writes `$XDG_RUNTIME_DIR/t1000/api.json`, which only the user can read:
+
+```json
+{"url": "ws://127.0.0.1:41234/api", "token": "0f3a..."}
+```
+
+Both are new after every start, unless the configuration has a `port` and a
+`token_file`. T1000 has no TLS; a proxy can add it.
+
+Show the token in one of two ways:
+
+- in the header `Authorization: Bearer TOKEN` of the request that opens the WebSocket;
+- as `token` in the parameters of the `hello`, which web pages have to use because
+  they cannot set headers.
+
+Each message is one text frame, in both directions. T1000 sends no parts of messages
+but accepts them. A client that has not said `hello` 30 seconds after it connected is cut
+off. T1000 sends a ping after about 2.5 minutes without a sign of life, and cuts the
+client off if nothing comes back for as long again. WebSocket libraries answer pings by
+themselves while you read.
+
+T1000 answers with an HTTP error instead of a WebSocket if something is wrong:
+
+| Status | Meaning |
+|---|---|
+| 401 | The token in the header is wrong |
+| 403 | `Host` is not a name of this machine that T1000 knows (`localhost`, `127.0.0.1`, `[::1]`, the configured `listen` and `hosts`), or `Origin` is there and is neither T1000's own address nor in the configured `origins` |
+| 404 | The path is not `/api` |
+| 426 | It is not a request for a WebSocket |
+
+| Close code | Meaning |
+|---|---|
+| 1001 | T1000 stops |
+| 1008 | There was an error in the first message, which was sent before |
+| 1009 | A message was too long |
+
+### Both
 
 A message to T1000 can have up to 64 MiB (67108864 bytes), and the `hello` up to
 64 KiB (65536 bytes). Messages from T1000 have no fixed limit.
@@ -89,6 +135,7 @@ The first message must be this request:
 | `versions` | The protocol versions the client speaks, as integers |
 | `name` | What to call the client. Any text that is not empty |
 | `kind` | `agent` for a program that works by itself, `person` for one that a person uses |
+| `token` | Only for the WebSocket, if the token was not in the header |
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "result": {"version": 0, "unstable": true,
@@ -206,8 +253,9 @@ The `id` is `null` if T1000 cannot tell which request it is about.
 |---|---|---|
 | `hello-first` | The first message is not a `hello` | Closed |
 | `unsupported-version` | T1000 speaks none of the client's versions. `details.versions` has its own | Closed |
-| `wrong-user` | The client belongs to another user | Closed |
-| `too-long` | The message is longer than allowed | Closed |
+| `wrong-user` | The client belongs to another user (Unix socket) | Closed |
+| `wrong-token` | The `hello` does not have the right token (WebSocket) | Closed |
+| `too-long` | The message is longer than allowed (Unix socket; the WebSocket has close code 1009) | Closed |
 | `shutting-down` | T1000 is about to end | Closed soon |
 
 "Closed" means that T1000 closes the connection after this answer. It also does so

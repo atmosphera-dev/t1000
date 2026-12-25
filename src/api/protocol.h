@@ -49,6 +49,9 @@ struct ApiHello {
 // The parameters of "hello". A problem if there is no version in common.
 std::variant<ApiHello, CommandError> ReadApiHello(const Json& parameters);
 
+// The token in the parameters of "hello". Empty if there is none.
+std::string ReadApiHelloToken(const Json& parameters);
+
 // The parameters of "events.subscribe".
 std::variant<std::vector<std::string>, CommandError> ReadApiSubscription(
     const Json& parameters);

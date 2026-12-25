@@ -37,6 +37,7 @@ add_library(t1000_core STATIC
   src/api/protocol.cc
   src/api/server.cc
   src/api/unix_server.cc
+  src/api/websocket_server.cc
   src/commands/event_bus.cc
   src/commands/json.cc
   src/commands/list_command.cc

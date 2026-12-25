@@ -105,6 +105,7 @@ class ApiConnectionTest : public testing::Test {
   std::shared_ptr<ApiConnection> connection_ = std::make_shared<ApiConnection>(
       host_,
       carrier_,
+      "",
       OutboxLimits{.max_events = 2, .max_bytes = 1000});
 };
 
@@ -147,6 +148,31 @@ TEST_F(ApiConnectionTest, EndsAfterAWrongFirstMessage) {
     EXPECT_EQ(carrier_.end, "finished") << text;
   }
   EXPECT_TRUE(host_.calls.empty());
+}
+
+TEST_F(ApiConnectionTest, WantsTheTokenBeforeItSaysAnythingElse) {
+  Json hello = Hello();
+  hello["params"]["versions"] = {1};
+  for (const Json& token : {Json(), Json("wrong"), Json(1)}) {
+    hello["params"]["token"] = token;
+    carrier_ = {};
+    connection_ = std::make_shared<ApiConnection>(host_, carrier_, "secret");
+    EXPECT_EQ(Code(Ask(hello)), "wrong-token") << token;
+    EXPECT_EQ(carrier_.end, "finished");
+  }
+  hello = Hello();
+  hello["params"]["token"] = "secret";
+  carrier_ = {};
+  connection_ = std::make_shared<ApiConnection>(host_, carrier_, "secret");
+  EXPECT_EQ(Code(Ask(hello)), "none");
+  EXPECT_TRUE(connection_->HasSaidHello());
+}
+
+TEST_F(ApiConnectionTest, SaysWhatIsNoMessage) {
+  SayHello();
+  connection_->OnBadMessage("Send text.");
+  EXPECT_EQ(Code(Read().at(0)), "bad-message");
+  EXPECT_TRUE(connection_->Reads());
 }
 
 TEST_F(ApiConnectionTest, RefusesWithAReason) {

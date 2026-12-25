@@ -4,6 +4,7 @@
 
 For the variables see serve_test.py.
 """
+import json
 import os
 from pathlib import Path
 import signal
@@ -17,6 +18,7 @@ from check_test import HANG_SECONDS, TITLE
 EXAMPLES = Path(__file__).parents[2] / "docs/examples"
 sys.path.insert(0, str(EXAMPLES))
 from t1000_client import Client, LocalSocket, T1000Error  # noqa: E402
+from web_client import Refused, WebSocket  # noqa: E402
 
 EXAMPLE = [sys.executable, "-B", str(EXAMPLES / "t1000_client.py")]
 AS_ROOT = ["sudo", "-n"]
@@ -54,6 +56,16 @@ class ApiTest(serve_test.ServiceTestCase):
         carrier = LocalSocket(str(self.api_socket()))
         carrier.socket.settimeout(HANG_SECONDS)
         client = Client(carrier, name, kind)
+        self.addCleanup(client.close)
+        return client
+
+    def web_access(self):
+        return json.loads((self.runtime / "t1000/api.json").read_text())
+
+    def connect_web(self, name="web", **headers):
+        access = self.web_access()
+        client = Client(WebSocket(access["url"], HANG_SECONDS, **headers), name, "person",
+                        token=access["token"])
         self.addCleanup(client.close)
         return client
 
@@ -165,6 +177,53 @@ class ApiTest(serve_test.ServiceTestCase):
         self.assertEqual(service.finish(), 0)
         self.assertEqual(self.guests(), {}, "guest processes left running")
         self.assertFalse(self.api_socket().exists())
+
+    def test_the_websocket_is_off_by_default(self):
+        service = self.serve_api()
+        self.assertEqual({file.name for file in (self.runtime / "t1000").iterdir()},
+                         {"api.lock", "api.sock"})
+        self.assert_stops(service)
+
+    def test_a_person_joins_over_the_websocket(self):
+        service = self.serve_api(api={"websocket": {"enabled": True}})
+        agent = self.connect("agent")
+        session, tab = self.open_tab(agent)
+        person = self.connect_web()
+        person.call("events.subscribe", prefixes=["session."])
+        self.assertEqual(person.call("tab.goto", tab=tab, url=self.server.url("/")),
+                         {"status": 200, "title": TITLE})
+        agent.call("session.close", session=session)
+        self.assertEqual(person.next_event()["data"]["session"], session)
+        self.assert_stops(service)
+        self.assertFalse((self.runtime / "t1000/api.json").exists())
+
+    def test_the_websocket_refuses_strangers(self):
+        service = self.serve_api(api={"websocket": {"enabled": True}})
+        access = self.web_access()
+        with self.assertRaises(T1000Error) as raised:
+            Client(WebSocket(access["url"], HANG_SECONDS), token="wrong")
+        self.assertEqual(raised.exception.code, "wrong-token")
+        right = {"Authorization": f"Bearer {access['token']}"}
+        for status, headers in ((401, {"Authorization": "Bearer wrong"}),
+                                (403, {**right, "Origin": "https://evil.example"}),
+                                (403, {**right, "Host": "evil.example"})):
+            with self.assertRaises(Refused) as refused:
+                WebSocket(access["url"], HANG_SECONDS, **headers)
+            self.assertEqual(refused.exception.status, status, headers)
+        self.connect_web()
+        self.assert_stops(service)
+
+    def test_the_websocket_ends_with_the_service(self):
+        service = self.serve_api(api={"websocket": {"enabled": True}})
+        person = self.connect_web()
+        _, tab = self.open_tab(person)
+        person.start("tab.goto", tab=tab, url=self.server.url("/held"))
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        service.process.send_signal(signal.SIGTERM)
+        self.assert_fails("shutting-down", person.finish)
+        self.assert_closed(person)
+        self.assertEqual(person.carrier.close_code, 1001)
+        self.assertEqual(service.finish(), 0)
 
     def test_only_one_service_has_the_socket(self):
         first = self.serve_api()
