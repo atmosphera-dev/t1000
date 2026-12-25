@@ -71,6 +71,17 @@ function(t1000_add_alloy_sdk)
   set(T1000_ALLOY_SDK "${sdk}" PARENT_SCOPE)
 endfunction()
 
+# Finds the files of the SDK in |sdk| that StageAlloyRuntime.cmake copies, and
+# writes their names to |list|. Each build looks for them again, and |list| is
+# only new if one was added or removed.
+function(t1000_list_alloy_runtime sdk list output)
+  file(GLOB_RECURSE files CONFIGURE_DEPENDS "${sdk}/lib/*" "${sdk}/Resources/*")
+  list(APPEND files "${sdk}/packaging/alloy-guest.apparmor.in")
+  list(JOIN files "\n" names)
+  file(CONFIGURE OUTPUT "${list}" CONTENT "${names}\n" @ONLY)
+  set(${output} "${files}" PARENT_SCOPE)
+endfunction()
+
 # Copies the SDK runtime to dist/. Alloy finds its guest programs beside
 # libcef.so, and its resources through ../Resources.
 function(t1000_stage_alloy_runtime)
@@ -79,14 +90,15 @@ function(t1000_stage_alloy_runtime)
   set(stamp "${PROJECT_BINARY_DIR}/alloy-runtime.stamp")
   # The record is new after every unpacking; the SDK's own files keep old dates.
   file(GLOB record "${T1000_ALLOY_SDK}/ARCHIVE.sha256")
+  set(list "${PROJECT_BINARY_DIR}/alloy-runtime.txt")
+  t1000_list_alloy_runtime("${T1000_ALLOY_SDK}" "${list}" runtime)
   add_custom_command(
     OUTPUT "${stamp}"
     COMMAND "${CMAKE_COMMAND}" "-DSDK=${T1000_ALLOY_SDK}" "-DDIST=${dist}"
       -P "${stage}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
-    DEPENDS "${stage}" "${T1000_ALLOY_SDK}/VERSION.json"
-      "${T1000_ALLOY_SDK}/lib/libcef.so"
-      "${T1000_ALLOY_SDK}/packaging/alloy-guest.apparmor.in" ${record}
+    DEPENDS "${stage}" "${T1000_ALLOY_SDK}/VERSION.json" "${list}" ${runtime}
+      ${record}
     COMMENT "Copying the Alloy runtime to ${dist}"
     VERBATIM
   )
@@ -100,7 +112,9 @@ function(t1000_use_runtime_layout target)
   endif()
   add_dependencies(${target} alloy_runtime)
   set_target_properties(${target} PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/dist/lib"
+    # Without a generator expression, those with several configurations would add
+    # a directory for each.
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${PROJECT_BINARY_DIR}/dist/lib>"
     BUILD_WITH_INSTALL_RPATH ON
     INSTALL_RPATH "$ORIGIN"
   )

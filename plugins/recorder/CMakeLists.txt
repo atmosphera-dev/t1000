@@ -41,7 +41,8 @@ t1000_enable_warnings(t1000_recorder_plugin)
 set_target_properties(t1000_recorder_plugin PROPERTIES
   PREFIX ""
   OUTPUT_NAME t1000-recorder
-  # Where t1000 looks for it.
-  LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/dist/lib/plugins"
+  # Where t1000 looks for it. The generator expression keeps those with several
+  # configurations from adding a directory for each.
+  LIBRARY_OUTPUT_DIRECTORY "$<1:${PROJECT_BINARY_DIR}/dist/lib/plugins>"
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)

@@ -166,6 +166,10 @@ add_test(NAME alloy_sdk_cmake
 set_tests_properties(alloy_sdk_cmake PROPERTIES
   ENVIRONMENT "CMAKE=${CMAKE_COMMAND};GENERATOR=${CMAKE_GENERATOR}")
 
+add_test(NAME apparmor_commands
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/apparmor_commands_test.py")
+
 add_test(NAME rust_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/rust_cmake_test.py")
