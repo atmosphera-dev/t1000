@@ -406,7 +406,9 @@ Two messages tell what else happens to a subscription:
 | `pictures.ended` | `subscription` | The tab is gone. Nothing more comes |
 
 While a session has a blindfold, people go on seeing. For agents, `pictures.subscribe` ends as
-`blindfolded`, and those who watch already get no pictures until it is over.
+`blindfolded`, and those who watch already get no pictures until it is over. The first
+one after that was also drawn after that, and T1000 has the page drawn anew for it. The same
+holds for `page.screenshot`.
 
 A session does not end for lack of use while somebody watches one of its tabs.
 

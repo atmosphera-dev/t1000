@@ -89,6 +89,7 @@ class QuickSession final : public EngineSession {
   void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
+  void StartClock(EngineViewId) override {}
 
  private:
   void Send(std::function<void(EngineSessionEvents&)> event) {

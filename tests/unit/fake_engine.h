@@ -78,6 +78,7 @@ class FakeEngineSession final : public EngineSession {
   void DescribeAgain(EngineViewId) override {
     calls.push_back("describe again");
   }
+  void StartClock(EngineViewId) override { calls.push_back("start clock"); }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
   std::shared_ptr<PageRequests> requests() const {
