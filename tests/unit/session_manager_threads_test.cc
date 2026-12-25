@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <future>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -38,12 +39,21 @@ class QuickSession final : public EngineSession {
   }
   bool CreateView(EngineViewId view,
                   const ViewSize&,
-                  std::shared_ptr<EngineViewStream>) override {
+                  std::shared_ptr<EngineViewStream> stream) override {
+    streams_[view] = std::move(stream);
     Send([view](auto& receiver) { receiver.OnViewReady(view); });
     return true;
   }
   uint64_t Navigate(EngineViewId view, const std::string&) override {
     const uint64_t request = ++requests_;
+    own_thread_->Post([request, stream = streams_.at(view)] {
+      PictureInfo info;
+      info.document = request;
+      info.width = 1;
+      info.height = 1;
+      info.stride = 4;
+      stream->OnPicture(info, [](uint8_t*, size_t) { return true; });
+    });
     Send([view, request](auto& receiver) {
       receiver.OnTitleChanged(view, request, "Title");
       receiver.OnNavigationComplete(view, request, request, 200);
@@ -73,6 +83,7 @@ class QuickSession final : public EngineSession {
   const std::shared_ptr<TaskQueue> own_thread_;
   const std::weak_ptr<EngineSessionEvents> events_;
   uint64_t requests_ = 0;
+  std::map<EngineViewId, std::shared_ptr<EngineViewStream>> streams_;
 };
 
 class QuickEngine final : public Engine {
@@ -134,6 +145,11 @@ TEST(SessionManagerThreadsTest, ServesSeveralCallersAtOnce) {
             manager, &SessionManager::GoToUrl, tab.tab, "http://a/");
         EXPECT_EQ(page.outcome, NavigationOutcome::kLoaded);
         EXPECT_EQ(page.title, "Title");
+        PictureWish wish;
+        wish.document = page.document;
+        const auto picture = Wait<PictureResult>(
+            manager, &SessionManager::LatestPicture, tab.tab, wish);
+        EXPECT_FALSE(picture.error);
         manager.Touch(tab.tab);
         Wait<std::vector<SessionInfo>>(manager, &SessionManager::ListSessions);
         EXPECT_TRUE(Wait<CloseResult>(manager, &SessionManager::CloseSession,

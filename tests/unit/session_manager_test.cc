@@ -164,6 +164,33 @@ class SessionManagerTest : public testing::Test {
     return answer;
   }
 
+  Answer<PictureResult> Look(const std::string& tab,
+                             const PictureWish& wish = {}) {
+    Answer<PictureResult> answer;
+    manager_->LatestPicture(tab, wish, answer.Function());
+    Run();
+    return answer;
+  }
+
+  std::shared_ptr<TabFeed> FeedOf(const std::string& tab) {
+    Answer<std::shared_ptr<TabFeed>> answer;
+    manager_->GetFeed(tab, answer.Function());
+    Run();
+    return *answer;
+  }
+
+  // As the engine would, for the view opened last in |session|.
+  void BringPicture(size_t session, uint64_t document = 1) {
+    PictureInfo info;
+    info.document = document;
+    info.width = 1;
+    info.height = 1;
+    info.stride = 4;
+    fake(session).streams.back()->OnPicture(
+        info, [](uint8_t*, size_t) { return true; });
+    Run();
+  }
+
   std::vector<SessionInfo> List() {
     Answer<std::vector<SessionInfo>> answer;
     manager_->ListSessions(answer.Function());
@@ -887,6 +914,77 @@ TEST_F(SessionManagerTest, DestroyingItLetsGoOfItsSessions) {
   manager_.reset();
   EXPECT_EQ(engine_->sessions.at(0).use_count(), 1);
   Pass(hours(9));  // Its timers do nothing.
+}
+
+// Pictures.
+
+TEST_F(SessionManagerTest, GivesTheLatestPicture) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = Look(tab);
+  EXPECT_FALSE(first) << "there is none yet";
+  BringPicture(0);
+  ASSERT_TRUE(first);
+  EXPECT_FALSE(first->error);
+  EXPECT_EQ(first->picture.page->tab(), tab);
+  const auto again = Look(tab);
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->picture.page, first->picture.page);
+  const auto other = Look(tab, {.document = 2});
+  EXPECT_FALSE(other);
+  BringPicture(0, 2);
+  ASSERT_TRUE(other);
+  EXPECT_EQ(other->picture.page->info().document, 2u);
+}
+
+TEST_F(SessionManagerTest, WaitingForAPictureEndsWithTheTab) {
+  const std::string session = OpenSession();
+  const std::string first = OpenTab(session);
+  const std::string second = OpenTab(session);
+  const auto asked = Look(first);
+  const auto lost = Look(second);
+  CloseTab(first);
+  ASSERT_TRUE(asked);
+  EXPECT_EQ(asked->error, PictureError::kClosed);
+  EXPECT_FALSE(lost);
+  ChangeState(0, "FAILED");
+  ASSERT_TRUE(lost);
+  EXPECT_EQ(lost->error, PictureError::kClosed);
+}
+
+TEST_F(SessionManagerTest, HasNoPictureOfATabThatIsNotOpen) {
+  const std::string session = OpenSession();
+  EXPECT_EQ(Look("t-none")->error, PictureError::kUnknownTab);
+  StartTab(session);
+  EXPECT_EQ(Look(List().at(0).tabs.at(0).tab)->error, PictureError::kNotReady);
+  const std::string tab = OpenTab(session);
+  CloseTab(tab);
+  EXPECT_EQ(Look(tab)->error, PictureError::kClosed) << "closing";
+  EndView(0, 2);
+  EXPECT_EQ(Look(tab)->error, PictureError::kClosed) << "gone";
+}
+
+TEST_F(SessionManagerTest, LookingAtATabCountsAsUse) {
+  SessionManagerOptions options;
+  options.idle_timeout = hours(1);
+  Create(options);
+  const std::string tab = OpenTab(OpenSession());
+  Pass(std::chrono::minutes(50));
+  Look(tab);
+  Pass(std::chrono::minutes(50));
+  EXPECT_NE(fake(0).calls.back(), "close");
+  Pass(std::chrono::minutes(10));
+  EXPECT_EQ(fake(0).calls.back(), "close");
+}
+
+TEST_F(SessionManagerTest, GivesTheFeedOfAnOpenTabOnly) {
+  const std::string tab = OpenTab(OpenSession());
+  const std::shared_ptr<TabFeed> feed = FeedOf(tab);
+  ASSERT_TRUE(feed);
+  EXPECT_EQ(feed, fake(0).streams.at(0));
+  EXPECT_FALSE(FeedOf("t-none"));
+  CloseTab(tab);
+  EXPECT_FALSE(FeedOf(tab));
+  EXPECT_TRUE(feed->Take(feed->Subscribe([] {})).ended);
 }
 
 }  // namespace

@@ -6,8 +6,6 @@
 
 #include <gtest/gtest.h>
 
-#include <array>
-#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -20,21 +18,12 @@
 #include "engine/alloy_engine.h"
 #include "page_server.h"
 #include "processes.h"
+#include "session_fixture.h"
 
 namespace t1000 {
 namespace {
 
-// Only a stuck test waits this long.
-constexpr std::chrono::seconds kPatience{90};
 constexpr EngineViewId kView = 1;
-
-using Color = std::array<int, 4>;
-
-Color ColorAt(const Picture& picture, int x, int y) {
-  const uint8_t* const pixel =
-      picture.pixels() + picture.info().stride * y + size_t{4} * x;
-  return {pixel[2], pixel[1], pixel[0], pixel[3]};
-}
 
 // Opens one page in one view and keeps all pictures of it.
 class OnePage final : public EngineSessionEvents,

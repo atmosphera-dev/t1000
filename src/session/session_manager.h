@@ -50,6 +50,18 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // Completes at once with the latest picture if it is as wished, otherwise
+  // when there is one. A tab has none before its first page, and gets no fresh
+  // one after a crash until it goes to another page.
+  void LatestPicture(const std::string& tab,
+                     const PictureWish& wish,
+                     std::function<void(const PictureResult&)> done);
+
+  // To follow a tab's pictures. Null if there is no such open tab. The feed may
+  // be kept, also when the tab has ended.
+  void GetFeed(const std::string& tab,
+               std::function<void(const std::shared_ptr<TabFeed>&)> done);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to

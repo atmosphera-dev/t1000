@@ -14,6 +14,8 @@ namespace t1000 {
 
 // A web server on localhost for the tests:
 //   /page/NAME   a page titled NAME
+//   /color/NAME  a page titled NAME with that CSS background color
+//   /animated    a page that changes its color all the time
 //   /quarters    four areas: rgb(200,30,60) and rgb(20,160,70), and below them
 //                rgb(40,80,220) and rgb(250,210,10)
 //   /missing     the same with status 404

@@ -18,11 +18,14 @@ namespace {
 using OpenSessionDone = std::function<void(const OpenSessionResult&)>;
 using OpenTabDone = std::function<void(const OpenTabResult&)>;
 using NavigationDone = std::function<void(const NavigationResult&)>;
+using PictureDone = std::function<void(const PictureResult&)>;
+using FeedDone = std::function<void(const std::shared_ptr<TabFeed>&)>;
 using CloseDone = std::function<void(const CloseResult&)>;
 
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
+  std::shared_ptr<TabFeed> feed;
   LifeState state = LifeState::kStarting;
   bool was_open = false;
   OpenTabDone opened;  // Set while the tab is starting.
@@ -169,12 +172,15 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     session->last_use = core_->Now();
     const EngineViewId view = ++session->last_view;
-    if (!session->engine->CreateView(view, size, nullptr)) {
+    const std::string tab_handle = NewTabHandle();
+    auto feed = std::make_shared<TabFeed>(tab_handle);
+    if (!session->engine->CreateView(view, size, feed)) {
       return RefuseTab(OpenTabError::kFailed, std::move(done));
     }
     Tab& tab = session->tabs[view];
-    tab.handle = NewTabHandle();
+    tab.handle = tab_handle;
     tab.view = view;
+    tab.feed = std::move(feed);
     tab.opened = std::move(done);
     tabs_[tab.handle] = {handle, view};
   }
@@ -200,6 +206,40 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     tab->latest_request = request;
     tab->requests[request] = std::move(done);
+  }
+
+  void LatestPicture(const std::string& handle,
+                     const PictureWish& wish,
+                     PictureDone done) {
+    const auto [session, tab] = FindTab(handle);
+    if (!tab) {
+      return RefusePicture(ended_.contains(handle) ? PictureError::kClosed
+                                                   : PictureError::kUnknownTab,
+                           done);
+    }
+    if (tab->state != LifeState::kOpen) {
+      return RefusePicture(tab->state == LifeState::kStarting
+                               ? PictureError::kNotReady
+                               : PictureError::kClosed,
+                           done);
+    }
+    session->last_use = core_->Now();
+    tab->feed->WhenPicture(wish, [core = core_, done = std::move(done)](
+                                     std::optional<FeedPicture> picture) {
+      PictureResult result;
+      if (picture) {
+        result.picture = *std::move(picture);
+      } else {
+        result.error = PictureError::kClosed;
+      }
+      core->Post([done, result = std::move(result)] { done(result); });
+    });
+  }
+
+  void GetFeed(const std::string& handle, const FeedDone& done) {
+    Tab* const tab = FindTab(handle).second;
+    const bool open = tab && tab->state == LifeState::kOpen;
+    Report(done, open ? tab->feed : nullptr);
   }
 
   void CloseTab(const std::string& handle, CloseDone done) {
@@ -499,6 +539,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (const auto& [request, done] : std::exchange(tab.requests, {})) {
       Report(done, Unfinished(navigation));
     }
+    tab.feed->End();
   }
 
   // Forgets the tab, except that it existed.
@@ -585,6 +626,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void RefuseTab(OpenTabError error, OpenTabDone done) {
     OpenTabResult result;
+    result.error = error;
+    Report(done, std::move(result));
+  }
+
+  void RefusePicture(PictureError error, const PictureDone& done) {
+    PictureResult result;
     result.error = error;
     Report(done, std::move(result));
   }
@@ -687,6 +734,20 @@ void SessionManager::GoToUrl(const std::string& tab,
                              NavigationDone done) {
   core_->Post([state = state_, tab, url, done = std::move(done)] {
     state->GoToUrl(tab, url, done);
+  });
+}
+
+void SessionManager::LatestPicture(const std::string& tab,
+                                   const PictureWish& wish,
+                                   PictureDone done) {
+  core_->Post([state = state_, tab, wish, done = std::move(done)] {
+    state->LatestPicture(tab, wish, done);
+  });
+}
+
+void SessionManager::GetFeed(const std::string& tab, FeedDone done) {
+  core_->Post([state = state_, tab, done = std::move(done)] {
+    state->GetFeed(tab, done);
   });
 }
 

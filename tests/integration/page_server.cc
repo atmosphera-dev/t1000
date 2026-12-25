@@ -75,6 +75,14 @@ std::string Response(const std::string& path, const std::string& request) {
     body = Page(path.substr(6));
   } else if (path == "/quarters") {
     body = QuartersPage();
+  } else if (path.starts_with("/color/")) {
+    body = Page(path.substr(7)) + "<style>body{background:" + path.substr(7) +
+           "}</style>";
+  } else if (path == "/animated") {
+    body = Page("animated",
+                "let n=0;const step=()=>{n=(n+1)%200;document.documentElement"
+                ".style.background=`rgb(${n},0,0)`;requestAnimationFrame(step)"
+                "};step()");
   } else if (path == "/held") {
     body = Page("held");
   } else if (path == "/set-cookie") {

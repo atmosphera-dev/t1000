@@ -24,6 +24,7 @@ add_library(t1000_core STATIC
   src/core/task_queue.cc
   src/engine/view_geometry.cc
   src/feed/picture.cc
+  src/feed/tab_feed.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )

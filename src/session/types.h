@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/engine.h"
+#include "feed/tab_feed.h"
 
 namespace t1000 {
 
@@ -94,6 +95,19 @@ struct NavigationResult {
   int status = 0;
   uint64_t document = 0;  // 0 if the request never got one.
   std::string title;
+};
+
+// Seeing a tab.
+
+enum class PictureError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kClosed,    // It ended before there was such a picture.
+};
+
+struct PictureResult {
+  std::optional<PictureError> error;
+  FeedPicture picture;  // Has a page unless there is an error.
 };
 
 // Closing a tab or a session.
