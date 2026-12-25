@@ -5,13 +5,13 @@
 use std::time::Duration;
 
 use reqwest::{
-    Client, Method, Response, StatusCode, Url,
+    Client, Response, StatusCode, Url,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue},
     redirect::Policy,
 };
 use tokio::sync::OnceCell;
 
-use crate::{failure::Failure, headers::LAST_EVENT_ID, service::ServiceSource};
+use crate::{failure::Failure, service::ServiceSource};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How much of an error page to quote.
@@ -39,36 +39,10 @@ impl Connection {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let accept = HeaderValue::from_static("application/json, text/event-stream");
         headers.insert(ACCEPT, accept);
-        self.send(Method::POST, headers, body).await
-    }
-
-    /// Opens a stream of messages, or goes on with one after an event.
-    pub async fn listen(
-        &self,
-        mut headers: HeaderMap,
-        last_event_id: Option<&str>,
-    ) -> Result<Response, Failure> {
-        headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-        if let Some(id) = last_event_id.and_then(|id| HeaderValue::from_str(id).ok()) {
-            headers.insert(LAST_EVENT_ID, id);
-        }
-        self.send(Method::GET, headers, String::new()).await
-    }
-
-    pub async fn delete(&self, headers: HeaderMap) -> Result<Response, Failure> {
-        self.send(Method::DELETE, headers, String::new()).await
-    }
-
-    async fn send(
-        &self,
-        method: Method,
-        headers: HeaderMap,
-        body: String,
-    ) -> Result<Response, Failure> {
         let service = self.source.find()?;
         self.client_for(&service.url)
             .await?
-            .request(method, service.url)
+            .post(service.url)
             .headers(headers)
             .header(AUTHORIZATION, service.authorization)
             .body(body)

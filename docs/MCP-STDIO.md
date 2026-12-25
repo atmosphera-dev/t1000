@@ -5,6 +5,10 @@ to the T1000 service that is already running. It relays messages and does
 nothing else: it never starts or stops T1000. Clients that speak Streamable
 HTTP can connect to the service directly and do not need it.
 
+It works with T1000 only. For other MCP services, use
+[mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) or
+[mcp-remote](https://github.com/geelen/mcp-remote).
+
 ## Build
 
 Install Rust with [rustup](https://rustup.rs), which picks the version in
@@ -66,6 +70,7 @@ that belong to no request go to stderr, which most clients keep in a log.
 | did not accept the access token | Put the current token into the file for `--token-file` |
 | The connection to T1000 broke before the answer came | Check what the request did before you repeat it |
 
-The program supports MCP 2026-07-28 and the older versions with sessions, up to
-2025-11-25. It does not send the `Mcp-Param-*` headers that a tool can ask for
-with `x-mcp-header`; T1000's tools do not use them.
+The program supports MCP 2026-07-28 and older clients that start with
+`initialize`, up to 2025-11-25. It keeps no MCP sessions and refuses a service
+that wants them. A message may have up to 64 MB. The `Mcp-Param-*` headers that a
+tool can ask for with `x-mcp-header` are not sent; T1000's tools do not use them.

@@ -11,15 +11,14 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::Request, middleware::Next, response::IntoResponse};
+use axum::{extract::Request, http::StatusCode, middleware::Next, response::IntoResponse};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
-        ProgressNotificationParam, ServerCapabilities, ServerConfig, ServerRequest,
-        SubscriptionFilter,
+        ProgressNotificationParam, ServerCapabilities, ServerConfig, SubscriptionFilter,
     },
-    service::{NotificationContext, RequestContext, SubscriptionContext},
+    service::{RequestContext, SubscriptionContext},
     transport::streamable_http_server::{
         StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
     },
@@ -79,7 +78,6 @@ impl Journal {
 struct Tools {
     journal: Journal,
     releases: Arc<Semaphore>,
-    sessions: Arc<LocalSessionManager>,
 }
 
 impl ServerHandler for Tools {
@@ -89,10 +87,6 @@ impl ServerHandler for Tools {
             .enable_tool_list_changed()
             .build();
         ServerConfig::new(capabilities)
-    }
-
-    async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
-        self.journal.add("initialized");
     }
 
     fn accepted_subscription_filter(
@@ -140,24 +134,6 @@ impl ServerHandler for Tools {
                 }
                 "done".to_owned()
             }
-            "announce" => {
-                let sent = context.peer.notify_tool_list_changed().await;
-                sent.map_err(internal)?;
-                "announced".to_owned()
-            }
-            "ask" => {
-                let ping = ServerRequest::PingRequest(Default::default());
-                context.peer.send_request(ping).await.map_err(internal)?;
-                "client answered".to_owned()
-            }
-            "hang up" => {
-                self.close_streams().await;
-                "sent after the stream was closed".to_owned()
-            }
-            "close listener" => {
-                self.close_listeners().await;
-                "closed".to_owned()
-            }
             "large" => "x".repeat(LARGE_RESULT_BYTES),
             name => format!("called {name}"),
         };
@@ -165,36 +141,51 @@ impl ServerHandler for Tools {
     }
 }
 
-impl Tools {
-    /// Closes the connection of the first request in every session, as a
-    /// service may do at any time. The client has to ask for the rest.
-    async fn close_streams(&self) {
-        for session in self.sessions.sessions.read().await.values() {
-            let retry = Some(Duration::from_millis(10));
-            session.close_sse_stream(0, retry).await.unwrap();
-        }
-    }
+/// What the service does before it handles a message.
+#[derive(Clone)]
+struct Guard {
+    token: String,
+    journal: Journal,
+    held_method: Arc<Mutex<Option<String>>>,
+    releases: Arc<Semaphore>,
+}
 
-    /// The same for the streams that belong to no request.
-    async fn close_listeners(&self) {
-        for session in self.sessions.sessions.read().await.values() {
-            let retry = Some(Duration::from_millis(10));
-            session.close_standalone_sse_stream(retry).await.unwrap();
+impl Guard {
+    /// Refuses everybody without the token and notes who asks for what.
+    async fn check(self, request: Request, next: Next) -> impl IntoResponse {
+        if header(&request, "authorization") != format!("Bearer {}", self.token) {
+            self.journal.add("refused");
+            return StatusCode::UNAUTHORIZED.into_response();
         }
+        let method = header(&request, "mcp-method");
+        let version = header(&request, "mcp-protocol-version");
+        self.journal.add(format!("{method} as {version}"));
+        if self.held_method.lock().unwrap().as_ref() == Some(&method) {
+            self.releases.acquire().await.unwrap().forget();
+        }
+        let http_method = request.method().to_string();
+        let response = next.run(request).await;
+        let status = response.status().as_u16();
+        self.journal.add(format!("{http_method} {status}"));
+        response
     }
 }
 
-/// Refuses everybody without the token and notes who asks for what.
-async fn guard(token: String, journal: Journal, request: Request, next: Next) -> impl IntoResponse {
-    let authorization = request.headers().get("authorization");
-    if authorization.is_none_or(|value| value != &format!("Bearer {token}")) {
-        journal.add("refused");
-        return axum::http::StatusCode::UNAUTHORIZED.into_response();
-    }
-    let method = request.method().to_string();
-    let response = next.run(request).await;
-    journal.add(format!("{method} {}", response.status().as_u16()));
-    response
+fn header(request: &Request, name: &str) -> String {
+    let value = request.headers().get(name);
+    let value = value.and_then(|value| value.to_str().ok());
+    value.unwrap_or("-").to_owned()
+}
+
+/// How the service answers.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Style {
+    /// Like T1000, with a stream for each request.
+    Streams,
+    /// Simple answers are plain JSON.
+    PlainJson,
+    /// With the sessions of older protocol versions, unlike T1000.
+    Sessions,
 }
 
 /// A running service. Its runtime has one thread of its own. When that ends, no
@@ -203,38 +194,41 @@ pub struct Service {
     pub journal: Journal,
     pub url: String,
     pub token: String,
+    held_method: Arc<Mutex<Option<String>>>,
     releases: Arc<Semaphore>,
     running: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
 impl Service {
     pub async fn start(token: &str) -> Self {
-        Self::start_with(token, false).await
+        Self::start_with(token, Style::Streams).await
     }
 
-    /// With `json_answers`, simple answers are plain JSON and not a stream.
-    pub async fn start_with(token: &str, json_answers: bool) -> Self {
+    pub async fn start_with(token: &str, style: Style) -> Self {
         let journal = Journal::default();
         let releases = Arc::new(Semaphore::new(0));
-        let sessions = Arc::new(LocalSessionManager::default());
+        let held_method = Arc::<Mutex<Option<String>>>::default();
         let tools = Tools {
             journal: journal.clone(),
             releases: releases.clone(),
-            sessions: sessions.clone(),
+        };
+        let guard = Guard {
+            token: token.to_owned(),
+            journal: journal.clone(),
+            held_method: held_method.clone(),
+            releases: releases.clone(),
         };
         let config = StreamableHttpServerConfig::default()
-            .with_json_response(json_answers)
+            .with_legacy_session_mode(style == Style::Sessions)
+            .with_json_response(style == Style::PlainJson)
             .with_sse_keep_alive(Some(Duration::from_millis(50)))
             .enforce_origin_validation();
+        let sessions = Arc::new(LocalSessionManager::default());
         let mcp = StreamableHttpService::new(move || Ok(tools.clone()), sessions, config);
-        let guard_state = (token.to_owned(), journal.clone());
-        let router =
-            axum::Router::new()
-                .route_service("/mcp", mcp)
-                .layer(axum::middleware::from_fn(move |request, next| {
-                    let (token, journal) = guard_state.clone();
-                    guard(token, journal, request, next)
-                }));
+        let check = move |request: Request, next: Next| guard.clone().check(request, next);
+        let router = axum::Router::new()
+            .route_service("/mcp", mcp)
+            .layer(axum::middleware::from_fn(check));
 
         let (url_sender, url) = oneshot::channel();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -252,12 +246,18 @@ impl Service {
             journal,
             url: url.await.unwrap(),
             token: token.to_owned(),
+            held_method,
             releases,
             running: Some((stop, thread)),
         }
     }
 
-    /// Lets one waiting call finish.
+    /// From now on, messages with this method wait for a release.
+    pub fn hold(&self, method: &str) {
+        *self.held_method.lock().unwrap() = Some(method.to_owned());
+    }
+
+    /// Lets one waiting call or held message go on.
     pub fn release_one(&self) {
         self.releases.add_permits(1);
     }
@@ -271,7 +271,7 @@ impl Service {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     }
 
-    /// Ends the service with all its connections and sessions.
+    /// Ends the service with all its connections.
     pub fn stop(mut self, runtime_directory: &Path) {
         fs::remove_file(published_file(runtime_directory)).unwrap();
         self.shut_down();

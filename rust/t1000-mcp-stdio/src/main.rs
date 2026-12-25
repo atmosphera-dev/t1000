@@ -11,7 +11,6 @@ mod lines;
 mod message;
 mod relay;
 mod service;
-mod session;
 
 use std::{io, os::fd::AsFd, process::ExitCode, thread};
 

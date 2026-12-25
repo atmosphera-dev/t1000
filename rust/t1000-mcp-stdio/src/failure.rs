@@ -11,6 +11,9 @@ const NO_ANSWER: i64 = 2;
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 
+/// How much one message may take. Only a broken peer sends more.
+pub const MESSAGE_LIMIT: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, PartialEq)]
 pub struct Failure {
     code: i64,
@@ -32,6 +35,14 @@ impl Failure {
 
     pub fn invalid_request(message: impl Into<String>) -> Self {
         Self::new(INVALID_REQUEST, message)
+    }
+
+    /// The answer of T1000 is longer than `MESSAGE_LIMIT`.
+    pub fn oversized_answer() -> Self {
+        Self::no_answer(
+            "T1000 sent a message of more than 64 MB, which is not relayed. \
+             T1000 may have carried out the request.",
+        )
     }
 
     fn new(code: i64, message: impl Into<String>) -> Self {

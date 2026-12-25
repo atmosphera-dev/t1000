@@ -8,29 +8,63 @@ use std::{
 };
 
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{
+        AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
+        BufReader,
+    },
     sync::mpsc,
 };
 
-/// Passes on each line that is not blank, also a last one without an end.
-pub async fn read_lines(input: impl AsyncRead + Unpin, lines: mpsc::Sender<Vec<u8>>) {
+use crate::failure::Failure;
+
+/// Passes on each line that is not blank, also a last one without an end. A
+/// line of more than `limit` bytes is replaced by the error to answer with.
+pub async fn read_lines(
+    input: impl AsyncRead + Unpin,
+    limit: usize,
+    lines: mpsc::Sender<Result<Vec<u8>, Failure>>,
+) {
     let mut input = BufReader::new(input);
     loop {
-        let mut line = Vec::new();
-        match input.read_until(b'\n', &mut line).await {
-            Ok(0) => return,
-            Ok(_) if line.trim_ascii().is_empty() => {}
-            Ok(_) => {
-                if lines.send(line.trim_ascii().to_vec()).await.is_err() {
-                    return;
-                }
-            }
+        let line = match read_line(&mut input, limit).await {
+            Ok(Some(line)) => line,
+            Ok(None) => return,
             Err(error) => {
                 eprintln!("t1000-mcp-stdio: cannot read stdin: {error}");
                 return;
             }
+        };
+        let is_blank = matches!(&line, Ok(line) if line.trim_ascii().is_empty());
+        if !is_blank && lines.send(line).await.is_err() {
+            return;
         }
     }
+}
+
+/// Reads one line with its end, or nothing at the end of the input.
+async fn read_line(
+    input: &mut (impl AsyncBufRead + Unpin),
+    limit: usize,
+) -> io::Result<Option<Result<Vec<u8>, Failure>>> {
+    let mut line = Vec::new();
+    let mut is_too_long = false;
+    loop {
+        let mut limited = input.take(limit as u64);
+        let read = limited.read_until(b'\n', &mut line).await?;
+        if read == 0 || line.ends_with(b"\n") {
+            break;
+        }
+        if line.len() >= limit {
+            is_too_long = true;
+            line.clear();
+        }
+    }
+    Ok(if is_too_long {
+        let failure = "A message of more than 64 MB is not relayed";
+        Some(Err(Failure::invalid_request(failure)))
+    } else {
+        (!line.is_empty()).then_some(Ok(line))
+    })
 }
 
 /// The only writer of the output, so lines never mix.
@@ -96,15 +130,31 @@ mod tests {
         reports_when_the_last_reader_leaves(reader, writer);
     }
 
-    #[tokio::test]
-    async fn lines_are_passed_on_without_blank_ones() {
+    async fn read_all(input: &'static [u8]) -> Vec<Result<Vec<u8>, Failure>> {
         let (sender, mut receiver) = mpsc::channel(9);
-        read_lines(&b"a\r\n\n  \nb c\nlast"[..], sender).await;
+        read_lines(input, 6, sender).await;
         let mut lines = Vec::new();
         while let Some(line) = receiver.recv().await {
-            lines.push(String::from_utf8(line).unwrap());
+            lines.push(line);
         }
-        assert_eq!(lines, ["a", "b c", "last"]);
+        lines
+    }
+
+    #[tokio::test]
+    async fn lines_are_passed_on_without_blank_ones() {
+        let lines = read_all(b"a\r\n\n  \nb c\nlast").await;
+        let expected = [&b"a\r\n"[..], b"b c\n", b"last"];
+        assert_eq!(lines, expected.map(|line| Ok(line.to_vec())));
+    }
+
+    #[tokio::test]
+    async fn line_that_is_too_long_is_one_error() {
+        let lines = read_all(b"12345\n1234567890123456789\nb\n1234567").await;
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], Ok(b"12345\n".to_vec()));
+        assert!(lines[1].is_err());
+        assert_eq!(lines[2], Ok(b"b\n".to_vec()));
+        assert!(lines[3].is_err());
     }
 
     #[tokio::test]

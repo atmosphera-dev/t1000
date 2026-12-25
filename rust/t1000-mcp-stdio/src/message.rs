@@ -40,6 +40,10 @@ pub fn read_client_message(line: &[u8]) -> Result<Message, (Failure, Option<Valu
         let failure = Failure::invalid_request("A message must be one JSON object");
         return Err((failure, None));
     }
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        let failure = Failure::invalid_request("A message must have \"jsonrpc\": \"2.0\"");
+        return Err((failure, id));
+    }
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         if id.is_some() && (message.get("result").is_some() || message.get("error").is_some()) {
             return Ok(Message::Response);
@@ -129,7 +133,7 @@ impl ServiceMessage {
         Some(self)
     }
 
-    /// The version a session was opened with, from the answer to `initialize`.
+    /// The version the answer to `initialize` settles on.
     pub fn negotiated_version(&self) -> Option<&str> {
         self.content.get("result")?.get("protocolVersion")?.as_str()
     }
@@ -145,7 +149,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn read(message: Value) -> Result<Message, (Failure, Option<Value>)> {
+    fn read(mut message: Value) -> Result<Message, (Failure, Option<Value>)> {
+        message["jsonrpc"] = json!("2.0");
         read_client_message(message.to_string().as_bytes())
     }
 
@@ -158,7 +163,7 @@ mod tests {
 
     #[test]
     fn request_with_the_version_in_its_metadata() {
-        let message = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+        let message = json!({"id": 7, "method": "tools/call", "params": {
             "name": "open", "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}});
         assert_eq!(
             read(message),
@@ -227,8 +232,26 @@ mod tests {
         assert_eq!(code(b"{\"id\": 1, \"meth"), (-32700, None));
         assert_eq!(code(b"\"\xff\""), (-32700, None));
         assert_eq!(code(b"[]"), (-32600, None));
-        assert_eq!(code(b"{\"id\": 1}"), (-32600, Some(json!(1))));
-        assert_eq!(code(b"{\"id\": null, \"method\": \"m\"}"), (-32600, None));
+        assert_eq!(
+            code(br#"{"jsonrpc": "2.0", "id": 1}"#),
+            (-32600, Some(json!(1)))
+        );
+        assert_eq!(
+            code(br#"{"jsonrpc": "2.0", "id": null, "method": "m"}"#),
+            (-32600, None)
+        );
+    }
+
+    #[test]
+    fn messages_of_another_json_rpc_version_are_refused() {
+        for version in ["", r#""jsonrpc": "1.0","#, r#""jsonrpc": 2.0,"#] {
+            let cancellation = r#""method": "notifications/cancelled", "params": {"requestId": 7}"#;
+            let line = format!("{{{version} {cancellation}}}");
+            let (_, id) = read_client_message(line.as_bytes()).unwrap_err();
+            assert_eq!(id, None);
+        }
+        let (_, id) = read_client_message(br#"{"id": 7, "method": "ping"}"#).unwrap_err();
+        assert_eq!(id, Some(json!(7)));
     }
 
     fn service_message(text: &str) -> ServiceMessage {

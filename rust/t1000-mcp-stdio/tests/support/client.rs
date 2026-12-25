@@ -69,20 +69,13 @@ impl Client {
         parse_line(&line.expect("the output ended"))
     }
 
-    /// Opens a session, as clients up to 2025-11-25 do.
-    pub async fn open_session(&mut self) -> Value {
-        self.send(
-            json!({"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "test", "version": "1"},
-            }}),
-        )
-        .await;
+    /// Shakes hands, as clients up to 2025-11-25 do.
+    pub async fn initialize(&mut self) {
+        self.send(initialize("init")).await;
         let answer = self.receive().await;
-        self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
-            .await;
-        answer
+        assert_eq!(answer["id"], "init", "{answer}");
+        assert_eq!(answer["result"]["protocolVersion"], "2025-11-25");
+        self.send(notification("notifications/initialized")).await;
     }
 
     pub fn close_input(&mut self) {
@@ -119,7 +112,7 @@ fn parse_line(line: &str) -> Value {
     message
 }
 
-/// A request of protocol version 2026-07-28, which needs no session.
+/// A request of protocol version 2026-07-28.
 pub fn request(id: impl Into<Value>, method: &str, mut params: Value) -> Value {
     params["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("2026-07-28");
     params["_meta"]["io.modelcontextprotocol/clientInfo"] = json!({"name": "test", "version": "1"});
@@ -131,9 +124,22 @@ pub fn tool_call(id: impl Into<Value>, tool: &str) -> Value {
     request(id, "tools/call", json!({"name": tool}))
 }
 
-/// The same call in a session.
-pub fn session_tool_call(id: impl Into<Value>, tool: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id.into(), "method": "tools/call", "params": {"name": tool}})
+pub fn initialize(id: impl Into<Value>) -> Value {
+    json!({"jsonrpc": "2.0", "id": id.into(), "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    }})
+}
+
+pub fn notification(method: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": method})
+}
+
+/// A tool call as clients up to 2025-11-25 send it, without the version.
+pub fn older_tool_call(id: impl Into<Value>, tool: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id.into(), "method": "tools/call",
+        "params": {"name": tool, "_meta": {"progressToken": "p"}}})
 }
 
 pub fn cancellation(id: impl Into<Value>) -> Value {

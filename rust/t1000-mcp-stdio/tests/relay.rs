@@ -9,8 +9,11 @@ use std::{fs, os::unix::fs::PermissionsExt};
 use serde_json::{Value, json};
 use support::{
     PATIENCE,
-    client::{Client, cancellation, error_text, request, session_tool_call, tool_call, tool_text},
-    service::{LARGE_RESULT_BYTES, Service, published_file},
+    client::{
+        Client, cancellation, error_text, initialize, notification, older_tool_call, request,
+        tool_call, tool_text,
+    },
+    service::{LARGE_RESULT_BYTES, Service, Style, published_file},
 };
 use tempfile::TempDir;
 use tokio::time::timeout;
@@ -18,15 +21,30 @@ use tokio::time::timeout;
 const NOT_RUNNING: &str = "T1000 is not running. Start it with `t1000 serve`.";
 
 async fn started() -> (TempDir, Service, Client) {
+    started_with(Style::Streams).await
+}
+
+async fn started_with(style: Style) -> (TempDir, Service, Client) {
     let directory = TempDir::new().unwrap();
-    let service = Service::start("secret").await;
+    let service = Service::start_with("secret", style).await;
     service.publish(directory.path());
     let client = Client::start(directory.path());
     (directory, service, client)
 }
 
+/// The progress messages of the tool "progress", and its result.
+async fn receive_progress(client: &mut Client, id: i64) {
+    for step in 1..=3 {
+        let message = client.receive().await;
+        assert_eq!(message["method"], "notifications/progress", "{message}");
+        assert_eq!(message["params"]["progressToken"], "p");
+        assert_eq!(message["params"]["progress"].as_f64(), Some(step.into()));
+    }
+    assert_eq!(tool_text(&client.receive().await, id), "done");
+}
+
 #[tokio::test]
-async fn sessionless_client_discovers_and_calls_a_tool() {
+async fn client_discovers_and_calls_a_tool() {
     let (_directory, service, mut client) = started().await;
     client.send(request(0, "server/discover", json!({}))).await;
     let discovered = client.receive().await;
@@ -38,87 +56,71 @@ async fn sessionless_client_discovers_and_calls_a_tool() {
     assert_eq!(ending.exit_code, Some(0));
     assert!(ending.messages.is_empty());
     assert_eq!(ending.errors, "");
-    assert_eq!(service.journal.count("GET 200"), 0);
-    assert_eq!(service.journal.count("DELETE 202"), 0);
+    assert_eq!(service.journal.count("tools/call as 2026-07-28"), 1);
 }
 
 #[tokio::test]
-async fn client_with_a_session_calls_a_tool_and_ends_the_session() {
-    let (_directory, service, mut client) = started().await;
-    let answer = client.open_session().await;
-    assert_eq!(answer["id"], "init");
-    assert_eq!(answer["result"]["protocolVersion"], "2025-11-25");
-    client.send(session_tool_call(1, "open")).await;
-    assert_eq!(tool_text(&client.receive().await, 1), "called open");
+async fn older_client_works_across_a_restart_of_the_service() {
+    let (directory, first, mut client) = started().await;
+    client.initialize().await;
+    first.journal.wait_for("POST 202").await;
+    client.send(older_tool_call(1, "progress")).await;
+    receive_progress(&mut client, 1).await;
+    client.send(older_tool_call(2, "wait")).await;
+    first.journal.wait_for("waiting").await;
+    client.send(cancellation(2)).await;
+    first.journal.wait_for("cancelled").await;
+    // The stream of this call is open already when the service ends.
+    client.send(older_tool_call(3, "wait")).await;
+    first.journal.wait_for_count("waiting", 2).await;
+    first.stop(directory.path());
+    let answer = client.receive().await;
+    let error = error_text(&answer, 3);
+    assert!(error.contains("may have carried out"), "{error}");
+
+    let second = Service::start("two").await;
+    second.publish(directory.path());
+    client.send(older_tool_call(4, "progress")).await;
+    receive_progress(&mut client, 4).await;
+    assert_eq!(second.journal.count("tools/call as 2025-11-25"), 1);
+    assert_eq!(second.journal.count("initialize as -"), 0);
     let ending = client.finish().await;
     assert_eq!(ending.exit_code, Some(0));
+    assert!(ending.messages.is_empty(), "{:?}", ending.messages);
     assert_eq!(ending.errors, "");
-    assert_eq!(service.journal.count("initialized"), 1);
-    assert_eq!(service.journal.count("DELETE 202"), 1);
 }
 
 #[tokio::test]
-async fn messages_the_service_starts_reach_a_client_with_a_session() {
-    let (_directory, service, mut client) = started().await;
-    client.open_session().await;
-    service.journal.wait_for("GET 200").await;
-    client.send(session_tool_call(1, "announce")).await;
-    let messages = [client.receive().await, client.receive().await];
-    let is_announcement =
-        |message: &&Value| message["method"] == "notifications/tools/list_changed";
-    assert_eq!(messages.iter().filter(is_announcement).count(), 1);
-    let answer = messages.iter().find(|message| message["id"] == 1).unwrap();
-    assert_eq!(tool_text(answer, 1), "announced");
-}
-
-#[tokio::test]
-async fn service_gets_the_answer_to_its_own_request() {
-    let (_directory, _service, mut client) = started().await;
-    client.open_session().await;
-    client.send(session_tool_call(1, "ask")).await;
-    let question = client.receive().await;
-    assert_eq!(question["method"], "ping");
-    client
-        .send(json!({"jsonrpc": "2.0", "id": question["id"], "result": {}}))
-        .await;
-    assert_eq!(tool_text(&client.receive().await, 1), "client answered");
-}
-
-#[tokio::test]
-async fn stream_the_service_closed_early_is_continued() {
-    let (_directory, _service, mut client) = started().await;
-    client.open_session().await;
-    client.send(session_tool_call(1, "hang up")).await;
+async fn service_with_sessions_is_refused() {
+    let (_directory, _service, mut client) = started_with(Style::Sessions).await;
+    client.send(initialize(1)).await;
     let answer = client.receive().await;
-    assert_eq!(tool_text(&answer, 1), "sent after the stream was closed");
+    let error = error_text(&answer, 1);
+    assert!(error.contains("works with T1000 only"), "{error}");
 }
 
 #[tokio::test]
-async fn stream_for_messages_of_the_service_is_opened_again() {
-    let (_directory, service, mut client) = started().await;
-    client.open_session().await;
-    service.journal.wait_for("GET 200").await;
-    client.send(session_tool_call(1, "close listener")).await;
-    assert_eq!(tool_text(&client.receive().await, 1), "closed");
-    service.journal.wait_for_count("GET 200", 2).await;
-    client.send(session_tool_call(2, "announce")).await;
-    let messages = [client.receive().await, client.receive().await];
-    let methods = messages
-        .iter()
-        .filter_map(|message| message["method"].as_str());
-    assert_eq!(
-        methods.collect::<Vec<_>>(),
-        ["notifications/tools/list_changed"]
-    );
+async fn no_message_holds_up_the_next() {
+    for message in [initialize("held"), notification("notifications/test")] {
+        let (_directory, service, mut client) = started().await;
+        let method = message["method"].as_str().unwrap().to_owned();
+        service.hold(&method);
+        client.send(message).await;
+        service.journal.wait_for(&format!("{method} as -")).await;
+        client.send(tool_call(1, "open")).await;
+        assert_eq!(tool_text(&client.receive().await, 1), "called open");
+        service.release_one();
+        let ending = client.finish().await;
+        assert_eq!(ending.exit_code, Some(0));
+        let is_request = method == "initialize";
+        assert_eq!(ending.messages.len(), usize::from(is_request));
+    }
 }
 
 #[tokio::test]
 async fn fast_call_is_answered_while_a_slow_one_runs() {
-    for json_answers in [false, true] {
-        let directory = TempDir::new().unwrap();
-        let service = Service::start_with("secret", json_answers).await;
-        service.publish(directory.path());
-        let mut client = Client::start(directory.path());
+    for style in [Style::Streams, Style::PlainJson] {
+        let (_directory, service, mut client) = started_with(style).await;
         client.send(tool_call("slow", "wait")).await;
         service.journal.wait_for("waiting").await;
         client.send(tool_call("fast", "open")).await;
@@ -133,22 +135,13 @@ async fn progress_comes_before_the_result() {
     let (_directory, _service, mut client) = started().await;
     let params = json!({"name": "progress", "_meta": {"progressToken": "p"}});
     client.send(request(1, "tools/call", params)).await;
-    for step in 1..=3 {
-        let message = client.receive().await;
-        assert_eq!(message["method"], "notifications/progress");
-        assert_eq!(message["params"]["progressToken"], "p");
-        assert_eq!(message["params"]["progress"].as_f64(), Some(step.into()));
-    }
-    assert_eq!(tool_text(&client.receive().await, 1), "done");
+    receive_progress(&mut client, 1).await;
 }
 
 #[tokio::test]
-async fn cancellation_without_a_session_closes_the_stream() {
-    for json_answers in [false, true] {
-        let directory = TempDir::new().unwrap();
-        let service = Service::start_with("secret", json_answers).await;
-        service.publish(directory.path());
-        let mut client = Client::start(directory.path());
+async fn cancellation_closes_the_stream() {
+    for style in [Style::Streams, Style::PlainJson] {
+        let (_directory, service, mut client) = started_with(style).await;
         client.send(tool_call(1, "wait")).await;
         service.journal.wait_for("waiting").await;
         client.send(cancellation(1)).await;
@@ -159,23 +152,6 @@ async fn cancellation_without_a_session_closes_the_stream() {
         assert!(ending.messages.is_empty(), "{:?}", ending.messages);
         assert_eq!(service.journal.count("POST 202"), 0);
     }
-}
-
-#[tokio::test]
-async fn cancellation_in_a_session_is_forwarded() {
-    let (_directory, service, mut client) = started().await;
-    client.open_session().await;
-    client.send(session_tool_call(1, "wait")).await;
-    service.journal.wait_for("waiting").await;
-    client.send(cancellation(1)).await;
-    service.journal.wait_for("cancelled").await;
-    // One for `initialized`, one for the cancellation.
-    service.journal.wait_for_count("POST 202", 2).await;
-    client.send(session_tool_call(2, "open")).await;
-    assert_eq!(tool_text(&client.receive().await, 2), "called open");
-    let ending = client.finish().await;
-    assert_eq!(ending.exit_code, Some(0));
-    assert!(ending.messages.is_empty(), "{:?}", ending.messages);
 }
 
 #[tokio::test]
@@ -319,29 +295,6 @@ async fn service_is_found_when_it_starts_and_when_it_moves() {
     client.send(tool_call(4, "open")).await;
     assert_eq!(tool_text(&client.receive().await, 4), "called open");
     assert_eq!(client.finish().await.exit_code, Some(0));
-}
-
-#[tokio::test]
-async fn session_is_opened_again_after_a_restart_of_the_service() {
-    let (directory, first, mut client) = started().await;
-    client.open_session().await;
-    first.journal.wait_for("initialized").await;
-    first.stop(directory.path());
-
-    let second = Service::start("two").await;
-    second.publish(directory.path());
-    for id in [1, 2] {
-        client.send(session_tool_call(id, "open")).await;
-    }
-    let mut answers = [client.receive().await, client.receive().await];
-    answers.sort_by_key(|answer| answer["id"].as_i64());
-    assert_eq!(tool_text(&answers[0], 1), "called open");
-    assert_eq!(tool_text(&answers[1], 2), "called open");
-    second.journal.wait_for("GET 200").await;
-    assert_eq!(second.journal.count("initialized"), 1);
-    let ending = client.finish().await;
-    assert!(ending.messages.is_empty(), "{:?}", ending.messages);
-    assert_eq!(second.journal.count("DELETE 202"), 1);
 }
 
 #[tokio::test]
