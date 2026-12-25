@@ -15,7 +15,7 @@ bool TaskQueue::Post(Task task) {
 std::optional<TaskQueue::TaskId> TaskQueue::PostDelayed(Duration delay,
                                                         Task task) {
   std::lock_guard lock(mutex_);
-  return Add(delay, std::move(task));
+  return Add(delay, task);
 }
 
 bool TaskQueue::Cancel(const TaskId& id) {
@@ -62,7 +62,7 @@ void TaskQueue::Stop() {
   changed_.notify_all();
 }
 
-std::optional<TaskQueue::TaskId> TaskQueue::Add(Duration delay, Task task) {
+std::optional<TaskQueue::TaskId> TaskQueue::Add(Duration delay, Task& task) {
   if (!Accepts()) {
     return std::nullopt;
   }

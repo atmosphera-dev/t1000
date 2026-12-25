@@ -13,6 +13,7 @@
 
 #include "fake_clock.h"
 #include "fake_engine.h"
+#include "page_builder.h"
 #include "print_types.h"
 
 namespace t1000 {
@@ -884,6 +885,264 @@ TEST_F(SessionManagerTest, ShutdownWaitsForASessionThatIsClosingAlready) {
   EndSession(0);
   EXPECT_EQ(done, 1);
   EXPECT_EQ(events_.at(0).reason, EndReason::kClosed);
+}
+
+// Following the page.
+
+TEST_F(SessionManagerTest, AsksForTheWholePageOnceWhenAnUpdateIsLost) {
+  OpenTab(OpenSession());
+  const Calls before = fake(0).calls;
+  const auto asked = [&] { return fake(0).calls.size() - before.size(); };
+  const auto send = [&](PageUpdate update) {
+    Engine(0, [&](auto& events) { events.OnPageUpdate(1, update); });
+  };
+  const auto lose = [&] {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  };
+  const PageFrame page = MakeFrame("main", Make(1, "rootWebArea"));
+  send(WholePage(1, {page}));
+  send(PageChange(2, {page}));
+  EXPECT_EQ(asked(), 0u);
+  send(PageChange(4, {page}));
+  EXPECT_EQ(asked(), 1u) << "there was a gap";
+  EXPECT_EQ(fake(0).calls.back(), "request page");
+  send(PageChange(5, {page}));
+  EXPECT_EQ(asked(), 1u) << "the answer is still to come";
+  send(WholePage(6, {page}));
+  lose();
+  EXPECT_EQ(asked(), 2u);
+  lose();
+  EXPECT_EQ(asked(), 2u) << "asking on and on would not help";
+  send(WholePage(7, {page}));
+  send(PageChange(9, {page}));
+  EXPECT_EQ(asked(), 3u) << "it works again, so it is worth asking again";
+}
+
+// Reading the page.
+
+class PageReadingTest : public SessionManagerTest {
+ protected:
+  void SetUp() override {
+    SessionManagerTest::SetUp();
+    session_ = OpenSession();
+    tab_ = OpenTab(session_);
+  }
+
+  // Goes to a page that loads as |document|.
+  void Load(uint64_t document) {
+    GoTo(tab_);
+    Complete(0, 1, ++request_, document, 200);
+  }
+
+  void Send(PageUpdate update) {
+    Engine(0, [&](auto& events) { events.OnPageUpdate(1, update); });
+  }
+
+  static PageUpdate Page(uint64_t sequence,
+                         uint64_t document,
+                         const std::string& button) {
+    PageUpdate update = WholePage(
+        sequence, {MakeFrame("main", Make(1, "rootWebArea", "",
+                                          {Make(2, "button", button)}))});
+    update.document = document;
+    return update;
+  }
+
+  Answer<ReadPageResult> Read(const ReadPageOptions& options = {}) {
+    Answer<ReadPageResult> answer;
+    manager_->ReadPage(tab_, options, answer.Function());
+    Run();
+    return answer;
+  }
+
+  Answer<LocateResult> Locate(const std::string& ref) {
+    Answer<LocateResult> answer;
+    manager_->LocateElement(tab_, ref, answer.Function());
+    Run();
+    return answer;
+  }
+
+  static bool Shows(const ReadPageResult& result, const std::string& text) {
+    return !result.error && result.text.find(text) != std::string::npos;
+  }
+
+  std::string session_;
+  std::string tab_;
+  uint64_t request_ = 0;
+};
+
+TEST_F(PageReadingTest, ANewTabHasNoPageYet) {
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "There is no page yet."));
+  EXPECT_TRUE(Shows(*answer, tab_));
+}
+
+TEST_F(PageReadingTest, WaitsForTheDescriptionOfALoadedPage) {
+  Load(1);
+  const auto first = Read();
+  EXPECT_FALSE(first);
+  Send(Page(1, 1, "Old"));
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(Shows(*first, "- button \"Old\" [ref=e1]"));
+  Load(2);
+  const auto second = Read();
+  EXPECT_FALSE(second) << "what is known is about the page before";
+  Send(Page(2, 2, "New"));
+  ASSERT_TRUE(second);
+  EXPECT_TRUE(Shows(*second, "- button \"New\" [ref=e2]"));
+}
+
+TEST_F(PageReadingTest, WaitsWhileThePageIsDescribedAnew) {
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  Send(WholePage(2, {}));
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Send(Page(3, 1, "Save"));
+  EXPECT_TRUE(answer);
+}
+
+TEST_F(PageReadingTest, WaitsForFramesOncePerPage) {
+  Load(1);
+  Element host = Make(3, "iframe", "Ad");
+  host.node.child_frame = "ad";
+  Send(WholePage(1, {MakeFrame("main", Make(1, "rootWebArea", "", {host}))}));
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Pass(seconds(5));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- iframe \"Ad\" [not loaded]"));
+  EXPECT_TRUE(Read());
+  Send(PageChange(
+      2,
+      {MakeFrame("ad", Make(1, "rootWebArea", "", {Make(2, "button", "Buy")}),
+                 "main")}));
+  EXPECT_TRUE(Shows(*Read(), "- button \"Buy\""));
+}
+
+TEST_F(PageReadingTest, WaitsForAllOfALoadedPageOnce) {
+  Load(1);
+  PageUpdate early = Page(1, 1, "Start");
+  early.frames[0].loaded = false;
+  Send(early);
+  const auto first = Read();
+  EXPECT_FALSE(first) << "that is not all of the page yet";
+  Send(Page(2, 1, "All"));
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(Shows(*first, "- button \"All\""));
+  Load(2);
+  early.sequence = 3;
+  early.document = 2;
+  Send(early);
+  const auto second = Read();
+  Pass(seconds(5));
+  ASSERT_TRUE(second);
+  EXPECT_TRUE(Shows(*second, "Still loading."));
+  EXPECT_TRUE(Read()) << "nobody waits for the same page twice";
+}
+
+TEST_F(PageReadingTest, DoesNotWaitForAPageThatIsStillLoading) {
+  GoTo(tab_);
+  PageUpdate early = Page(1, 1, "Start");
+  early.frames[0].loaded = false;
+  Send(early);
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "Still loading."));
+}
+
+TEST_F(PageReadingTest, MakesDoWithWhatThereIsAfterAWhile) {
+  Load(1);
+  const auto answer = Read();
+  Pass(seconds(4));
+  EXPECT_FALSE(answer);
+  Pass(seconds(1));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "There is no page yet."));
+}
+
+TEST_F(PageReadingTest, AsksForAStalePageAndSaysIfItStaysSo) {
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  for (int i = 0; i < 2; ++i) {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  }
+  const size_t calls = fake(0).calls.size();
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  EXPECT_EQ(fake(0).calls.size(), calls + 1);
+  EXPECT_TRUE(Asked(0, "request page"));
+  Pass(seconds(5));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "Stale:"));
+  EXPECT_TRUE(Shows(*answer, "- button \"Save\""));
+}
+
+TEST_F(PageReadingTest, SaysThatThePageIsStillLoading) {
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  EXPECT_FALSE(Shows(*Read(), "Still loading."));
+  GoTo(tab_);
+  EXPECT_TRUE(Shows(*Read(), "Still loading."));
+}
+
+TEST_F(PageReadingTest, TellsTheTitleOfThisPageOnly) {
+  Load(1);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "First"); });
+  Send(Page(1, 1, "Save"));
+  EXPECT_TRUE(Shows(*Read(), "Page: \"First\""));
+  Load(2);
+  Send(Page(2, 2, "Save"));
+  EXPECT_TRUE(Shows(*Read(), "Page: \"\""));
+}
+
+TEST_F(PageReadingTest, ReadsAndLocatesAnElement) {
+  Load(1);
+  PageUpdate page = Page(1, 1, "Save");
+  page.frames[0].nodes[0].bounds = PageRect{0, 0, 100, 100};
+  page.frames[0].nodes[1].bounds = PageRect{90, 10, 20, 20};
+  Send(page);
+  Read();
+  ReadPageOptions options;
+  options.root = "e1";
+  EXPECT_TRUE(Shows(*Read(options), "\n\n- button \"Save\" [ref=e1]\n"));
+  const auto place = Locate("e1");
+  ASSERT_TRUE(place);
+  EXPECT_FALSE(place->error);
+  ASSERT_TRUE(place->bounds);
+  EXPECT_EQ(place->bounds->width, 20);
+  ASSERT_TRUE(place->in_view);
+  EXPECT_EQ(place->in_view->width, 10);
+  options.root = "e7";
+  EXPECT_EQ(Read(options)->error, PageError::kUnknownReference);
+  EXPECT_EQ(Locate("e7")->error, PageError::kUnknownReference);
+  Load(2);
+  Send(Page(2, 2, "Save"));
+  options.root = "e1";
+  EXPECT_EQ(Read(options)->error, PageError::kStaleReference);
+  EXPECT_EQ(Locate("e1")->error, PageError::kStaleReference);
+}
+
+TEST_F(PageReadingTest, AReaderLearnsThatTheTabHasEnded) {
+  Load(1);
+  const auto waiting = Read();
+  EXPECT_FALSE(waiting);
+  CloseTab(tab_);
+  ASSERT_TRUE(waiting);
+  EXPECT_EQ(waiting->error, PageError::kClosed);
+  EXPECT_EQ(Read()->error, PageError::kClosed);
+  EndView(0, 1);
+  EXPECT_EQ(Read()->error, PageError::kClosed);
+  Pass(seconds(5));  // Its timer does nothing.
+  tab_ = "t-unknown";
+  EXPECT_EQ(Read()->error, PageError::kUnknownTab);
+}
+
+TEST_F(PageReadingTest, ATabThatIsStillOpeningCannotBeRead) {
+  StartTab(session_);
+  tab_ = List().at(0).tabs.at(1).tab;
+  EXPECT_EQ(Read()->error, PageError::kNotReady);
 }
 
 TEST_F(SessionManagerTest, LetsGoOfTheEngineSessionAtItsEnd) {

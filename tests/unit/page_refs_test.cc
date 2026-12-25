@@ -1,0 +1,163 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "page/refs.h"
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "page_builder.h"
+
+namespace t1000 {
+namespace {
+
+class ElementRefsTest : public testing::Test {
+ protected:
+  void SetUp() override { Send(WholePage(1, {Page({"save", "cancel"})})); }
+
+  // Buttons with the IDs 2, 3 and so on.
+  static PageFrame Page(const std::vector<std::string>& buttons) {
+    Element root = Make(1, "rootWebArea");
+    int32_t id = 2;
+    for (const std::string& name : buttons) {
+      root.inside.push_back(Make(id++, "button", name));
+    }
+    return MakeFrame("main", root);
+  }
+
+  // As Alloy does after a change of the view's size.
+  static PageFrame DescribedAnew(PageFrame frame) {
+    frame.incarnation += 1;
+    uint64_t incarnation = 100;
+    for (PageNode& node : frame.nodes) {
+      node.incarnation = incarnation++;
+    }
+    return frame;
+  }
+
+  void Send(PageUpdate update) {
+    ASSERT_EQ(tree_.Apply(std::move(update)), PageTree::Outcome::kApplied);
+    refs_.Follow(tree_);
+  }
+
+  std::string RefFor(int32_t node) {
+    return refs_.RefFor(tree_.Find("main", node));
+  }
+
+  // The name of the element, "stale" or "unknown".
+  std::string Resolve(const std::string& ref) {
+    const RefResult result = refs_.Resolve(tree_, ref);
+    switch (result.state) {
+      case RefState::kFound:
+        return result.place.node->name;
+      case RefState::kStale:
+        return "stale";
+      case RefState::kUnknown:
+        break;
+    }
+    return "unknown";
+  }
+
+  PageTree tree_;
+  ElementRefs refs_;
+};
+
+TEST_F(ElementRefsTest, AnElementKeepsItsReference) {
+  EXPECT_EQ(RefFor(2), "e1");
+  EXPECT_EQ(RefFor(3), "e2");
+  EXPECT_EQ(RefFor(2), "e1");
+  Send(PageChange(2, {Page({"saved", "cancel"})}));
+  EXPECT_EQ(Resolve("e1"), "saved");
+  EXPECT_EQ(RefFor(2), "e1");
+  Send(WholePage(3, {Page({"again", "cancel"})}));
+  EXPECT_EQ(Resolve("e1"), "again");
+}
+
+TEST_F(ElementRefsTest, KnowsWhatItNeverGaveOut) {
+  RefFor(2);
+  for (const char* const ref : {"e2", "e0", "e01", "e", "", "1", "e1x", "E1",
+                                "e-1", "e99999999999999999999"}) {
+    EXPECT_EQ(Resolve(ref), "unknown") << ref;
+  }
+}
+
+TEST_F(ElementRefsTest, AGoneElementIsStaleForever) {
+  const std::string cancel = RefFor(3);
+  Send(PageChange(2, {Page({"save"})}));
+  EXPECT_EQ(Resolve(cancel), "stale");
+  PageFrame page = Page({"save", "another"});
+  page.nodes.back().incarnation = 2;
+  Send(PageChange(3, {page}));
+  EXPECT_EQ(Resolve(cancel), "stale");
+  EXPECT_EQ(RefFor(3), "e2") << "a new element has a new reference";
+}
+
+TEST_F(ElementRefsTest, AnotherElementWithTheSameIdIsNotMeant) {
+  const std::string cancel = RefFor(3);
+  PageFrame page = Page({"save", "another"});
+  page.nodes.back().incarnation = 2;
+  Send(PageChange(2, {page}));
+  EXPECT_EQ(Resolve(cancel), "stale");
+  Send(PageChange(3, {Page({"save", "cancel"})}));
+  EXPECT_EQ(Resolve(cancel), "stale") << "even if the old one seems to be back";
+}
+
+TEST_F(ElementRefsTest, AnotherDocumentMakesAllStale) {
+  const std::string save = RefFor(2);
+  PageUpdate update = WholePage(2, {Page({"save"})});
+  update.document = 2;
+  Send(update);
+  EXPECT_EQ(Resolve(save), "stale");
+  EXPECT_EQ(RefFor(2), "e2");
+}
+
+TEST_F(ElementRefsTest, SurvivesThatThePageIsDescribedAnew) {
+  const std::string save = RefFor(2);
+  const std::string cancel = RefFor(3);
+  Send(WholePage(2, {}));
+  EXPECT_EQ(Resolve(save), "stale") << "nothing is there at the moment";
+  Send(PageChange(3, {DescribedAnew(Page({"save"}))}));
+  EXPECT_EQ(Resolve(save), "save");
+  EXPECT_EQ(Resolve(cancel), "stale");
+  EXPECT_EQ(RefFor(2), save);
+}
+
+TEST_F(ElementRefsTest, OnlyIdsOfTheDocumentSurviveThat) {
+  Element root = Make(1, "rootWebArea", "", {Make(-5, "button", "made up")});
+  Send(PageChange(2, {MakeFrame("main", root)}));
+  const std::string made_up = RefFor(-5);
+  EXPECT_EQ(Resolve(made_up), "made up");
+  Send(PageChange(3, {DescribedAnew(MakeFrame("main", root))}));
+  EXPECT_EQ(Resolve(made_up), "stale");
+}
+
+TEST_F(ElementRefsTest, AnotherRoleIsAnotherElementThen) {
+  const std::string save = RefFor(2);
+  PageFrame page = DescribedAnew(Page({"save"}));
+  page.nodes.back().role = "link";
+  Send(WholePage(2, {page}));
+  EXPECT_EQ(Resolve(save), "stale");
+}
+
+TEST_F(ElementRefsTest, TellsFramesApart) {
+  Element host = Make(5, "iframe");
+  host.node.child_frame = "inner";
+  const auto main = MakeFrame(
+      "main", Make(1, "rootWebArea", "", {Make(2, "button", "outer"), host}));
+  const auto inner = MakeFrame(
+      "inner", Make(1, "rootWebArea", "", {Make(2, "button", "inner")}),
+      "main");
+  Send(WholePage(2, {main, inner}));
+  const std::string outside = RefFor(2);
+  const std::string inside = refs_.RefFor(tree_.Find("inner", 2));
+  EXPECT_NE(outside, inside);
+  EXPECT_EQ(Resolve(inside), "inner");
+  Send(PageChange(3, {}, {"inner"}));
+  EXPECT_EQ(Resolve(inside), "stale");
+  EXPECT_EQ(Resolve(outside), "outer");
+}
+
+}  // namespace
+}  // namespace t1000
