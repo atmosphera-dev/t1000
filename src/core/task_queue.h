@@ -57,8 +57,10 @@ class TaskQueue {
   TimePoint Now() const { return clock_(); }
 
  private:
-  // These require |mutex_|.
-  std::optional<TaskId> Add(Duration delay, Task task);
+  // These require |mutex_|. No task may be destroyed under it, because what a
+  // task owns may use the queue when it goes. So Add() leaves a task that it
+  // refuses with the caller.
+  std::optional<TaskId> Add(Duration delay, Task& task);
   bool Accepts() const;
   bool IsDue() const;
   Task TakeFirst();
