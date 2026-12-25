@@ -43,6 +43,7 @@ class TestSession final : public EngineSession {
   }
   bool CreateView(EngineViewId, int, int) override { return false; }
   uint64_t Navigate(EngineViewId, const std::string&) override { return 0; }
+  void RequestPage(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
   void Close() override {
     journal_.Add("close");

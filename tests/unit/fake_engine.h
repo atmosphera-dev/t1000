@@ -39,6 +39,7 @@ class FakeEngineSession final : public EngineSession {
   void CloseView(EngineViewId) override { calls.push_back("close view"); }
   void Close() override { calls.push_back("close"); }
   void Terminate() override { calls.push_back("terminate"); }
+  void RequestPage(EngineViewId) override { calls.push_back("request page"); }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
 

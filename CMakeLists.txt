@@ -36,6 +36,12 @@ add_library(t1000_core STATIC
   src/commands/session_commands.cc
   src/config/config.cc
   src/core/task_queue.cc
+  src/page/bounds.cc
+  src/page/refs.cc
+  src/page/roles.cc
+  src/page/snapshot.cc
+  src/page/text.cc
+  src/page/tree.cc
   src/plugins/delivery_queue.cc
   src/plugins/host.cc
   src/plugins/loader.cc
@@ -73,6 +79,7 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/alloy_page_update.cc
   src/engine/landlock.cc
   src/serve/serve.cc
 )

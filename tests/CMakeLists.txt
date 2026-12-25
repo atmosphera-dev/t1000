@@ -37,6 +37,11 @@ add_executable(t1000_core_tests
   unit/ids_test.cc
   unit/json_test.cc
   unit/list_command_test.cc
+  unit/page_bounds_test.cc
+  unit/page_refs_test.cc
+  unit/page_snapshot_test.cc
+  unit/page_text_test.cc
+  unit/page_tree_test.cc
   unit/plugin_host_test.cc
   unit/plugin_hpp_test.cc
   unit/plugin_layout.c
@@ -72,6 +77,7 @@ find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 add_executable(t1000_unit_tests
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_page_update_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
@@ -131,7 +137,9 @@ T1000_RUST=$<BOOL:${T1000_RUST}>"
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
+  integration/engine_test.cc
   integration/page_server.cc
+  integration/page_test.cc
   integration/processes.cc
   integration/session_test.cc
 )

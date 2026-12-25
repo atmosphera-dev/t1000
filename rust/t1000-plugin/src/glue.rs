@@ -51,15 +51,29 @@ impl<P: Plugin> Instance<P> {
 
     /// Runs `action`, and logs a panic in it.
     fn guard(&mut self, function: &str, action: impl FnOnce(&mut P)) {
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| action(&mut self.plugin))) {
+        if let Err(reason) = contain(|| action(&mut self.plugin)) {
             self.host
-                .log_error(&format!("{function} panicked: {}", describe_panic(&*panic)));
+                .log_error(&format!("{function} panicked: {reason}"));
         }
     }
 }
 
+/// Runs `action`. If it panics, returns the text of the panic, and lets nothing
+/// of it get further.
+pub(crate) fn contain<T>(action: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(action)).map_err(|panic| {
+        let reason = describe_panic(&*panic).to_owned();
+        // What came with the panic may panic when it is dropped. What comes with
+        // that panic may do so as well, so it is never dropped.
+        if let Err(another) = catch_unwind(AssertUnwindSafe(|| drop(panic))) {
+            std::mem::forget(another);
+        }
+        reason
+    })
+}
+
 /// The text of a panic.
-pub(crate) fn describe_panic(panic: &(dyn Any + Send)) -> &str {
+fn describe_panic(panic: &(dyn Any + Send)) -> &str {
     if let Some(text) = panic.downcast_ref::<&str>() {
         text
     } else if let Some(text) = panic.downcast_ref::<String>() {
@@ -71,11 +85,17 @@ pub(crate) fn describe_panic(panic: &(dyn Any + Send)) -> &str {
 
 /// Runs a part of the start. Tells the host why it failed.
 fn try_start<T>(host: Host, action: impl FnOnce() -> Result<T, Problem>) -> Option<T> {
-    match catch_unwind(AssertUnwindSafe(action)) {
+    let reason = match contain(action) {
         Ok(Ok(value)) => return Some(value),
-        Ok(Err(problem)) => host.set_error(&problem.to_string()),
-        Err(panic) => host.set_error(&format!("it panicked: {}", describe_panic(&*panic))),
-    }
+        Ok(Err(problem)) => {
+            let text = contain(|| problem.to_string());
+            // Not in one step: a panic while another one unwinds ends the process.
+            let _ = contain(|| drop(problem));
+            text.unwrap_or_else(|panic| format!("its error panicked: {panic}"))
+        }
+        Err(panic) => format!("it panicked: {panic}"),
+    };
+    host.set_error(&reason);
     None
 }
 
@@ -130,8 +150,8 @@ unsafe extern "C" fn stop<P: Plugin>(this: *mut c_void) {
 
 /// Runs the end of the plugin, and logs a panic in it.
 fn drop_guarded(host: Host, action: impl FnOnce()) {
-    if let Err(panic) = catch_unwind(AssertUnwindSafe(action)) {
-        host.log_error(&format!("the stop panicked: {}", describe_panic(&*panic)));
+    if let Err(reason) = contain(action) {
+        host.log_error(&format!("the stop panicked: {reason}"));
     }
 }
 

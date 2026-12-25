@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use std::ffi::c_void;
 use std::fmt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use t1000_plugin_sys as sys;
 
 use crate::caller::{Audience, Caller};
-use crate::glue::describe_panic;
+use crate::glue::contain;
 use crate::text::{borrow, view};
 
 /// How a call to a command ended: `Ok` with the result, a JSON object, or `Err`
@@ -207,17 +206,14 @@ unsafe extern "C" fn complete(user_data: *mut c_void, outcome: i32, json: sys::t
     // SAFETY: the text is valid until this function returns.
     let json = unsafe { view(json) };
     let host = pending.host;
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    let result = contain(|| {
         (pending.done)(if outcome == sys::T1000_RESULT {
             Ok(&json)
         } else {
             Err(&json)
         });
-    }));
-    if let Err(panic) = result {
-        host.log_error(&format!(
-            "a completion panicked: {}",
-            describe_panic(&*panic)
-        ));
+    });
+    if let Err(reason) = result {
+        host.log_error(&format!("a completion panicked: {reason}"));
     }
 }

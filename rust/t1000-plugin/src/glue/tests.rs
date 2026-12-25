@@ -127,6 +127,33 @@ static API: sys::t1000_host_api = sys::t1000_host_api {
     reply: Some(reply),
 };
 
+/// A panic with this panics again when it is dropped, and so does that one.
+struct WorstPanic;
+
+impl Drop for WorstPanic {
+    fn drop(&mut self) {
+        std::panic::panic_any(WorstPanic);
+    }
+}
+
+/// An error that cannot say what it is, and cannot be dropped either.
+#[derive(Debug)]
+struct WorstProblem;
+
+impl std::fmt::Display for WorstProblem {
+    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        panic!("no words");
+    }
+}
+
+impl std::error::Error for WorstProblem {}
+
+impl Drop for WorstProblem {
+    fn drop(&mut self) {
+        panic!("no end");
+    }
+}
+
 /// Does what its configuration says.
 struct TestPlugin {
     host: Host,
@@ -147,6 +174,8 @@ impl Plugin for TestPlugin {
         match config {
             "create fails" => Err("no disk".into()),
             "create panics" => panic!("no {}", "disk"),
+            "create panics worst" => std::panic::panic_any(WorstPanic),
+            "create fails worst" => Err(WorstProblem.into()),
             _ => Ok(Self {
                 host,
                 config: config.to_owned(),
@@ -167,12 +196,18 @@ impl Plugin for TestPlugin {
         if self.config == "stop panics" {
             panic!("no disk");
         }
+        if self.config == "worst" {
+            std::panic::panic_any(WorstPanic);
+        }
     }
 
     fn on_event(&mut self, name: &str, json: &str) {
         self.host.log_info(&format!("{name} {json}"));
         if name == "panic" {
             panic!("no disk");
+        }
+        if name == "worst" {
+            std::panic::panic_any(WorstPanic);
         }
     }
 
@@ -291,6 +326,8 @@ fn says_why_it_does_not_start() {
     for (config, reason) in [
         ("create fails", "no disk"),
         ("create panics", "it panicked: no disk"),
+        ("create panics worst", "it panicked: no reason given"),
+        ("create fails worst", "its error panicked: no words"),
     ] {
         let running = Running::create(config);
         assert_eq!(running.status, sys::T1000_E_FAILED);
@@ -326,6 +363,36 @@ fn panics_stay_inside() {
             "log 3 stop",
             "log 3 dropped",
             "log 1 the stop panicked: no disk"
+        ]
+    );
+}
+
+#[test]
+fn panics_that_panic_again_stay_inside() {
+    let running = Running::create("worst");
+    assert_eq!(
+        running.event("worst"),
+        [
+            "log 3 worst {}",
+            "log 1 on_event() panicked: no reason given"
+        ]
+    );
+    // SAFETY: the fake host outlives this.
+    let host = unsafe { Host::new(running.handle(), &API) };
+    host.call("tab.open", "{}", |_| std::panic::panic_any(WorstPanic))
+        .unwrap();
+    running.host.take();
+    running.host.complete(sys::T1000_RESULT, "{}");
+    assert_eq!(
+        running.host.take(),
+        ["log 1 a completion panicked: no reason given"]
+    );
+    assert_eq!(
+        running.stop(),
+        [
+            "log 3 stop",
+            "log 3 dropped",
+            "log 1 the stop panicked: no reason given"
         ]
     );
 }
