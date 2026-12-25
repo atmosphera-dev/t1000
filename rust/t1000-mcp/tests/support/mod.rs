@@ -280,6 +280,14 @@ impl Client {
     }
 }
 
+/// The reference of the element whose line in `page` has all of `parts` in it.
+pub fn reference(page: &str, parts: &str) -> String {
+    let line = page.lines().find(|line| line.contains(parts));
+    let line = line.unwrap_or_else(|| panic!("no {parts:?} in\n{page}"));
+    let (_, rest) = line.split_once("[ref=").expect("no reference");
+    rest.split_once(']').unwrap().0.to_owned()
+}
+
 /// The process IDs of all guests on this machine.
 pub fn guests() -> BTreeSet<PathBuf> {
     let processes = fs::read_dir("/proc").unwrap().flatten();

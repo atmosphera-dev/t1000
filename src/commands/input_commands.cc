@@ -1,0 +1,392 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/input_commands.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "commands/page_commands.h"
+#include "commands/schema_parts.h"
+#include "commands/session_problems.h"
+#include "input/tab_input.h"
+#include "page/actions.h"
+
+namespace t1000 {
+namespace {
+
+using InputDone = std::function<void(const InputResult&)>;
+// Sends the input of one call. Refuses it by calling |reply| instead.
+using SendAction = std::function<void(const SessionServices& services,
+                                      const CommandCall& call,
+                                      const CommandDone& reply,
+                                      InputDone done)>;
+
+struct NamedAction {
+  const char* name;
+  ElementAction action;
+};
+constexpr NamedAction kActions[] = {
+    {"press", ElementAction::kPress},
+    {"set-value", ElementAction::kSetValue},
+    {"focus", ElementAction::kFocus},
+    {"select-text", ElementAction::kSelectText},
+    {"expand", ElementAction::kExpand},
+    {"collapse", ElementAction::kCollapse},
+    {"increment", ElementAction::kIncrement},
+    {"decrement", ElementAction::kDecrement},
+    {"scroll-into-view", ElementAction::kScrollIntoView},
+    {"hover", ElementAction::kHover},
+    {"double-click", ElementAction::kDoubleClick},
+};
+
+Json ActionNames() {
+  Json names = Json::array();
+  for (const NamedAction& action : kActions) {
+    names.push_back(action.name);
+  }
+  return names;
+}
+
+ElementAction ActionOf(const std::string& name) {
+  for (const NamedAction& action : kActions) {
+    if (name == action.name) {
+      return action.action;
+    }
+  }
+  std::abort();  // The schema allows no other.
+}
+
+// Two callers with one name may be an agent and a person.
+std::string InputCaller(const Caller& caller) {
+  return (caller.kind == CallerKind::kPerson ? "person " : "agent ") +
+         caller.label;
+}
+
+// The parameters as the details of an event, without the tab.
+std::map<std::string, std::string> DetailsOf(const CommandCall& call) {
+  std::map<std::string, std::string> details = {{"by", call.caller.label},
+                                                {"by_kind", "person"}};
+  for (const auto& [name, value] : call.parameters.items()) {
+    if (name != "tab" && name != "read") {
+      details[name] =
+          value.is_string() ? value.get<std::string>() : ToText(value);
+    }
+  }
+  return details;
+}
+
+// "page.click" becomes "input.click".
+std::string EventName(const std::string& command) {
+  return "input" + command.substr(command.find('.'));
+}
+
+CommandDefinition InputCommand(const char* name,
+                               const char* description,
+                               const SessionServices& services,
+                               Json properties,
+                               Json required,
+                               SendAction send) {
+  CommandDefinition command;
+  command.name = name;
+  command.description = description;
+  properties["tab"] = TabProperty();
+  properties["read"] = FlagProperty(
+      "Also return the page, as page.read does, once it has reacted.");
+  required.push_back("tab");
+  command.schema = ObjectSchema(std::move(properties), std::move(required));
+  command.page_use = PageUse::kAct;
+  command.handler = [services, send = std::move(send)](
+                        const CommandCall& call, const CommandDone& reply) {
+    const uint64_t period = services.sharing->Period(call.session);
+    send(services, call, reply,
+         [services, call, reply, period](const InputResult& result) {
+           if (result.error) {
+             return reply(DescribeInput(result));
+           }
+           if (call.caller.kind == CallerKind::kPerson) {
+             services.sharing->Note(call.session, period,
+                                    {EventName(call.command),
+                                     call.parameters["tab"], DetailsOf(call)});
+           }
+           if (call.parameters.value("read", false)) {
+             return ReadSettledPage(services, call.parameters["tab"],
+                                    [reply](const ReadPageResult& read) {
+                                      reply(DescribePage(read));
+                                    });
+           }
+           reply(DescribeInput(result));
+         });
+  };
+  return command;
+}
+
+// Sends what |make| makes of the parameters.
+SendAction Sending(TabInput (*make)(const Json& parameters)) {
+  return [make](const SessionServices& services, const CommandCall& call,
+                const CommandDone&, InputDone done) {
+    services.manager->SendInput(call.parameters["tab"],
+                                InputCaller(call.caller), make(call.parameters),
+                                std::move(done));
+  };
+}
+
+Json PositionProperty(const std::string& what) {
+  Json property = NumberProperty(
+      what +
+      ", in CSS pixels from the upper left corner of what the tab "
+      "shows.");
+  property["maximum"] = std::numeric_limits<int>::max();
+  return property;
+}
+
+// Both ways.
+Json DistanceProperty(const std::string& description) {
+  return {{"type", "integer"},
+          {"minimum", -1000000},
+          {"maximum", 1000000},
+          {"description", description}};
+}
+
+Json ButtonProperty() {
+  Json property = TextProperty("Without it: left.");
+  property["enum"] = {"left", "middle", "right"};
+  return property;
+}
+
+Json HeldProperty() {
+  return TextProperty(
+      "Keys to hold meanwhile, like \"Control\" or "
+      "\"Control+Shift\".");
+}
+
+MouseButton ButtonFrom(const Json& parameters) {
+  const std::string name = parameters.value("button", "left");
+  return name == "right"    ? MouseButton::kRight
+         : name == "middle" ? MouseButton::kMiddle
+                            : MouseButton::kLeft;
+}
+
+CommandDefinition ActCommand(const SessionServices& services) {
+  Json action = TextProperty(
+      "\"press\" clicks a button, link or checkbox, or chooses an option. "
+      "\"set-value\" replaces what a field holds. \"select-text\" selects all "
+      "of it.");
+  action["enum"] = ActionNames();
+  return InputCommand(
+      "page.act",
+      "Does something to an element that page.read has shown: press a button, "
+      "fill in a field, choose an option. It works wherever the element is on "
+      "the page, so prefer it to page.click.",
+      services,
+      {{"ref", TextProperty("The element, like \"e12\".")},
+       {"action", std::move(action)},
+       {"value", TextProperty("The new value, for \"set-value\" only.")}},
+      {"ref", "action"},
+      [](const SessionServices& given, const CommandCall& call,
+         const CommandDone& reply, InputDone done) {
+        ElementOperation operation;
+        operation.ref = call.parameters["ref"];
+        operation.action = ActionOf(call.parameters["action"]);
+        operation.value = call.parameters.value("value", "");
+        if (call.parameters.contains("value") !=
+            (operation.action == ElementAction::kSetValue)) {
+          return reply(AlwaysVisible(
+              Failed("bad-parameters",
+                     "\"set-value\" needs a value, and no other action takes "
+                     "one.")));
+        }
+        given.manager->ActOnElement(call.parameters["tab"],
+                                    InputCaller(call.caller), operation,
+                                    std::move(done));
+      });
+}
+
+CommandDefinition ClickCommand(const SessionServices& services) {
+  Json count = NumberProperty("2 for a double-click. Without it: 1.");
+  count["minimum"] = 1;
+  count["maximum"] = 3;
+  return InputCommand(
+      "page.click",
+      "Clicks at a position, as seen in page.screenshot. For things without a "
+      "ref, like a map or a drawing; otherwise use page.act.",
+      services,
+      {{"x", PositionProperty("From the left")},
+       {"y", PositionProperty("From the top")},
+       {"button", ButtonProperty()},
+       {"count", std::move(count)},
+       {"held", HeldProperty()}},
+      {"x", "y"}, Sending([](const Json& given) -> TabInput {
+        return ClickAt{{given["x"], given["y"]},
+                       ButtonFrom(given),
+                       given.value("count", 1),
+                       given.value("held", "")};
+      }));
+}
+
+CommandDefinition TypeCommand(const SessionServices& services) {
+  return InputCommand(
+      "page.type",
+      "Types text where the cursor is, in any script. To fill in a field, "
+      "page.act with \"set-value\" is one step; use this for editors and for "
+      "fields that react to each letter, after page.act with \"focus\".",
+      services, {{"text", TextProperty("The text.")}}, {"text"},
+      Sending([](const Json& given) -> TabInput {
+        return TypeText{given["text"]};
+      }));
+}
+
+CommandDefinition PressCommand(const SessionServices& services) {
+  return InputCommand(
+      "page.press",
+      "Presses a key or a combination, like \"Enter\", \"Tab\", \"Escape\", "
+      "\"ArrowDown\" or \"Control+a\". It goes to the element that has the "
+      "focus.",
+      services,
+      {{"keys", TextProperty("The key, with those held for it in front: "
+                             "\"Control+Shift+ArrowLeft\".")}},
+      {"keys"}, Sending([](const Json& given) -> TabInput {
+        return PressKeys{given["keys"]};
+      }));
+}
+
+// Turns the wheel over the middle of |area|.
+void SendWheel(const SessionServices& services,
+               const CommandCall& call,
+               const PageRect& area,
+               InputDone done) {
+  TurnWheel wheel;
+  wheel.point.x = static_cast<int>(area.x + area.width / 2);
+  wheel.point.y = static_cast<int>(area.y + area.height / 2);
+  wheel.right = call.parameters.value("right", 0);
+  wheel.down = call.parameters.value("down", 0);
+  services.manager->SendInput(call.parameters["tab"], InputCaller(call.caller),
+                              wheel, std::move(done));
+}
+
+CommandDefinition ScrollCommand(const SessionServices& services) {
+  return InputCommand(
+      "page.scroll",
+      "Scrolls the page, or a box in it. Seldom needed: page.read shows the "
+      "whole page, and page.act scrolls by itself. Use it before "
+      "page.screenshot, or for pages that load more at the end.",
+      services,
+      {{"down", DistanceProperty("How far down, in CSS pixels. Less than 0 is "
+                                 "up.")},
+       {"right", DistanceProperty("How far to the right.")},
+       {"ref", TextProperty("The box to scroll. Without it: what is in the "
+                            "middle of the tab.")}},
+      Json::array(),
+      [](const SessionServices& given, const CommandCall& call,
+         const CommandDone& reply, InputDone done) {
+        if (!call.parameters.contains("down") &&
+            !call.parameters.contains("right")) {
+          return reply(AlwaysVisible(Failed(
+              "bad-parameters", "Give down, right or both, to say how far.")));
+        }
+        WithArea(given, call.parameters["tab"],
+                 call.parameters.value("ref", ""), reply,
+                 [given, call, done](const PageRect& area) {
+                   SendWheel(given, call, area, done);
+                 });
+      });
+}
+
+CommandDefinition DragCommand(const SessionServices& services) {
+  return InputCommand(
+      "page.drag",
+      "Drags with the mouse from one position to another, as seen in "
+      "page.screenshot: a slider, a selection, a drawing. Pages that use the "
+      "browser's own drag and drop do not take it.",
+      services,
+      {{"x", PositionProperty("The start, from the left")},
+       {"y", PositionProperty("The start, from the top")},
+       {"to_x", PositionProperty("The end, from the left")},
+       {"to_y", PositionProperty("The end, from the top")},
+       {"held", HeldProperty()}},
+      {"x", "y", "to_x", "to_y"}, Sending([](const Json& given) -> TabInput {
+        return DragFromTo{{given["x"], given["y"]},
+                          {given["to_x"], given["to_y"]},
+                          MouseButton::kLeft,
+                          given.value("held", "")};
+      }));
+}
+
+}  // namespace
+
+CommandResult DescribeInput(const InputResult& result) {
+  if (!result.error) {
+    return Succeeded(
+        {{"note",
+          "The browser has done this. The page may take a moment to react: "
+          "read it, or wait."}});
+  }
+  switch (*result.error) {
+    case InputError::kUnknownTab:
+      return UnknownTab();
+    case InputError::kNotReady:
+      return DescribePageError(PageError::kNotReady);
+    case InputError::kClosed:
+      return DescribePageError(PageError::kClosed);
+    case InputError::kUnknownReference:
+      return DescribePageError(PageError::kUnknownReference);
+    case InputError::kStaleReference:
+      return DescribePageError(PageError::kStaleReference);
+    case InputError::kUnsupported:
+      return Failed("unsupported",
+                    "This element cannot do that, or it is disabled. Look at "
+                    "its line in page.read; an element in or around it may be "
+                    "the right one.");
+    case InputError::kNotOnScreen:
+      return Failed("not-on-screen",
+                    "The element has no place on the screen, so the pointer "
+                    "cannot go there. Try \"press\", which needs none, or open "
+                    "what it is in.");
+    case InputError::kBadInput:
+      return AlwaysVisible(Failed(
+          "bad-input", "This cannot be sent: " + result.detail +
+                           ". Keys have names like \"Enter\", \"Escape\", "
+                           "\"ArrowDown\", \"F5\" and \"Control+a\"; for text "
+                           "there is page.type."));
+    case InputError::kNoPicture:
+      return Failed("no-page",
+                    "The tab shows no page that could take input. Go to one "
+                    "with tab.goto, or wait with until \"loaded\".");
+    case InputError::kPageChanged:
+      return Failed("page-changed",
+                    "The tab went to another page meanwhile. Some of this may "
+                    "have reached the old one. Read the page before you go "
+                    "on.");
+    case InputError::kRefused:
+      return Failed("refused",
+                    "The browser did not take this. Read the page again and "
+                    "retry.",
+                    {{"engine_reason", result.detail}});
+    case InputError::kNoAnswer:
+      return Failed("no-answer",
+                    "The page is too busy to take input. Read it to see "
+                    "whether this arrived, before you try again.");
+    case InputError::kCallerGone:
+      return Failed("cancelled", "The caller went away.");
+  }
+  std::abort();
+}
+
+void RegisterInputCommands(CommandRegistry& registry,
+                           const SessionServices& services) {
+  for (CommandDefinition (*const create)(const SessionServices&) :
+       {ActCommand, ClickCommand, TypeCommand, PressCommand, ScrollCommand,
+        DragCommand}) {
+    if (registry.Register(create(services))) {
+      std::abort();
+    }
+  }
+}
+
+}  // namespace t1000

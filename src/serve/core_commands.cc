@@ -4,6 +4,7 @@
 
 #include "commands/file_commands.h"
 #include "commands/help_commands.h"
+#include "commands/input_commands.h"
 #include "commands/list_command.h"
 #include "commands/page_commands.h"
 #include "commands/session_commands.h"
@@ -17,6 +18,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterListCommand(registry);
   RegisterSessionCommands(*registry, services);
   RegisterPageCommands(*registry, services);
+  RegisterInputCommands(*registry, services);
   RegisterFileCommands(*registry, services);
   RegisterWaitCommands(*registry, services);
   RegisterHelpCommands(*registry, services);

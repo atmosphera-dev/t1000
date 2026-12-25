@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/input_commands.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "print_input.h"
+#include "session_command_test.h"
+
+namespace t1000 {
+namespace {
+
+using std::chrono::milliseconds;
+using Lines = std::vector<std::string>;
+
+class InputCommandsTest : public SessionCommandTest {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo("Shop", {Make(2, "button", "Buy").With([](PageNode& node) {
+                    node.bounds = PageRect{100, 50, 30, 20};
+                    node.actions = {"default"};
+                  }),
+                  Make(3, "textField", "Name").With([](PageNode& node) {
+                    node.actions = {"focus", "setValue"};
+                  })});
+    Ask("page.read", {{"tab", tab_}});
+    Draw(1280, 800);
+  }
+
+  CallAnswer Do(const std::string& command,
+                Json parameters,
+                const Caller& caller = kAgent) {
+    parameters["tab"] = tab_;
+    return CallAs(caller, command, parameters);
+  }
+
+  // What the engine was sent since the last time, which it accepts.
+  Lines Sent() {
+    AcceptInput();
+    Lines sent;
+    const auto& inputs = engine->sessions[0]->inputs;
+    for (; seen_ < inputs.size(); ++seen_) {
+      if (!std::holds_alternative<FocusInput>(inputs[seen_].input)) {
+        sent.push_back(t1000::Describe(inputs[seen_].input));
+      }
+    }
+    return sent;
+  }
+
+  size_t seen_ = 0;
+};
+
+TEST_F(InputCommandsTest, ActsOnAnElement) {
+  const CallAnswer press = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  EXPECT_FALSE(press);
+  EXPECT_EQ(Sent(), Lines{"default main/2"});
+  EXPECT_NE(press.value()["note"].get<std::string>().find("read"),
+            std::string::npos);
+  const CallAnswer fill = Do(
+      "page.act", {{"ref", "e2"}, {"action", "set-value"}, {"value", "Ann"}});
+  EXPECT_EQ(Sent().back(), "set-value main/3 Ann");
+  EXPECT_EQ(fill.code(), "");
+}
+
+TEST_F(InputCommandsTest, OnlySetValueTakesAValue) {
+  EXPECT_EQ(Do("page.act", {{"ref", "e2"}, {"action", "set-value"}}).code(),
+            "bad-parameters");
+  EXPECT_EQ(Do("page.act", {{"ref", "e1"}, {"action", "press"}, {"value", "x"}})
+                .code(),
+            "bad-parameters");
+  EXPECT_EQ(Do("page.act", {{"ref", "e1"}, {"action", "jump"}}).code(),
+            "bad-parameters");
+}
+
+TEST_F(InputCommandsTest, ReturnsThePageOnceItHasReacted) {
+  const CallAnswer press =
+      Do("page.act", {{"ref", "e1"}, {"action", "press"}, {"read", true}});
+  Sent();
+  EXPECT_FALSE(press);
+  Pass(milliseconds(200));
+  Show({Make(4, "heading", "Thank you")});
+  Pass(milliseconds(200));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(100));
+  EXPECT_NE(press.value()["text"].get<std::string>().find("Thank you"),
+            std::string::npos);
+}
+
+TEST_F(InputCommandsTest, UsesTheMouseAndTheKeyboard) {
+  Do("page.click", {{"x", 5}, {"y", 6}, {"button", "right"}});
+  EXPECT_EQ(Sent(),
+            (Lines{"move 5,6", "down 5,6 right x1 r", "up 5,6 right x1"}));
+  Do("page.type", {{"text", "Hej"}});
+  EXPECT_EQ(Sent(), Lines{"text Hej"});
+  Do("page.press", {{"keys", "Enter"}});
+  EXPECT_FALSE(Sent().empty());
+  Do("page.drag", {{"x", 1}, {"y", 2}, {"to_x", 30}, {"to_y", 40}});
+  const Lines drag = Sent();
+  EXPECT_EQ(drag.front(), "move 1,2");
+  EXPECT_EQ(drag.back(), "up 30,40 left x1");
+  const CallAnswer wrong = Do("page.press", {{"keys", "Entr"}});
+  EXPECT_EQ(wrong.code(), "bad-input");
+}
+
+TEST_F(InputCommandsTest, ScrollsThePageOrABox) {
+  Do("page.scroll", {{"down", 300}});
+  EXPECT_EQ(Sent().back(), "wheel 640,400 by 0,300");
+  Do("page.scroll", {{"down", -10}, {"right", 5}, {"ref", "e1"}});
+  EXPECT_EQ(Sent().back(), "wheel 115,60 by 5,-10");
+  EXPECT_EQ(Do("page.scroll", Json::object()).code(), "bad-parameters");
+  EXPECT_EQ(Do("page.scroll", {{"down", 1}, {"ref", "e2"}}).code(),
+            "not-in-view");
+}
+
+TEST_F(InputCommandsTest, AnAgentLearnsWhatAPersonDid) {
+  Do("page.act", {{"ref", "e2"}, {"action", "set-value"}, {"value", "Ann"}},
+     kPerson);
+  Sent();
+  Do("page.press", {{"keys", "Enter"}, {"read", true}}, kPerson);
+  Sent();
+  const Json list = Ask("events.read", {{"session", session_}}).value()["list"];
+  ASSERT_GE(list.size(), 2u);
+  Json act = list[list.size() - 2];
+  act.erase("number");
+  EXPECT_EQ(act, Json({{"event", "input.act"},
+                       {"tab", tab_},
+                       {"by", "Ann"},
+                       {"by_kind", "person"},
+                       {"ref", "e2"},
+                       {"action", "set-value"},
+                       {"value", "Ann"}}));
+  EXPECT_EQ(list.back()["event"], "input.press");
+  EXPECT_FALSE(list.back().contains("read"));
+  // Its own input is no news to an agent, nor that of others.
+  Do("page.press", {{"keys", "Enter"}});
+  Sent();
+  EXPECT_EQ(Ask("events.read", {{"session", session_}}).value()["list"].size(),
+            list.size());
+}
+
+TEST(DescribeInputTest, HasACodeForEveryError) {
+  const std::vector<std::pair<InputError, std::string>> codes = {
+      {InputError::kUnknownTab, "unknown-tab"},
+      {InputError::kNotReady, "not-ready"},
+      {InputError::kClosed, "closed"},
+      {InputError::kUnknownReference, "unknown-reference"},
+      {InputError::kStaleReference, "stale-reference"},
+      {InputError::kUnsupported, "unsupported"},
+      {InputError::kNotOnScreen, "not-on-screen"},
+      {InputError::kBadInput, "bad-input"},
+      {InputError::kNoPicture, "no-page"},
+      {InputError::kPageChanged, "page-changed"},
+      {InputError::kRefused, "refused"},
+      {InputError::kNoAnswer, "no-answer"},
+      {InputError::kCallerGone, "cancelled"},
+  };
+  for (const auto& [error, code] : codes) {
+    EXPECT_EQ(DescribeInput({error, "x"}).error->code, code);
+  }
+}
+
+}  // namespace
+}  // namespace t1000

@@ -37,6 +37,7 @@ add_library(t1000_core STATIC
   src/commands/event_json.cc
   src/commands/file_commands.cc
   src/commands/help_commands.cc
+  src/commands/input_commands.cc
   src/commands/json.cc
   src/commands/list_command.cc
   src/commands/page_commands.cc

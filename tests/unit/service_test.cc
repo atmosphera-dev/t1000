@@ -190,8 +190,10 @@ TEST_F(ServiceTest, ListsTheCommands) {
                    "download.read",   "download.remove", "events.read",
                    "files.answer",    "files.refuse",    "help.ask",
                    "help.give-back",  "help.status",     "help.take",
-                   "help.withdraw",   "one.run",         "page.read",
-                   "page.screenshot", "session.close",   "session.list",
+                   "help.withdraw",   "one.run",         "page.act",
+                   "page.click",      "page.drag",       "page.press",
+                   "page.read",       "page.screenshot", "page.scroll",
+                   "page.type",       "session.close",   "session.list",
                    "session.open",    "tab.close",       "tab.goto",
                    "tab.open",        "tab.resize",      "wait"}));
 }

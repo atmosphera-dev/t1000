@@ -7,9 +7,9 @@ mod support;
 
 use rmcp::service::ClientLifecycleMode;
 use serde_json::json;
-use support::{Home, Pages, SECRET, current, guests};
+use support::{Home, Pages, SECRET, current, guests, reference};
 
-const TOOLS: [&str; 23] = [
+const TOOLS: [&str; 29] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -23,8 +23,14 @@ const TOOLS: [&str; 23] = [
     "help_ask",
     "help_status",
     "help_withdraw",
+    "page_act",
+    "page_click",
+    "page_drag",
+    "page_press",
     "page_read",
     "page_screenshot",
+    "page_scroll",
+    "page_type",
     "session_close",
     "session_list",
     "session_open",
@@ -271,6 +277,116 @@ async fn a_wait_that_nobody_wants_any_more_ends() {
             .result("session_close", json!({"session": session}))
             .await;
     }
+    t1000.stop().await;
+}
+
+/// The proof that an agent can do its work with nothing but the wrapper.
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_fills_in_a_form() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (_, tab) = agent.open_tab().await;
+    let form = json!({"tab": tab, "url": pages.url("/form"), "read": true});
+    let page = agent.page("tab_goto", form).await;
+    let act = async |element: &str, action: &str, value: Option<&str>| {
+        let mut call = json!({"tab": tab, "ref": reference(&page, element), "action": action});
+        if let Some(value) = value {
+            call["value"] = value.into();
+        }
+        agent.result("page_act", call).await;
+    };
+    act("textbox \"Name\"", "set-value", Some("Ann")).await;
+    act("checkbox", "press", None).await;
+    let plan = reference(&page, "combobox \"Plan\"");
+    let plans = agent
+        .page("page_read", json!({"tab": tab, "ref": plan}))
+        .await;
+    let team = json!({"tab": tab, "ref": reference(&plans, "\"Team\""), "action": "press"});
+    agent.result("page_act", team).await;
+    let send = json!({"tab": tab, "ref": reference(&page, "button \"Create account\""),
+        "action": "press", "read": true});
+    let page = agent.page("page_act", send).await;
+    assert!(page.contains("heading \"Welcome\""), "{page}");
+    assert!(page.contains("name=Ann&plan=Team&terms=on"), "{page}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_buys_something() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let shop = json!({"tab": tab, "url": pages.url("/shop"), "read": true});
+    let page = agent.page("tab_goto", shop).await;
+    for tea in ["Add green tea", "Add black tea"] {
+        let press = json!({"tab": tab, "ref": reference(&page, tea), "action": "press"});
+        agent.result("page_act", press).await;
+    }
+    let total = json!({"tab": tab, "until": "element", "text": "Total: 7"});
+    agent.page("wait", total).await;
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let pay = json!({"tab": tab, "ref": reference(&page, "button \"Pay\""), "action": "press"});
+    agent.result("page_act", pay).await;
+    let thanks = json!({"tab": tab, "until": "element", "role": "heading", "text": "Thank"});
+    agent.page("wait", thanks).await;
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    assert!(page.contains("Paid 7"), "{page}");
+
+    // Another agent sees the same page, and a picture of it.
+    let other = home.connect_through_stdio("other", current()).await;
+    let list = other.result("session_list", json!({})).await;
+    assert_eq!(list["sessions"][0]["session"], session);
+    let picture = other.call("page_screenshot", json!({"tab": tab})).await;
+    assert_eq!(picture.is_error, Some(false), "{picture:?}");
+    let image = picture.content.last().unwrap().as_image().unwrap();
+    assert_eq!(image.mime_type, "image/png");
+    assert!(image.data.starts_with("iVBOR"));
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_downloads_and_uploads() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let files = json!({"tab": tab, "url": pages.url("/files"), "read": true});
+    let page = agent.page("tab_goto", files).await;
+    let press = async |page: &str, element: &str| {
+        let press = json!({"tab": tab, "ref": reference(page, element), "action": "press"});
+        agent.result("page_act", press).await;
+    };
+    press(&page, "link \"Download the report\"").await;
+    let ended = json!({"tab": tab, "until": "event", "event": "download.ended"});
+    let ended = agent.result("wait", ended).await;
+    assert_eq!(ended["state"], "complete");
+    assert_eq!(ended["name"], "report.csv");
+    let list = json!({"session": session});
+    let list = agent.result("download_list", list).await;
+    let report = json!({"session": session, "download": list["downloads"][0]["download"]});
+    let report = agent.page("download_read", report).await;
+    assert_eq!(report, "month,sum\njune,7\n");
+
+    // Alloy counts the page as a new one after a download, so the references
+    // from before are stale.
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    press(&page, "Your photo").await;
+    let opened = json!({"tab": tab, "until": "event", "event": "filepicker.opened"});
+    let opened = agent.result("wait", opened).await;
+    let picker: u64 = opened["picker"].as_str().unwrap().parse().unwrap();
+    let photo = json!([{"name": "photo.txt", "base64": "Y2hlZXNl"}]);
+    let answer = json!({"session": session, "picker": picker, "files": photo});
+    agent.result("files_answer", answer).await;
+    let got = json!({"tab": tab, "until": "element", "text": "Got photo.txt with cheese"});
+    agent.page("wait", got).await;
     t1000.stop().await;
 }
 

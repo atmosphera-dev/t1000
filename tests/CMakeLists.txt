@@ -48,6 +48,7 @@ add_executable(t1000_core_tests
   unit/gestures_test.cc
   unit/help_commands_test.cc
   unit/ids_test.cc
+  unit/input_commands_test.cc
   unit/input_queue_test.cc
   unit/json_test.cc
   unit/keys_test.cc
