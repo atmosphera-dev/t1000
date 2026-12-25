@@ -13,6 +13,11 @@ pub const T1000_E_NO_CALL: i32 = -5;
 pub const T1000_LOG_ERROR: i32 = 1;
 pub const T1000_LOG_WARNING: i32 = 2;
 pub const T1000_LOG_INFO: i32 = 3;
+pub const T1000_AGENT: i32 = 0;
+pub const T1000_PERSON: i32 = 1;
+pub const T1000_FOR_AGENTS: i32 = 0;
+pub const T1000_FOR_PEOPLE: i32 = 1;
+pub const T1000_FOR_PLUGINS: i32 = 2;
 pub const T1000_RESULT: i32 = 0;
 pub const T1000_ERROR: i32 = 1;
 #[repr(C)]
@@ -29,6 +34,22 @@ const _: () = {
     ["Offset of field: t1000_string::size"][::core::mem::offset_of!(t1000_string, size) - 8usize];
 };
 pub type t1000_status = i32;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_caller {
+    pub label: t1000_string,
+    pub kind: i32,
+    pub reserved: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_caller"][::core::mem::size_of::<t1000_caller>() - 24usize];
+    ["Alignment of t1000_caller"][::core::mem::align_of::<t1000_caller>() - 8usize];
+    ["Offset of field: t1000_caller::label"][::core::mem::offset_of!(t1000_caller, label) - 0usize];
+    ["Offset of field: t1000_caller::kind"][::core::mem::offset_of!(t1000_caller, kind) - 16usize];
+    ["Offset of field: t1000_caller::reserved"]
+        [::core::mem::offset_of!(t1000_caller, reserved) - 20usize];
+};
 pub type t1000_completion = ::core::option::Option<
     unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, outcome: i32, json: t1000_string),
 >;
@@ -59,6 +80,7 @@ pub struct t1000_host_api {
             name: t1000_string,
             description: t1000_string,
             schema: t1000_string,
+            audience: i32,
         ) -> t1000_status,
     >,
     pub call: ::core::option::Option<
@@ -66,6 +88,7 @@ pub struct t1000_host_api {
             host: *mut t1000_host,
             command: t1000_string,
             parameters: t1000_string,
+            caller: *const t1000_caller,
             done: t1000_completion,
             user_data: *mut ::core::ffi::c_void,
         ) -> t1000_status,
@@ -123,6 +146,7 @@ pub struct t1000_plugin_api {
             call: u64,
             command: t1000_string,
             parameters: t1000_string,
+            caller: *const t1000_caller,
         ),
     >,
     pub get_extension: ::core::option::Option<

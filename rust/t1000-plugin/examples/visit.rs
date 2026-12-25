@@ -6,7 +6,7 @@
 //! at the start and logs the result.
 
 use serde_json::{Value, json};
-use t1000_plugin::{Call, Host, Outcome, Plugin, Problem, error_json, export_plugin};
+use t1000_plugin::{Audience, Call, Host, Outcome, Plugin, Problem, error_json, export_plugin};
 
 /// Gets the outcome of a visit.
 type Done = Box<dyn FnOnce(Outcome<'_>) + Send>;
@@ -85,6 +85,7 @@ impl Plugin for Visit {
             "visit-rust.run",
             "Goes to a URL in a session of its own.",
             &schema.to_string(),
+            Audience::Agents,
         )?;
         if let Some(url) = self.config["url"].as_str() {
             let report: Done = Box::new(move |outcome| match outcome {

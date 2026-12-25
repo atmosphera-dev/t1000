@@ -33,17 +33,19 @@ const t1000_host_api kHostFunctions = {
     [](t1000_host* host,
        t1000_string name,
        t1000_string description,
-       t1000_string schema) noexcept {
+       t1000_string schema,
+       int32_t audience) noexcept {
       return FromHandle(host).RegisterCommand(ToView(name), ToView(description),
-                                              ToView(schema));
+                                              ToView(schema), audience);
     },
     [](t1000_host* host,
        t1000_string command,
        t1000_string parameters,
+       const t1000_caller* caller,
        t1000_completion done,
        void* user_data) noexcept {
-      return FromHandle(host).Call(ToView(command), ToView(parameters), done,
-                                   user_data);
+      return FromHandle(host).Call(ToView(command), ToView(parameters), caller,
+                                   done, user_data);
     },
     [](t1000_host* host,
        uint64_t call,
@@ -98,6 +100,37 @@ std::optional<CommandResult> ReadAnswer(int32_t outcome,
     return std::nullopt;
   }
   return result;
+}
+
+std::optional<Caller> ReadCaller(const t1000_caller* caller,
+                                 const std::string& id,
+                                 std::string& problem) {
+  if (!caller) {
+    return Caller{id, CallerKind::kAgent};
+  }
+  if (ToView(caller->label).empty()) {
+    problem = "the caller has no label";
+    return std::nullopt;
+  }
+  if (caller->kind != T1000_AGENT && caller->kind != T1000_PERSON) {
+    problem = "the caller is neither T1000_AGENT nor T1000_PERSON";
+    return std::nullopt;
+  }
+  return Caller{ToString(caller->label), caller->kind == T1000_PERSON
+                                             ? CallerKind::kPerson
+                                             : CallerKind::kAgent};
+}
+
+std::optional<Audience> ReadAudience(int32_t audience) {
+  switch (audience) {
+    case T1000_FOR_AGENTS:
+      return Audience::kAgent;
+    case T1000_FOR_PEOPLE:
+      return Audience::kPerson;
+    case T1000_FOR_PLUGINS:
+      return Audience::kInternal;
+  }
+  return std::nullopt;
 }
 
 std::string LogLine(const std::string& id,
@@ -192,7 +225,8 @@ t1000_status Plugin::Subscribe(std::string_view prefix) {
 
 t1000_status Plugin::RegisterCommand(std::string_view name,
                                      std::string_view description,
-                                     std::string_view schema) {
+                                     std::string_view schema,
+                                     int32_t audience) {
   const std::string function = "register_command() for " + Quote(name);
   auto parsed = ParseJson(schema);
   if (!parsed) {
@@ -200,6 +234,10 @@ t1000_status Plugin::RegisterCommand(std::string_view name,
   }
   if (!name.starts_with(id_ + ".")) {
     return Refuse(function, "the name must start with \"" + id_ + ".\"");
+  }
+  const auto readers = ReadAudience(audience);
+  if (!readers) {
+    return Refuse(function, "the audience is not one of T1000_FOR_*");
   }
   std::unique_lock lock(mutex_);
   if (state_ != State::kRunning) {
@@ -213,7 +251,8 @@ t1000_status Plugin::RegisterCommand(std::string_view name,
       {std::string(name), std::string(description), std::move(*parsed),
        [this](const CommandCall& call, CommandDone reply) {
          DeliverCommand(call, std::move(reply));
-       }});
+       },
+       *readers});
   lock.unlock();
   if (!error) {
     return T1000_OK;
@@ -225,6 +264,7 @@ t1000_status Plugin::RegisterCommand(std::string_view name,
 
 t1000_status Plugin::Call(std::string_view command,
                           std::string_view parameters,
+                          const t1000_caller* caller,
                           t1000_completion done,
                           void* user_data) {
   const std::string function = "call() of " + Quote(command);
@@ -235,6 +275,11 @@ t1000_status Plugin::Call(std::string_view command,
   if (!parsed) {
     return Refuse(function, "the parameters are not JSON");
   }
+  std::string problem;
+  const auto who = ReadCaller(caller, id_, problem);
+  if (!who) {
+    return Refuse(function, problem);
+  }
   // Locked until the registry has the call, so that RefuseCalls() leaves none
   // behind.
   std::lock_guard lock(mutex_);
@@ -242,7 +287,7 @@ t1000_status Plugin::Call(std::string_view command,
     return T1000_E_NOT_RUNNING;
   }
   registry_->Call(
-      id_, std::string(command), std::move(*parsed),
+      id_, *who, std::string(command), std::move(*parsed),
       [this, done, user_data](const CommandResult& result) {
         queue_.PostTask([done, user_data, failed = result.error.has_value(),
                          json = ToText(result.error ? ErrorJson(*result.error)
@@ -331,8 +376,10 @@ void Plugin::DeliverCommand(const CommandCall& call, CommandDone reply) {
     unanswered_[call.id] = std::move(reply);
   }
   queue_.PostTask([this, id = call.id, command = call.command,
-                   parameters = ToText(call.parameters)] {
-    functions_->on_command(self_, id, Borrow(command), Borrow(parameters));
+                   parameters = ToText(call.parameters), caller = call.caller] {
+    const t1000_caller who = Borrow(caller);
+    functions_->on_command(self_, id, Borrow(command), Borrow(parameters),
+                           &who);
   });
 }
 

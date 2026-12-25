@@ -111,7 +111,8 @@ class VisitPlugin final : public t1000::plugin::Plugin {
 
   void OnCommand(uint64_t call,
                  std::string_view,
-                 std::string_view parameters) override {
+                 std::string_view parameters,
+                 const t1000_caller&) override {
     Visit(host_, Json::parse(parameters)["url"],
           [host = host_, call](const Outcome& outcome) {
             host.Reply(call, outcome);

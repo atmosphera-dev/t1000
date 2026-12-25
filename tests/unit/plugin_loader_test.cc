@@ -68,8 +68,8 @@ TEST(FindEntryProblemTest, NamesWhatIsWrong) {
   EXPECT_TRUE(
       Contains(EntryProblem([](t1000_entry& entry) { entry.create = nullptr; }),
                "create()"));
-  for (const char* id :
-       {"", "One", "a.b", "call", "events", "session", "t1000", "tab"}) {
+  for (const char* id : {"", "One", "a.b", "call", "events", "command",
+                         "session", "t1000", "tab"}) {
     EXPECT_TRUE(Contains(
         EntryProblem([id](t1000_entry& entry) { entry.id = Borrow(id); }),
         "\"" + std::string(id) + "\""))

@@ -7,8 +7,10 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "alloy/abi_check.h"
+#include "config/config.h"
 #include "serve/options.h"
 
 namespace t1000 {
@@ -22,6 +24,14 @@ int Serve(const ServeOptions& options, const AbiStatus& abi);
 std::optional<std::filesystem::path> ChooseConfigFile(
     const std::string& given,
     const std::optional<std::filesystem::path>& standard);
+
+// The plugins to start, in this order. The one for MCP comes from
+// |own_directory|, if it is |built| and not turned off, or if it is turned on.
+// It is the last: agents then find the commands of all others.
+std::vector<PluginFile> ChoosePlugins(
+    const Config& config,
+    const std::filesystem::path& own_directory,
+    bool built);
 
 std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
                       size_t plugins);

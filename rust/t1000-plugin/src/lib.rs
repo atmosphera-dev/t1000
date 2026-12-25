@@ -36,11 +36,13 @@
 #![warn(missing_docs)]
 
 mod call;
+mod caller;
 mod glue;
 mod host;
 mod text;
 
 pub use call::Call;
+pub use caller::{Audience, Caller, CallerKind};
 #[doc(hidden)]
 pub use glue::{Entry, entry};
 pub use host::{Host, HostError, Outcome};

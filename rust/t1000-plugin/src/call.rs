@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::caller::Caller;
 use crate::host::{Host, HostError, Outcome};
 use crate::text::error_json;
 
@@ -8,14 +9,16 @@ use crate::text::error_json;
 pub struct Call {
     host: Host,
     number: u64,
+    caller: Caller,
     answered: bool,
 }
 
 impl Call {
-    pub(crate) fn new(host: Host, number: u64) -> Self {
+    pub(crate) fn new(host: Host, number: u64, caller: Caller) -> Self {
         Self {
             host,
             number,
+            caller,
             answered: false,
         }
     }
@@ -24,6 +27,11 @@ impl Call {
     /// `call.finished`.
     pub fn number(&self) -> u64 {
         self.number
+    }
+
+    /// For whom the command is called.
+    pub fn caller(&self) -> &Caller {
+        &self.caller
     }
 
     /// Answers with a result, a JSON object, or an error, for example from
