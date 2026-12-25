@@ -5,8 +5,9 @@ T1000 is an agent-first headless browser built on
 to do work on the web and to test web development. It has no windows of its own;
 people can watch, and help when the agent asks.
 
-**Status:** early development. Agents can open sessions and tabs over MCP and go
-to pages. They cannot read or use the pages yet.
+**Status:** early development. Agents can browse over MCP: read and use pages, take
+screenshots, and exchange files with them. There is no program yet with which a
+person can watch or help.
 
 ## Check your machine
 
@@ -89,8 +90,9 @@ start as a program and which finds the running T1000 by itself:
 {"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}
 ```
 
-The build puts it into `build/rust/release/`. See
-[docs/MCP-STDIO.md](docs/MCP-STDIO.md).
+The build puts it into `build/rust/release/`.
+[docs/AGENTS-GUIDE.md](docs/AGENTS-GUIDE.md) says how to set up the common clients
+and what the tools do; [docs/MCP-STDIO.md](docs/MCP-STDIO.md) is about the program.
 
 Clients that speak Streamable HTTP can connect directly. T1000 writes the address
 and an access token to `$XDG_RUNTIME_DIR/t1000/mcp.json`, which only you can read.

@@ -1,6 +1,11 @@
-T1000 is a browser for agents. It has no window.
-1. Open a session with session_open, open a tab in it with tab_open, and go to a page with tab_goto.
-2. Tabs of one session share cookies and logins. Sessions share nothing: open one for each separate task or login.
-3. Session and tab handles stay valid until they are closed, also after you reconnect. session_list shows all sessions, also those of other agents.
-4. When a call fails, its message says what to do next.
-5. Close your session with session_close when you are done.
+T1000 is a browser for agents. It has no window; a person can watch and help.
+1. Start: session_open, then tab_open, then tab_goto with read: true. You get the page as text, with a ref like "e12" for each element you can use.
+2. Act by ref: page_act with "press" for buttons, links, checkboxes and options, and "set-value" for fields. With read: true you also get the page as it is afterwards.
+3. "Done" means that the browser did it, not that the page has reacted. If the effect takes time, use wait instead of reading again and again.
+4. A stale ref means that the page has changed: read it again. Use page_screenshot for looks only; page_click at a position is for things without a ref.
+5. "events" in a result tells what happened since your last call: downloads, file pickers, crashes, what a person did.
+6. For a file picker, answer with files_answer. For a download, wait for the event "download.ended", then use download_read.
+7. When you need a person (captcha, login, a choice that is theirs), call help_ask, then wait with until "help-ended".
+8. If they will type a real password or anything else private, call blindfold_on before help_ask. You see nothing until they give the session back.
+9. Tabs of one session share cookies and logins; sessions share nothing. session_list shows all sessions, also those of other agents.
+10. When a call fails, its message says what to do next. Close your session with session_close when you are done.
