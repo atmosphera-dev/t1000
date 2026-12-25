@@ -139,6 +139,7 @@ ReadVideo ReadVideoFile(const std::string& path) {
   }
   const Owned<AVPacket> packet(av_packet_alloc());
   while (av_read_frame(file.get(), packet.get()) >= 0) {
+    video.packets.push_back(packet->pts);
     if (const auto decoder = decoders.find(packet->stream_index);
         decoder != decoders.end()) {
       Decode(*decoder->second, packet.get(), video);

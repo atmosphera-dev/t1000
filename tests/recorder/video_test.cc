@@ -300,6 +300,31 @@ TEST_F(RecorderVideoTest, PlaysSoundInStepWithThePictures) {
   EXPECT_NEAR(read.FindSoundMs(0.25), 60'000, 3);
 }
 
+TEST_F(RecorderVideoTest, PutsLateSoundBesideItsPictures) {
+  Gate gate;
+  VideoOptions options = EncodeAll();
+  options.webm.sound = true;
+  options.before_work = gate.AsHook();
+  Start(options);
+  constexpr int64_t kLate = 60'000;
+  for (int64_t time = 0; time < 3 * kSecond; time += 10'000) {
+    if (time % 40'000 == 0) {
+      video_->AddPicture(kStart + time, Paint(0));
+    }
+    if (time >= kLate) {
+      video_->AddSound(kStart + time - kLate, Beep(480));
+    }
+  }
+  gate.Open();
+  End(kStart + 3 * kSecond);
+  const std::vector<int64_t> packets = Read().packets;
+  EXPECT_GT(packets.size(), 200U);
+  for (size_t i = 1; i < packets.size(); ++i) {
+    // Times in the file are rounded to milliseconds.
+    ASSERT_GE(packets[i], packets[i - 1] - 1) << i;
+  }
+}
+
 TEST_F(RecorderVideoTest, PlaysOneChannelOnBothSides) {
   VideoOptions options = EncodeAll();
   options.webm.sound = true;

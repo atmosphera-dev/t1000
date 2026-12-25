@@ -348,6 +348,19 @@ TEST_F(RecorderHistoryTest, SkipsWhatItCannotRead) {
   EXPECT_TRUE(read.Compare(2, 3));
 }
 
+TEST_F(RecorderHistoryTest, ReadsNoPictureOutsideItsFolder) {
+  Start();
+  Step step = MakeStep(1, "a");
+  step.after = Paint(1);
+  history_->AddStep(step);
+  history_.reset();
+  std::ofstream(folder_ / "x.png") << "not a picture of this recording";
+  Append("{\"kind\":\"step\",\"number\":2,\"after\":\"../x\"}\n");
+  const HistoryReader read = Read();
+  EXPECT_TRUE(read.ReadPicture(1, When::kAfter));
+  EXPECT_FALSE(read.ReadPicture(2, When::kAfter));
+}
+
 TEST_F(RecorderHistoryTest, ReadsNothingWithoutAnIndex) {
   const TemporaryFolder other;
   EXPECT_FALSE(HistoryReader::Open(other.path()));

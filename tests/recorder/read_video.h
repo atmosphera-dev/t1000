@@ -32,6 +32,9 @@ struct ReadVideo {
   int64_t duration_ms = 0;  // 0 if the file does not say.
   std::vector<ReadPicture> pictures;
   std::vector<ReadSound> sounds;
+  // The times of all packets, in milliseconds, in the order they are in the
+  // file.
+  std::vector<int64_t> packets;
 
   std::vector<int64_t> Times() const;
   // When the left channel first is louder than |level|, or -1.
