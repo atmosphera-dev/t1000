@@ -122,30 +122,6 @@ inline bool OpenFilesReturnTo(size_t count) {
   return true;
 }
 
-// Alloy, but tests also get at its sessions, for input.
-class OpenEngine final : public Engine {
- public:
-  explicit OpenEngine(std::shared_ptr<TaskQueue> core) : alloy_(core) {}
-
-  std::shared_ptr<EngineSession> StartSession(
-      const EngineSessionOptions& options,
-      std::weak_ptr<EngineSessionEvents> events) override {
-    auto session = alloy_.StartSession(options, std::move(events));
-    latest_ = session;
-    return session;
-  }
-  bool OffersWriteProtection() const override {
-    return alloy_.OffersWriteProtection();
-  }
-
-  // The one started last, if it is still there. On the core thread.
-  std::shared_ptr<EngineSession> latest() const { return latest_.lock(); }
-
- private:
-  AlloyEngine alloy_;
-  std::weak_ptr<EngineSession> latest_;
-};
-
 class SessionTest : public testing::Test {
  protected:
   void SetUp() override {
@@ -166,8 +142,8 @@ class SessionTest : public testing::Test {
   void Start(const SessionManagerOptions& options) {
     ShutDown();
     core_.emplace();
-    engine_ = std::make_shared<OpenEngine>(core_->queue());
-    manager_.emplace(core_->queue(), engine_, options);
+    manager_.emplace(core_->queue(),
+                     std::make_shared<AlloyEngine>(core_->queue()), options);
     manager_->AddObserver([this](const SessionEvent& event) {
       std::lock_guard lock(mutex_);
       events_.push_back(event);
@@ -276,29 +252,19 @@ class SessionTest : public testing::Test {
     return result.Get();
   }
 
-  // Moves the mouse to the middle of the first tab of the session started last,
-  // and clicks if |click|. The tab must have loaded its page.
-  void PointAtFirstTab(const std::string& tab, bool click) {
+  // Moves the mouse to the middle of the tab, and clicks if |click|.
+  void PointAtMiddle(const std::string& tab, bool click) {
     const PictureResult now = LatestPicture(tab, {.fresh = true});
     ASSERT_FALSE(now.error);
     const PictureInfo& info = now.picture.page->info();
-    PointerInput input;
-    input.document = info.document;
-    input.generation = info.generation;
-    input.x = static_cast<int>(info.width / info.scale / 2);
-    input.y = static_cast<int>(info.height / info.scale / 2);
-    core_->queue()->Post([engine = engine_, input, click]() mutable {
-      constexpr EngineViewId kFirstView = 1;
-      const auto session = engine->latest();
-      ASSERT_TRUE(session);
-      EXPECT_NE(session->SendPointer(kFirstView, input), 0u);
-      if (click) {
-        input.action = PointerAction::kDown;
-        EXPECT_NE(session->SendPointer(kFirstView, input), 0u);
-        input.action = PointerAction::kUp;
-        EXPECT_NE(session->SendPointer(kFirstView, input), 0u);
-      }
-    });
+    const ViewPoint middle = {static_cast<int>(info.width / info.scale / 2),
+                              static_cast<int>(info.height / info.scale / 2)};
+    Pending<InputResult> result;
+    manager_->SendInput(
+        tab, "test",
+        click ? TabInput(ClickAt{middle}) : TabInput(PointAt{middle}),
+        result.Function());
+    EXPECT_FALSE(result.Get().error);
   }
 
   std::vector<SessionInfo> List() {
@@ -363,7 +329,6 @@ class SessionTest : public testing::Test {
   std::condition_variable changed_;
   std::vector<SessionEvent> events_;  // Guarded by |mutex_|.
   std::optional<CoreThread> core_;
-  std::shared_ptr<OpenEngine> engine_;
   std::optional<SessionManager> manager_;
 };
 

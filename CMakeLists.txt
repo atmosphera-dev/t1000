@@ -22,13 +22,20 @@ endfunction()
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
   src/core/task_queue.cc
+  src/core/utf8.cc
   src/files/byte_store.cc
   src/files/downloads.cc
   src/files/picked_files.cc
   src/files/session_files.cc
+  src/input/gestures.cc
+  src/input/input_queue.cc
+  src/input/keys.cc
+  src/input/tab_input.cc
+  src/page/actions.cc
   src/page/bounds.cc
   src/page/refs.cc
   src/page/roles.cc
+  src/page/scrolling.cc
   src/page/snapshot.cc
   src/page/text.cc
   src/page/tree.cc
@@ -63,6 +70,7 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/alloy_input.cc
   src/engine/alloy_page_requests.cc
   src/engine/alloy_page_update.cc
   src/engine/cursor_name.cc

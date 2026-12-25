@@ -14,6 +14,7 @@
 #include "fake_clock.h"
 #include "fake_engine.h"
 #include "page_builder.h"
+#include "print_input.h"
 #include "print_types.h"
 
 namespace t1000 {
@@ -1505,6 +1506,274 @@ TEST_F(SessionManagerTest, PassesTheCursorOn) {
   CloseTab(tab);
   Engine(0, [](auto& events) { events.OnCursorChanged(1, "text"); });
   EXPECT_EQ(events_.size(), 1u);
+}
+
+// Input.
+
+class PageInputTest : public PageReadingTest {
+ protected:
+  // Loads a page as document 1 with these elements, and draws it.
+  void LoadWith(std::vector<Element> elements) {
+    Load(1);
+    Describe(1, std::move(elements));
+    BringPicture(0, 1);
+  }
+
+  // The page, as it is when the view has this geometry.
+  void Describe(uint64_t geometry,
+                std::vector<Element> elements,
+                uint64_t incarnation = 1) {
+    ChangeGeometry(geometry);
+    Element root = Make(1, "rootWebArea", "", std::move(elements));
+    root.node.bounds = PageRect{0, 0, 800, 600};
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
+    update.geometry = geometry;
+    update.frames[0].incarnation = incarnation;
+    Send(update);
+  }
+
+  void ChangeGeometry(uint64_t geometry) {
+    Engine(0, [&](auto& events) { events.OnViewGeometry(1, geometry); });
+  }
+
+  void Reply(const std::string& outcome = "accepted") {
+    Engine(0, [&](auto& events) {
+      events.OnInputDone(1, fake(0).inputs.size(), outcome);
+    });
+  }
+
+  // Accepts everything until nothing more is sent. All that was sent, without
+  // the focus for the view.
+  std::vector<std::string> AcceptAll() {
+    size_t count;
+    do {
+      count = fake(0).inputs.size();
+      Reply();
+    } while (fake(0).inputs.size() > count);
+    std::vector<std::string> sent;
+    for (const auto& input : fake(0).inputs) {
+      if (!std::holds_alternative<FocusInput>(input.input)) {
+        sent.push_back(t1000::Describe(input.input));
+      }
+    }
+    return sent;
+  }
+
+  Answer<InputResult> Act(ElementAction action, const std::string& ref = "e1") {
+    Answer<InputResult> answer;
+    manager_->ActOnElement(tab_, "agent", {ref, action, "", {}},
+                           answer.Function());
+    Run();
+    return answer;
+  }
+
+  Answer<InputResult> SendTo(const std::string& tab, const TabInput& input) {
+    Answer<InputResult> answer;
+    manager_->SendInput(tab, "agent", input, answer.Function());
+    Run();
+    return answer;
+  }
+
+  static Element Placed(Element element, const PageRect& bounds) {
+    element.node.bounds = bounds;
+    return element;
+  }
+
+  uint64_t sequence_ = 0;
+};
+
+TEST_F(PageInputTest, ClicksOnceThePageIsDrawn) {
+  Load(1);
+  ChangeGeometry(4);
+  const auto answer = SendTo(tab_, ClickAt{{5, 6}});
+  EXPECT_TRUE(fake(0).inputs.empty());
+  BringPicture(0, 1);
+  ASSERT_EQ(fake(0).inputs.size(), 1u);
+  EXPECT_EQ(fake(0).inputs[0].source, "agent");
+  EXPECT_EQ(fake(0).inputs[0].document, 1u);
+  EXPECT_EQ(fake(0).inputs[0].geometry, 4u);
+  EXPECT_EQ(AcceptAll(),
+            (Calls{"move 5,6", "down 5,6 left x1 l", "up 5,6 left x1"}));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, SaysThatThePageHasNotDrawnAnything) {
+  Load(1);
+  const auto answer = SendTo(tab_, ClickAt{{5, 6}});
+  Pass(seconds(5));
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, InputError::kNoPicture);
+}
+
+TEST_F(PageInputTest, RefusesWhatCannotBeSent) {
+  EXPECT_EQ(SendTo("t-none", ClickAt{})->error, InputError::kUnknownTab);
+  EXPECT_EQ(SendTo(tab_, PressKeys{"Entr"})->error, InputError::kBadInput);
+  StartTab(session_);
+  EXPECT_EQ(SendTo(List().at(0).tabs.at(1).tab, ClickAt{})->error,
+            InputError::kNotReady);
+  Answer<InputResult> answer;
+  manager_->ActOnElement(tab_, "agent",
+                         {"e1", ElementAction::kSetValue, "\xff", {}},
+                         answer.Function());
+  Run();
+  EXPECT_EQ(answer->error, InputError::kBadInput);
+}
+
+TEST_F(PageInputTest, ActsOnAnElementByItsReference) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+  EXPECT_EQ(fake(0).inputs.back().geometry, 1u);
+}
+
+TEST_F(PageInputTest, TellsAStaleReferenceFromAnUnknownOne) {
+  LoadWith({Make(2, "button", "Save"), Make(3, "button", "Stop")});
+  Read();
+  Describe(1, {Make(3, "button", "Stop")});
+  const auto stale = Act(ElementAction::kPress, "e1");
+  AcceptAll();
+  EXPECT_EQ(stale->error, InputError::kStaleReference);
+  const auto unknown = Act(ElementAction::kPress, "e9");
+  AcceptAll();
+  EXPECT_EQ(unknown->error, InputError::kUnknownReference);
+}
+
+TEST_F(PageInputTest, WaitsWhileThePageIsDescribedAnew) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  ChangeGeometry(2);
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_TRUE(AcceptAll().empty());
+  Send([&] {
+    PageUpdate nothing = WholePage(++sequence_, {});
+    nothing.geometry = 2;
+    return nothing;
+  }());
+  EXPECT_TRUE(AcceptAll().empty());
+  EXPECT_FALSE(answer);
+  Describe(2, {Make(2, "button", "Save")}, /*incarnation=*/5);
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  const auto& sent = fake(0).inputs.back();
+  EXPECT_EQ(sent.geometry, 2u);
+  EXPECT_EQ(std::get<ElementInput>(sent.input).frame_incarnation, 5u);
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, ChoosesInADropDownList) {
+  const auto list = [](const std::string& state) {
+    return Make(2, "comboBoxSelect", "Size",
+                {Make(3, "menuListPopup", "",
+                      {Make(4, "menuListOption", "S"),
+                       Make(5, "menuListOption", "M")})})
+        .With([&](PageNode& node) { node.states = {state, "focusable"}; });
+  };
+  LoadWith({list("collapsed")});
+  ReadPageOptions options;
+  Read();
+  options.root = "e1";
+  Read(options);
+  const auto closed = Act(ElementAction::kPress, "e3");
+  EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "default main/5"}));
+  EXPECT_FALSE(closed->error);
+  Describe(1, {list("expanded")});
+  Act(ElementAction::kPress, "e2");
+  EXPECT_EQ(AcceptAll(),
+            (Calls{"focus main/2", "default main/5", "focus main/2",
+                   "default main/4", "collapse main/2"}));
+}
+
+TEST_F(PageInputTest, SelectsAllWithTheKeyboard) {
+  LoadWith({Make(2, "textField", "Name").With([](PageNode& node) {
+    node.states = {"editable", "focusable"};
+  })});
+  Read();
+  const auto answer = Act(ElementAction::kSelectText);
+  EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "key down 17 C",
+                                "key down 65 C", "key up 65 C", "key up 17"}));
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, ScrollsToWhereItPoints) {
+  const auto page = [](int scrolled) {
+    const Element button =
+        Placed(Make(2, "button", "Save"), {0, 1900.0 - scrolled, 20, 20});
+    return Placed(Make(3, "genericContainer", "", {button}), {0, 0, 800, 600})
+        .With([scrolled](PageNode& node) {
+          node.scrollable = true;
+          node.scroll_y = ScrollRange{scrolled, 0, 2000};
+        });
+  };
+  LoadWith({page(0)});
+  Read();
+  const auto answer = Act(ElementAction::kHover, "e2");
+  const Calls scrolls(3, "scroll-down main/3");
+  EXPECT_EQ(AcceptAll(), scrolls);
+  EXPECT_FALSE(answer) << "it is not there yet";
+  Describe(1, {page(480)});
+  EXPECT_EQ(AcceptAll(), scrolls) << "it is still on its way";
+  Describe(1, {page(1440)});
+  Calls all = scrolls;
+  all.push_back("move 10,470");
+  EXPECT_EQ(AcceptAll(), all);
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+
+  const auto twice = Act(ElementAction::kDoubleClick, "e2");
+  EXPECT_EQ(AcceptAll().size(), 9u);
+  EXPECT_FALSE(twice->error);
+  EXPECT_EQ(t1000::Describe(fake(0).inputs.back().input), "up 10,470 left x2");
+}
+
+TEST_F(PageInputTest, SaysThatAnElementCannotComeIntoView) {
+  LoadWith({Placed(Make(2, "button", "Save"), {0, 900, 20, 20})});
+  Read();
+  const auto answer = Act(ElementAction::kHover);
+  AcceptAll();
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, InputError::kNotOnScreen);
+}
+
+TEST_F(PageInputTest, EndsAsThePageChanges) {
+  LoadWith({Make(2, "button", "Save")});
+  const auto answer = SendTo(tab_, ClickAt{{5, 6}});
+  Reply();
+  Load(2);
+  Reply("retired");
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, InputError::kPageChanged);
+}
+
+TEST_F(PageInputTest, ReleasesTheKeysOfACallerThatIsGone) {
+  LoadWith({});
+  SendTo(tab_, PressKeys{"Shift", KeyStroke::kDown});
+  EXPECT_EQ(AcceptAll(), Calls{"key down 16 S"});
+  manager_->ReleaseInput(session_, "somebody else");
+  Run();
+  EXPECT_EQ(AcceptAll().size(), 1u);
+  manager_->ReleaseInput(session_, "agent");
+  manager_->ReleaseInput("s-none", "agent");
+  Run();
+  EXPECT_EQ(AcceptAll(), (Calls{"key down 16 S", "key up 16"}));
+}
+
+TEST_F(PageInputTest, EndsWithTheTabAndTheSession) {
+  LoadWith({});
+  const std::string other = OpenTab(session_);
+  const auto first = SendTo(tab_, ClickAt{{5, 6}});
+  const auto second = SendTo(other, ClickAt{{5, 6}});
+  CloseTab(tab_);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->error, InputError::kClosed);
+  EXPECT_EQ(SendTo(tab_, ClickAt{})->error, InputError::kClosed);
+  EXPECT_FALSE(second);
+  CloseSession(session_);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->error, InputError::kClosed);
 }
 
 }  // namespace

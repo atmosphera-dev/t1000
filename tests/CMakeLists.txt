@@ -6,10 +6,15 @@ include(GoogleTest)
 add_executable(t1000_core_tests
   unit/byte_store_test.cc
   unit/downloads_test.cc
+  unit/gestures_test.cc
   unit/ids_test.cc
+  unit/input_queue_test.cc
+  unit/keys_test.cc
   unit/picked_files_test.cc
+  unit/page_actions_test.cc
   unit/page_bounds_test.cc
   unit/page_refs_test.cc
+  unit/page_scrolling_test.cc
   unit/page_snapshot_test.cc
   unit/page_text_test.cc
   unit/page_tree_test.cc
@@ -19,7 +24,9 @@ add_executable(t1000_core_tests
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/tab_feed_test.cc
+  unit/tab_input_test.cc
   unit/task_queue_test.cc
+  unit/utf8_test.cc
   unit/view_geometry_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
@@ -36,6 +43,7 @@ find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 add_executable(t1000_unit_tests
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_input_test.cc
   unit/alloy_page_requests_test.cc
   unit/alloy_page_update_test.cc
   unit/arguments_test.cc
@@ -81,6 +89,7 @@ add_executable(t1000_session_tests
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
+  integration/input_test.cc
   integration/page_server.cc
   integration/page_test.cc
   integration/processes.cc

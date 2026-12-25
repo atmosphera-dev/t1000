@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "page/actions.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+#include <vector>
+
+#include "core/utf8.h"
+#include "page/bounds.h"
+
+namespace t1000 {
+namespace {
+
+bool Has(const std::vector<std::string>& words, std::string_view word) {
+  return std::find(words.begin(), words.end(), word) != words.end();
+}
+
+InputResult Unsupported(const std::string& why) {
+  return {InputError::kUnsupported, why};
+}
+
+SendIt Do(const PageTree& tree,
+          const NodePlace& place,
+          const std::string& action) {
+  ElementInput input;
+  input.frame = place.frame->id;
+  input.frame_incarnation = place.frame->incarnation;
+  input.node = place.node->id;
+  input.node_incarnation = place.node->incarnation;
+  input.action = action;
+  return {input, tree.geometry()};
+}
+
+StepResult SetValue(const PageTree& tree,
+                    const NodePlace& place,
+                    const std::string& value) {
+  const PageNode& node = *place.node;
+  if (node.restriction == Restriction::kReadOnly) {
+    return Unsupported("it is read-only");
+  }
+  if (node.role == "comboBoxSelect") {
+    return Unsupported("press one of its options instead");
+  }
+  if (!Has(node.actions, "setValue") && !Has(node.states, "editable")) {
+    return Unsupported("it holds no value that can be set");
+  }
+  SendIt send = Do(tree, place, "set-value");
+  std::get<ElementInput>(send.input).value = value;
+  return send;
+}
+
+StepResult SelectText(const PageTree& tree,
+                      const NodePlace& place,
+                      const std::optional<TextRange>& range) {
+  const PageNode& node = *place.node;
+  if (!Has(node.states, "editable")) {
+    return Unsupported("it holds no text that can be edited");
+  }
+  if (!range) {
+    return Do(tree, place, "focus");
+  }
+  if (Has(node.states, "richlyEditable")) {
+    return Unsupported("parts can be selected in plain text fields only");
+  }
+  const int length = static_cast<int>(CountUtf16(node.value));
+  if (range->start < 0 || range->end < range->start || range->end > length) {
+    return InputResult{InputError::kBadInput,
+                       "the text has " + std::to_string(length) + " units"};
+  }
+  SendIt send = Do(tree, place, "selection");
+  auto& input = std::get<ElementInput>(send.input);
+  input.selection_start = range->start;
+  input.selection_end = range->end;
+  return send;
+}
+
+// Alloy's "expand" is a click, which would close what is open.
+StepResult Open(const PageTree& tree, const NodePlace& place, bool open) {
+  const std::vector<std::string>& states = place.node->states;
+  if (Has(states, open ? "expanded" : "collapsed")) {
+    return NothingToDo();
+  }
+  if (Has(states, open ? "collapsed" : "expanded")) {
+    return Do(tree, place, open ? "expand" : "collapse");
+  }
+  return Unsupported("it does not open or close");
+}
+
+StepResult Step(const PageTree& tree,
+                const NodePlace& place,
+                const std::string& action) {
+  return Has(place.node->actions, action)
+             ? StepResult(Do(tree, place, action))
+             : Unsupported("its value does not go in steps");
+}
+
+}  // namespace
+
+StepResult ActOn(const PageTree& tree,
+                 const NodePlace& place,
+                 const ElementOperation& operation) {
+  if (place.node->restriction == Restriction::kDisabled) {
+    return Unsupported("it is disabled");
+  }
+  switch (operation.action) {
+    case ElementAction::kPress:
+      return Do(tree, place, "default");
+    case ElementAction::kFocus:
+      return Has(place.node->states, "focusable")
+                 ? StepResult(Do(tree, place, "focus"))
+                 : Unsupported("it cannot have the focus");
+    case ElementAction::kSetValue:
+      return SetValue(tree, place, operation.value);
+    case ElementAction::kSelectText:
+      return SelectText(tree, place, operation.range);
+    case ElementAction::kExpand:
+      return Open(tree, place, true);
+    case ElementAction::kCollapse:
+      return Open(tree, place, false);
+    case ElementAction::kIncrement:
+      return Step(tree, place, "increment");
+    case ElementAction::kDecrement:
+      return Step(tree, place, "decrement");
+    case ElementAction::kScrollIntoView:
+    case ElementAction::kHover:
+    case ElementAction::kDoubleClick:
+      break;
+  }
+  return Unsupported("it needs the pointer");
+}
+
+NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place) {
+  if (place.node->role != "menuListOption") {
+    return {};
+  }
+  NodePlace above = tree.ParentOf(place);
+  while (above && above.node->role != "comboBoxSelect") {
+    above = tree.ParentOf(above);
+  }
+  return above;
+}
+
+std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place) {
+  const auto part = PartInView(tree, place);
+  if (!part) {
+    return std::nullopt;
+  }
+  return ViewPoint{static_cast<int>(std::floor(part->x + part->width / 2)),
+                   static_cast<int>(std::floor(part->y + part->height / 2))};
+}
+
+}  // namespace t1000

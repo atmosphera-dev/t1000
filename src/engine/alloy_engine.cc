@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/alloy_input.h"
 #include "engine/alloy_page_requests.h"
 #include "engine/alloy_page_update.h"
 #include "engine/cursor_name.h"
@@ -65,18 +66,6 @@ PictureInfo DescribeFrame(AlloyGuestFrame& frame, double scale) {
   info.stride = frame.GetStride();
   info.scale = scale;
   return info;
-}
-
-const char* ActionName(PointerAction action) {
-  switch (action) {
-    case PointerAction::kMove:
-      return "move";
-    case PointerAction::kDown:
-      return "down";
-    case PointerAction::kUp:
-      return "up";
-  }
-  return "";
 }
 
 const char* StorageModeName(StorageMode storage) {
@@ -300,24 +289,6 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  uint64_t SendPointer(EngineViewId id, const PointerInput& input) override {
-    const auto found = views_.find(id);
-    const CefRefPtr<AlloyGuestStream> stream =
-        found != views_.end() && found->second.ready
-            ? found->second.view->GetStream()
-            : nullptr;
-    if (!stream) {
-      return 0;
-    }
-    const bool moves = input.action == PointerAction::kMove;
-    const bool presses = input.action == PointerAction::kDown;
-    return stream->SendPointer(
-        "t1000", input.document, input.generation,
-        input.surface == Surface::kPage ? 0 : 1, input.x, input.y,
-        ActionName(input.action), MBT_LEFT, moves ? 0 : 1,
-        presses ? EVENTFLAG_LEFT_MOUSE_BUTTON : EVENTFLAG_NONE, 0);
-  }
-
   void CloseView(EngineViewId view) override {
     const auto found = views_.find(view);
     if (found == views_.end()) {
@@ -343,6 +314,20 @@ class AlloySession final : public EngineSession,
 
   void HandlePageRequests(std::weak_ptr<PageRequests> requests) override {
     requests_ = std::move(requests);
+  }
+
+  uint64_t SendInput(EngineViewId view,
+                     const std::string& source,
+                     uint64_t document,
+                     uint64_t geometry,
+                     const Input& input) override {
+    const auto found = views_.find(view);
+    if (found == views_.end() || !found->second.ready) {
+      return 0;
+    }
+    return SendAlloyInput(*found->second.view,
+                          {source, document, geometry, found->second.drop_down},
+                          input);
   }
 
   void AnnounceClipboardChange() override {
@@ -401,10 +386,15 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  void ViewConfigured(EngineViewId id, const ViewSize& size) {
+  void ViewConfigured(EngineViewId id,
+                      uint64_t generation,
+                      const ViewSize& size) {
     const auto found = views_.find(id);
     if (found == views_.end() || found->second.closing) {
       return;
+    }
+    if (const auto receiver = events()) {
+      receiver->OnViewGeometry(id, generation);
     }
     View& view = found->second;
     if (!view.geometry.Reached(size)) {
@@ -429,6 +419,13 @@ class AlloySession final : public EngineSession,
 
   // Alloy tells of the page and of the end of the view on different threads, so
   // these may come after the end. Then nobody wants to know.
+  void DropDownMoved(EngineViewId id, const std::optional<ViewRect>& bounds) {
+    const auto found = views_.find(id);
+    if (found != views_.end()) {
+      found->second.drop_down = bounds;
+    }
+  }
+
   void PageUpdated(EngineViewId id, PageUpdate update) {
     PageAnswered(id);
     const auto receiver = events();
@@ -467,6 +464,7 @@ class AlloySession final : public EngineSession,
 
     CefRefPtr<AlloyGuestView> view;  // Null until Alloy has created it.
     ViewGeometry geometry;
+    std::optional<ViewRect> drop_down;
     bool configured;         // It has its size, or does not stream.
     bool described = false;  // Alloy has begun to describe its page.
     bool ready = false;
@@ -601,8 +599,8 @@ void StreamBridge::OnConfigured(uint64_t generation,
   scale_ = scale;
   const ViewSize size{width, height, scale};
   stream_->OnGeometry(generation, size);
-  bridge_.Post([id = id_, size](AlloySession& session) {
-    session.ViewConfigured(id, size);
+  bridge_.Post([id = id_, generation, size](AlloySession& session) {
+    session.ViewConfigured(id, generation, size);
   });
 }
 
@@ -614,10 +612,14 @@ void StreamBridge::OnFrame(CefRefPtr<AlloyGuestFrame> frame) {
 }
 
 void StreamBridge::OnPopup(bool visible, const CefRect& bounds, uint64_t) {
-  stream_->OnDropDown(visible
-                          ? std::optional(ViewRect{bounds.x, bounds.y,
-                                                   bounds.width, bounds.height})
-                          : std::nullopt);
+  const auto list = visible
+                        ? std::optional(ViewRect{bounds.x, bounds.y,
+                                                 bounds.width, bounds.height})
+                        : std::nullopt;
+  stream_->OnDropDown(list);
+  bridge_.Post([id = id_, list](AlloySession& session) {
+    session.DropDownMoved(id, list);
+  });
 }
 
 void StreamBridge::OnUnavailable() {

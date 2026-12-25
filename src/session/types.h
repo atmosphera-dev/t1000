@@ -14,6 +14,8 @@
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
+#include "input/tab_input.h"
+#include "page/actions.h"
 #include "page/snapshot.h"
 
 namespace t1000 {

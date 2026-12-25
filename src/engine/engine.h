@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/input.h"
 #include "engine/page_requests.h"
 #include "engine/page_update.h"
 #include "engine/view_geometry.h"
@@ -52,20 +53,6 @@ struct ProtectionReached {
   std::string scratch;
   std::string sandbox;
   std::string limits;
-};
-
-// The left mouse button, or the mouse without one.
-enum class PointerAction { kMove, kDown, kUp };
-
-struct PointerInput {
-  // As in the picture that shows the target. The engine refuses input for a
-  // view that has changed since.
-  uint64_t document = 0;
-  uint64_t generation = 0;
-  Surface surface = Surface::kPage;
-  int x = 0;  // In CSS pixels from the corner of the surface.
-  int y = 0;
-  PointerAction action = PointerAction::kMove;
 };
 
 // In CSS pixels from the upper left corner of the view.
@@ -134,8 +121,11 @@ class EngineSessionEvents {
   virtual void OnViewResized(EngineViewId, const ViewSize&) {}
   // The mouse cursor over the view, as its CSS name or "custom".
   virtual void OnCursorChanged(EngineViewId, const std::string&) {}
-  // What became of input: "accepted" if the browser took it, which does not say
-  // that the page reacted.
+  // For those who send input. The generation the view has now; see
+  // EngineViewStream::OnGeometry().
+  virtual void OnViewGeometry(EngineViewId, uint64_t) {}
+  // Once for each number that SendInput() returned: "accepted", or why the
+  // engine did not pass it on. Accepted does not mean that the page reacted.
   virtual void OnInputDone(EngineViewId,
                            uint64_t /*input*/,
                            const std::string& /*outcome*/) {}
@@ -163,10 +153,6 @@ class EngineSession {
   // OnViewResized() follows. If the size is changed again before that, only the
   // last one counts. Asking for the size the view has makes a new picture.
   virtual void ResizeView(EngineViewId view, const ViewSize& size) = 0;
-  // An ID that grows with every input in this view, for OnInputDone(), or 0 if
-  // the engine did not take it.
-  virtual uint64_t SendPointer(EngineViewId view,
-                               const PointerInput& input) = 0;
   virtual void CloseView(EngineViewId view) = 0;
   // Pages may delay this.
   virtual void Close() = 0;
@@ -176,6 +162,15 @@ class EngineSession {
   // Who takes the requests of pages in the views created from now on. Without
   // it, or once it is gone, the engine refuses them.
   virtual void HandlePageRequests(std::weak_ptr<PageRequests> requests) = 0;
+  // |document| and |geometry| are what the input is meant for. If the view has
+  // others by then, the engine drops it. Returns the number of the receipt, or
+  // 0 if there will be none, because the view is not ready or the input is no
+  // good. |source| says who sends it and must not be empty.
+  virtual uint64_t SendInput(EngineViewId view,
+                             const std::string& source,
+                             uint64_t document,
+                             uint64_t geometry,
+                             const Input& input) = 0;
   // Tells the pages of all views that the clipboard has changed.
   virtual void AnnounceClipboardChange() = 0;
 

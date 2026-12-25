@@ -369,7 +369,7 @@ TEST_F(SessionTest, TellsTheCursorOverALink) {
   ASSERT_NE(session, "");
   const std::string tab = OpenTab(session);
   ExpectLoads(tab, "/link", "link");
-  PointAtFirstTab(tab, false);
+  PointAtMiddle(tab, false);
   const SessionEvent event = WaitForEvent(SessionEvent::Kind::kCursorChanged);
   EXPECT_EQ(event.tab, tab);
   EXPECT_EQ(event.cursor, "pointer");

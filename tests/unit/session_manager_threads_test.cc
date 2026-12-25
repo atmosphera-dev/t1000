@@ -64,7 +64,6 @@ class QuickSession final : public EngineSession {
   void ResizeView(EngineViewId view, const ViewSize& size) override {
     Send([view, size](auto& receiver) { receiver.OnViewResized(view, size); });
   }
-  uint64_t SendPointer(EngineViewId, const PointerInput&) override { return 0; }
   void CloseView(EngineViewId view) override {
     Send([view](auto& receiver) { receiver.OnViewClosed(view, "closed"); });
   }
@@ -73,6 +72,13 @@ class QuickSession final : public EngineSession {
   }
   void Terminate() override {}
   void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
+  uint64_t SendInput(EngineViewId,
+                     const std::string&,
+                     uint64_t,
+                     uint64_t,
+                     const Input&) override {
+    return 0;
+  }
   void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}

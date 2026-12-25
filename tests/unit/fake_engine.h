@@ -43,12 +43,19 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("resize " + std::to_string(size.width) + "x" +
                     std::to_string(size.height));
   }
-  uint64_t SendPointer(EngineViewId, const PointerInput&) override { return 0; }
   void CloseView(EngineViewId) override { calls.push_back("close view"); }
   void Close() override { calls.push_back("close"); }
   void Terminate() override { calls.push_back("terminate"); }
   void HandlePageRequests(std::weak_ptr<PageRequests> receiver) override {
     page_requests_ = std::move(receiver);
+  }
+  uint64_t SendInput(EngineViewId,
+                     const std::string& source,
+                     uint64_t document,
+                     uint64_t geometry,
+                     const Input& input) override {
+    inputs.push_back({source, document, geometry, input});
+    return takes_input ? inputs.size() : 0;
   }
   void AnnounceClipboardChange() override {
     calls.push_back("clipboard changed");
@@ -67,6 +74,14 @@ class FakeEngineSession final : public EngineSession {
   bool accepts = true;
   bool creates_views = true;
   bool accepts_urls = true;
+  bool takes_input = true;
+  struct SentInput {
+    std::string source;
+    uint64_t document = 0;
+    uint64_t geometry = 0;
+    Input input;
+  };
+  std::vector<SentInput> inputs;  // The number of the first one is 1.
   std::vector<std::string> calls;
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.

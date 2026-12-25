@@ -86,6 +86,23 @@ class SessionManager {
   void GetFeed(const std::string& tab,
                std::function<void(const std::shared_ptr<TabFeed>&)> done);
 
+  // Input. The operations of a session run one after the other, whoever sends
+  // them, and each waits until its page has drawn something. |caller| tells
+  // callers apart, for what they hold. Completes when the browser has taken all
+  // of it, which does not mean that the page reacted.
+  void SendInput(const std::string& tab,
+                 const std::string& caller,
+                 const TabInput& input,
+                 std::function<void(const InputResult&)> done);
+  // Does something to an element that ReadPage() told of.
+  void ActOnElement(const std::string& tab,
+                    const std::string& caller,
+                    const ElementOperation& operation,
+                    std::function<void(const InputResult&)> done);
+  // The caller has gone away: lets go of the keys and buttons it holds, and
+  // drops what it sent and has not begun.
+  void ReleaseInput(const std::string& session, const std::string& caller);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to

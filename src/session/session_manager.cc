@@ -12,6 +12,7 @@
 
 #include "page/bounds.h"
 #include "page/refs.h"
+#include "page/scrolling.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
 #include "session/ids.h"
@@ -26,6 +27,7 @@ using NavigationDone = std::function<void(const NavigationResult&)>;
 using FilesDone = std::function<void(const std::shared_ptr<SessionFiles>&)>;
 using PictureDone = std::function<void(const PictureResult&)>;
 using FeedDone = std::function<void(const std::shared_ptr<TabFeed>&)>;
+using InputDone = std::function<void(const InputResult&)>;
 using CloseDone = std::function<void(const CloseResult&)>;
 
 struct Session;
@@ -58,6 +60,7 @@ struct Tab {
   std::map<uint64_t, PageReader> readers;
   std::optional<TaskQueue::TaskId> silence_timer;  // While there are readers.
   uint64_t loaded_document = 0;  // The latest one that has loaded.
+  uint64_t geometry = 0;         // The view's generation.
   // A page of which not all was described in time, so nobody waits for the rest
   // again.
   uint64_t incomplete_document = 0;
@@ -76,6 +79,7 @@ struct Session {
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
   std::shared_ptr<SessionFiles> files;
+  std::shared_ptr<InputQueue> input;
   std::map<EngineViewId, Tab> tabs;  // View IDs grow, so this is in order.
   EngineViewId last_view = 0;
   TaskQueue::TimePoint last_use;
@@ -166,6 +170,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     session.events = std::move(events);
     session.files = MakeFiles(handle);
     session.engine->HandlePageRequests(session.files);
+    session.input = std::make_shared<InputQueue>(
+        core_, std::make_unique<InputHost>(*this, handle), options_.page_limit);
     session.last_use = core_->Now();
     StartIdleTimer(session, options_.idle_timeout);
   }
@@ -310,6 +316,38 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         });
   }
 
+  void SendInput(const std::string& handle,
+                 const std::string& caller,
+                 const TabInput& input,
+                 const InputDone& done) {
+    const auto made = MakeInputs(input);
+    if (const auto* const failed = std::get_if<InputResult>(&made)) {
+      return Report(done, *failed);
+    }
+    QueueInput(handle, caller, done, [&](Session&, Tab&) {
+      return MakeSteps(std::get<std::vector<Input>>(made));
+    });
+  }
+
+  void ActOnElement(const std::string& handle,
+                    const std::string& caller,
+                    const ElementOperation& operation,
+                    const InputDone& done) {
+    if (!IsInputText(operation.value)) {
+      return Report(done, InputResult{InputError::kBadInput,
+                                      "the value is too long or not UTF-8"});
+    }
+    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
+      return StepsFor(session.handle, tab.view, operation);
+    });
+  }
+
+  void ReleaseInput(const std::string& handle, const std::string& caller) {
+    if (Session* const session = FindSession(handle)) {
+      session->input->ReleaseCaller(caller);
+    }
+  }
+
   void LatestPicture(const std::string& handle,
                      const PictureWish& wish,
                      PictureDone done) {
@@ -355,6 +393,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     session->last_use = core_->Now();
     FinishWork(*tab, OpenTabError::kClosed, NavigationOutcome::kClosed);
+    session->input->EndView(tab->view);
     session->engine->CloseView(tab->view);
   }
 
@@ -460,9 +499,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     void OnTitleChanged(EngineViewId view,
                         uint64_t document,
                         const std::string& title) override {
-      ForTab(view, [&](State&, Session&, Tab& tab) {
+      ForTab(view, [&](State&, Session& session, Tab& tab) {
         tab.title_document = document;
         tab.title = title;
+        session.input->Changed(view);
       });
     }
     void OnNavigationComplete(EngineViewId view,
@@ -476,6 +516,19 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     void OnPageUpdate(EngineViewId view, PageUpdate update) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.PageUpdated(session, tab, std::move(update));
+      });
+    }
+    void OnViewGeometry(EngineViewId view, uint64_t geometry) override {
+      ForTab(view, [&](State&, Session& session, Tab& tab) {
+        tab.geometry = geometry;
+        session.input->Changed(view);
+      });
+    }
+    void OnInputDone(EngineViewId view,
+                     uint64_t input,
+                     const std::string& outcome) override {
+      ForSession([&](State&, Session& session) {
+        session.input->Receipt(view, input, outcome);
       });
     }
     void OnPageUpdateLost(EngineViewId view) override {
@@ -534,6 +587,174 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     };
     return std::make_shared<SessionFiles>(options_.download_limit,
                                           std::move(callbacks));
+  }
+
+  // The tabs of one session, for its input. The session owns the queue, and the
+  // queue owns this, so both are there while it is used.
+  class InputHost final : public InputQueue::Host {
+   public:
+    InputHost(State& state, std::string session)
+        : state_(state), session_(std::move(session)) {}
+
+    uint64_t DocumentOf(EngineViewId view) override {
+      return CurrentDocument(session().tabs.at(view));
+    }
+    uint64_t GeometryOf(EngineViewId view) override {
+      return session().tabs.at(view).geometry;
+    }
+    void AskForPicture(EngineViewId view, uint64_t document) override {
+      session().tabs.at(view).feed->WhenPicture(
+          {document, false},
+          [core = state_.core_, weak = state_.weak_from_this(),
+           handle = session_, view,
+           document](const std::optional<FeedPicture>& picture) {
+            if (!picture) {
+              return;
+            }
+            core->Post([weak, handle, view, document] {
+              const auto state = weak.lock();
+              Session* const found =
+                  state ? state->FindSession(handle) : nullptr;
+              if (found) {
+                found->input->Drawn(view, document);
+              }
+            });
+          });
+    }
+    uint64_t Send(EngineViewId view,
+                  const std::string& caller,
+                  uint64_t document,
+                  uint64_t geometry,
+                  const Input& input) override {
+      return session().engine->SendInput(
+          view, caller.empty() ? "t1000" : caller, document, geometry, input);
+    }
+
+   private:
+    Session& session() { return state_.sessions_.at(session_); }
+
+    State& state_;
+    const std::string session_;
+  };
+
+  // The newest page the engine has told anything about.
+  static uint64_t CurrentDocument(const Tab& tab) {
+    return std::max(
+        {tab.title_document, tab.loaded_document, tab.page.document()});
+  }
+
+  // Queues what |make_steps| returns for an open tab.
+  void QueueInput(
+      const std::string& handle,
+      const std::string& caller,
+      const InputDone& done,
+      const std::function<std::vector<InputStep>(Session&, Tab&)>& make_steps) {
+    const auto [session, tab] = FindTab(handle);
+    if (!tab) {
+      return Report(
+          done, InputResult{ended_.contains(handle) ? InputError::kClosed
+                                                    : InputError::kUnknownTab,
+                            ""});
+    }
+    if (tab->state != LifeState::kOpen) {
+      return Report(done, InputResult{tab->state == LifeState::kStarting
+                                          ? InputError::kNotReady
+                                          : InputError::kClosed,
+                                      ""});
+    }
+    session->last_use = core_->Now();
+    session->input->Add(tab->view, caller, make_steps(*session, *tab), done);
+  }
+
+  using ElementStep = std::function<StepResult(const PageTree&, NodePlace)>;
+
+  // A step that needs the element as it is now.
+  InputStep WithElement(const std::string& session,
+                        EngineViewId view,
+                        const std::string& ref,
+                        ElementStep step) {
+    return [this, session, view, ref, step = std::move(step)]() -> StepResult {
+      const Tab& tab = sessions_.at(session).tabs.at(view);
+      const RefResult found = Resolve(tab, ref);
+      if (found.state == RefState::kUnknown) {
+        return InputResult{InputError::kUnknownReference, ""};
+      }
+      // While the page is described anew, it may just not be there yet.
+      const bool is_current = !tab.page.stale() && tab.page.Root() &&
+                              tab.page.geometry() == tab.geometry;
+      if (found.state == RefState::kStale) {
+        return is_current && tab.page.HasAllFrames()
+                   ? StepResult(InputResult{InputError::kStaleReference, ""})
+                   : AskAgain{InputError::kStaleReference};
+      }
+      return is_current ? step(tab.page, found.place) : AskAgain();
+    };
+  }
+
+  std::vector<InputStep> StepsFor(const std::string& session,
+                                  EngineViewId view,
+                                  const ElementOperation& operation) {
+    const auto element = [&](ElementStep step) {
+      return WithElement(session, view, operation.ref, std::move(step));
+    };
+    const auto act =
+        element([operation](const PageTree& tree, NodePlace place) {
+          return ActOn(tree, place, operation);
+        });
+    switch (operation.action) {
+      case ElementAction::kPress:
+        return {element(ForChoice(ElementAction::kFocus)), act,
+                element(ForChoice(ElementAction::kCollapse))};
+      case ElementAction::kSelectText: {
+        std::vector<InputStep> steps = {act};
+        if (!operation.range) {
+          const std::vector<InputStep> keys = MakeSteps(
+              MakeKeyInput(*ParseKeys("Control+a"), KeyStroke::kPress));
+          steps.insert(steps.end(), keys.begin(), keys.end());
+        }
+        return steps;
+      }
+      case ElementAction::kScrollIntoView:
+      case ElementAction::kHover:
+      case ElementAction::kDoubleClick:
+        break;
+      default:
+        return {act};
+    }
+    std::vector<InputStep> steps = {element(ScrollIntoView())};
+    if (operation.action == ElementAction::kScrollIntoView) {
+      return steps;
+    }
+    const auto point = std::make_shared<ViewPoint>();
+    steps.push_back(
+        element([point](const PageTree& tree, NodePlace place) -> StepResult {
+          const auto now = PointOn(tree, place);
+          if (!now) {
+            return AskAgain{InputError::kNotOnScreen};
+          }
+          *point = *now;
+          return NothingToDo();
+        }));
+    const int clicks = operation.action == ElementAction::kHover ? 0 : 2;
+    const size_t count = MakeClick({}, MouseButton::kLeft, clicks).size();
+    for (size_t i = 0; i < count; ++i) {
+      steps.push_back([point, clicks, i]() -> StepResult {
+        return SendIt{MakeClick(*point, MouseButton::kLeft, clicks)[i]};
+      });
+    }
+    return steps;
+  }
+
+  // Does |action| to the drop-down list, if the element is an option of one. A
+  // list has the focus while one chooses, and closes after it.
+  static ElementStep ForChoice(ElementAction action) {
+    return [action](const PageTree& tree, NodePlace place) -> StepResult {
+      const NodePlace choice = ChoiceOf(tree, place);
+      if (!choice) {
+        return NothingToDo();
+      }
+      return ActOn(tree, choice, {"", action, "", {}});
+    };
   }
 
   // What the engine says:
@@ -628,6 +849,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                         int status) {
     if (status >= 0) {
       tab.loaded_document = std::max(tab.loaded_document, document);
+      session.input->Changed(tab.view);
     }
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
@@ -663,6 +885,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       WakeReaders(session, tab);
     }
     WatchForSilence(session, tab);
+    session.input->Changed(tab.view);
   }
 
   // Alloy sometimes stops telling about a page before it has told what is on
@@ -872,6 +1095,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     session.end_reason = reason;
     StopTimer(session.idle_timer);
     session.files->End();
+    session.input->End();
     const bool failed = reason == EndReason::kFailed;
     if (session.opened && !failed) {
       ReportOpened(session, OpenSessionError::kClosed);
@@ -916,6 +1140,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       Report(done, CloseResult{true, session.forced});
     }
     session.files->RemoveTab(tab.view);
+    session.input->EndView(tab.view);
     ended_.insert(tab.handle);
     tabs_.erase(tab.handle);
     session.tabs.erase(EngineViewId(tab.view));
@@ -1152,6 +1377,31 @@ void SessionManager::LocateElement(
     std::function<void(const LocateResult&)> done) {
   core_->Post([state = state_, tab, ref, done = std::move(done)] {
     state->LocateElement(tab, ref, done);
+  });
+}
+
+void SessionManager::SendInput(const std::string& tab,
+                               const std::string& caller,
+                               const TabInput& input,
+                               InputDone done) {
+  core_->Post([state = state_, tab, caller, input, done = std::move(done)] {
+    state->SendInput(tab, caller, input, done);
+  });
+}
+
+void SessionManager::ActOnElement(const std::string& tab,
+                                  const std::string& caller,
+                                  const ElementOperation& operation,
+                                  InputDone done) {
+  core_->Post([state = state_, tab, caller, operation, done = std::move(done)] {
+    state->ActOnElement(tab, caller, operation, done);
+  });
+}
+
+void SessionManager::ReleaseInput(const std::string& session,
+                                  const std::string& caller) {
+  core_->Post([state = state_, session, caller] {
+    state->ReleaseInput(session, caller);
   });
 }
 
