@@ -145,6 +145,14 @@ void SessionRecording::ShowPicture(const std::string& name,
   }
 }
 
+void SessionRecording::PlaySound(const std::string& tab,
+                                 int64_t time_us,
+                                 Sound sound) {
+  if (tab == active_) {
+    recording_->AddSound(time_us, std::move(sound));
+  }
+}
+
 void SessionRecording::HidePicture(const std::string& name) {
   WriteAll();
   if (const auto tab = tabs_.find(name); tab != tabs_.end()) {

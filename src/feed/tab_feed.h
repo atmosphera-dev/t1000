@@ -15,6 +15,7 @@
 
 #include "engine/engine.h"
 #include "feed/picture.h"
+#include "feed/sound.h"
 
 namespace t1000 {
 
@@ -72,6 +73,13 @@ class TabFeed final : public EngineViewStream {
   };
   News Take(SubscriberId subscriber);
 
+  // |take| gets every piece of sound from now on, and null when the tab ends.
+  // That may be at once. After StopListening(), a call that has begun may still
+  // go on.
+  using SoundTaker = std::function<void(const std::shared_ptr<const Sound>&)>;
+  SubscriberId Listen(SoundTaker take);
+  void StopListening(SubscriberId listener);
+
   // The tab has ended. Lets go of its pictures; others may still hold them.
   void End();
 
@@ -79,6 +87,7 @@ class TabFeed final : public EngineViewStream {
   void OnGeometry(uint64_t generation, const ViewSize& size) override;
   void OnDropDown(const std::optional<ViewRect>& bounds) override;
   void OnPicture(const PictureInfo& info, const PixelReader& read) override;
+  void OnSound(const SoundInfo& info, const SampleReader& read) override;
 
  private:
   struct Subscriber {
@@ -110,6 +119,7 @@ class TabFeed final : public EngineViewStream {
   SubscriberId last_subscriber_ = 0;
   std::map<SubscriberId, Subscriber> subscribers_;
   std::vector<Waiter> waiters_;
+  std::map<SubscriberId, SoundTaker> listeners_;
 };
 
 }  // namespace t1000

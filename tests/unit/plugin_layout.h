@@ -68,6 +68,18 @@
   OFFSET(t1000_pictures_api, follow, 8);        \
   OFFSET(t1000_pictures_api, unfollow, 16);     \
   OFFSET(t1000_pictures_api, take, 24);         \
-  OFFSET(t1000_pictures_api, release, 32);
+  OFFSET(t1000_pictures_api, release, 32);      \
+  SIZE(t1000_sound, 32);                        \
+  OFFSET(t1000_sound, time_us, 0);              \
+  OFFSET(t1000_sound, samples, 8);              \
+  OFFSET(t1000_sound, rate, 16);                \
+  OFFSET(t1000_sound, channels, 20);            \
+  OFFSET(t1000_sound, frames, 24);              \
+  OFFSET(t1000_sound, reserved, 28);            \
+  SIZE(t1000_sound_api, 24);                    \
+  OFFSET(t1000_sound_api, struct_size, 0);      \
+  OFFSET(t1000_sound_api, reserved, 4);         \
+  OFFSET(t1000_sound_api, listen, 8);           \
+  OFFSET(t1000_sound_api, unlisten, 16);
 
 #endif /* T1000_TESTS_UNIT_PLUGIN_LAYOUT_H_ */

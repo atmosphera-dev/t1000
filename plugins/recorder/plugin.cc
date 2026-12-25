@@ -23,6 +23,7 @@
 #include "store.h"
 #include "t1000/pictures.hpp"
 #include "t1000/plugin.hpp"
+#include "t1000/sound.hpp"
 #include "worker.h"
 
 namespace t1000::recorder {
@@ -30,6 +31,7 @@ namespace {
 
 using plugin::Host;
 using plugin::Pictures;
+using plugin::Sounds;
 
 std::string FolderFrom(std::string_view config) {
   const Json json = Json::parse(config);
@@ -96,11 +98,21 @@ Picture Read(const std::shared_ptr<const t1000_picture>& given) {
              : page;
 }
 
+// Nothing if the video cannot use it.
+std::optional<Sound> Read(const t1000_sound& given) {
+  if (given.rate != kSoundRate) {
+    return std::nullopt;
+  }
+  const size_t count = static_cast<size_t>(given.channels) * given.frames;
+  return Sound{given.channels, {given.samples, given.samples + count}};
+}
+
 class RecorderPlugin final : public plugin::Plugin {
  public:
   RecorderPlugin(Host host, std::string_view config)
       : host_(host),
         pictures_(Pictures::Of(host)),
+        sounds_(Sounds::Of(host)),
         store_(FolderFrom(config)) {}
 
   void Start() override {
@@ -136,6 +148,7 @@ class RecorderPlugin final : public plugin::Plugin {
   struct Active {
     std::unique_ptr<SessionRecording> recording;
     std::set<uint64_t> followers;
+    std::set<uint64_t> listeners;
   };
 
   void RegisterCommands();
@@ -153,6 +166,7 @@ class RecorderPlugin final : public plugin::Plugin {
   void OnFinished(const Json& data);
   void OnSessionEvent(std::string_view name, Json data);
   void Follow(const std::string& session, const std::string& tab);
+  void Listen(const std::string& session, const std::string& tab);
   void OnNotice(const std::string& session,
                 const std::string& tab,
                 uint64_t follower,
@@ -181,6 +195,7 @@ class RecorderPlugin final : public plugin::Plugin {
 
   const Host host_;
   const std::optional<Pictures> pictures_;
+  const std::optional<Sounds> sounds_;
   const Store store_;
 
   std::mutex mutex_;
@@ -201,12 +216,16 @@ void RecorderPlugin::RegisterCommands() {
                     name);
   };
   add("recording.start",
-      "Records a session until recording.stop: a video for people, and all "
-      "steps with pictures for looking things up later. What pages show and "
+      "Records a session until recording.stop: a video with sound for people, "
+      "and all steps with pictures for looking things up later. What pages "
+      "show and "
       "what is typed is recorded as it is, except while there is a blindfold.",
       Schema({{"session", SessionProperty()},
               {"name", Property("string", "What this is about, for later.")},
               {"video", Property("boolean", "Without it: true.")},
+              {"sound", Property("boolean",
+                                 "What the page plays, in the video. Without "
+                                 "it: true.")},
               {"steps", Property("boolean", "Without it: true.")}},
              {"session"}),
       T1000_PAGE_NONE);
@@ -379,6 +398,30 @@ void RecorderPlugin::Follow(const std::string& session,
   }
 }
 
+void RecorderPlugin::Listen(const std::string& session,
+                            const std::string& tab) {
+  const auto listener = std::make_shared<uint64_t>(0);
+  const t1000_status status = sounds_->Listen(
+      tab,
+      [this, session, tab, listener](const t1000_sound* given) {
+        std::lock_guard lock(mutex_);
+        Active* const active = Find(session);
+        // As in OnNotice().
+        if (!active || !active->listeners.contains(*listener)) {
+          return;
+        }
+        if (!given) {
+          active->listeners.erase(*listener);
+        } else if (auto sound = Read(*given)) {
+          active->recording->PlaySound(tab, given->time_us, *std::move(sound));
+        }
+      },
+      listener.get());
+  if (status == T1000_OK) {
+    active_[session].listeners.insert(*listener);
+  }
+}
+
 void RecorderPlugin::OnNotice(const std::string& session,
                               const std::string& tab,
                               uint64_t follower,
@@ -464,6 +507,7 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
   options.start_us = NowUs();
   options.steps = FlagOf(parameters, "steps", true);
   options.video = FlagOf(parameters, "video", true);
+  options.sound = sounds_ && FlagOf(parameters, "sound", true);
   options.on_problem = [host = host_](const std::string& problem) {
     host.LogWarning(problem);
   };
@@ -475,7 +519,13 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
   Active& active = active_[session];
   active.recording = std::make_unique<SessionRecording>(
       std::move(started.recording),
-      [this, session](const std::string& tab) { Follow(session, tab); });
+      [this, session,
+       sound = options.video && options.sound](const std::string& tab) {
+        Follow(session, tab);
+        if (sound) {
+          Listen(session, tab);
+        }
+      });
   if (FlagOf(info, "blindfold", false)) {
     active.recording->SetBlindfold(options.start_us, true);
   }
@@ -515,6 +565,9 @@ void RecorderPlugin::End(Active active,
                          std::function<void(const std::string&)> done) {
   for (const uint64_t follower : active.followers) {
     pictures_->Unfollow(follower);
+  }
+  for (const uint64_t listener : active.listeners) {
+    sounds_->Unlisten(listener);
   }
   // Destroying it waits until all is written.
   worker_->Post([recording = std::shared_ptr<Recording>(

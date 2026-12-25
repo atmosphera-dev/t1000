@@ -65,6 +65,8 @@ class SessionRecording {
 
   // What a tab shows from now on. Must not be from a time with a blindfold.
   void ShowPicture(const std::string& tab, int64_t time_us, Picture picture);
+  // What a tab plays. The same goes for it.
+  void PlaySound(const std::string& tab, int64_t time_us, Sound sound);
   // A blindfold is on, so what the tab showed until now is no more.
   void HidePicture(const std::string& tab);
   void SetBlindfold(int64_t time_us, bool on);

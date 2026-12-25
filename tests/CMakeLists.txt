@@ -99,6 +99,7 @@ add_executable(t1000_core_tests
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/tab_pictures_test.cc
+  unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
   unit/utf8_test.cc

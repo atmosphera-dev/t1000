@@ -59,6 +59,13 @@ class PictureSource final {
   // To be told at once.
   void BlindfoldChanged(const std::string& session, bool on);
 
+  const SessionServices& services() const { return services_; }
+  // Whether something that is from |time_us| or later may be given out: not if
+  // that may have been under a blindfold. Nothing if that depends on the time,
+  // and it is not known.
+  std::optional<bool> IsAllowed(const std::string& session,
+                                std::optional<int64_t> time_us) const;
+
  private:
   friend class PictureFollower;
 

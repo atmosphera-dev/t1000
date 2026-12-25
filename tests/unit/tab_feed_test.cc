@@ -76,6 +76,48 @@ class TabFeedTest : public testing::Test {
   int told_ = 0;
 };
 
+TEST_F(TabFeedTest, PassesSoundOnToThoseWhoListen) {
+  int reads = 0;
+  const auto play = [&](const SoundInfo& info, bool works = true) {
+    feed_.OnSound(info, [&](std::vector<float>& samples) {
+      ++reads;
+      std::fill(samples.begin(), samples.end(), 0.5F);
+      return works;
+    });
+  };
+  SoundInfo info;
+  info.time_us = 7;
+  info.rate = 48000;
+  info.channels = 2;
+  info.frames = 3;
+  play(info);
+  EXPECT_EQ(reads, 0) << "nobody listens";
+  std::vector<std::shared_ptr<const Sound>> heard;
+  const auto listen = [&] {
+    return feed_.Listen([&](const auto& sound) { heard.push_back(sound); });
+  };
+  const SubscriberId first = listen();
+  listen();
+  play(info);
+  EXPECT_EQ(reads, 1);
+  ASSERT_EQ(heard.size(), 2u);
+  EXPECT_EQ(heard[0], heard[1]);
+  EXPECT_EQ(heard[0]->info.time_us, 7u);
+  EXPECT_EQ(heard[0]->samples, std::vector<float>(6, 0.5F));
+  play(info, false);
+  info.frames = -1;
+  play(info);
+  EXPECT_EQ(heard.size(), 2u);
+  feed_.StopListening(first);
+  feed_.End();
+  ASSERT_EQ(heard.size(), 3u);
+  EXPECT_FALSE(heard[2]);
+  // There is nothing to wait for any more.
+  listen();
+  ASSERT_EQ(heard.size(), 4u);
+  EXPECT_FALSE(heard[3]);
+}
+
 TEST_F(TabFeedTest, KeepsTheLatestPicture) {
   EXPECT_EQ(Latest(), 0u);
   Bring(1);

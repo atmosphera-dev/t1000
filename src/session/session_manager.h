@@ -108,6 +108,8 @@ class SessionManager {
   // For those who need PictureInfo::clock, see EngineSession::StartClock().
   // Does nothing if there is no such open tab, like the next one.
   void StartClock(const std::string& tab);
+  // For those who listen to the feed, see EngineSession::StartSound().
+  void StartSound(const std::string& tab);
   // Makes a new picture of the page, also if nothing has changed.
   void DrawAgain(const std::string& tab);
 

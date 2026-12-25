@@ -69,6 +69,7 @@ class TestSession final : public EngineSession {
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
   void StartClock(EngineViewId) override {}
+  void StartSound(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
   void Close() override {
     journal_.Add("close");

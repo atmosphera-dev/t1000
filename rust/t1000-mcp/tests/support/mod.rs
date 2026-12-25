@@ -202,18 +202,48 @@ pub fn has_recorder() -> bool {
     env::var_os("T1000_READ_VIDEO").is_some()
 }
 
-/// The pictures of a video: the time in milliseconds, and whether it says "Not
-/// recorded".
-pub async fn read_video(file: &Path) -> Vec<(u64, bool)> {
+/// What a video shows from `time` on, in milliseconds.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown {
+    pub time: u64,
+    /// It says "Not recorded".
+    pub not_recorded: bool,
+    /// 0xRRGGBB, in the middle.
+    pub color: u32,
+}
+
+#[derive(Debug)]
+pub struct Video {
+    pub pictures: Vec<Shown>,
+    /// The time in milliseconds of each piece, and how loud it is, up to 100.
+    pub sounds: Vec<(u64, u32)>,
+}
+
+pub async fn read_video(file: &Path) -> Video {
     let mut command = Command::new(program("T1000_READ_VIDEO"));
     let output = within(command.arg(file).output()).await.unwrap();
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
-    let pictures = text.lines().map(|line| {
-        let (time, kind) = line.split_once(' ').unwrap();
-        (time.parse().unwrap(), kind == "not-recorded")
-    });
-    pictures.collect()
+    let mut video = Video {
+        pictures: vec![],
+        sounds: vec![],
+    };
+    for line in text.lines() {
+        let [time, kind, value] = line.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let (time, value) = (time.parse().unwrap(), value.parse().unwrap());
+        if kind == "sound" {
+            video.sounds.push((time, value));
+        } else {
+            video.pictures.push(Shown {
+                time,
+                not_recorded: kind == "not-recorded",
+                color: value,
+            });
+        }
+    }
+    video
 }
 
 /// All files in a directory and below, with their content.

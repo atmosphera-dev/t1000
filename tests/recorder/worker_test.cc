@@ -14,14 +14,17 @@ namespace {
 
 TEST(RecorderWorkerTest, DoesJobsInOrderAndThoseTheyPost) {
   std::string log;
+  std::promise<void> all_posted;
   {
     Worker worker([] { return std::nullopt; });
     worker.Post([&] {
+      all_posted.get_future().wait();
       log += "a";
       worker.Post([&] { log += "c"; });
     });
     worker.Post([&] { log += "b"; });
     worker.Post({});
+    all_posted.set_value();
   }
   EXPECT_EQ(log, "abc");
 }

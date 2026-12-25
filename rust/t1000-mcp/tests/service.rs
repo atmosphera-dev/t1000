@@ -596,18 +596,90 @@ async fn an_agent_records_itself() {
     };
     assert!(!has(SECRET));
     assert!(has("Bob") && has("Ann"));
-    let video = read_video(&folder.join("video-1.webm")).await;
-    let not_recorded: Vec<_> = (0..video.len()).filter(|at| video[*at].1).collect();
+    let video = read_video(&folder.join("video-1.webm")).await.pictures;
+    let not_recorded: Vec<_> = (0..video.len())
+        .filter(|at| video[*at].not_recorded)
+        .collect();
     let [pause] = not_recorded[..] else {
         panic!("{video:?}");
     };
     // Nothing for all of that time, and then it goes on.
     assert!(pause > 0 && pause + 1 < video.len(), "{video:?}");
-    assert!(video[pause + 1].0 - video[pause].0 >= 2000, "{video:?}");
-    assert!(video.is_sorted_by(|a, b| a.0 < b.0), "{video:?}");
+    assert!(
+        video[pause + 1].time - video[pause].time >= 2000,
+        "{video:?}"
+    );
+    assert!(video.is_sorted_by(|a, b| a.time < b.time), "{video:?}");
     let seconds = stopped["seconds"].as_f64().unwrap();
-    let end = video.last().unwrap().0 as f64 / 1000.0;
+    let end = video.last().unwrap().time as f64 / 1000.0;
     assert!(end <= seconds && end > seconds - 5.0, "{end} of {seconds}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_recording_has_the_sound_of_the_page() {
+    if !has_recorder() {
+        return;
+    }
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    let beeper = json!({"tab": tab, "url": pages.url("/beeper"), "read": true});
+    let page = agent.page("tab_goto", beeper).await;
+    let started = agent.result("recording_start", in_session.clone()).await;
+    let play = json!({"tab": tab, "ref": reference(&page, "button \"Play\""), "action": "press"});
+    agent.result("page_act", play).await;
+    let some_time = std::time::Duration::from_secs(2);
+    tokio::time::sleep(some_time).await;
+    // It goes on beeping under the blindfold.
+    agent.result("blindfold_on", in_session.clone()).await;
+    tokio::time::sleep(some_time).await;
+    agent.result("blindfold_off", in_session.clone()).await;
+    tokio::time::sleep(some_time).await;
+    let stopped = agent.result("recording_stop", in_session).await;
+    assert_eq!(stopped.get("problems"), None, "{stopped}");
+    let folder = home
+        .recordings()
+        .join(started["recording"].as_str().unwrap());
+    keep(&folder);
+    let video = read_video(&folder.join("video-1.webm")).await;
+    let pause = video.pictures.iter().position(|shown| shown.not_recorded);
+    let pause = pause.expect("no pause");
+    let from = video.pictures[pause].time;
+    let until = video.pictures[pause + 1].time;
+    assert!(until - from >= 1900, "{from} to {until}");
+    let is_loud = |sound: &&(u64, u32)| sound.1 > 10;
+    // What came just before the pause may be for a moment after it began.
+    let secret = video.sounds.iter().filter(is_loud);
+    let secret: Vec<_> = secret
+        .filter(|(time, _)| (from + 50..until + 100).contains(time))
+        .collect();
+    assert!(secret.is_empty(), "{secret:?} in {from} to {until}");
+
+    // Every flash has its beep, except close to the pause and the end. Sound
+    // starts again a moment after the pictures.
+    let end = video.pictures.last().unwrap().time;
+    let is_clear = |time: u64| time + 100 < from || (time > until + 300 && time + 100 < end);
+    let mut before = None;
+    let mut compared = [0, 0];
+    for shown in &video.pictures {
+        let is_white = !shown.not_recorded && shown.color > 0xf0_f0_f0;
+        if is_white && before == Some(false) && is_clear(shown.time) {
+            let beep = video.sounds.iter().filter(is_loud);
+            let beep = beep
+                .map(|(time, _)| time.abs_diff(shown.time))
+                .min()
+                .unwrap();
+            assert!(beep <= 100, "{beep} ms at {}", shown.time);
+            compared[usize::from(shown.time > until)] += 1;
+        }
+        before = (!shown.not_recorded).then_some(is_white);
+    }
+    assert!(compared.iter().all(|count| *count >= 2), "{compared:?}");
     t1000.stop().await;
 }
 

@@ -114,6 +114,25 @@ const t1000_pictures_api kPictureFunctions = {
     },
 };
 
+const t1000_sound_api kSoundFunctions = {
+    sizeof(t1000_sound_api),
+    0,
+    [](t1000_host* host,
+       t1000_string tab,
+       t1000_on_sound on_sound,
+       void* user_data,
+       uint64_t* listener) noexcept {
+      return FromHandle(host).Listen(ToView(tab), on_sound, user_data,
+                                     listener);
+    },
+    [](t1000_host* host, uint64_t listener) noexcept {
+      FromHandle(host).Unlisten(listener);
+    },
+};
+
+// About a second of sound.
+constexpr size_t kMaxWaitingSounds = 100;
+
 int32_t CodeOf(PictureNotice::Kind kind) {
   switch (kind) {
     case PictureNotice::Kind::kPicture:
@@ -294,12 +313,17 @@ void Plugin::DeliverEvent(const Event& event) {
 
 void Plugin::BeginStop() {
   std::map<uint64_t, std::shared_ptr<PictureFollower>> followers;
+  std::map<uint64_t, std::shared_ptr<SoundListener>> listeners;
   {
     std::lock_guard lock(mutex_);
     followers = followers_;
+    listeners = listeners_;
   }
   for (const auto& [id, follower] : followers) {
     follower->End();
+  }
+  for (const auto& [id, listener] : listeners) {
+    listener->End();
   }
   queue_.PostTask([this] { StopPlugin(); });
   queue_.Close();
@@ -451,7 +475,10 @@ t1000_status Plugin::Reply(uint64_t call,
 }
 
 const void* Plugin::GetApi(std::string_view id) const {
-  return has_pictures_ && id == T1000_PICTURES ? &kPictureFunctions : nullptr;
+  if (has_pictures_ && id == T1000_PICTURES) {
+    return &kPictureFunctions;
+  }
+  return has_pictures_ && id == T1000_SOUND ? &kSoundFunctions : nullptr;
 }
 
 t1000_status Plugin::Follow(std::string_view tab,
@@ -516,6 +543,67 @@ void Plugin::DeliverNotice(uint64_t follower,
       followers_.erase(follower);
     }
   });
+}
+
+t1000_status Plugin::Listen(std::string_view tab,
+                            t1000_on_sound on_sound,
+                            void* user_data,
+                            uint64_t* listener) {
+  if (!on_sound || !listener) {
+    return Refuse("listen()", "on_sound or listener is NULL");
+  }
+  std::shared_ptr<SoundListener> added;
+  {
+    std::lock_guard lock(mutex_);
+    if (state_ != State::kRunning) {
+      return T1000_E_NOT_RUNNING;
+    }
+    const uint64_t id = ++last_follower_;
+    added = std::make_shared<SoundListener>(
+        pictures_, std::string(tab),
+        [this, id, on_sound, user_data,
+         waiting = std::make_shared<std::atomic<size_t>>(0)](
+            const TimedSound& sound) {
+          DeliverSound(id, on_sound, user_data, waiting, sound);
+        });
+    listeners_[id] = added;
+    *listener = id;
+    // As in Follow().
+    pictures_->core().Post([added] { added->Start(); });
+  }
+  return T1000_OK;
+}
+
+void Plugin::Unlisten(uint64_t listener) {
+  std::lock_guard lock(mutex_);
+  const auto found = listeners_.find(listener);
+  if (found != listeners_.end()) {
+    pictures_->core().Post([ending = found->second] { ending->End(); });
+  }
+}
+
+void Plugin::DeliverSound(uint64_t listener,
+                          t1000_on_sound on_sound,
+                          void* user_data,
+                          const std::shared_ptr<std::atomic<size_t>>& waiting,
+                          const TimedSound& sound) {
+  if (!sound.sound) {
+    queue_.PostTask([this, listener, on_sound, user_data] {
+      on_sound(user_data, nullptr);
+      std::lock_guard lock(mutex_);
+      listeners_.erase(listener);
+    });
+  } else if (*waiting < kMaxWaitingSounds) {
+    ++*waiting;
+    queue_.PostTask([on_sound, user_data, waiting, sound] {
+      --*waiting;
+      const SoundInfo& info = sound.sound->info;
+      const t1000_sound given = {sound.time_us, sound.sound->samples.data(),
+                                 info.rate,     info.channels,
+                                 info.frames,   0};
+      on_sound(user_data, &given);
+    });
+  }
 }
 
 std::optional<std::string> Plugin::CreateAndStart() {
@@ -590,6 +678,7 @@ void Plugin::SetState(State state) {
   std::shared_ptr<CommandRegistry> registry;
   std::shared_ptr<PictureSource> pictures;
   std::map<uint64_t, std::shared_ptr<PictureFollower>> followers;
+  std::map<uint64_t, std::shared_ptr<SoundListener>> listeners;
   std::lock_guard lock(mutex_);
   state_ = state;
   if (state == State::kStopped) {
@@ -597,6 +686,7 @@ void Plugin::SetState(State state) {
     registry.swap(registry_);
     pictures.swap(pictures_);
     followers.swap(followers_);
+    listeners.swap(listeners_);
   }
 }
 

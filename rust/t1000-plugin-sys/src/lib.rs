@@ -81,6 +81,20 @@ mod tests {
         assert_eq!(offset_of!(t1000_pictures_api, take), 24);
         assert_eq!(offset_of!(t1000_pictures_api, release), 32);
 
+        assert_eq!(size_of::<t1000_sound>(), 32);
+        assert_eq!(offset_of!(t1000_sound, time_us), 0);
+        assert_eq!(offset_of!(t1000_sound, samples), 8);
+        assert_eq!(offset_of!(t1000_sound, rate), 16);
+        assert_eq!(offset_of!(t1000_sound, channels), 20);
+        assert_eq!(offset_of!(t1000_sound, frames), 24);
+        assert_eq!(offset_of!(t1000_sound, reserved), 28);
+
+        assert_eq!(size_of::<t1000_sound_api>(), 24);
+        assert_eq!(offset_of!(t1000_sound_api, struct_size), 0);
+        assert_eq!(offset_of!(t1000_sound_api, reserved), 4);
+        assert_eq!(offset_of!(t1000_sound_api, listen), 8);
+        assert_eq!(offset_of!(t1000_sound_api, unlisten), 16);
+
         assert_eq!(size_of::<t1000_entry>(), 56);
         assert_eq!(offset_of!(t1000_entry, struct_size), 0);
         assert_eq!(offset_of!(t1000_entry, interface_min), 4);

@@ -1,22 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Pictures for plugins with real Alloy guests. See session_test.cc.
+// Pictures and sound for plugins with real Alloy guests. See session_test.cc.
 #include "plugins/tab_pictures.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "commands/session_services.h"
+#include "plugins/tab_sound.h"
 #include "session_fixture.h"
 
 namespace t1000 {
@@ -162,6 +166,42 @@ TEST_F(TabPicturesGuestTest, GivesNoPictureThatWasDrawnUnderABlindfold) {
     const PictureInfo& info = after->picture.page->info();
     EXPECT_GT(info.clock->ToMachineTime(info.capture_time_us), before);
   }
+}
+
+// What kSoundMadeAhead relies on.
+TEST_F(TabPicturesGuestTest, SoundArrivesSoonAfterItIsMade) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/tone", "tone");
+  constexpr int kPieces = 100;
+  int loud = 0;
+  int64_t furthest_ahead_us = 0;
+  std::promise<void> enough;
+  const auto listener = std::make_shared<SoundListener>(
+      source_, tab, [&](const TimedSound& given) {
+        if (!given.sound || loud == kPieces) {
+          return;
+        }
+        const std::vector<float>& samples = given.sound->samples;
+        if (*std::max_element(samples.begin(), samples.end()) < 0.1F) {
+          return;
+        }
+        const SoundInfo& info = given.sound->info;
+        const int64_t end =
+            given.time_us + int64_t{1'000'000} * info.frames / info.rate;
+        furthest_ahead_us = std::max(furthest_ahead_us, end - MachineTime());
+        if (++loud == kPieces) {
+          enough.set_value();
+        }
+      });
+  OnCore([&] { listener->Start(); });
+  Pending<InputResult> clicked;
+  manager_->SendInput(tab, "test", ClickAt{{10, 10}}, clicked.Function());
+  EXPECT_FALSE(clicked.Get().error);
+  EXPECT_EQ(enough.get_future().wait_for(kPatience), std::future_status::ready);
+  OnCore([&] { listener->End(); });
+  EXPECT_LT(furthest_ahead_us, kSoundMadeAhead.count() / 2);
 }
 
 }  // namespace

@@ -71,8 +71,26 @@ TabFeed::News TabFeed::Take(SubscriberId subscriber) {
   return news;
 }
 
+SubscriberId TabFeed::Listen(SoundTaker take) {
+  {
+    std::lock_guard lock(mutex_);
+    if (pool_) {
+      listeners_[++last_subscriber_] = std::move(take);
+      return last_subscriber_;
+    }
+  }
+  take(nullptr);
+  return 0;
+}
+
+void TabFeed::StopListening(SubscriberId listener) {
+  std::lock_guard lock(mutex_);
+  listeners_.erase(listener);
+}
+
 void TabFeed::End() {
   std::vector<std::function<void()>> notify;
+  std::map<SubscriberId, SoundTaker> listeners;
   std::vector<Waiter> waiters;
   // Let go of these without the lock: that may free a lot of memory.
   std::shared_ptr<PicturePool> pool;
@@ -87,12 +105,16 @@ void TabFeed::End() {
     page.swap(page_);
     drop_down.swap(drop_down_);
     waiters.swap(waiters_);
+    listeners.swap(listeners_);
     for (const auto& [id, subscriber] : subscribers_) {
       notify.push_back(subscriber.notify);
     }
   }
   for (const Waiter& waiter : waiters) {
     waiter.second(std::nullopt);
+  }
+  for (const auto& [id, take] : listeners) {
+    take(nullptr);
   }
   for (const std::function<void()>& call : notify) {
     call();
@@ -141,6 +163,27 @@ void TabFeed::OnPicture(const PictureInfo& info, const PixelReader& read) {
   }
   for (const std::function<void()>& call : calls) {
     call();
+  }
+}
+
+void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
+  std::map<SubscriberId, SoundTaker> listeners;
+  {
+    std::lock_guard lock(mutex_);
+    listeners = listeners_;
+  }
+  if (listeners.empty() || info.rate <= 0 || info.channels <= 0 ||
+      info.frames <= 0) {
+    return;
+  }
+  const auto sound = std::make_shared<Sound>();
+  sound->info = info;
+  sound->samples.resize(static_cast<size_t>(info.channels) * info.frames);
+  if (!read(sound->samples)) {
+    return;
+  }
+  for (const auto& [id, take] : listeners) {
+    take(sound);
   }
 }
 

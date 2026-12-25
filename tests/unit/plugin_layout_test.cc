@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include "t1000/pictures.h"
+#include "t1000/sound.h"
 
 namespace {
 

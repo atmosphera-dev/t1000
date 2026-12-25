@@ -79,6 +79,7 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("describe again");
   }
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
+  void StartSound(EngineViewId) override { calls.push_back("start sound"); }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
   std::shared_ptr<PageRequests> requests() const {

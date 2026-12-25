@@ -465,6 +465,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
   }
 
+  void StartSound(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->StartSound(tab->view);
+    }
+  }
+
   void DrawAgain(const std::string& handle) {
     const auto [session, tab] = FindTab(handle);
     if (tab && tab->state == LifeState::kOpen) {
@@ -1781,6 +1788,10 @@ void SessionManager::GetFeed(const std::string& tab, FeedDone done) {
 
 void SessionManager::StartClock(const std::string& tab) {
   core_->Post([state = state_, tab] { state->StartClock(tab); });
+}
+
+void SessionManager::StartSound(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->StartSound(tab); });
 }
 
 void SessionManager::DrawAgain(const std::string& tab) {

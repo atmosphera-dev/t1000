@@ -219,7 +219,7 @@ from the start of the recording.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `recording.start` | `session`, `name`?, `video`?, `steps`? | `recording`, `folder` |
+| `recording.start` | `session`, `name`?, `video`?, `sound`?, `steps`? | `recording`, `folder` |
 | `recording.stop` | `session` | `recording`, `folder`, `seconds`, `video` (names of files), `steps` (how many), `problems`; once all is written |
 | `recording.list` | | `recordings`: a list of `recording`, `name`, `state` (`recording`, `finished` or `interrupted`), `session`, `started`, `seconds`, `has_steps`, `has_video` |
 | `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from` |

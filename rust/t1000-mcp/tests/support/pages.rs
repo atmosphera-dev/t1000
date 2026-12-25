@@ -12,6 +12,14 @@ const FORM: &str = "<!doctype html><title>Sign up</title><h1>Sign up</h1>
 <label><input type=checkbox name=terms required> I agree</label>
 <button>Create account</button></form>";
 
+/// Flashes and beeps at the same time, twice a second.
+const BEEPER: &str = "<!doctype html><title>Beeper</title><body style='background:black'>
+<button onclick=play()>Play</button>
+<script>function play(){const context=new AudioContext(),gain=context.createGain(),
+tone=context.createOscillator();gain.gain.value=0;gain.connect(context.destination);
+tone.connect(gain);tone.start();let on=false;setInterval(()=>{on=!on;
+gain.gain.value=on?0.5:0;document.body.style.background=on?'white':'black'},250)}</script>";
+
 const SHOP: &str = "<!doctype html><title>Shop</title><h1>Tea shop</h1>
 <ul><li>Green tea <button onclick=add(4)>Add green tea</button>
 <li>Black tea <button onclick=add(3)>Add black tea</button></ul>
@@ -42,6 +50,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
         "/account" => format!("<!doctype html><title>{SECRET}</title><p>{SECRET}"),
         "/form" => FORM.to_owned(),
         "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
+        "/beeper" => BEEPER.to_owned(),
         "/shop" => SHOP.to_owned(),
         "/files" => FILES.to_owned(),
         "/opener" => OPENER.to_owned(),

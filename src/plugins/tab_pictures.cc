@@ -56,6 +56,16 @@ void PictureSource::BlindfoldChanged(const std::string& session, bool on) {
   }
 }
 
+std::optional<bool> PictureSource::IsAllowed(
+    const std::string& session,
+    std::optional<int64_t> time_us) const {
+  const auto hidden = hidden_until_us_.find(session);
+  if (hidden == hidden_until_us_.end()) {
+    return true;
+  }
+  return time_us ? std::optional(*time_us > hidden->second) : std::nullopt;
+}
+
 PictureFollower::PictureFollower(
     std::shared_ptr<PictureSource> source,
     std::string tab,
@@ -172,20 +182,11 @@ void PictureFollower::OfferLater() {
 
 std::optional<bool> PictureFollower::IsAllowed(
     const FeedPicture& picture) const {
-  const auto hidden = source_->hidden_until_us_.find(session_);
-  if (hidden == source_->hidden_until_us_.end()) {
-    return true;
-  }
   for (const auto& part : {picture.page, picture.drop_down}) {
-    if (!part) {
-      continue;
-    }
-    const std::optional<int64_t> time = MachineTime(*part);
-    if (!time) {
-      return std::nullopt;
-    }
-    if (*time <= hidden->second) {
-      return false;
+    const std::optional<bool> allowed =
+        part ? source_->IsAllowed(session_, MachineTime(*part)) : true;
+    if (allowed != true) {
+      return allowed;
     }
   }
   return true;

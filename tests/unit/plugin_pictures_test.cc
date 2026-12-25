@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// pictures.h as plugins use it, in C and through the C++ wrapper: with real
-// threads and an engine that the test plays.
+// pictures.h and sound.h as plugins use them, in C and through the C++ wrapper:
+// with real threads and an engine that the test plays.
 #include "t1000/pictures.h"
 
 #include <gtest/gtest.h>
@@ -26,6 +26,7 @@
 #include "plugins/tab_pictures.h"
 #include "scripted_plugin.h"
 #include "t1000/pictures.hpp"
+#include "t1000/sound.hpp"
 
 namespace t1000 {
 namespace {
@@ -182,6 +183,69 @@ TEST_F(PluginPicturesTest, GivesPicturesWithoutCopyingThem) {
   EXPECT_EQ(picture->page.data[31], 7);
   pictures_->release(plugin_.host, picture);
   pictures_->release(plugin_.host, nullptr);
+}
+
+TEST_F(PluginPicturesTest, GivesSound) {
+  const auto sounds = plugin::Sounds::Of({plugin_.host, plugin_.api});
+  ASSERT_TRUE(sounds);
+  const auto clock = std::make_shared<SessionClock>();
+  clock->Set(1000, 0);
+  const auto play = [&](uint64_t time_us) {
+    SoundInfo info{time_us, clock, 48000, 2, 3};
+    engine_->sessions[0]->streams[0]->OnSound(info,
+                                              [](std::vector<float>& samples) {
+                                                samples = {1, 2, 3, 4, 5, 6};
+                                                return true;
+                                              });
+    OnCore([] {});
+  };
+  std::promise<void> go_on;
+  const std::shared_future<void> wait = go_on.get_future().share();
+  uint64_t listener = 0;
+  ASSERT_EQ(sounds->Listen(
+                tab_,
+                [&](const t1000_sound* sound) {
+                  std::string line = "end";
+                  if (sound) {
+                    line = std::to_string(sound->time_us) + " " +
+                           std::to_string(sound->rate);
+                    for (int i = 0; i < sound->channels * sound->frames; ++i) {
+                      line += " " + std::to_string(int(sound->samples[i]));
+                    }
+                  }
+                  journal_.Add(line);
+                  wait.wait();
+                },
+                &listener),
+            T1000_OK);
+  OnCore([] {});
+  play(1005);
+  EXPECT_TRUE(journal_.WaitFor("5 48000 1 2 3 4 5 6"));
+  // The plugin is busy now, and gets no more than the next 100.
+  for (uint64_t i = 0; i < 120; ++i) {
+    play(2000 + i);
+  }
+  go_on.set_value();
+  EXPECT_TRUE(journal_.WaitFor("1099 48000 1 2 3 4 5 6"));
+  play(5000);
+  EXPECT_TRUE(journal_.WaitFor("4000 48000 1 2 3 4 5 6"));
+  sounds->Unlisten(listener);
+  sounds->Unlisten(listener);
+  EXPECT_TRUE(journal_.WaitFor("end"));
+  EXPECT_EQ(journal_.Lines().size(), 103U);
+  sounds->Unlisten(listener);
+  uint64_t second = 0;
+  EXPECT_EQ(
+      sounds->Listen(
+          tab_, [&](const t1000_sound*) { journal_.Add("last"); }, &second),
+      T1000_OK);
+  EXPECT_NE(second, listener);
+  host_.Stop();
+  EXPECT_EQ(journal_.Lines().back(), "stop");
+  EXPECT_TRUE(journal_.WaitFor("last"));
+  EXPECT_EQ(sounds->Listen(
+                tab_, [](const t1000_sound*) {}, &second),
+            T1000_E_NOT_RUNNING);
 }
 
 TEST_F(PluginPicturesTest, SaysWhereTheListIs) {

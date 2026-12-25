@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // t1000_read_video FILE: prints a line for each picture of a video: its time in
-// milliseconds, and "page" or "not-recorded". For tests that cannot use FFmpeg.
+// milliseconds, "page" or "not-recorded", and the color in its middle. Then one
+// for each piece of sound: its time, "sound", and how loud it is, from 0 to
+// 100. For tests that cannot use FFmpeg.
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 
 #include "read_video.h"
@@ -27,6 +30,14 @@ bool SaysNotRecorded(const ReadPicture& picture) {
   return same > picture.width * picture.height * 0.98;
 }
 
+int LoudnessOf(const ReadSound& sound) {
+  float peak = 0;
+  for (const float sample : sound.left) {
+    peak = std::max(peak, std::abs(sample));
+  }
+  return static_cast<int>(std::lround(peak * 100));
+}
+
 }  // namespace
 }  // namespace t1000::recorder
 
@@ -40,6 +51,11 @@ int main(int argc, char** argv) {
     std::cout << picture.ms << " "
               << (t1000::recorder::SaysNotRecorded(picture) ? "not-recorded"
                                                             : "page")
+              << " " << picture.ColorAt(picture.width / 2, picture.height / 2)
+              << "\n";
+  }
+  for (const auto& sound : video.sounds) {
+    std::cout << sound.ms << " sound " << t1000::recorder::LoudnessOf(sound)
               << "\n";
   }
   return video.opened ? 0 : 1;

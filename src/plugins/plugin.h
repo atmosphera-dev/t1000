@@ -3,6 +3,7 @@
 #ifndef T1000_PLUGINS_PLUGIN_H_
 #define T1000_PLUGINS_PLUGIN_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -19,8 +20,10 @@
 #include "commands/registry.h"
 #include "plugins/delivery_queue.h"
 #include "plugins/tab_pictures.h"
+#include "plugins/tab_sound.h"
 #include "t1000/pictures.h"
 #include "t1000/plugin.h"
+#include "t1000/sound.h"
 
 namespace t1000 {
 
@@ -110,6 +113,11 @@ class Plugin {
                       uint64_t* follower);
   void Unfollow(uint64_t follower);
   const t1000_picture* TakePicture(uint64_t follower);
+  t1000_status Listen(std::string_view tab,
+                      t1000_on_sound on_sound,
+                      void* user_data,
+                      uint64_t* listener);
+  void Unlisten(uint64_t listener);
 
  private:
   enum class State { kStarting, kRunning, kStopping, kStopped };
@@ -131,6 +139,12 @@ class Plugin {
                      t1000_on_picture on_notice,
                      void* user_data,
                      const PictureNotice& notice);
+  // The same. |waiting| counts the pieces that the plugin has not got yet.
+  void DeliverSound(uint64_t listener,
+                    t1000_on_sound on_sound,
+                    void* user_data,
+                    const std::shared_ptr<std::atomic<size_t>>& waiting,
+                    const TimedSound& sound);
 
   const t1000_entry& entry_;
   const std::string id_;
@@ -152,9 +166,10 @@ class Plugin {
   std::string error_;
   std::vector<std::string> prefixes_;
   std::map<uint64_t, CommandDone> unanswered_;
-  uint64_t last_follower_ = 0;
+  uint64_t last_follower_ = 0;  // Or listener.
   // Until their end has been told.
   std::map<uint64_t, std::shared_ptr<PictureFollower>> followers_;
+  std::map<uint64_t, std::shared_ptr<SoundListener>> listeners_;
 };
 
 }  // namespace t1000

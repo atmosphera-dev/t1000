@@ -24,6 +24,7 @@
 #include "journal.h"
 #include "plugins/host.h"
 #include "plugins/tab_pictures.h"
+#include "plugins/tab_sound.h"
 #include "png.h"
 #include "read_video.h"
 #include "samples.h"
@@ -127,7 +128,22 @@ class RecorderPluginTest : public testing::Test {
     return Get(going);
   }
 
-  void Show(uint32_t color, int64_t time_us = NowUs(), int width = 64) {
+  // The tab plays 20 ms of a tone.
+  void Play(int64_t time_us, size_t view = 0) {
+    const recorder::Sound beep = recorder::Beep(960);
+    engine_->sessions.back()->streams[view]->OnSound(
+        {static_cast<uint64_t>(time_us), clock_, 48000, 2, 960},
+        [&beep](std::vector<float>& samples) {
+          samples = beep.samples;
+          return true;
+        });
+    OnCore([] {});
+  }
+
+  void Show(uint32_t color,
+            int64_t time_us = NowUs(),
+            int width = 64,
+            size_t view = 0) {
     const recorder::Picture painted = recorder::Paint(color, width);
     PictureInfo info;
     info.document = document_;
@@ -137,7 +153,7 @@ class RecorderPluginTest : public testing::Test {
     info.width = painted.width;
     info.height = painted.height;
     info.stride = static_cast<size_t>(painted.stride);
-    engine_->sessions.back()->streams[0]->OnPicture(
+    engine_->sessions.back()->streams[view]->OnPicture(
         info, [&painted](uint8_t* pixels, size_t size) {
           std::copy_n(painted.pixels.get(), size, pixels);
           return true;
@@ -366,6 +382,43 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
                                       "event", "tab.goto"}));
   const auto blue = EncodePng(recorder::Paint(kBlue));
   EXPECT_FALSE(IsAnywhere(recorder::Hash(*blue)));
+}
+
+TEST_F(RecorderPluginTest, RecordsTheSoundOfTheActiveTab) {
+  GoTo("http://a/", "Shop", kRed);
+  const std::string recording = StartRecording();
+  Show(kGreen);
+  const int64_t start = NowUs();
+  Play(start);
+  Blindfold(true);
+  Play(start + 100'000);
+  const int64_t hidden_us = NowUs();
+  LetTimePass();
+  Blindfold(false);
+  Play(hidden_us);  // It arrives only now.
+  Show(kGreen);
+  OpenTab();
+  Show(kRed, NowUs(), 64, 1);
+  std::this_thread::sleep_for(2 * kSoundMadeAhead);
+  Play(NowUs(), 0);  // Not the active tab any more.
+  LetTimePass();
+  Play(NowUs(), 1);
+  LetTimePass();
+  StopRecording();
+  int loud = 0;
+  for (const recorder::ReadSound& sound : Video(recording).sounds) {
+    loud += std::any_of(sound.left.begin(), sound.left.end(),
+                        [](float sample) { return sample > 0.2F; });
+  }
+  // Two pieces of 20 ms, which need not start where those of the file do.
+  EXPECT_GE(loud, 2);
+  EXPECT_LE(loud, 4);
+  // Without sound the file has no track for it.
+  const std::string silent = StartRecording({{"sound", false}});
+  Show(kRed, NowUs(), 64, 1);
+  Play(NowUs(), 1);
+  StopRecording();
+  EXPECT_EQ(Video(silent).codecs.size(), 1U);
 }
 
 TEST_F(RecorderPluginTest, CanStartUnderABlindfold) {

@@ -94,6 +94,7 @@ add_library(t1000_core STATIC
   src/plugins/loader.cc
   src/plugins/plugin.cc
   src/plugins/tab_pictures.cc
+  src/plugins/tab_sound.cc
   src/serve/core_commands.cc
   src/serve/forcible_engine.cc
   src/serve/service.cc

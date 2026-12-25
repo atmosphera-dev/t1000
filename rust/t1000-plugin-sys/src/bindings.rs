@@ -23,6 +23,7 @@ pub const T1000_PAGE_SEE: i32 = 1;
 pub const T1000_PAGE_ACT: i32 = 2;
 pub const T1000_RESULT: i32 = 0;
 pub const T1000_ERROR: i32 = 1;
+pub const T1000_SOUND: &[u8; 14] = b"t1000.sound/0\0";
 pub const T1000_PICTURES: &[u8; 17] = b"t1000.pictures/0\0";
 pub const T1000_PICTURE_NEW: i32 = 1;
 pub const T1000_PICTURE_RESIZED: i32 = 2;
@@ -227,6 +228,65 @@ const _: () = {
         [::core::mem::offset_of!(t1000_entry, version) - 32usize];
     ["Offset of field: t1000_entry::create"]
         [::core::mem::offset_of!(t1000_entry, create) - 48usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_sound {
+    pub time_us: i64,
+    pub samples: *const f32,
+    pub rate: i32,
+    pub channels: i32,
+    pub frames: i32,
+    pub reserved: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_sound"][::core::mem::size_of::<t1000_sound>() - 32usize];
+    ["Alignment of t1000_sound"][::core::mem::align_of::<t1000_sound>() - 8usize];
+    ["Offset of field: t1000_sound::time_us"]
+        [::core::mem::offset_of!(t1000_sound, time_us) - 0usize];
+    ["Offset of field: t1000_sound::samples"]
+        [::core::mem::offset_of!(t1000_sound, samples) - 8usize];
+    ["Offset of field: t1000_sound::rate"][::core::mem::offset_of!(t1000_sound, rate) - 16usize];
+    ["Offset of field: t1000_sound::channels"]
+        [::core::mem::offset_of!(t1000_sound, channels) - 20usize];
+    ["Offset of field: t1000_sound::frames"]
+        [::core::mem::offset_of!(t1000_sound, frames) - 24usize];
+    ["Offset of field: t1000_sound::reserved"]
+        [::core::mem::offset_of!(t1000_sound, reserved) - 28usize];
+};
+pub type t1000_on_sound = ::core::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, sound: *const t1000_sound),
+>;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_sound_api {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub listen: ::core::option::Option<
+        unsafe extern "C" fn(
+            host: *mut t1000_host,
+            tab: t1000_string,
+            on_sound: t1000_on_sound,
+            user_data: *mut ::core::ffi::c_void,
+            listener: *mut u64,
+        ) -> t1000_status,
+    >,
+    pub unlisten:
+        ::core::option::Option<unsafe extern "C" fn(host: *mut t1000_host, listener: u64)>,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_sound_api"][::core::mem::size_of::<t1000_sound_api>() - 24usize];
+    ["Alignment of t1000_sound_api"][::core::mem::align_of::<t1000_sound_api>() - 8usize];
+    ["Offset of field: t1000_sound_api::struct_size"]
+        [::core::mem::offset_of!(t1000_sound_api, struct_size) - 0usize];
+    ["Offset of field: t1000_sound_api::reserved"]
+        [::core::mem::offset_of!(t1000_sound_api, reserved) - 4usize];
+    ["Offset of field: t1000_sound_api::listen"]
+        [::core::mem::offset_of!(t1000_sound_api, listen) - 8usize];
+    ["Offset of field: t1000_sound_api::unlisten"]
+        [::core::mem::offset_of!(t1000_sound_api, unlisten) - 16usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
