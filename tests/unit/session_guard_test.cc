@@ -81,6 +81,7 @@ const std::vector<CommandCase> kCommands = {
     {"session.close", PageUse::kNone, {{"session", "SESSION"}}},
     {"session.list", PageUse::kFilter, Json::object()},
     {"session.open", PageUse::kNone, Json::object()},
+    {"session.protection", PageUse::kNone, {{"session", "SESSION"}}},
     {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
     {"tab.goto",
      PageUse::kAct,

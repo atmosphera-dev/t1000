@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/session_commands.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <limits>
@@ -43,6 +44,18 @@ Json ProtectionJson(const ProtectionReached& protection) {
           {"limits", protection.limits}};
 }
 
+// Agents read this at every start, so the texts are only in session.protection.
+void AddWhetherProtected(const ProtectionReached& protection, Json& session) {
+  const bool is_protected = protection.filesystem == kWriteProtection;
+  session["protected"] = is_protected;
+  if (!is_protected) {
+    // The manager never settles for less than was asked for.
+    session["why_unprotected"] = protection.filesystem.empty()
+                                     ? "It has not started yet."
+                                     : "It was opened with allow_unprotected.";
+  }
+}
+
 // Answers with what |describe| makes of the manager's result.
 template <typename Result>
 std::function<void(const Result&)> Answer(
@@ -65,7 +78,8 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
   command.name = "session.open";
   command.description =
       "Opens a browser session, which shares nothing with other sessions. "
-      "Returns its handle and the protection it runs with. Open a tab in it "
+      "Returns its handle and whether it is protected, that is, kept from "
+      "writing to the files of this machine. Open a tab in it "
       "with tab.open, and close it with session.close when you are done.";
   command.schema = ObjectSchema(
       {{"storage",
@@ -116,6 +130,41 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
               DescribeSessions(sessions, *services.sharing, caller);
           result.period = changes;
           reply(result);
+        });
+  };
+  return command;
+}
+
+CommandResult DescribeProtection(const SessionServices& services,
+                                 const std::string& session,
+                                 const std::vector<SessionInfo>& sessions) {
+  const auto found = std::find_if(
+      sessions.begin(), sessions.end(),
+      [&session](const SessionInfo& info) { return info.session == session; });
+  if (found == sessions.end()) {
+    return services.journals->HasEnded(session)
+               ? SessionHasEnded(services.journals->Read(session, 0))
+               : UnknownSession();
+  }
+  return found->state == LifeState::kStarting
+             ? SessionNotOpen()
+             : Succeeded(ProtectionJson(found->protection));
+}
+
+CommandDefinition ProtectionCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "session.protection";
+  command.description =
+      "Describes in full how a session is locked in: what it cannot write, for "
+      "which of its processes that holds, and what is not covered.";
+  command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
+  // The texts are long, and an agent can do nothing with them.
+  command.audience = Audience::kPerson;
+  command.handler = [services](const CommandCall& call, CommandDone reply) {
+    services.manager->ListSessions(
+        [services, session = call.parameters["session"].get<std::string>(),
+         reply = std::move(reply)](const std::vector<SessionInfo>& sessions) {
+          reply(DescribeProtection(services, session, sessions));
         });
   };
   return command;
@@ -302,8 +351,9 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
   if (opened.error) {
     return DescribeOpenError(opened);
   }
-  return Succeeded({{"session", opened.session},
-                    {"protection", ProtectionJson(opened.protection)}});
+  CommandResult result = Succeeded({{"session", opened.session}});
+  AddWhetherProtected(opened.protection, result.value);
+  return result;
 }
 
 CommandResult DescribeOpenedTab(const OpenTabResult& opened) {
@@ -379,17 +429,18 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
       }
       tabs.push_back(std::move(described));
     }
-    list.push_back(
-        {{"session", session.session},
-         {"blindfold", sharing.HasBlindfold(session.session)},
-         {"name", session.name},
-         {"storage", StorageName(session.storage)},
-         {"state", StateName(session.state)},
-         {"protection", ProtectionJson(session.protection)},
-         {"tabs", std::move(tabs)},
-         {"unused_seconds",
-          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
-              .count()}});
+    Json described = {
+        {"session", session.session},
+        {"blindfold", sharing.HasBlindfold(session.session)},
+        {"name", session.name},
+        {"storage", StorageName(session.storage)},
+        {"state", StateName(session.state)},
+        {"tabs", std::move(tabs)},
+        {"unused_seconds",
+         std::chrono::duration_cast<std::chrono::seconds>(session.unused)
+             .count()}};
+    AddWhetherProtected(session.protection, described);
+    list.push_back(std::move(described));
   }
   CommandResult result = Succeeded({{"sessions", std::move(list)}});
   result.is_private = has_private;
@@ -410,8 +461,8 @@ Event DescribeJournalEntry(const std::string& session,
 void RegisterSessionCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
-       {OpenSessionCommand, ListSessionsCommand, CloseSessionCommand,
-        OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
+       {OpenSessionCommand, ListSessionsCommand, ProtectionCommand,
+        CloseSessionCommand, OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }

@@ -178,8 +178,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold` |
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protected`, and if that is `false`, `why_unprotected` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `tabs`, `unused_seconds`, `blindfold` |
+| `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
@@ -216,8 +217,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
 of `tab`, `state` and `title`. A `state` is `starting`, `open` or `closing`.
-`protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
-`limits`, which describe how the session is locked in.
+A session is `protected` if it cannot write to the files of this machine. The texts of
+`session.protection` describe in full how it is locked in and what is not covered.
 
 `popup` is a handle as well, from the event `popup.offered`. `download` and `picker` are
 numbers in their session, from the events `download.started` and `filepicker.opened`.

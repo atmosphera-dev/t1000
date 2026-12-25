@@ -79,7 +79,7 @@ where that takes time.
 
 | Tool | What it does |
 |---|---|
-| `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own |
+| `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
 | `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
 | `tab_goto` | Goes to a URL |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |

@@ -59,6 +59,15 @@ async fn an_agent_opens_a_page() {
     assert_eq!(result, json!({"status": 200, "title": "A page"}));
     let list = agent.result("session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["tabs"][0]["title"], "A page");
+    // Every agent reads this at each start, so it has to be short.
+    assert_eq!(list["sessions"][0]["protected"], true);
+    let opened = agent.result("session_open", json!({})).await;
+    let other = json!({"session": opened["session"]});
+    assert_eq!(
+        opened,
+        json!({"session": opened["session"], "protected": true})
+    );
+    agent.result("session_close", other).await;
 
     let error = agent.error("tab_goto", json!({"tab": tab})).await;
     assert_eq!(
