@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <filesystem>
+#include <random>
 #include <system_error>
 #include <utility>
 
@@ -300,14 +302,13 @@ Store::Started Store::Start(const RecordingOptions& options) const {
   localtime_r(&now, &local);
   gmtime_r(&now, &utc);
 
-  const std::string first_id = MakeId(local, options.name);
-  std::string id = first_id;
-  for (int number = 2; mkdir((folder_ + "/" + id).c_str(), 0700) != 0;
-       ++number) {
+  std::random_device next_number;
+  std::string id = MakeId(local, options.name, next_number());
+  while (mkdir((folder_ + "/" + id).c_str(), 0700) != 0) {
     if (errno != EEXIST) {
       return {nullptr, DescribeErrno("create", folder_ + "/" + id)};
     }
-    id = first_id + "-" + std::to_string(number);
+    id = MakeId(local, options.name, next_number());
   }
   const std::string folder = folder_ + "/" + id;
 
@@ -391,7 +392,8 @@ std::optional<std::string> Store::Delete(const std::string& id) const {
 }
 
 std::optional<std::string> Store::Find(const std::string& id) const {
-  if (!IsFileName(id) || id.front() == '.') {
+  // Without a folder, an ID would name one in the root of the file system.
+  if (folder_.empty() || !IsFileName(id) || id.front() == '.') {
     return std::nullopt;
   }
   const std::string folder = folder_ + "/" + id;
@@ -416,7 +418,9 @@ std::string FindDefaultFolder(const char* data_home, const char* home) {
   return "";
 }
 
-std::string MakeId(const std::tm& local_time, const std::string& name) {
+std::string MakeId(const std::tm& local_time,
+                   const std::string& name,
+                   uint32_t number) {
   std::string id = Format(local_time, "%Y-%m-%d_%H%M%S");
   const size_t max_size = id.size() + 1 + kMaxNameInId;
   bool separate = true;
@@ -436,7 +440,9 @@ std::string MakeId(const std::tm& local_time, const std::string& name) {
   while (id.back() == '-') {
     id.pop_back();
   }
-  return id;
+  std::array<char, 16> end{};
+  std::snprintf(end.data(), end.size(), "-%08x", number);
+  return id + end.data();
 }
 
 }  // namespace t1000::recorder

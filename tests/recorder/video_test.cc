@@ -221,9 +221,13 @@ TEST_F(RecorderVideoTest, TakesTheNewestPictureOfEachTick) {
   VideoOptions options = EncodeAll();
   options.before_work = gate.AsHook();
   Start(options);
-  // 100 pictures per second, each a little lighter.
+  // 100 pictures per second, each clearly of another color.
+  const auto color_of = [](int i) {
+    return static_cast<uint32_t>(i / 25 * 50 << 16 | i / 5 % 5 * 50 << 8 |
+                                 i % 5 * 50);
+  };
   for (int i = 0; i < 100; ++i) {
-    video_->AddPicture(kStart + i * 10'000, Paint(i * 0x020202));
+    video_->AddPicture(kStart + i * 10'000, Paint(color_of(i)));
   }
   gate.Open();
   const VideoStatus status = End(kStart + 990'000);
@@ -231,10 +235,17 @@ TEST_F(RecorderVideoTest, TakesTheNewestPictureOfEachTick) {
   EXPECT_EQ(status.dropped_pictures, 0U);
   const ReadVideo read = Read();
   ASSERT_EQ(read.pictures.size(), 30U);
-  // The second tick starts with the picture at 30 ms, and the last picture is
-  // the last that came.
-  ExpectColor(read.pictures[0], 2 * 0x020202);
-  ExpectColor(read.pictures[29], 99 * 0x020202);
+  for (int tick = 0; tick < 30; ++tick) {
+    // The next tick starts with the first picture that is at most a quarter of
+    // a tick early. The last picture is the last that came.
+    int next = 0;
+    while (next < 100 && next * 10'000 < (tick + 1) * 33'333 - 8'333) {
+      ++next;
+    }
+    const ReadPicture& picture = read.pictures[tick];
+    ExpectColor(picture, color_of(next - 1));
+    EXPECT_EQ(picture.ms, (next - 1) * 10 - 20);
+  }
 }
 
 TEST_F(RecorderVideoTest, ShowsThatAPauseWasNotRecorded) {

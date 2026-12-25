@@ -61,6 +61,11 @@ bool Failed(const Json& step) {
   return !Get(step, "error").is_null();
 }
 
+bool IsKnownKind(const std::string& kind) {
+  return kind == "step" || kind == "event" || kind == "gap" ||
+         kind == "paused" || kind == "resumed";
+}
+
 // Looks at what people and pages wrote, not at numbers and names of files.
 bool StepContains(const Json& step, const std::string& text) {
   constexpr std::array kMembers = {"caller", "command", "params",
@@ -340,7 +345,9 @@ std::optional<HistoryReader> HistoryReader::Open(const std::string& folder) {
     return std::nullopt;
   }
   HistoryReader reader(folder, std::move(*index));
-  reader.ReadLines();
+  if (!reader.ReadLines()) {
+    return std::nullopt;
+  }
   return reader;
 }
 
@@ -349,10 +356,13 @@ HistoryReader::HistoryReader(std::string folder, RecordingIndex index)
       index_(std::move(index)),
       file_(OpenInside(folder_, kSteps)) {}
 
-void HistoryReader::ReadLines() {
-  recorder::ReadLines(
-      file_.get(),
-      [this](int64_t start, const std::string& line) { AddLine(start, line); });
+bool HistoryReader::ReadLines() {
+  // There is no file if the recording has only video, or no steps yet.
+  return !file_ ||
+         recorder::ReadLines(file_.get(),
+                             [this](int64_t start, const std::string& line) {
+                               AddLine(start, line);
+                             });
 }
 
 void HistoryReader::AddLine(int64_t start, const std::string& text) {
@@ -365,8 +375,7 @@ void HistoryReader::AddLine(int64_t start, const std::string& text) {
   }
   if (!line.is_step) {
     ++others_[kind];
-    if (kind == "event" || kind == "gap" || kind == "paused" ||
-        kind == "resumed") {
+    if (IsKnownKind(kind)) {
       lines_.push_back(line);
     }
     return;
@@ -383,11 +392,13 @@ void HistoryReader::AddLine(int64_t start, const std::string& text) {
   ++commands_[GetText(json, "command")];
 }
 
-Json HistoryReader::ReadLine(const Line& line) const {
-  const std::string text = ReadAt(file_.get(), line.start, line.size);
-  Json json = Json::parse(text, nullptr, false);
-  if (!json.is_object()) {
-    return Json::object();  // Somebody changed the file.
+std::optional<Json> HistoryReader::ReadLine(const Line& line) const {
+  const auto text = ReadAt(file_.get(), line.start, line.size);
+  Json json = text ? Json::parse(*text, nullptr, false) : Json();
+  const std::string kind = GetText(json, "kind");
+  if (!IsKnownKind(kind) || (kind == "step") != line.is_step ||
+      (line.is_step && Get(json, "number") != line.step)) {
+    return std::nullopt;
   }
   if (line.is_step && !IsFileName(GetText(Get(json, "video"), "file"))) {
     json.erase("video");
@@ -402,9 +413,10 @@ Json HistoryReader::ReadLine(const Line& line) const {
   return json;
 }
 
-Json HistoryReader::ReadWithResult(const Line& line) const {
-  Json json = ReadLine(line);
-  if (Get(json, "result_in_file") == true) {
+std::optional<Json> HistoryReader::ReadWithResult(const Line& line) const {
+  std::optional<Json> step = ReadLine(line);
+  if (step && Get(*step, "result_in_file") == true) {
+    Json& json = *step;
     json.erase("result_in_file");
     const auto text = ReadFile(folder_, "results/" + ResultName(line.step));
     Json result = text ? Json::parse(*text, nullptr, false) : Json();
@@ -414,7 +426,7 @@ Json HistoryReader::ReadWithResult(const Line& line) const {
       json["result"] = std::move(result);
     }
   }
-  return json;
+  return step;
 }
 
 Json HistoryReader::Summarize() const {
@@ -436,14 +448,14 @@ std::vector<Json> HistoryReader::FindSteps(const Filter& filter) const {
         (only_steps && !line.is_step)) {
       continue;
     }
-    Json json = text.empty() ? ReadLine(line) : ReadWithResult(line);
-    if ((filter.errors_only && !Failed(json)) ||
-        (!text.empty() && !StepContains(json, text))) {
+    auto json = text.empty() ? ReadLine(line) : ReadWithResult(line);
+    if (!json || (filter.errors_only && !Failed(*json)) ||
+        (!text.empty() && !StepContains(*json, text))) {
       continue;
     }
-    json.erase("result");
-    json.erase("result_in_file");
-    found.push_back(std::move(json));
+    json->erase("result");
+    json->erase("result_in_file");
+    found.push_back(std::move(*json));
   }
   return found;
 }
@@ -462,8 +474,11 @@ std::optional<std::string> HistoryReader::ReadPicture(uint64_t number,
   if (step == steps_.end()) {
     return std::nullopt;
   }
-  const Json json = ReadLine(lines_[step->second]);
-  const Json& name = Get(json, when == When::kBefore ? "before" : "after");
+  const auto json = ReadLine(lines_[step->second]);
+  if (!json) {
+    return std::nullopt;
+  }
+  const Json& name = Get(*json, when == When::kBefore ? "before" : "after");
   if (!IsHash(name)) {
     return std::nullopt;
   }

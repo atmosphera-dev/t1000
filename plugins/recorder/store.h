@@ -144,9 +144,13 @@ class Store {
 // XDG_DATA_HOME and HOME, which may be null. Empty if there is no such place.
 std::string FindDefaultFolder(const char* data_home, const char* home);
 
-// "2026-12-25_115106-buy-milk". Only letters and digits of ASCII, "-", "_" and
-// "." of the name get into it.
-std::string MakeId(const std::tm& local_time, const std::string& name);
+// "2026-12-25_115106-buy-milk-5e0c91d4". Only letters and digits of ASCII, "-",
+// "_" and "." of the name get into it. At the end is |number|, which should be
+// random: then no two recordings ever have the same ID, also if one is deleted
+// and another with the same name starts at once.
+std::string MakeId(const std::tm& local_time,
+                   const std::string& name,
+                   uint32_t number);
 
 }  // namespace t1000::recorder
 

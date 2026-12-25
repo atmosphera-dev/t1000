@@ -131,16 +131,30 @@ TEST(RecorderFilesTest, OpensOnlyFilesInTheFolder) {
   EXPECT_EQ(ReadFile(folder / "way", "secret"), "secret");
 }
 
+TEST(RecorderFilesTest, SaysWhenItCannotRead) {
+  // A regular file whose first page nobody can read.
+  const OwnedFd memory = OpenInside("/proc/self", "mem");
+  ASSERT_TRUE(memory);
+  EXPECT_FALSE(ReadFile("/proc/self", "mem"));
+  EXPECT_EQ(errno, EIO);
+  EXPECT_FALSE(ReadAt(memory.get(), 0, 10));
+  int lines = 0;
+  EXPECT_FALSE(
+      ReadLines(memory.get(), [&](int64_t, const std::string&) { ++lines; }));
+  EXPECT_EQ(lines, 0);
+}
+
 TEST(RecorderFilesTest, ReadsWholeLines) {
   const TemporaryFolder folder;
   const std::string text(100'000, 'x');
   EXPECT_TRUE(ReplaceFile(folder / "a", "one\n\n" + text + "\ntwo\nhalf"));
   const OwnedFd file = OpenInside(folder.path(), "a");
   std::vector<std::string> lines;
-  ReadLines(file.get(), [&](int64_t start, const std::string& line) {
-    EXPECT_EQ(ReadAt(file.get(), start, line.size()), line);
-    lines.push_back(line);
-  });
+  EXPECT_TRUE(
+      ReadLines(file.get(), [&](int64_t start, const std::string& line) {
+        EXPECT_EQ(ReadAt(file.get(), start, line.size()), line);
+        lines.push_back(line);
+      }));
   EXPECT_EQ(lines, (std::vector<std::string>{"one", "", text, "two"}));
   EXPECT_EQ(ReadAt(file.get(), 100'010, 100), "half");
   EXPECT_EQ(ReadAt(file.get(), 200'000, 100), "");
@@ -164,7 +178,7 @@ class FullDisk {
 };
 
 std::string ReadAll(int fd) {
-  return ReadAt(fd, 0, 1'000'000);
+  return ReadAt(fd, 0, 1'000'000).value_or("unreadable");
 }
 
 TEST(RecorderAppendedFileTest, TakesBackWhatDoesNotFit) {

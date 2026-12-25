@@ -14,6 +14,7 @@
 #include <fstream>
 #include <future>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -226,6 +227,16 @@ TEST_F(RecorderStoreTest, GivesEveryRecordingItsOwnFolder) {
   EXPECT_EQ(store_.List().size(), 5U);
 }
 
+TEST_F(RecorderStoreTest, NeverUsesAnIdAgain) {
+  // Or a delete that is still at work could hit the next recording.
+  std::set<std::string> ids;
+  for (int i = 0; i < 20; ++i) {
+    const std::string id = Record("same");
+    EXPECT_FALSE(store_.Delete(id));
+    EXPECT_TRUE(ids.insert(id).second) << id;
+  }
+}
+
 TEST_F(RecorderStoreTest, TouchesOnlyRecordings) {
   Record("a");
   const std::string outside = folder_ / "outside";
@@ -368,8 +379,9 @@ TEST_F(RecorderStoreTest, IgnoresWhatItDoesNotHold) {
 TEST_F(RecorderStoreTest, CanBeUsedWhileItRecords) {
   auto recording = Start(Everything());
   std::atomic<bool> done{false};
+  std::atomic<int> passes{0};
   std::thread reader([&] {
-    while (!done) {
+    for (; !done; ++passes) {
       for (const Store::Entry& entry : store_.List()) {
         EXPECT_TRUE(store_.Read(entry.id));
         EXPECT_TRUE(store_.Delete(entry.id));
@@ -383,6 +395,10 @@ TEST_F(RecorderStoreTest, CanBeUsedWhileItRecords) {
   });
   for (int i = 0; i < 100; ++i) {
     recording->AddStep(MakeStep(kStart + i * 10'000, "a"));
+    // In the middle, the reader looks at it at least twice.
+    while (i == 50 && passes < 2) {
+      std::this_thread::yield();
+    }
   }
   pictures.join();
   done = true;
@@ -404,7 +420,7 @@ TEST(RecorderFindDefaultFolderTest, FollowsTheXdgSpecification) {
   EXPECT_EQ(FindDefaultFolder(nullptr, nullptr), "");
 }
 
-TEST(RecorderMakeIdTest, HasTheTimeAndWhatIsLeftOfTheName) {
+TEST(RecorderMakeIdTest, HasTheTimeTheNameAndANumber) {
   std::tm time{};
   time.tm_year = 126;
   time.tm_mon = 11;
@@ -413,14 +429,16 @@ TEST(RecorderMakeIdTest, HasTheTimeAndWhatIsLeftOfTheName) {
   time.tm_min = 5;
   time.tm_sec = 7;
   const std::string start = "2026-12-25_090507";
-  EXPECT_EQ(MakeId(time, ""), start);
-  EXPECT_EQ(MakeId(time, "Buy milk"), start + "-Buy-milk");
-  EXPECT_EQ(MakeId(time, " ../../etc/passwd\n"), start + "-..-..-etc-passwd");
-  EXPECT_EQ(MakeId(time, "a - b"), start + "-a-b");
-  EXPECT_EQ(MakeId(time, "M\xc3\xbcnchen"), start + "-M-nchen");
-  EXPECT_EQ(MakeId(time, "\xd0\xb4\xd0\xb0"), start);
-  EXPECT_EQ(MakeId(time, std::string(200, 'x')),
-            start + "-" + std::string(60, 'x'));
+  const std::string end = "-0000ab12";
+  EXPECT_EQ(MakeId(time, "", 0xab12), start + end);
+  EXPECT_EQ(MakeId(time, "Buy milk", 0xab12), start + "-Buy-milk" + end);
+  EXPECT_EQ(MakeId(time, " ../../etc/passwd\n", 0xab12),
+            start + "-..-..-etc-passwd" + end);
+  EXPECT_EQ(MakeId(time, "a - b", 0xab12), start + "-a-b" + end);
+  EXPECT_EQ(MakeId(time, "M\xc3\xbcnchen", 0xab12), start + "-M-nchen" + end);
+  EXPECT_EQ(MakeId(time, "\xd0\xb4\xd0\xb0", 0xab12), start + end);
+  EXPECT_EQ(MakeId(time, std::string(200, 'x'), 0xab12),
+            start + "-" + std::string(60, 'x') + end);
 }
 
 }  // namespace

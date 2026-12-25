@@ -193,12 +193,13 @@ class HistoryReader {
   };
 
   HistoryReader(std::string folder, RecordingIndex index);
-  void ReadLines();
+  bool ReadLines();
   // For a line without its end.
   void AddLine(int64_t start, const std::string& text);
   // Without the result if that is in a file of its own.
-  Json ReadLine(const Line& line) const;
-  Json ReadWithResult(const Line& line) const;
+  // Nothing if something else is there now.
+  std::optional<Json> ReadLine(const Line& line) const;
+  std::optional<Json> ReadWithResult(const Line& line) const;
 
   std::string folder_;
   RecordingIndex index_;

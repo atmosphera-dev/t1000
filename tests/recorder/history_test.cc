@@ -404,6 +404,26 @@ TEST_F(RecorderHistoryTest, NamesNoVideoOutsideItsFolder) {
             (Json{{"file", "video-1.webm"}, {"at_us", 500}}));
 }
 
+TEST_F(RecorderHistoryTest, GivesNoStepForAnother) {
+  Start();
+  Step step = MakeStep(1, "a");
+  step.result = std::string(100'000, 'x');
+  history_->AddStep(step);
+  history_->AddEvent(2, "b", {});
+  const HistoryReader read = Read();
+  EXPECT_TRUE(read.ReadStep(1));
+  EXPECT_EQ(Describe(read.FindSteps({})), "1 event ");
+  // Somebody changes the file under the reader.
+  std::string text = ReadAll();
+  text.replace(text.find("\"number\":1"), 10, "\"number\":2");
+  text.replace(text.find("\"event\""), 7, "\"other\"");
+  std::ofstream(folder_ / "steps.jsonl") << text;
+  EXPECT_FALSE(read.ReadStep(1));
+  EXPECT_FALSE(read.ReadPicture(1, When::kAfter));
+  EXPECT_FALSE(read.Compare(1, 1));
+  EXPECT_EQ(Describe(read.FindSteps({})), "");
+}
+
 TEST_F(RecorderHistoryTest, ReadsNothingWithoutAnIndex) {
   const TemporaryFolder other;
   EXPECT_FALSE(HistoryReader::Open(other.path()));

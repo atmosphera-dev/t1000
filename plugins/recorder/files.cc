@@ -121,26 +121,30 @@ std::optional<std::string> ReadFile(const std::string& folder,
   }
   std::string bytes;
   while (true) {
-    const std::string part =
+    const auto part =
         ReadAt(file.get(), static_cast<int64_t>(bytes.size()), kPart);
-    if (part.empty()) {
+    if (!part) {
+      return std::nullopt;
+    }
+    if (part->empty()) {
       return bytes;
     }
-    bytes += part;
+    bytes += *part;
   }
 }
 
-void ReadLines(int fd,
+bool ReadLines(int fd,
                const std::function<void(int64_t start,
                                         const std::string& line)>& use_line) {
   std::string text;   // Read, but not used yet.
   int64_t start = 0;  // Where it is in the file.
   while (true) {
     const size_t old_size = text.size();
-    text += ReadAt(fd, start + static_cast<int64_t>(old_size), kPart);
-    if (text.size() == old_size) {
-      return;
+    const auto part = ReadAt(fd, start + static_cast<int64_t>(old_size), kPart);
+    if (!part || part->empty()) {
+      return part.has_value();
     }
+    text += *part;
     size_t used = 0;
     for (size_t end = text.find('\n', old_size); end != std::string::npos;
          end = text.find('\n', used)) {
@@ -153,7 +157,7 @@ void ReadLines(int fd,
   }
 }
 
-std::string ReadAt(int fd, int64_t start, size_t size) {
+std::optional<std::string> ReadAt(int fd, int64_t start, size_t size) {
   std::string bytes(size, '\0');
   size_t done = 0;
   while (done < size) {
@@ -161,8 +165,10 @@ std::string ReadAt(int fd, int64_t start, size_t size) {
                                start + static_cast<int64_t>(done));
     if (part > 0) {
       done += static_cast<size_t>(part);
-    } else if (part == 0 || errno != EINTR) {
+    } else if (part == 0) {
       break;
+    } else if (errno != EINTR) {
+      return std::nullopt;
     }
   }
   bytes.resize(done);

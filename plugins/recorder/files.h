@@ -76,14 +76,15 @@ OwnedFd OpenInside(const std::string& folder, const std::string& name);
 std::optional<std::string> ReadFile(const std::string& folder,
                                     const std::string& name);
 
-// Calls |use_line| with every line and where it starts. Leaves out a last one
-// that has no end.
-void ReadLines(int fd,
+// Calls |use_line| with every line and where it starts. False, with errno set,
+// if not all could be read. Leaves out a last one that has no end.
+bool ReadLines(int fd,
                const std::function<void(int64_t start,
                                         const std::string& line)>& use_line);
 
-// Up to |size| bytes from |start| on; less if there are no more.
-std::string ReadAt(int fd, int64_t start, size_t size);
+// Up to |size| bytes from |start| on; less only if there are no more. Nothing,
+// with errno set, if they cannot be read.
+std::optional<std::string> ReadAt(int fd, int64_t start, size_t size);
 
 }  // namespace t1000::recorder
 
