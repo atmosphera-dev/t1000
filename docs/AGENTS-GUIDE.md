@@ -75,8 +75,9 @@ where that takes time.
 
 Results also have `events`: what happened in the session since this agent's last
 call, such as a download, a file picker, a crash or a person's input. T1000 tells
-agents apart by the name their client gives, so two agents with the same client
-share these.
+agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
+HTTP are told apart only by the name of their client, so two with the same name share
+these.
 
 ## Help from a person
 

@@ -641,3 +641,32 @@ async fn an_agent_decides_about_popups() {
     assert_eq!(list["sessions"][0]["tabs"].as_array().unwrap().len(), 2);
     t1000.stop().await;
 }
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn two_agents_of_one_name_both_hear_the_news() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let one = home.connect_through_stdio("twin", current()).await;
+    let two = home
+        .connect_through_stdio("twin", ClientLifecycleMode::Initialize)
+        .await;
+    let (session, tab) = one.open_tab().await;
+    let look = json!({"session": session});
+    for agent in [&one, &two] {
+        agent.result("help_status", look.clone()).await;
+    }
+    let files = json!({"tab": tab, "url": pages.url("/files"), "read": true});
+    let page = one.page("tab_goto", files).await;
+    let link = reference(&page, "Download the report");
+    let press = json!({"tab": tab, "ref": link, "action": "press"});
+    one.result("page_act", press).await;
+    let ended = json!({"tab": tab, "until": "event", "event": "download.ended"});
+    one.result("wait", ended).await;
+    let news = two.result("help_status", look).await["events"].to_string();
+    for event in ["page.loaded", "download.started", "download.ended"] {
+        assert!(news.contains(event), "{news}");
+    }
+    t1000.stop().await;
+}
