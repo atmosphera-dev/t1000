@@ -51,14 +51,21 @@ jobs:
         id: pin
         run: echo "sha256=$(jq -er .sha256 alloy-sdk.json)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache the Alloy SDK
+      - name: Cache the Alloy SDK archive
+        id: archive
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: sdk
-          key: alloy-sdk-${{ steps.pin.outputs.sha256 }}
+          path: ~/alloy-sdk.tar.zst
+          key: alloy-sdk-archive-${{ steps.pin.outputs.sha256 }}
 
-      - name: Fetch the Alloy SDK
-        run: scripts/fetch-alloy-sdk
+      - name: Download the Alloy SDK archive
+        if: steps.archive.outputs.cache-hit != 'true'
+        run: |
+          url=$(jq -er .url alloy-sdk.json)
+          curl -fsSL --retry 3 -o ~/alloy-sdk.tar.zst "$url"
+
+      - name: Verify and unpack the Alloy SDK
+        run: scripts/fetch-alloy-sdk --archive ~/alloy-sdk.tar.zst
 
       - name: Build
         run: |

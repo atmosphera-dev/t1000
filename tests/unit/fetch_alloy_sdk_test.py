@@ -119,6 +119,14 @@ class FetchAlloySdkTest(unittest.TestCase):
             fetch.install(self.pin, self.destination, self.archive)
         self.assertTrue((sdk / "lib/program").exists())
 
+    def test_puts_the_old_sdk_back_when_the_new_one_cannot_move_in(self):
+        target = self.work / "target"
+        target.mkdir()
+        (target / "old").touch()
+        with self.assertRaises(FileNotFoundError):
+            fetch.put_in_place(self.work / "missing", target, self.work)
+        self.assertTrue((target / "old").exists())
+
     def test_the_repository_pin_is_complete(self):
         pin = fetch.read_pin(fetch.ROOT / "alloy-sdk.json")
         self.assertEqual(set(pin), {"version", "url", "sha256", "api_hash"})

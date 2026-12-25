@@ -57,8 +57,9 @@ itself. A later Alloy release will fix this.
 ## Ubuntu and AppArmor
 
 Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile
-allows it, and guests need them. Install Alloy's profile for your build once.
-It names exact paths, so repeat this if the build directory moves:
+allows it, and guests need them. Install Alloy's profile for your build. Repeat
+this if the build directory moves, because the profile names exact paths, and
+after an Alloy SDK update:
 
 ```sh
 lib="$PWD/build/dist/lib"

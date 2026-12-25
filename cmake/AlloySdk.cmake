@@ -85,7 +85,8 @@ function(t1000_use_runtime_layout target)
       -P "${stage}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
     DEPENDS "${stage}" "${T1000_ALLOY_SDK}/VERSION.json"
-      "${T1000_ALLOY_SDK}/lib/libcef.so" ${record}
+      "${T1000_ALLOY_SDK}/lib/libcef.so"
+      "${T1000_ALLOY_SDK}/packaging/alloy-guest.apparmor.in" ${record}
     COMMENT "Copying the Alloy runtime to ${dist}"
     VERBATIM
   )

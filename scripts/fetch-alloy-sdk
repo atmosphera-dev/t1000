@@ -85,10 +85,19 @@ def unpack(archive, destination):
 
 
 def put_in_place(source, target, work):
-    """Move |source| to |target|. What was there goes to |work|, to be deleted."""
+    """Move |source| to |target|. What was there goes to |work|, to be deleted.
+
+    If the move fails, the old |target| is put back.
+    """
+    replaced = work / "replaced"
     if target.exists() or target.is_symlink():
-        target.rename(work / "replaced")
-    source.rename(target)
+        target.rename(replaced)
+    try:
+        source.rename(target)
+    except OSError:
+        if replaced.exists() or replaced.is_symlink():
+            replaced.rename(target)
+        raise
 
 
 def install(pin, destination, archive=None):
