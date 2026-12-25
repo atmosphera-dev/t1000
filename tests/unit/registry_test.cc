@@ -98,6 +98,22 @@ TEST_F(RegistryTest, RefusesUnknownCommandsAndBadParameters) {
   EXPECT_TRUE(calls_.empty());
 }
 
+TEST_F(RegistryTest, TakesWholeNumbersInAnySpelling) {
+  AddSlow("a.b");
+  Call("a.b", *ParseJson("{\"number\": 800.0}"));
+  Call("a.b", *ParseJson("{\"number\": -8e2}"));
+  ASSERT_EQ(calls_.size(), 2u);
+  // As an integer, so that every plugin can read it as one.
+  EXPECT_EQ(ToText(calls_[0].parameters), "{\"number\":800}");
+  EXPECT_EQ(ToText(calls_[1].parameters), "{\"number\":-800}");
+  for (const char* wrong :
+       {"800.5", "1e300", "-1e19", "18446744073709551616"}) {
+    const Json number = *ParseJson(wrong);
+    EXPECT_EQ(Call("a.b", {{"number", number}}).code(), "bad-parameters")
+        << wrong;
+  }
+}
+
 TEST_F(RegistryTest, EmitsTheStartAndTheEndOfEveryCall) {
   AddSlow("a.b");
   Call("a.b", {{"number", 7}}, "me");

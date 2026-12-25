@@ -102,6 +102,11 @@ add_test(NAME alloy_sdk_cmake
 set_tests_properties(alloy_sdk_cmake PROPERTIES
   ENVIRONMENT "CMAKE=${CMAKE_COMMAND};GENERATOR=${CMAKE_GENERATOR}")
 
+add_test(NAME rust_cmake
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/rust_cmake_test.py")
+set_tests_properties(rust_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+
 add_test(NAME version COMMAND t1000 --version)
 set_tests_properties(version PROPERTIES
   PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")

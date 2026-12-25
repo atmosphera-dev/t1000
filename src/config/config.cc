@@ -70,7 +70,8 @@ PluginFile ReadPlugin(const Json& json,
     throw ConfigError(key + ".path must be the plugin's file");
   }
   PluginFile plugin;
-  plugin.path = (directory / path.get<std::string>()).lexically_normal();
+  // As it is: taking out ".." here would go wrong after a link.
+  plugin.path = directory / path.get<std::string>();
   plugin.config = json.value("config", Json::object());
   RequireObject(plugin.config, key + ".config");
   return plugin;
@@ -105,12 +106,18 @@ ConfigResult Problem(const std::string& error) {
 
 ConfigResult ParseConfig(std::string_view text,
                          const std::filesystem::path& directory) {
+  // The parser would take one for the end of the text.
+  if (text.find('\0') != std::string_view::npos) {
+    return Problem("there is a NUL byte in it");
+  }
   try {
     ConfigResult result;
     result.config = ReadAll(Json::parse(text, nullptr, true, true), directory);
     return result;
   } catch (const Json::parse_error& error) {
     return Problem(error.what());  // Has the line and the column.
+  } catch (const Json::out_of_range& error) {
+    return Problem(error.what());  // Names a number that is too big.
   } catch (const ConfigError& error) {
     return Problem(error.what());
   }

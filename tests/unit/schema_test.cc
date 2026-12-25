@@ -118,6 +118,25 @@ TEST(FindParameterProblemTest, NamesTheFieldThatIsWrong) {
             "count: The parameter \"count\" must be at most 5.");
 }
 
+TEST(MakeWholeNumbersIntegersTest, OnlyWhereTheSchemaAsksForIntegers) {
+  Json parameters =
+      *ParseJson(R"({"count": 4.0, "text": 4.0, "kind": "a", "other": 4.0})");
+  MakeWholeNumbersIntegers(FullSchema(), parameters);
+  EXPECT_EQ(ToText(parameters),
+            R"({"count":4,"kind":"a","other":4.0,"text":4.0})");
+  for (const char* same : {"4.5", "1e300", "-1e300", "\"4\"", "null", "-7"}) {
+    parameters = {{"count", *ParseJson(same)}};
+    MakeWholeNumbersIntegers(FullSchema(), parameters);
+    EXPECT_EQ(parameters["count"], *ParseJson(same)) << same;
+  }
+  parameters = {{"count", *ParseJson("9223372036854775808.0")}};
+  MakeWholeNumbersIntegers(FullSchema(), parameters);
+  EXPECT_EQ(ToText(parameters), R"({"count":9223372036854775808})");
+  parameters = Json::array({4.0});
+  MakeWholeNumbersIntegers(FullSchema(), parameters);
+  EXPECT_EQ(ToText(parameters), "[4.0]");
+}
+
 TEST(FindParameterProblemTest, SaysWhenACommandTakesNoParameters) {
   Json schema = WithProperty({});
   schema["properties"] = Json::object();

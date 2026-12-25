@@ -18,6 +18,21 @@
 namespace t1000 {
 namespace {
 
+// |text| with its line breaks made visible, so that it stays on one line.
+std::string OnOneLine(const std::string& text) {
+  std::string line;
+  for (const char character : text) {
+    if (character == '\n') {
+      line += "\\n";
+    } else if (character == '\r') {
+      line += "\\r";
+    } else {
+      line += character;
+    }
+  }
+  return line;
+}
+
 // Called from any thread. One write for each line keeps them apart.
 void WriteLog(const std::string& line) {
   std::cerr << line + "\n";
@@ -60,7 +75,9 @@ std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
                       size_t plugins) {
   return "t1000 is ready (plugins: " + std::to_string(plugins) +
          ", configuration: " +
-         (config_file ? config_file->string() : std::string("none")) + ")";
+         (config_file ? OnOneLine(config_file->string())
+                      : std::string("none")) +
+         ")";
 }
 
 int Serve(const ServeOptions& options, const AbiStatus& abi) {

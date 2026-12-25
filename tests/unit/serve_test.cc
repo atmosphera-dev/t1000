@@ -30,6 +30,8 @@ TEST(ReadyLineTest, SaysWhatIsRunning) {
             "t1000 is ready (plugins: 2, configuration: /a/config.json)");
   EXPECT_EQ(ReadyLine(std::nullopt, 0),
             "t1000 is ready (plugins: 0, configuration: none)");
+  EXPECT_EQ(ReadyLine("/a\nb\r.json", 0),
+            "t1000 is ready (plugins: 0, configuration: /a\\nb\\r.json)");
 }
 
 }  // namespace

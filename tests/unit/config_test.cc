@@ -42,7 +42,7 @@ TEST(ParseConfigTest, ReadsEveryKey) {
   ASSERT_EQ(result.config.plugins.size(), 2u);
   EXPECT_EQ(result.config.plugins[0].path, "/opt/a.so");
   EXPECT_EQ(result.config.plugins[0].config, Json::object());
-  EXPECT_EQ(result.config.plugins[1].path, "/etc/b.so");
+  EXPECT_EQ(result.config.plugins[1].path, "/etc/t1000/../b.so");
   EXPECT_EQ(result.config.plugins[1].config, Json({{"x", {1}}}));
 }
 
@@ -69,11 +69,17 @@ TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
       {R"({"plugins": [{"path": "a", "config": 1}]})",
        "plugins[0].config must be an object"},
       {"{\n\"plugins\": [,]}", "line 2"},
+      {R"({"sessions": {"max": 1e1000}})", "1e1000"},
   };
   for (const auto& [text, error] : wrong) {
     const std::string actual = ParseConfig(text, "/etc").error;
     EXPECT_NE(actual.find(error), std::string::npos) << text << ": " << actual;
   }
+}
+
+TEST(ParseConfigTest, RefusesNulBytes) {
+  EXPECT_NE(ParseConfig(std::string_view("{}\0{\"a\": 1}", 11), "/etc").error,
+            "");
 }
 
 class ReadConfigTest : public testing::Test {
@@ -99,6 +105,17 @@ TEST_F(ReadConfigTest, PluginPathsStartAtTheFile) {
       ReadConfig(Write(R"({"plugins": [{"path": "a.so"}]})"));
   EXPECT_EQ(result.error, "");
   EXPECT_EQ(result.config.plugins.at(0).path, directory_ / "a.so");
+}
+
+TEST_F(ReadConfigTest, FollowsLinksInPluginPaths) {
+  std::filesystem::create_directories(directory_ / "releases/v1");
+  std::ofstream(directory_ / "releases/a.so") << "plugin";
+  std::filesystem::create_directory_symlink("releases/v1",
+                                            directory_ / "current");
+  const ConfigResult result =
+      ReadConfig(Write(R"({"plugins": [{"path": "current/../a.so"}]})"));
+  EXPECT_TRUE(std::filesystem::exists(result.config.plugins.at(0).path))
+      << result.config.plugins.at(0).path;
 }
 
 TEST_F(ReadConfigTest, ErrorsNameTheFile) {

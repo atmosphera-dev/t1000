@@ -1,11 +1,26 @@
 # SPDX-FileCopyrightText: 2026 Alex Indigo
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+# The directories to search for Cargo before the PATH: where rustup puts it. A
+# variable that is not set must not turn into /bin, because Cargo from the
+# distribution does not follow rust-toolchain.toml.
+function(t1000_get_cargo_directories output)
+  set(directories)
+  if(NOT "$ENV{CARGO_HOME}" STREQUAL "")
+    list(APPEND directories "$ENV{CARGO_HOME}/bin")
+  endif()
+  if(NOT "$ENV{HOME}" STREQUAL "")
+    list(APPEND directories "$ENV{HOME}/.cargo/bin")
+  endif()
+  set(${output} "${directories}" PARENT_SCOPE)
+endfunction()
+
 # Adds the target rust_workspace, which builds everything in rust/, and
 # T1000_RUST_OUTPUT, the directory with the results. Cargo decides what is out of
 # date, so the target always runs it.
 function(t1000_add_rust_workspace)
-  find_program(CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin")
+  t1000_get_cargo_directories(directories)
+  find_program(CARGO cargo HINTS ${directories})
   if(NOT CARGO)
     message(FATAL_ERROR
       "Cannot find cargo. Install Rust with rustup (https://rustup.rs), or build "
