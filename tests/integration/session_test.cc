@@ -365,11 +365,12 @@ TEST_F(SessionTest, ShutsDownWithSessionsOpenAndOneStarting) {
   // Both calls come from one core task, so the new session cannot become ready
   // between them.
   Pending<OpenSessionResult> starting;
+  Pending<bool> done;
   core_->queue()->Post([&] {
     manager_->OpenSession({}, starting.Function());
-    manager_->Shutdown([] {});
+    manager_->Shutdown([done = done.Function()] { done(true); });
   });
-  ShutDown();
+  EXPECT_TRUE(done.Get());
   EXPECT_EQ(starting.Get().error, OpenSessionError::kClosed);
   EXPECT_TRUE(Children().empty());
 }
