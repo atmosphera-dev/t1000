@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+FROM docker.io/library/debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    clang-format reuse \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY check-tree /usr/local/bin/check-tree
+WORKDIR /tree
+ENTRYPOINT ["bash", "/usr/local/bin/check-tree"]

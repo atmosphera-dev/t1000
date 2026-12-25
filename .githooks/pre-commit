@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Checks formatting and licenses of the staged files, in a container. The files
+# go in as a stream, so this also works with a remote Podman.
+set -euo pipefail
+
+work=$(mktemp -d "${TMPDIR:-$(git rev-parse --absolute-git-dir)}/t1000-hook.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+git checkout-index --all --prefix="$work/tree/"
+image=$(podman build --quiet --tag t1000-hooks \
+  --file "$work/tree/tools/hooks/Containerfile" \
+  "$work/tree/tools/hooks")
+tar -C "$work/tree" -cf - . |
+  podman run --rm --interactive --network=none --cap-drop=all \
+    --security-opt=no-new-privileges "$image"

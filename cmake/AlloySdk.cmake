@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+set(ALLOY_SDK_DIR "" CACHE PATH
+  "Unpacked Alloy SDK (default: sdk/alloy-<pinned version>-linux-x64)")
+
+# Reads one string member of a JSON file, or stops the configuration.
+function(t1000_read_json_member file member output)
+  file(READ "${file}" text)
+  string(JSON value ERROR_VARIABLE error GET "${text}" "${member}")
+  if(error)
+    message(FATAL_ERROR "Cannot read \"${member}\" from ${file}: ${error}")
+  endif()
+  set(${output} "${value}" PARENT_SCOPE)
+endfunction()
+
+function(t1000_require_same what pinned actual sdk)
+  if(NOT pinned STREQUAL actual)
+    message(FATAL_ERROR
+      "The Alloy SDK in ${sdk} has ${what} ${actual}, but alloy-sdk.json pins "
+      "${pinned}. Run scripts/fetch-alloy-sdk, or point ALLOY_SDK_DIR at the "
+      "pinned SDK.")
+  endif()
+endfunction()
+
+# Adds the pinned SDK's targets and T1000_ALLOY_SDK, its checked directory.
+function(t1000_add_alloy_sdk)
+  set(pin "${PROJECT_SOURCE_DIR}/alloy-sdk.json")
+  t1000_read_json_member("${pin}" version pinned_version)
+  t1000_read_json_member("${pin}" api_hash pinned_hash)
+
+  set(sdk "${ALLOY_SDK_DIR}")
+  if(NOT sdk)
+    set(sdk "${PROJECT_SOURCE_DIR}/sdk/alloy-${pinned_version}-linux-x64")
+  endif()
+  set(version_file "${sdk}/VERSION.json")
+  if(NOT EXISTS "${version_file}")
+    message(FATAL_ERROR
+      "No Alloy SDK in ${sdk}. Run scripts/fetch-alloy-sdk, or set "
+      "ALLOY_SDK_DIR to an unpacked SDK.")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY
+    CMAKE_CONFIGURE_DEPENDS "${pin}" "${version_file}")
+
+  t1000_read_json_member("${version_file}" alloy actual_version)
+  t1000_read_json_member("${version_file}" linux_x64_experimental_api_hash
+    actual_hash)
+  t1000_require_same("version" "${pinned_version}" "${actual_version}" "${sdk}")
+  t1000_require_same("API hash" "${pinned_hash}" "${actual_hash}" "${sdk}")
+
+  add_subdirectory("${sdk}" "${PROJECT_BINARY_DIR}/alloy-sdk" EXCLUDE_FROM_ALL)
+  set(T1000_ALLOY_SDK "${sdk}" PARENT_SCOPE)
+endfunction()
+
+# Puts the target in dist/lib/ beside a copy of the SDK runtime. Alloy finds its
+# guest programs beside libcef.so, and its resources through ../Resources.
+function(t1000_use_runtime_layout target)
+  set(dist "${PROJECT_BINARY_DIR}/dist")
+  set(stage "${PROJECT_SOURCE_DIR}/cmake/StageAlloyRuntime.cmake")
+  set(stamp "${PROJECT_BINARY_DIR}/alloy-runtime.stamp")
+  add_custom_command(
+    OUTPUT "${stamp}"
+    COMMAND "${CMAKE_COMMAND}" "-DSDK=${T1000_ALLOY_SDK}" "-DDIST=${dist}"
+      -P "${stage}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+    DEPENDS "${stage}" "${T1000_ALLOY_SDK}/VERSION.json"
+      "${T1000_ALLOY_SDK}/lib/libcef.so"
+    COMMENT "Copying the Alloy runtime to ${dist}"
+    VERBATIM
+  )
+  add_custom_target(alloy_runtime ALL DEPENDS "${stamp}")
+  add_dependencies(${target} alloy_runtime)
+  set_target_properties(${target} PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${dist}/lib"
+    BUILD_WITH_INSTALL_RPATH ON
+    INSTALL_RPATH "$ORIGIN"
+  )
+endfunction()
