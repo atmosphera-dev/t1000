@@ -39,6 +39,7 @@ add_executable(t1000_unit_tests
   unit/alloy_page_requests_test.cc
   unit/alloy_page_update_test.cc
   unit/arguments_test.cc
+  unit/cursor_name_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc

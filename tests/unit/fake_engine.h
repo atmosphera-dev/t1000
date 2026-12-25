@@ -39,6 +39,11 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("go " + url);
     return accepts_urls ? ++requests_[view] : 0;
   }
+  void ResizeView(EngineViewId, const ViewSize& size) override {
+    calls.push_back("resize " + std::to_string(size.width) + "x" +
+                    std::to_string(size.height));
+  }
+  uint64_t SendPointer(EngineViewId, const PointerInput&) override { return 0; }
   void CloseView(EngineViewId) override { calls.push_back("close view"); }
   void Close() override { calls.push_back("close"); }
   void Terminate() override { calls.push_back("terminate"); }

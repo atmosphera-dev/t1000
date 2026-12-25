@@ -66,9 +66,10 @@ struct OpenSessionResult {
 // Opening a tab.
 
 struct TabOptions {
-  // The viewport. See kMaxPicturePixels for the largest one.
+  // The viewport, as in ViewSize. See kMaxPicturePixels for the largest one.
   int width = 1280;
   int height = 800;
+  double scale = 1;
 };
 
 enum class OpenTabError {
@@ -82,6 +83,20 @@ enum class OpenTabError {
 struct OpenTabResult {
   std::optional<OpenTabError> error;
   std::string tab;
+};
+
+// Resizing a tab.
+
+enum class ResizeTabError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kBadSize,
+  kSuperseded,  // By a newer request for the same tab.
+  kClosed,
+};
+
+struct ResizeTabResult {
+  std::optional<ResizeTabError> error;
 };
 
 // Going to a URL.
@@ -194,15 +209,18 @@ struct SessionEvent {
     // The page's process is gone; the tab can go to a new URL. Alloy 0.1.0 only
     // tells of this while a request is running.
     kTabCrashed,
-    kTabEnded,      // While its session goes on.
-    kSessionEnded,  // With all of its tabs, which get no events of their own.
+    kTabEnded,       // While its session goes on.
+    kSessionEnded,   // With all of its tabs, which get no events of their own.
+    kCursorChanged,  // Over the tab.
   };
   Kind kind = Kind::kSessionEnded;
   std::string session;
   std::string tab;  // Empty for kSessionEnded.
-  // Not used for kTabCrashed:
+  // For kTabEnded and kSessionEnded:
   EndReason reason = EndReason::kClosed;
   std::string engine_reason;
+  // For kCursorChanged: the CSS name, or "custom" for an image of the page's.
+  std::string cursor;
 };
 
 using ObserverId = uint64_t;

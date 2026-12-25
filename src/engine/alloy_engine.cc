@@ -10,6 +10,7 @@
 
 #include "engine/alloy_page_requests.h"
 #include "engine/alloy_page_update.h"
+#include "engine/cursor_name.h"
 #include "engine/landlock.h"
 #include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_integration.h"
@@ -64,6 +65,18 @@ PictureInfo DescribeFrame(AlloyGuestFrame& frame, double scale) {
   info.stride = frame.GetStride();
   info.scale = scale;
   return info;
+}
+
+const char* ActionName(PointerAction action) {
+  switch (action) {
+    case PointerAction::kMove:
+      return "move";
+    case PointerAction::kDown:
+      return "down";
+    case PointerAction::kUp:
+      return "up";
+  }
+  return "";
 }
 
 const char* StorageModeName(StorageMode storage) {
@@ -136,9 +149,17 @@ class StreamBridge final : public AlloyGuestStreamHandler {
                const CefRect& bounds,
                uint64_t generation) override;
   void OnUnavailable() override;
+  void OnInteraction(CefRefPtr<AlloyGuestInteraction> interaction) override;
+  void OnCursor(int type,
+                CefRefPtr<CefBinaryValue> pixels,
+                int width,
+                int height,
+                int hotspot_x,
+                int hotspot_y,
+                double image_scale,
+                uint64_t generation) override;
 
   // Not used yet:
-  void OnInteraction(CefRefPtr<AlloyGuestInteraction>) override {}
   void OnWindowOpen(CefRefPtr<AlloyGuestPopup> popup,
                     const CefString&,
                     const CefString&,
@@ -148,14 +169,6 @@ class StreamBridge final : public AlloyGuestStreamHandler {
     popup->Deny();
   }
   void OnWindowRetired(uint64_t, const CefString&) override {}
-  void OnCursor(int,
-                CefRefPtr<CefBinaryValue>,
-                int,
-                int,
-                int,
-                int,
-                double,
-                uint64_t) override {}
   void OnImeBounds(const CefRange&,
                    const std::vector<CefRect>&,
                    uint64_t) override {}
@@ -279,6 +292,32 @@ class AlloySession final : public EngineSession,
                : 0;
   }
 
+  void ResizeView(EngineViewId id, const ViewSize& size) override {
+    const auto found = views_.find(id);
+    if (found != views_.end() && found->second.ready &&
+        found->second.geometry.Want(size)) {
+      Configure(found->second);
+    }
+  }
+
+  uint64_t SendPointer(EngineViewId id, const PointerInput& input) override {
+    const auto found = views_.find(id);
+    const CefRefPtr<AlloyGuestStream> stream =
+        found != views_.end() && found->second.ready
+            ? found->second.view->GetStream()
+            : nullptr;
+    if (!stream) {
+      return 0;
+    }
+    const bool moves = input.action == PointerAction::kMove;
+    const bool presses = input.action == PointerAction::kDown;
+    return stream->SendPointer(
+        "t1000", input.document, input.generation,
+        input.surface == Surface::kPage ? 0 : 1, input.x, input.y,
+        ActionName(input.action), MBT_LEFT, moves ? 0 : 1,
+        presses ? EVENTFLAG_LEFT_MOUSE_BUTTON : EVENTFLAG_NONE, 0);
+  }
+
   void CloseView(EngineViewId view) override {
     const auto found = views_.find(view);
     if (found == views_.end()) {
@@ -321,7 +360,8 @@ class AlloySession final : public EngineSession,
   // when the view gets a size, even if that is the one it has.
   void DescribeAgain(EngineViewId view) override {
     const auto found = views_.find(view);
-    if (found != views_.end() && found->second.ready) {
+    if (found != views_.end() && found->second.ready &&
+        found->second.geometry.Want(found->second.geometry.wanted())) {
       Configure(found->second);
     }
   }
@@ -369,9 +409,11 @@ class AlloySession final : public EngineSession,
     View& view = found->second;
     if (!view.geometry.Reached(size)) {
       Configure(view);
-    } else {
+    } else if (!view.ready) {
       view.configured = true;
       ReportWhenReady(id, view);
+    } else if (const auto receiver = events()) {
+      receiver->OnViewResized(id, size);
     }
   }
 
@@ -581,6 +623,33 @@ void StreamBridge::OnPopup(bool visible, const CefRect& bounds, uint64_t) {
 void StreamBridge::OnUnavailable() {
   bridge_.Post(
       [id = id_](AlloySession& session) { session.StreamUnavailable(id); });
+}
+
+void StreamBridge::OnInteraction(CefRefPtr<AlloyGuestInteraction> interaction) {
+  bridge_.Post(
+      [id = id_, input = interaction->GetId(),
+       outcome = interaction->GetOutcome().ToString()](AlloySession& session) {
+        if (const auto events = session.events()) {
+          events->OnInputDone(id, input, outcome);
+        }
+      });
+}
+
+void StreamBridge::OnCursor(int type,
+                            CefRefPtr<CefBinaryValue>,
+                            int,
+                            int,
+                            int,
+                            int,
+                            double,
+                            uint64_t) {
+  const auto cursor = static_cast<cef_cursor_type_t>(type);
+  bridge_.Post([id = id_,
+                name = std::string(CursorName(cursor))](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnCursorChanged(id, name);
+    }
+  });
 }
 
 }  // namespace

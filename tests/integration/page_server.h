@@ -19,7 +19,9 @@ namespace t1000 {
 //   /color/NAME  a page titled NAME with that CSS background color
 //   /animated    a page that changes its color all the time
 //   /quarters    four areas: rgb(200,30,60) and rgb(20,160,70), and below them
-//                rgb(40,80,220) and rgb(250,210,10)
+//                rgb(40,80,220) and rgb(250,210,10). Titled after the size
+//                the page sees, like "1280x800@1"
+//   /link        one link that fills the page
 //   /empty       no page: status 204
 //   /missing     the same with status 404
 //   /set-cookie  sets a cookie

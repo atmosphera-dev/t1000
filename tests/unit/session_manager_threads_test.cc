@@ -61,6 +61,10 @@ class QuickSession final : public EngineSession {
     });
     return request;
   }
+  void ResizeView(EngineViewId view, const ViewSize& size) override {
+    Send([view, size](auto& receiver) { receiver.OnViewResized(view, size); });
+  }
+  uint64_t SendPointer(EngineViewId, const PointerInput&) override { return 0; }
   void CloseView(EngineViewId view) override {
     Send([view](auto& receiver) { receiver.OnViewClosed(view, "closed"); });
   }
@@ -155,6 +159,9 @@ TEST(SessionManagerThreadsTest, ServesSeveralCallersAtOnce) {
         const auto picture = Wait<PictureResult>(
             manager, &SessionManager::LatestPicture, tab.tab, wish);
         EXPECT_FALSE(picture.error);
+        EXPECT_FALSE(Wait<ResizeTabResult>(manager, &SessionManager::ResizeTab,
+                                           tab.tab, ViewSize{640, 480})
+                         .error);
         manager.Touch(tab.tab);
         Wait<std::vector<SessionInfo>>(manager, &SessionManager::ListSessions);
         EXPECT_TRUE(Wait<CloseResult>(manager, &SessionManager::CloseSession,

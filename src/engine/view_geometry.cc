@@ -3,6 +3,7 @@
 #include "engine/view_geometry.h"
 
 #include <cmath>
+#include <utility>
 
 namespace t1000 {
 namespace {
@@ -32,6 +33,17 @@ std::optional<PixelSize> PixelsOf(const ViewSize& size) {
 bool SameSize(const ViewSize& a, const ViewSize& b) {
   return a.width == b.width && a.height == b.height &&
          static_cast<float>(a.scale) == static_cast<float>(b.scale);
+}
+
+bool ViewGeometry::Want(const ViewSize& size) {
+  wanted_ = size;
+  return !std::exchange(awaits_report_, true);
+}
+
+bool ViewGeometry::Reached(const ViewSize& reported) {
+  const bool reached = SameSize(reported, wanted_);
+  awaits_report_ = !reached;
+  return reached;
 }
 
 }  // namespace t1000

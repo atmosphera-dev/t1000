@@ -65,6 +65,7 @@ add_library(t1000_app STATIC
   src/engine/alloy_engine.cc
   src/engine/alloy_page_requests.cc
   src/engine/alloy_page_update.cc
+  src/engine/cursor_name.cc
   src/engine/landlock.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
