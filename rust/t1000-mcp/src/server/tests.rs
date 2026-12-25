@@ -324,6 +324,21 @@ fn stop_does_not_wait_for_a_client_that_stays() {
 }
 
 #[test]
+fn server_that_is_dropped_is_gone() {
+    // As when T1000 does not start because `mcp.json` cannot be written.
+    let fixture = Fixture::start();
+    let address = fixture.address();
+    let held = fixture.held;
+    drop(fixture.server);
+    assert!(std::net::TcpStream::connect(address).is_err());
+    // The core went with it, so no thread can call T1000 any more.
+    assert!(
+        held.try_recv()
+            .is_err_and(|error| error == mpsc::TryRecvError::Disconnected)
+    );
+}
+
+#[test]
 fn address_that_does_not_work_is_named() {
     let fixture = Fixture::start();
     let port = fixture

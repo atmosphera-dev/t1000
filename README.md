@@ -93,8 +93,8 @@ start as a program and which finds the running T1000 by itself:
 {"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}
 ```
 
-The build puts it into `build/rust/release/`. See
-[docs/MCP-STDIO.md](docs/MCP-STDIO.md).
+The build puts it into `build/rust/release/`, or `build/rust/debug/` for a Debug build.
+See [docs/MCP-STDIO.md](docs/MCP-STDIO.md).
 
 Clients that speak Streamable HTTP can connect directly. T1000 writes the address
 and an access token to `$XDG_RUNTIME_DIR/t1000/mcp.json`, which only you can read.
