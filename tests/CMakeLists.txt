@@ -6,6 +6,11 @@ include(GoogleTest)
 
 add_executable(t1000_unit_tests
   unit/abi_check_test.cc
+  unit/arguments_test.cc
+  unit/exit_codes_test.cc
+  unit/guest_check_test.cc
+  unit/report_test.cc
+  unit/result_test.cc
 )
 target_link_libraries(t1000_unit_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_unit_tests)
@@ -18,3 +23,12 @@ add_test(NAME fetch_alloy_sdk
 add_test(NAME version COMMAND t1000 --version)
 set_tests_properties(version PROPERTIES
   PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")
+
+add_test(NAME integration.check
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/check_test.py" -v)
+set_tests_properties(integration.check PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>"
+  RUN_SERIAL ON
+  TIMEOUT 900)

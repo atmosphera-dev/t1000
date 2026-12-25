@@ -20,6 +20,11 @@ endfunction()
 
 add_library(t1000_core STATIC
   src/alloy/abi_check.cc
+  src/check/guest_check.cc
+  src/check/report.cc
+  src/check/result.cc
+  src/cli/arguments.cc
+  src/cli/exit_codes.cc
 )
 target_include_directories(t1000_core PUBLIC src)
 target_link_libraries(t1000_core PUBLIC Alloy::wrapper PRIVATE Threads::Threads)

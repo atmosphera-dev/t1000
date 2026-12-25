@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "check/report.h"
+
+#include <gtest/gtest.h>
+
+namespace t1000 {
+namespace {
+
+GuestCheckResult LoadedPage() {
+  GuestCheckResult result;
+  result.abi = MakeAbiStatus("aaa", "aaa");
+  result.protection =
+      ProtectionReached{"data-writes-denied", "all", "ram", "userns", "none"};
+  result.capabilities = {"stream", "media"};
+  result.session.started = true;
+  result.session.active = true;
+  result.session.last_state = "CLOSING";
+  result.session.close_reason = "closed";
+  result.navigation.emplace();
+  result.navigation->url = "http://localhost/";
+  result.navigation->status = 200;
+  result.navigation->title = "A \"page\"";
+  return result;
+}
+
+TEST(JsonStringTest, EscapesWhatJsonAndTerminalsNeed) {
+  EXPECT_EQ(JsonString(""), "\"\"");
+  EXPECT_EQ(JsonString("a\"b\\c"), "\"a\\\"b\\\\c\"");
+  EXPECT_EQ(JsonString("a\nb"), "\"a\\u000ab\"");
+  EXPECT_EQ(JsonString("\x1b[31m"), "\"\\u001b[31m\"");
+  EXPECT_EQ(JsonString("\x7f"), "\"\\u007f\"");
+  EXPECT_EQ(JsonString(std::string_view("\0", 1)), "\"\\u0000\"");
+}
+
+TEST(JsonStringTest, EscapesC1ControlsButKeepsOtherUtf8) {
+  EXPECT_EQ(JsonString("\xc2\x9b"), "\"\\u009b\"");
+  EXPECT_EQ(JsonString("\xc2\xa9 \xc3\xa9"), "\"\xc2\xa9 \xc3\xa9\"");
+  EXPECT_EQ(JsonString("\xc2"), "\"\xc2\"");
+}
+
+TEST(JsonReportTest, WorkingPage) {
+  EXPECT_EQ(
+      JsonReport(LoadedPage()),
+      "{\"ok\":true,"
+      "\"abi\":{\"matches\":true,\"actual\":\"aaa\",\"expected\":\"aaa\"},"
+      "\"protection\":{\"filesystem\":\"data-writes-denied\","
+      "\"process_coverage\":\"all\",\"scratch\":\"ram\","
+      "\"sandbox\":\"userns\",\"limits\":\"none\"},"
+      "\"capabilities\":[\"stream\",\"media\"],"
+      "\"session\":{\"active\":true,\"last_state\":\"CLOSING\","
+      "\"close_reason\":\"closed\"},"
+      "\"navigation\":{\"url\":\"http://localhost/\",\"status\":200,"
+      "\"title\":\"A \\\"page\\\"\"},"
+      "\"failure\":null}\n");
+}
+
+TEST(JsonReportTest, NothingStarted) {
+  GuestCheckResult result;
+  result.abi = MakeAbiStatus("aaa", "bbb");
+  result.failure = Failure{FailureReason::kWrongAlloyBuild, "wrong"};
+  EXPECT_EQ(
+      JsonReport(result),
+      "{\"ok\":false,"
+      "\"abi\":{\"matches\":false,\"actual\":\"aaa\",\"expected\":\"bbb\"},"
+      "\"protection\":null,\"capabilities\":[],"
+      "\"session\":{\"active\":false,\"last_state\":\"\","
+      "\"close_reason\":null},\"navigation\":null,"
+      "\"failure\":{\"reason\":\"wrong-alloy-build\","
+      "\"message\":\"wrong\"}}\n");
+}
+
+TEST(TextReportTest, WorkingPage) {
+  EXPECT_EQ(TextReport(LoadedPage()),
+            "Alloy build: ok\n"
+            "Protection: data-writes-denied\n"
+            "Capabilities: stream, media\n"
+            "Session: ended (closed)\n"
+            "Page: \"http://localhost/\"\n"
+            "  status: 200\n"
+            "  title: \"A \\\"page\\\"\"\n"
+            "Result: ok\n");
+}
+
+TEST(TextReportTest, UnfinishedPage) {
+  GuestCheckResult result = LoadedPage();
+  result.capabilities.clear();
+  result.session.close_reason.reset();
+  result.navigation->status.reset();
+  result.navigation->title.clear();
+  result.failure = Failure{FailureReason::kTimeout, "Too slow."};
+  EXPECT_EQ(TextReport(result),
+            "Alloy build: ok\n"
+            "Protection: data-writes-denied\n"
+            "Capabilities: none\n"
+            "Session: still running\n"
+            "Page: \"http://localhost/\"\n"
+            "  status: none\n"
+            "  title: \"\"\n"
+            "Result: failed (timeout)\n"
+            "Too slow.\n");
+}
+
+TEST(TextReportTest, NothingStarted) {
+  GuestCheckResult result;
+  result.failure = Failure{FailureReason::kWrongAlloyBuild, "Both hashes."};
+  EXPECT_EQ(TextReport(result),
+            "Alloy build: wrong\n"
+            "Result: failed (wrong-alloy-build)\n"
+            "Both hashes.\n");
+}
+
+}  // namespace
+}  // namespace t1000

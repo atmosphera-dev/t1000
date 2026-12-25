@@ -37,7 +37,37 @@ To change the Alloy version, change `alloy-sdk.json`.
 ## Test
 
 ```sh
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --output-on-failure -LE integration
+ctest --test-dir build --output-on-failure -L integration
+```
+
+The first line runs the unit tests. The second starts real guest sessions
+against a small local web server.
+
+### Known problem: a session sometimes does not start
+
+Alloy 0.1.0 has a race that makes roughly 1 in 470 guest sessions fail to start,
+so an integration test fails now and then. The printed report then has exit code
+1, `"protection":null`, `"close_reason":"failed"` and the failure reason
+`session-failed`. Run the tests again. A failure that looks different, or this
+one twice in a row, is something else and needs a look. T1000 does not retry by
+itself. A later Alloy release will fix this.
+
+## Ubuntu and AppArmor
+
+Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile
+allows it, and guests need them. Install Alloy's profile for your build once.
+It names exact paths, so repeat this if the build directory moves:
+
+```sh
+lib="$PWD/build/dist/lib"
+sed -e "s|@@PROFILE@@|t1000-dev|g" \
+  -e "s|@@APP@@|$lib/t1000|g" \
+  -e "s|@@BOOTSTRAP@@|$lib/alloy_guest_host|g" \
+  -e "s|@@ENGINE@@|$lib/alloy_guest_engine|g" \
+  sdk/*/packaging/alloy-guest.apparmor.in |
+  sudo tee /etc/apparmor.d/t1000-dev-alloy-guest
+sudo apparmor_parser -r /etc/apparmor.d/t1000-dev-alloy-guest
 ```
 
 ## Commit
@@ -59,4 +89,5 @@ existing ones. Format with clang-format 19, the version in the container:
 clang-format -i $(git ls-files '*.cc' '*.h')
 ```
 
-Logic goes into small named functions with unit tests in `tests/unit/`.
+Logic goes into small named functions with unit tests in `tests/unit/`. Code
+that needs a guest is covered in `tests/integration/`.
