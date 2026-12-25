@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "page_server.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
+namespace t1000 {
+namespace {
+
+// Only a stuck test waits this long.
+constexpr std::chrono::seconds kPatience{60};
+
+void Require(bool worked, const char* what) {
+  if (!worked) {
+    std::perror(what);
+    std::abort();
+  }
+}
+
+// The head of the request. Browsers send no body with GET.
+std::string ReadRequest(int connection) {
+  std::string request;
+  char buffer[4096];
+  while (request.find("\r\n\r\n") == std::string::npos) {
+    const ssize_t size = recv(connection, buffer, sizeof(buffer), 0);
+    if (size <= 0) {
+      return "";
+    }
+    request.append(buffer, static_cast<size_t>(size));
+  }
+  return request;
+}
+
+std::string PathOf(const std::string& request) {
+  const size_t start = request.find(' ') + 1;
+  return request.substr(start, request.find(' ', start) - start);
+}
+
+std::string CookiesOf(const std::string& request) {
+  const std::string name = "\r\nCookie: ";
+  const size_t start = request.find(name);
+  if (start == std::string::npos) {
+    return "none";
+  }
+  const size_t value = start + name.size();
+  return request.substr(value, request.find("\r\n", value) - value);
+}
+
+std::string Page(const std::string& title, const std::string& script = "") {
+  return "<!doctype html><title>" + title + "</title><script>" + script +
+         "</script><p>Hello";
+}
+
+std::string Response(const std::string& path, const std::string& request) {
+  std::string status = "200 OK";
+  std::string headers;
+  std::string body;
+  if (path.starts_with("/page/")) {
+    body = Page(path.substr(6));
+  } else if (path == "/empty") {
+    status = "204 No Content";
+  } else if (path == "/held") {
+    body = Page("held");
+  } else if (path == "/set-cookie") {
+    headers = "Set-Cookie: test=yes; Path=/\r\n";
+    body = Page("set");
+  } else if (path == "/cookie") {
+    body = Page(CookiesOf(request));
+  } else if (path == "/hang") {
+    body = Page("hang", "onbeforeunload=onpagehide=()=>{for(;;);}");
+  } else {
+    status = "404 Not Found";
+    body = Page("missing");
+  }
+  return "HTTP/1.1 " + status + "\r\n" + headers +
+         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
+         "Connection: close\r\nContent-Length: " +
+         std::to_string(body.size()) + "\r\n\r\n" + body;
+}
+
+void SendAll(int connection, const std::string& text) {
+  size_t sent = 0;
+  while (sent < text.size()) {
+    const ssize_t size =
+        send(connection, text.data() + sent, text.size() - sent, MSG_NOSIGNAL);
+    if (size <= 0) {
+      return;  // The browser has left.
+    }
+    sent += static_cast<size_t>(size);
+  }
+}
+
+}  // namespace
+
+PageServer::PageServer() {
+  listener_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  Require(listener_ >= 0, "socket");
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof(address);
+  auto* const generic = reinterpret_cast<sockaddr*>(&address);
+  Require(bind(listener_, generic, size) == 0, "bind");
+  Require(listen(listener_, SOMAXCONN) == 0, "listen");
+  Require(getsockname(listener_, generic, &size) == 0, "getsockname");
+  port_ = ntohs(address.sin_port);
+  acceptor_ = std::thread([this] { Accept(); });
+}
+
+PageServer::~PageServer() {
+  Release();
+  shutdown(listener_, SHUT_RDWR);
+  acceptor_.join();
+  for (std::thread& connection : connections_) {
+    connection.join();
+  }
+  close(listener_);
+}
+
+std::string PageServer::Url(const std::string& path) const {
+  return "http://localhost:" + std::to_string(port_) + path;
+}
+
+bool PageServer::WaitForHeldRequest() {
+  std::unique_lock lock(mutex_);
+  return changed_.wait_for(lock, kPatience, [this] { return held_; });
+}
+
+void PageServer::Release() {
+  std::lock_guard lock(mutex_);
+  released_ = true;
+  changed_.notify_all();
+}
+
+void PageServer::Accept() {
+  while (true) {
+    const int connection = accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC);
+    if (connection < 0) {
+      return;
+    }
+    connections_.emplace_back([this, connection] { Serve(connection); });
+  }
+}
+
+void PageServer::Serve(int connection) {
+  // A browser may open connections that it does not use.
+  const timeval limit{10, 0};
+  setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+  const std::string request = ReadRequest(connection);
+  if (!request.empty()) {
+    const std::string path = PathOf(request);
+    if (path == "/held") {
+      std::unique_lock lock(mutex_);
+      held_ = true;
+      changed_.notify_all();
+      changed_.wait(lock, [this] { return released_; });
+    }
+    SendAll(connection, Response(path, request));
+  }
+  close(connection);
+}
+
+}  // namespace t1000

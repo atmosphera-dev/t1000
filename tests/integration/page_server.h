@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_TESTS_INTEGRATION_PAGE_SERVER_H_
+#define T1000_TESTS_INTEGRATION_PAGE_SERVER_H_
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace t1000 {
+
+// A web server on localhost for the tests:
+//   /page/NAME   a page titled NAME
+//   /empty       no page: status 204
+//   /missing     the same with status 404
+//   /set-cookie  sets a cookie
+//   /cookie      a page titled with the cookies the browser sent, or "none"
+//   /held        does not answer until Release()
+//   /hang        a page that never finishes unloading
+class PageServer {
+ public:
+  PageServer();
+  PageServer(const PageServer&) = delete;
+  PageServer& operator=(const PageServer&) = delete;
+  ~PageServer();
+
+  std::string Url(const std::string& path) const;
+
+  // False if the browser has not asked for /held in time.
+  bool WaitForHeldRequest();
+  void Release();
+
+ private:
+  void Accept();
+  void Serve(int connection);
+
+  int listener_ = -1;
+  int port_ = 0;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  bool held_ = false;                     // Guarded by |mutex_|.
+  bool released_ = false;                 // Guarded by |mutex_|.
+  std::vector<std::thread> connections_;  // Used by |acceptor_| until it ends.
+  std::thread acceptor_;
+};
+
+}  // namespace t1000
+
+#endif  // T1000_TESTS_INTEGRATION_PAGE_SERVER_H_

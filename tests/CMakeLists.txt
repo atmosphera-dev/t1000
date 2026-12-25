@@ -1,18 +1,40 @@
 # SPDX-FileCopyrightText: 2026 Alex Indigo
 # SPDX-License-Identifier: AGPL-3.0-or-later
 find_package(GTest REQUIRED)
-find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 include(GoogleTest)
 
+add_executable(t1000_core_tests
+  unit/ids_test.cc
+  unit/print_types_test.cc
+  unit/session_manager_test.cc
+  unit/session_manager_threads_test.cc
+  unit/task_queue_test.cc
+)
+target_include_directories(t1000_core_tests PRIVATE .)
+target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
+t1000_enable_warnings(t1000_core_tests)
+gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
+
+if(T1000_SANITIZE)
+  return()
+endif()
+
+find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+
 add_executable(t1000_unit_tests
+  integration/processes.cc
   unit/abi_check_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
+  unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
+  unit/processes_test.cc
+  unit/renderer_crash_test.cc
   unit/report_test.cc
   unit/result_test.cc
 )
-target_link_libraries(t1000_unit_tests PRIVATE t1000_core GTest::gtest_main)
+target_include_directories(t1000_unit_tests PRIVATE . integration)
+target_link_libraries(t1000_unit_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_unit_tests)
 gtest_discover_tests(t1000_unit_tests DISCOVERY_TIMEOUT 60)
 
@@ -38,3 +60,17 @@ set_tests_properties(integration.check PROPERTIES
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>"
   RUN_SERIAL ON
   TIMEOUT 900)
+
+add_executable(t1000_session_tests
+  integration/page_server.cc
+  integration/processes.cc
+  integration/session_test.cc
+)
+target_include_directories(t1000_session_tests PRIVATE .)
+target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)
+t1000_enable_warnings(t1000_session_tests)
+t1000_use_runtime_layout(t1000_session_tests)
+gtest_discover_tests(t1000_session_tests
+  TEST_PREFIX integration.
+  DISCOVERY_TIMEOUT 60
+  PROPERTIES LABELS integration RUN_SERIAL ON TIMEOUT 900)

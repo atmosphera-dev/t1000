@@ -10,14 +10,9 @@
 #include <vector>
 
 #include "alloy/abi_check.h"
+#include "engine/engine.h"
 
 namespace t1000 {
-
-inline constexpr std::string_view kWriteProtection = "data-writes-denied";
-inline constexpr std::string_view kNoProtection = "unavailable";
-
-// Alloy's write protection needs this Landlock ABI.
-inline constexpr int kRequiredLandlockAbi = 3;
 
 struct GuestCheckOptions {
   std::string url;  // Empty: start a session without opening a page.
@@ -42,15 +37,6 @@ enum class FailureReason {
 struct Failure {
   FailureReason reason;
   std::string message;
-};
-
-// Alloy's report of what it achieved, copied as text.
-struct ProtectionReached {
-  std::string filesystem;
-  std::string process_coverage;
-  std::string scratch;
-  std::string sandbox;
-  std::string limits;
 };
 
 struct SessionOutcome {

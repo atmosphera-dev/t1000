@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_TESTS_UNIT_FAKE_ENGINE_H_
+#define T1000_TESTS_UNIT_FAKE_ENGINE_H_
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "engine/engine.h"
+
+namespace t1000 {
+
+// Records what it is asked to do. The test sends the events.
+class FakeEngineSession final : public EngineSession {
+ public:
+  FakeEngineSession(const EngineSessionOptions& session_options,
+                    std::weak_ptr<EngineSessionEvents> receiver)
+      : options(session_options), events_(std::move(receiver)) {}
+
+  bool Accept() override {
+    calls.push_back("accept");
+    return accepts;
+  }
+  bool CreateView(EngineViewId view, int width, int height) override {
+    calls.push_back("create " + std::to_string(width) + "x" +
+                    std::to_string(height));
+    if (creates_views) {
+      views.push_back(view);
+    }
+    return creates_views;
+  }
+  uint64_t Navigate(EngineViewId view, const std::string& url) override {
+    calls.push_back("go " + url);
+    return accepts_urls ? ++requests_[view] : 0;
+  }
+  void CloseView(EngineViewId) override { calls.push_back("close view"); }
+  void Close() override { calls.push_back("close"); }
+  void Terminate() override { calls.push_back("terminate"); }
+
+  std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
+
+  const EngineSessionOptions options;
+  bool accepts = true;
+  bool creates_views = true;
+  bool accepts_urls = true;
+  std::vector<std::string> calls;
+  std::vector<EngineViewId> views;  // In the order they were created.
+
+ private:
+  const std::weak_ptr<EngineSessionEvents> events_;
+  std::map<EngineViewId, uint64_t> requests_;
+};
+
+class FakeEngine final : public Engine {
+ public:
+  std::shared_ptr<EngineSession> StartSession(
+      const EngineSessionOptions& options,
+      std::weak_ptr<EngineSessionEvents> events) override {
+    if (!starts) {
+      return nullptr;
+    }
+    sessions.push_back(
+        std::make_shared<FakeEngineSession>(options, std::move(events)));
+    return sessions.back();
+  }
+
+  bool OffersWriteProtection() const override {
+    return offers_write_protection;
+  }
+
+  bool starts = true;
+  bool offers_write_protection = true;
+  std::vector<std::shared_ptr<FakeEngineSession>> sessions;
+};
+
+}  // namespace t1000
+
+#endif  // T1000_TESTS_UNIT_FAKE_ENGINE_H_

@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_SESSION_SESSION_MANAGER_H_
+#define T1000_SESSION_SESSION_MANAGER_H_
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/task_queue.h"
+#include "engine/engine.h"
+#include "session/types.h"
+
+namespace t1000 {
+
+// Owns the browser sessions and their tabs. Every method may be called from any
+// thread and returns at once; the work happens on the core thread, in the order
+// of the calls.
+//
+// Completion functions are called once, and observers once per event, on the
+// core thread and never from inside a call to the manager. They must not block.
+// They must not be empty, and may call the manager.
+//
+// To end, wait for Shutdown() to complete, then stop the core thread. Calls
+// made after that thread has stopped do nothing and complete nothing.
+// Destroying the manager without Shutdown() terminates its sessions.
+class SessionManager {
+ public:
+  SessionManager(std::shared_ptr<TaskQueue> core,
+                 std::shared_ptr<Engine> engine,
+                 const SessionManagerOptions& options = {});
+  SessionManager(const SessionManager&) = delete;
+  SessionManager& operator=(const SessionManager&) = delete;
+  ~SessionManager();
+
+  // Never settles for less protection than |options| ask for.
+  void OpenSession(const SessionOptions& options,
+                   std::function<void(const OpenSessionResult&)> done);
+
+  // In the order they were opened, including those starting or closing.
+  void ListSessions(std::function<void(const std::vector<SessionInfo>&)> done);
+
+  void OpenTab(const std::string& session,
+               const TabOptions& options,
+               std::function<void(const OpenTabResult&)> done);
+
+  // Completes once the page has loaded or failed.
+  void GoToUrl(const std::string& tab,
+               const std::string& url,
+               std::function<void(const NavigationResult&)> done);
+
+  // These end what is still going on there as kClosed at once, and complete
+  // when the engine has let go of the tab or session. Closing again is fine,
+  // also after the end. Pages may delay it, but a session only up to
+  // |close_limit|.
+  void CloseTab(const std::string& tab,
+                std::function<void(const CloseResult&)> done);
+  void CloseSession(const std::string& session,
+                    std::function<void(const CloseResult&)> done);
+
+  // Counts as use of the session, like the calls above. |handle| is a session
+  // or a tab. Does nothing if there is no such thing.
+  void Touch(const std::string& handle);
+
+  // A session does not close for lack of use while it has a watcher, and the
+  // time starts again when the last one leaves. Completes with nothing if there
+  // is no such session, or it is closing.
+  void AddWatcher(const std::string& session,
+                  std::function<void(std::optional<WatcherId>)> done);
+  void RemoveWatcher(WatcherId watcher);
+
+  // An observer may still get events that happened before the call to
+  // RemoveObserver() reaches the core thread.
+  ObserverId AddObserver(SessionObserver observer);
+  void RemoveObserver(ObserverId observer);
+
+  // Closes all sessions and opens no more. Completes when the engine has let go
+  // of all of them.
+  void Shutdown(std::function<void()> done);
+
+ private:
+  class State;
+
+  const std::shared_ptr<TaskQueue> core_;
+  const std::shared_ptr<State> state_;
+};
+
+}  // namespace t1000
+
+#endif  // T1000_SESSION_SESSION_MANAGER_H_
