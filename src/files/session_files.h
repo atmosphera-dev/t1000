@@ -25,12 +25,20 @@ namespace t1000 {
 //   filepicker.ended    picker, state ("answered", "refused" or "gone"), and
 //                       for an answer: names, files (how many), size
 //   clipboard.written   formats, size
+//   clipboard.refused   formats, size, reason ("too-large")
 //   clipboard.read      format, size
 // and the fixed answers in engine/page_requests.h, without details.
 struct PageNotice {
   std::string kind;
   std::string tab;
   std::map<std::string, std::string> details;
+};
+
+enum class ClipboardError {
+  // The name of a format is empty or not ASCII, which would keep pages from
+  // reading any format.
+  kBadFormat,
+  kTooLarge,  // See kClipboardLimit.
 };
 
 // Counts up from 1 in each session.
@@ -67,6 +75,10 @@ class SessionFiles final : public PageRequests {
     return downloads_.Read(download, offset, size);
   }
 
+  // Takes the download off the list, and its bytes out of the limit. One that
+  // is running ends as cancelled. False if there is no such download.
+  bool RemoveDownload(DownloadId download);
+
   // Those that wait for an answer, the oldest first.
   std::vector<PickerInfo> ListPickers() const;
   // Hands over the files. After an error the picker still waits. That the page
@@ -79,9 +91,8 @@ class SessionFiles final : public PageRequests {
   const ClipboardContents& ReadClipboard() const {
     return Clipboard(ClipboardBuffer::kCopyPaste);
   }
-  // Replaces everything in the clipboard. False if the name of a format is
-  // empty or not ASCII, which would keep pages from reading any format.
-  bool WriteClipboard(ClipboardContents contents);
+  // Replaces everything in the clipboard, or nothing after an error.
+  std::optional<ClipboardError> WriteClipboard(ClipboardContents contents);
 
   // For the session manager.
 
@@ -112,9 +123,12 @@ class SessionFiles final : public PageRequests {
                     const PickerOffer& offer,
                     PickerAnswer answer) override;
   void OnFilePickerGone(EngineViewId view, uint64_t request) override;
+  bool OnClipboardOffer(EngineViewId view,
+                        const ClipboardOffer& offer) override;
   void OnClipboardWrite(EngineViewId view,
-                        ClipboardBuffer buffer,
+                        const ClipboardOffer& offer,
                         ClipboardContents contents) override;
+  void OnClipboardLost(const ClipboardOffer& offer) override;
   void OnClipboardRead(EngineViewId view,
                        ClipboardBuffer buffer,
                        const std::string& format) override;
@@ -151,6 +165,8 @@ class SessionFiles final : public PageRequests {
   std::map<PickerId, Picker> pickers_;
   PickerId last_picker_ = 0;
   std::map<ClipboardBuffer, Buffer> clipboard_;  // Always has both.
+  // What pages are writing and has not arrived yet. Bounded like a clipboard.
+  uint64_t arriving_ = 0;
 };
 
 }  // namespace t1000

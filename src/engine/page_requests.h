@@ -70,6 +70,17 @@ struct ClipboardContents {
   std::string source_url;  // Where HTML was copied, or "".
 };
 
+// The most that the formats of one clipboard may have together. Pages are not
+// trusted, and all of it is in our memory.
+inline constexpr uint64_t kClipboardLimit = uint64_t{64} << 20;
+
+// What a page wants to write, before any of it has arrived.
+struct ClipboardOffer {
+  ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste;
+  std::vector<std::string> formats;
+  uint64_t size = 0;  // Of all formats together.
+};
+
 // Questions with a fixed answer.
 inline constexpr std::string_view kClipboardAllowed = "clipboard.allowed";
 inline constexpr std::string_view kDragRefused = "drag.refused";
@@ -111,9 +122,15 @@ class PageRequests {
   // The page does not wait for an answer any more, or has got one.
   virtual void OnFilePickerGone(EngineViewId view, uint64_t request) = 0;
 
+  // False refuses it. Otherwise the engine fetches the contents and calls one
+  // of the two below, with the same offer.
+  virtual bool OnClipboardOffer(EngineViewId view,
+                                const ClipboardOffer& offer) = 0;
   virtual void OnClipboardWrite(EngineViewId view,
-                                ClipboardBuffer buffer,
+                                const ClipboardOffer& offer,
                                 ClipboardContents contents) = 0;
+  // The contents are not to be had any more.
+  virtual void OnClipboardLost(const ClipboardOffer& offer) = 0;
   // Tells of a read; the engine takes the content from Clipboard().
   virtual void OnClipboardRead(EngineViewId view,
                                ClipboardBuffer buffer,

@@ -165,6 +165,25 @@ TEST_F(DownloadsTest, OverwritingTakesNoMoreRoom) {
   EXPECT_EQ(Info("a").size, kLimit);
 }
 
+TEST_F(DownloadsTest, GivesRoomBackWhenOneIsRemoved) {
+  Start("a");
+  Start("b");
+  EXPECT_TRUE(downloads_.Write("a", 0, std::string(kLimit, 'x')));
+  EXPECT_FALSE(downloads_.Cancel(3));
+  downloads_.Complete("a");
+  EXPECT_FALSE(downloads_.Cancel(1));
+  EXPECT_FALSE(downloads_.Remove(3));
+  EXPECT_TRUE(downloads_.Remove(1));
+  EXPECT_FALSE(downloads_.Find("a"));
+  EXPECT_EQ(downloads_.Peek("a", 0, 1), "");
+  EXPECT_TRUE(downloads_.Write("b", 0, std::string(kLimit, 'x')));
+  ASSERT_TRUE(downloads_.Cancel(2));
+  ExpectFailed("b", DownloadFailure::kCancelled);
+  EXPECT_TRUE(downloads_.Remove(2));
+  Start("c");
+  EXPECT_EQ(Info("c").id, 3u);
+}
+
 TEST_F(DownloadsTest, ForgetsEverything) {
   Start("a");
   downloads_.Write("a", 0, std::string(kLimit, 'x'));

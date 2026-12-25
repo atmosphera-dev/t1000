@@ -28,6 +28,9 @@ std::optional<PickerKind> PickerKindFor(const std::string& mode);
 // The MIME type a file name suggests.
 std::string TypeForName(const std::string& name);
 
+// The sum, or the largest number if it is larger than that.
+uint64_t AddSizes(uint64_t a, uint64_t b);
+
 // A clipboard version in the form Alloy wants: 32 hexadecimal digits.
 std::string ClipboardSequence(uint64_t version);
 

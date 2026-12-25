@@ -362,6 +362,31 @@ TEST_F(SessionTest, ADownloadOverTheLimitFailsAndLeavesRoomForOthers) {
   EXPECT_TRUE(client.Read(session, 2) == PageServer::FileContent(1'000'000));
 }
 
+TEST_F(SessionTest, ADownloadCanBeRemovedWhileItRuns) {
+  SessionManagerOptions options;
+  options.download_limit = 1'000'000;
+  Start(options);
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/page/start", "start");
+  GoTo(tab, "/slow/1000000/slow.bin");
+  client.notices().Wait("download.started");
+  EXPECT_TRUE(client.With(
+      session, [](SessionFiles& files) { return files.RemoveDownload(1); }));
+  EXPECT_EQ(client.notices().Wait("download.ended").details["reason"],
+            "cancelled");
+  server_.Release();
+  GoTo(tab, "/download/1000000/other.bin");
+  EXPECT_EQ(client.notices().Wait("download.ended", 2).details["state"],
+            "complete");
+  const auto list = client.With(
+      session, [](SessionFiles& files) { return files.ListDownloads(); });
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list[0].offer.name, "other.bin");
+}
+
 TEST_F(SessionTest, ADownloadThatIsCutOffFails) {
   FilesClient client(*manager_);
   const std::string session = OpenSession();

@@ -359,36 +359,56 @@ ClipboardBuffer BufferOf(AlloyGuestClipboardRequest& request) {
                                   : ClipboardBuffer::kCopyPaste;
 }
 
+// The formats we keep, by their index in the request, and their size.
+std::vector<size_t> FormatsToKeep(AlloyGuestClipboardRequest& request) {
+  std::vector<size_t> formats;
+  for (size_t i = 0; i < request.GetFormatCount(); ++i) {
+    if (request.GetFormatName(i) != kFilesFormat && request.GetData(i)) {
+      formats.push_back(i);
+    }
+  }
+  return formats;
+}
+
+ClipboardOffer OfferOf(AlloyGuestClipboardRequest& request) {
+  ClipboardOffer offer;
+  offer.buffer = BufferOf(request);
+  for (const size_t i : FormatsToKeep(request)) {
+    offer.formats.push_back(request.GetFormatName(i));
+    offer.size = AddSizes(offer.size, request.GetData(i)->GetSize());
+  }
+  return offer;
+}
+
 // Collects the formats a page writes to the clipboard, one after the other.
 // Keeps itself until it is done.
 class ClipboardWrite : public std::enable_shared_from_this<ClipboardWrite> {
  public:
   using Request = CefRefPtr<AlloyGuestClipboardRequest>;
-  using Done = std::function<void(const Request&, ClipboardContents)>;
+  // Nothing if the page took the contents away.
+  using Done = std::function<void(std::optional<ClipboardContents>)>;
 
   ClipboardWrite(Request request, Done done)
-      : request_(std::move(request)), done_(std::move(done)) {
+      : request_(std::move(request)),
+        formats_(FormatsToKeep(*request_)),
+        done_(std::move(done)) {
     contents_.source_url = request_->GetSourceUrl();
   }
 
   void ReadNext() {
-    while (next_ < request_->GetFormatCount() &&
-           request_->GetFormatName(next_) == kFilesFormat) {
-      ++next_;
-    }
-    if (next_ == request_->GetFormatCount()) {
-      done_(request_, std::move(contents_));
+    if (next_ == formats_.size()) {
+      done_(std::move(contents_));
       return;
     }
     DataReader::ReadAll(
-        request_->GetData(next_),
+        request_->GetData(formats_[next_]),
         [self = shared_from_this()](std::optional<std::string> bytes) {
           if (!bytes) {
-            self->request_->Deny();
+            self->done_(std::nullopt);
             return;
           }
           const std::string format =
-              self->request_->GetFormatName(self->next_++);
+              self->request_->GetFormatName(self->formats_[self->next_++]);
           self->contents_.formats[format] = std::move(*bytes);
           self->ReadNext();
         });
@@ -396,6 +416,7 @@ class ClipboardWrite : public std::enable_shared_from_this<ClipboardWrite> {
 
  private:
   const Request request_;
+  const std::vector<size_t> formats_;
   const Done done_;
   ClipboardContents contents_;
   size_t next_ = 0;
@@ -575,15 +596,36 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
     });
   }
 
+  // Asks before any of it is in our memory.
   void TakeClipboard(const CefRefPtr<AlloyGuestClipboardRequest>& request) {
+    link_.Post([link = link_, view = view_, request,
+                offer = OfferOf(*request)](PageRequests& requests) {
+      if (requests.OnClipboardOffer(view, offer)) {
+        FetchClipboard(link, view, request, offer);
+      } else {
+        request->Deny();
+      }
+    });
+  }
+
+  static void FetchClipboard(
+      const Link& link,
+      EngineViewId view,
+      const CefRefPtr<AlloyGuestClipboardRequest>& request,
+      const ClipboardOffer& offer) {
     std::make_shared<ClipboardWrite>(
         request,
-        [link = link_, view = view_](const ClipboardWrite::Request& complete,
-                                     ClipboardContents contents) {
-          link.Post([view, complete,
+        [link, view, request,
+         offer](std::optional<ClipboardContents> contents) {
+          link.Post([view, request, offer,
                      contents = std::move(contents)](PageRequests& requests) {
-            requests.OnClipboardWrite(view, BufferOf(*complete), contents);
-            complete->CompleteWrite(kSource, NowUs());
+            if (!contents) {
+              requests.OnClipboardLost(offer);
+              request->Deny();
+              return;
+            }
+            requests.OnClipboardWrite(view, offer, *contents);
+            request->CompleteWrite(kSource, NowUs());
           });
         })
         ->ReadNext();
@@ -626,6 +668,11 @@ std::string TypeForName(const std::string& name) {
           ? ""
           : CefGetMimeType(name.substr(dot + 1)).ToString();
   return type.empty() ? "application/octet-stream" : type;
+}
+
+uint64_t AddSizes(uint64_t a, uint64_t b) {
+  const uint64_t sum = a + b;
+  return sum < a ? ~uint64_t{0} : sum;
 }
 
 std::string ClipboardSequence(uint64_t version) {

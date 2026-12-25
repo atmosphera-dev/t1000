@@ -39,6 +39,10 @@ inline void PrintTo(ReadDownloadError error, std::ostream* out) {
             out);
 }
 
+inline void PrintTo(ClipboardError error, std::ostream* out) {
+  PrintName(error, std::array{"kBadFormat", "kTooLarge"}, out);
+}
+
 inline void PrintTo(PickerKind kind, std::ostream* out) {
   PrintName(kind, std::array{"kFile", "kFiles", "kFolder"}, out);
 }

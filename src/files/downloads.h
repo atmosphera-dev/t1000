@@ -72,6 +72,11 @@ class Downloads {
   // At most |size| bytes. Fewer mean that this is the end.
   DownloadChunk Read(DownloadId id, uint64_t offset, uint64_t size) const;
 
+  // Fails a running download as cancelled. Null if it is not running.
+  const DownloadInfo* Cancel(DownloadId id);
+  // Forgets the download, whatever its state. The engine's calls for it are
+  // then in vain. False if there is none.
+  bool Remove(DownloadId id);
   // Forgets everything.
   void Clear();
 

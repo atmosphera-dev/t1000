@@ -61,15 +61,17 @@ std::map<std::string, std::string> DescribeFiles(
           {"size", std::to_string(size)}};
 }
 
-std::map<std::string, std::string> DescribeContents(
-    const ClipboardContents& contents) {
-  std::vector<std::string> formats;
+std::map<std::string, std::string> DescribeOffer(const ClipboardOffer& offer) {
+  return {{"formats", Join(offer.formats)},
+          {"size", std::to_string(offer.size)}};
+}
+
+uint64_t SizeOf(const ClipboardContents& contents) {
   uint64_t size = 0;
   for (const auto& [format, bytes] : contents.formats) {
-    formats.push_back(format);
     size += bytes.size();
   }
-  return {{"formats", Join(formats)}, {"size", std::to_string(size)}};
+  return size;
 }
 
 bool IsFormatName(const std::string& name) {
@@ -85,6 +87,13 @@ SessionFiles::SessionFiles(uint64_t download_limit, Callbacks callbacks)
       downloads_(download_limit),
       clipboard_{{ClipboardBuffer::kCopyPaste, {}},
                  {ClipboardBuffer::kSelection, {}}} {}
+
+bool SessionFiles::RemoveDownload(DownloadId download) {
+  if (const auto running = downloads_.Cancel(download)) {
+    TellDownloadEnded(*running);
+  }
+  return downloads_.Remove(download);
+}
 
 std::vector<PickerInfo> SessionFiles::ListPickers() const {
   std::vector<PickerInfo> list;
@@ -118,16 +127,20 @@ bool SessionFiles::RefusePicker(PickerId picker) {
   return true;
 }
 
-bool SessionFiles::WriteClipboard(ClipboardContents contents) {
+std::optional<ClipboardError> SessionFiles::WriteClipboard(
+    ClipboardContents contents) {
   for (const auto& [format, bytes] : contents.formats) {
     if (!IsFormatName(format)) {
-      return false;
+      return ClipboardError::kBadFormat;
     }
+  }
+  if (SizeOf(contents) > kClipboardLimit) {
+    return ClipboardError::kTooLarge;
   }
   if (!ended_) {
     SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents));
   }
-  return true;
+  return std::nullopt;
 }
 
 void SessionFiles::AddTab(EngineViewId view, const std::string& tab) {
@@ -243,17 +256,39 @@ void SessionFiles::OnFilePickerGone(EngineViewId view, uint64_t request) {
   }
 }
 
+bool SessionFiles::OnClipboardOffer(EngineViewId view,
+                                    const ClipboardOffer& offer) {
+  if (ended_) {
+    return false;
+  }
+  if (offer.size > kClipboardLimit - arriving_) {
+    // Pages write the other buffer whenever something is selected.
+    if (offer.buffer == ClipboardBuffer::kCopyPaste) {
+      Details details = DescribeOffer(offer);
+      details["reason"] = "too-large";
+      Tell("clipboard.refused", TabOf(view), std::move(details));
+    }
+    return false;
+  }
+  arriving_ += offer.size;
+  return true;
+}
+
 void SessionFiles::OnClipboardWrite(EngineViewId view,
-                                    ClipboardBuffer buffer,
+                                    const ClipboardOffer& offer,
                                     ClipboardContents contents) {
+  arriving_ -= offer.size;
   if (ended_) {
     return;
   }
-  // Pages write the other buffer whenever something is selected.
-  if (buffer == ClipboardBuffer::kCopyPaste) {
-    Tell("clipboard.written", TabOf(view), DescribeContents(contents));
+  if (offer.buffer == ClipboardBuffer::kCopyPaste) {
+    Tell("clipboard.written", TabOf(view), DescribeOffer(offer));
   }
-  SetClipboard(buffer, std::move(contents));
+  SetClipboard(offer.buffer, std::move(contents));
+}
+
+void SessionFiles::OnClipboardLost(const ClipboardOffer& offer) {
+  arriving_ -= offer.size;
 }
 
 void SessionFiles::OnClipboardRead(EngineViewId view,

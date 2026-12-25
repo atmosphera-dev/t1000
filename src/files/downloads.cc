@@ -109,6 +109,27 @@ DownloadChunk Downloads::Read(DownloadId id,
   return chunk;
 }
 
+const DownloadInfo* Downloads::Cancel(DownloadId id) {
+  const auto found = downloads_.find(id);
+  if (found == downloads_.end() ||
+      found->second.info.state != DownloadState::kRunning) {
+    return nullptr;
+  }
+  EndAsFailed(found->second, DownloadFailure::kCancelled);
+  return &found->second.info;
+}
+
+bool Downloads::Remove(DownloadId id) {
+  const auto found = downloads_.find(id);
+  if (found == downloads_.end()) {
+    return false;
+  }
+  used_ -= found->second.content.size();
+  downloads_.erase(found);
+  std::erase_if(ids_, [id](const auto& entry) { return entry.second == id; });
+  return true;
+}
+
 void Downloads::Clear() {
   downloads_.clear();
   ids_.clear();

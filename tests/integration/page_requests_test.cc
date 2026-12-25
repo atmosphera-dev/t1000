@@ -519,6 +519,27 @@ TEST_F(PageRequestsTest, CopiesInOneTabAndPastesInAnotherOfTheSameSession) {
   EXPECT_TRUE(other->With(read).formats.empty());
 }
 
+TEST_F(PageRequestsTest, RefusesACopyThatIsTooLargeAndKeepsTheOldOne) {
+  const auto guest = OpenGuest();
+  ASSERT_TRUE(guest);
+  guest->With([](SessionFiles& files) {
+    return files.WriteClipboard({{{"text/plain", "before"}}, ""});
+  });
+  const auto page = OpenPage(
+      *guest,
+      PageThat("await navigator.clipboard.writeText('x'.repeat(" +
+               std::to_string(kClipboardLimit + 1) + "));show('written');"));
+  const auto to = OpenPage(*guest, PageThat(kPasteScript));
+  page->Click();
+  EXPECT_EQ(guest->notices().Wait("clipboard.refused").details,
+            (std::map<std::string, std::string>{
+                {"formats", "text/plain"},
+                {"size", std::to_string(kClipboardLimit + 1)},
+                {"reason", "too-large"}}));
+  to->Click();
+  to->ExpectTitle("read:before");
+}
+
 TEST_F(PageRequestsTest, EditsWithTheClipboardOfTheSession) {
   const auto guest = OpenGuest();
   ASSERT_TRUE(guest);
@@ -541,7 +562,7 @@ TEST_F(PageRequestsTest, EditsWithTheClipboardOfTheSession) {
   EXPECT_EQ(copied.formats.at("text/plain"), "one two");
   EXPECT_NE(copied.formats.at("text/html").find("two</b>"), std::string::npos);
 
-  EXPECT_TRUE(guest->With([](SessionFiles& files) {
+  EXPECT_FALSE(guest->With([](SessionFiles& files) {
     return files.WriteClipboard(
         {{{"text/plain", "\u20ac"}, {"text/html", "<i>\u20ac</i>"}}, ""});
   }));

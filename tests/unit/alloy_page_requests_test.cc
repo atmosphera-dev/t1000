@@ -30,6 +30,12 @@ TEST(AlloyPageRequestsTest, TellsTheTypeFromTheName) {
   EXPECT_EQ(TypeForName("dot."), "application/octet-stream");
 }
 
+TEST(AlloyPageRequestsTest, AddsSizesWithoutOverflow) {
+  EXPECT_EQ(AddSizes(2, 3), 5u);
+  EXPECT_EQ(AddSizes(~uint64_t{0}, 0), ~uint64_t{0});
+  EXPECT_EQ(AddSizes(~uint64_t{0}, 2), ~uint64_t{0});
+}
+
 TEST(AlloyPageRequestsTest, WritesAVersionAsASequence) {
   EXPECT_EQ(ClipboardSequence(1), "00000000000000000000000000000001");
   EXPECT_EQ(ClipboardSequence(~uint64_t{0}),
