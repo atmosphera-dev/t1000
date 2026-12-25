@@ -45,6 +45,13 @@ struct Follower {
   std::function<void(PageError)> ended;
 };
 
+struct Request {
+  NavigationDone done;
+  std::string url;
+  bool over_error_page = false;
+  bool sent_again = false;
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -54,8 +61,9 @@ struct Tab {
   OpenTabDone opened;  // Set while the tab is starting.
   // Those not completed yet, in the order they were asked for.
   std::vector<std::pair<ViewSize, ResizeDone>> resizes;
-  std::map<uint64_t, NavigationDone> requests;  // Those not completed yet.
+  std::map<uint64_t, Request> requests;  // Those not completed yet.
   uint64_t latest_request = 0;
+  bool shows_error = false;  // The browser's own page about a failed load.
   uint64_t title_document = 0;
   uint64_t title_period = 0;  // In which the engine told it.
   std::string title;
@@ -321,7 +329,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return Report(done, Unfinished(NavigationOutcome::kRejected));
     }
     tab->latest_request = request;
-    tab->requests[request] = std::move(done);
+    tab->requests[request] = {std::move(done), url, tab->shows_error};
   }
 
   void AgentActed(const std::string& handle) {
@@ -984,13 +992,41 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     EndTab(session, tab);
   }
 
+  // For a request that was aborted without a document: it had not started yet,
+  // and nothing of it has left the browser. Some seconds after an error the
+  // browser loads the page again by itself, and that drops a request which
+  // comes at the same moment. Alloy 0.1.0 cannot turn that off. True if the
+  // request is on its way again.
+  bool SendAgain(Session& session, Tab& tab, uint64_t id) {
+    const auto found = tab.requests.find(id);
+    if (found == tab.requests.end() || id < tab.latest_request ||
+        !found->second.over_error_page || found->second.sent_again) {
+      return false;
+    }
+    const uint64_t next = session.engine->Navigate(tab.view, found->second.url);
+    if (next == 0) {
+      return false;
+    }
+    Request request = std::move(found->second);
+    tab.requests.erase(found);
+    request.sent_again = true;
+    tab.latest_request = next;
+    tab.requests[next] = std::move(request);
+    return true;
+  }
+
   void RequestCompleted(Session& session,
                         Tab& tab,
                         uint64_t request,
                         uint64_t document,
                         int status) {
     if (status == kNavigationAborted) {
+      if (document == 0 && SendAgain(session, tab, request)) {
+        return;
+      }
       tab.page.NavigationEndedAs(document);
+    } else {
+      tab.shows_error = status < 0 && status != kNavigationCrashed;
     }
     if (status >= 0) {
       tab.loaded_document = std::max(tab.loaded_document, document);
@@ -1010,7 +1046,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
       }
-      Report(found->second, std::move(result));
+      Report(found->second.done, std::move(result));
       tab.requests.erase(found);
     }
     if (is_told) {
@@ -1430,8 +1466,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (tab.opened) {
       RefuseTab(open, std::exchange(tab.opened, nullptr));
     }
-    for (const auto& [request, done] : std::exchange(tab.requests, {})) {
-      Report(done, Unfinished(navigation));
+    for (const auto& [id, request] : std::exchange(tab.requests, {})) {
+      Report(request.done, Unfinished(navigation));
     }
     StopTimer(tab.silence_timer);
     for (const auto& [size, done] : std::exchange(tab.resizes, {})) {

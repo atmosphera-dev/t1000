@@ -564,6 +564,31 @@ async fn an_agent_buys_something() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_starts_the_server_after_the_page_was_refused() {
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    for round in 0..20 {
+        let port = Pages::free_port().await;
+        let page = json!({"tab": tab, "url": format!("http://127.0.0.1:{port}/")});
+        let refused = agent.error("tab_goto", page.clone()).await;
+        assert!(refused.ends_with("(error: network-error)"), "{refused}");
+        let pages = Pages::start_at(port).await;
+        // About now the browser loads its error page again by itself.
+        tokio::time::sleep(std::time::Duration::from_millis(970 + 3 * round)).await;
+        assert_eq!(page["url"], pages.url("/"));
+        let loaded = agent.call("tab_goto", page).await;
+        let loaded = loaded.structured_content.unwrap();
+        assert_eq!(loaded["title"], "A page", "round {round}: {loaded}");
+    }
+    let in_session = json!({"session": session});
+    agent.result("session_close", in_session).await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn an_agent_downloads_and_uploads() {
     let pages = Pages::start().await;
     let home = Home::new();

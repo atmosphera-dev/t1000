@@ -633,6 +633,93 @@ TEST_F(SessionManagerTest, TellsAnAbortedLoadFromANetworkError) {
   EXPECT_TRUE(events_.empty()) << "nobody knows that anything crashed";
 }
 
+// After a while the browser loads its error page again by itself. A request
+// that comes at that moment is dropped before it has started, so it has no
+// document.
+TEST_F(SessionManagerTest, SendsARequestAgainThatTheErrorPageHasDropped) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab, "http://a/");
+  Complete(0, 1, 1, 1, -102);
+  const auto answer = GoTo(tab, "http://b/");
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_FALSE(answer);
+  EXPECT_EQ(fake(0).calls.back(), "go http://b/");
+  Complete(0, 1, 0, 2, kNavigationAborted);  // The end of that load.
+  EXPECT_FALSE(answer);
+  Complete(0, 1, 3, 3, 200);
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
+  EXPECT_EQ(answer->document, 3u);
+}
+
+TEST_F(SessionManagerTest, SendsItAgainAlsoIfThatLoadHasWorkedMeanwhile) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab, "http://a/");
+  Complete(0, 1, 1, 1, -102);
+  const auto answer = GoTo(tab, "http://a/");
+  Complete(0, 1, 0, 2, 200);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  Complete(0, 1, 3, 3, 201);
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->status, 201);
+}
+
+TEST_F(SessionManagerTest, SendsNothingElseAgain) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const auto sent = [this] {
+    return std::count_if(
+        fake(0).calls.begin(), fake(0).calls.end(),
+        [](const std::string& call) { return call.starts_with("go "); });
+  };
+  // Without an error page nothing loads by itself.
+  const auto first = GoTo(tab);
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*first, NavigationOutcome::kAborted));
+  GoTo(tab);
+  Complete(0, 1, 2, 1, -102);
+  // This one had started, like one that leads to a download.
+  const auto download = GoTo(tab);
+  Complete(0, 1, 3, 2, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*download, NavigationOutcome::kAborted));
+  // A newer one has taken its place.
+  const auto older = GoTo(tab);
+  const auto newer = GoTo(tab);
+  Complete(0, 1, 4, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*older, NavigationOutcome::kSuperseded));
+  EXPECT_EQ(sent(), 5);
+  // Once is enough: the next such load is seconds away.
+  Complete(0, 1, 5, 0, kNavigationAborted);
+  EXPECT_EQ(sent(), 6);
+  Complete(0, 1, 6, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*newer, NavigationOutcome::kAborted));
+  EXPECT_EQ(sent(), 6);
+  // A page that works ends it.
+  GoTo(tab);
+  Complete(0, 1, 7, 3, 200);
+  const auto last = GoTo(tab);
+  Complete(0, 1, 8, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*last, NavigationOutcome::kAborted));
+  EXPECT_EQ(sent(), 8);
+}
+
+TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  const auto refused = GoTo(tab);
+  fake(0).accepts_urls = false;
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
+  fake(0).accepts_urls = true;
+  const auto closed = GoTo(tab);
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  EXPECT_FALSE(closed);
+  CloseTab(tab);
+  ASSERT_TRUE(closed);
+  EXPECT_TRUE(EndedAs(*closed, NavigationOutcome::kClosed));
+}
+
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
   const std::string tab = OpenTab(OpenSession());
   const auto first = GoTo(tab, "http://a/");
