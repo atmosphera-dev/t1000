@@ -52,13 +52,19 @@ is cut off. T1000 sends a ping after about 2.5 minutes without a sign of life, a
 client off if nothing comes back for as long again. WebSocket libraries answer pings by
 themselves while you read.
 
+The same port serves the files of T1000's own viewer, at `/` and a few fixed paths, to
+anybody who asks with a `Host` that T1000 knows: there is nothing secret in them. The page
+needs the token like any other client, and gets it from its link, which `t1000 viewer`
+prints: `http://127.0.0.1:41234/#token=0f3a...`. Browsers do not send the part behind the `#`.
+
 T1000 answers with an HTTP error instead of a WebSocket if something is wrong:
 
 | Status | Meaning |
 |---|---|
 | 401 | The token in the header is wrong |
 | 403 | `Host` is not a name of this machine that T1000 knows (`localhost`, `127.0.0.1`, `[::1]`, the configured `listen` and `hosts`), or `Origin` is there and is neither T1000's own address nor in the configured `origins` |
-| 404 | The path is not `/api` |
+| 404 | The path is neither `/api` nor a file of the viewer |
+| 405 | A file of the viewer can only be fetched |
 | 426 | It is not a request for a WebSocket |
 
 | Close code | Meaning |

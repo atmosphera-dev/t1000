@@ -18,7 +18,7 @@ const suffixes = readSuffixes(LIST);
 
 const connection = new Connection({
   url: new URLSearchParams(location.search).get("api"),
-  token: takeToken(location, history),
+  token: takeToken(location, history, sessionStorage),
   name: "test page",
 });
 

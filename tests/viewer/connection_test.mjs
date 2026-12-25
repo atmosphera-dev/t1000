@@ -8,6 +8,19 @@ import { settle } from "./fake_connection.mjs";
 
 const HELLO = { version: 0, caller: "viewer #1" };
 
+// Like the browser's sessionStorage.
+class FakeStorage {
+  #items = new Map();
+
+  getItem(key) {
+    return this.#items.get(key) ?? null;
+  }
+
+  setItem(key, value) {
+    this.#items.set(key, value);
+  }
+}
+
 class FakeSocket {
   sent = [];
   isClosed = false;
@@ -81,14 +94,18 @@ test("takes the token out of the address bar", () => {
     const replaced = [];
     const history = { state: 7, replaceState: (...all) => replaced.push(all) };
     const location = { pathname: "/v/", search: "?a=1", hash };
-    assert.equal(takeToken(location, history), token);
+    const storage = new FakeStorage();
+    assert.equal(takeToken(location, history, storage), token);
     assert.deepEqual(replaced, [[7, "", left]]);
+    // The same page, loaded again.
+    const again = { ...location, hash: "" };
+    assert.equal(takeToken(again, history, storage), token);
   }
 });
 
 test("leaves an address without a token alone", () => {
   const location = { pathname: "/", search: "", hash: "#x" };
-  assert.equal(takeToken(location, {}), "");
+  assert.equal(takeToken(location, {}, new FakeStorage()), "");
 });
 
 test("waits longer after each failure, up to a limit", () => {

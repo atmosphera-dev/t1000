@@ -18,15 +18,19 @@ export class T1000Error extends Error {
   }
 }
 
+const STORED_TOKEN = "t1000.token";
+
 // The token of an address like "http://localhost:4000/#token=0f3a", or "". It is
 // taken out of the address bar, so that nobody copies it with the address and the
-// browser's history does not keep it.
-export function takeToken(location, history) {
+// browser's history does not keep it. |storage| does: with the browser's
+// sessionStorage, a page that is loaded again finds it there, and closing the tab
+// forgets it.
+export function takeToken(location, history, storage) {
   const parts = location.hash.replace(/^#/, "").split("&");
   const isToken = (part) => part.startsWith("token=");
   const found = parts.find(isToken);
   if (found === undefined) {
-    return "";
+    return storage.getItem(STORED_TOKEN) ?? "";
   }
   const rest = parts.filter((part) => !isToken(part)).join("&");
   history.replaceState(
@@ -34,11 +38,16 @@ export function takeToken(location, history) {
     "",
     location.pathname + location.search + (rest && `#${rest}`),
   );
-  const token = found.slice("token=".length);
+  const token = decode(found.slice("token=".length));
+  storage.setItem(STORED_TOKEN, token);
+  return token;
+}
+
+function decode(text) {
   try {
-    return decodeURIComponent(token);
+    return decodeURIComponent(text);
   } catch {
-    return token; // It has a "%" that nobody has encoded.
+    return text; // It has a "%" that nobody has encoded.
   }
 }
 

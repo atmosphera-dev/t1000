@@ -21,6 +21,7 @@
 #include <boost/beast/websocket.hpp>
 
 #include "api/protocol.h"
+#include "api/viewer_files.h"
 
 namespace t1000 {
 namespace {
@@ -50,9 +51,39 @@ Response Refusal(http::status status, const std::string& text) {
   return response;
 }
 
-// What to tell a client that gets no WebSocket, or nothing if it gets one.
-std::optional<Response> FindRefusal(const Request& request,
-                                    const WebAccess& access) {
+std::string_view PathOf(const Request& request) {
+  const std::string_view target(request.target().data(),
+                                request.target().size());
+  return target.substr(0, target.find('?'));
+}
+
+Response Serve(const ViewerFile& file, http::verb method) {
+  if (method != http::verb::get && method != http::verb::head) {
+    Response response = Refusal(http::status::method_not_allowed,
+                                "This is a file. It can only be fetched.");
+    response.set(http::field::allow, "GET, HEAD");
+    return response;
+  }
+  Response response(http::status::ok, 11);
+  const std::string_view type = ContentTypeOf(file.name);
+  response.set(http::field::content_type, {type.data(), type.size()});
+  response.set("Content-Security-Policy",
+               {kViewerPolicy.data(), kViewerPolicy.size()});
+  response.set("X-Content-Type-Options", "nosniff");
+  response.set("Referrer-Policy", "no-referrer");
+  // Another T1000 may have others at the same address.
+  response.set(http::field::cache_control, "no-cache");
+  response.keep_alive(false);
+  response.content_length(file.content.size());
+  if (method == http::verb::get) {
+    response.body() = file.content;
+  }
+  return response;
+}
+
+// What to answer a client that gets no WebSocket, or nothing if it gets one.
+std::optional<Response> AnswerWithoutWebSocket(const Request& request,
+                                               const WebAccess& access) {
   const std::string_view host = Header(request, http::field::host);
   if (!access.AllowsHost(host)) {
     return Refusal(http::status::forbidden,
@@ -65,6 +96,11 @@ std::optional<Response> FindRefusal(const Request& request,
                    "This web page may not use T1000. Add its origin to "
                    "api.websocket.origins in the configuration.");
   }
+  // Before the token: the viewer holds nothing, and a browser cannot show it
+  // here.
+  if (const ViewerFile* const file = FindViewerFile(PathOf(request))) {
+    return Serve(*file, request.method());
+  }
   if (request.count(http::field::authorization) != 0 &&
       !access.HasToken(Header(request, http::field::authorization))) {
     Response response =
@@ -74,9 +110,7 @@ std::optional<Response> FindRefusal(const Request& request,
     response.set(http::field::www_authenticate, "Bearer");
     return response;
   }
-  const std::string_view target(request.target().data(),
-                                request.target().size());
-  if (target.substr(0, target.find('?')) != kPath) {
+  if (PathOf(request) != kPath) {
     return Refusal(http::status::not_found, "There is nothing here.");
   }
   if (!websocket::is_upgrade(request)) {
@@ -161,8 +195,8 @@ class WebClient final : public ApiCarrier,
     // Nothing may follow the request before it is answered.
     input_.clear();
     const Request& request = parser_.get();
-    if (auto refusal = FindRefusal(request, *access_)) {
-      return Refuse(*std::move(refusal));
+    if (auto answer = AnswerWithoutWebSocket(request, *access_)) {
+      return AnswerAndClose(*std::move(answer));
     }
     if (request.count(http::field::authorization) != 0) {
       connection_->OnTokenShown();
@@ -184,7 +218,7 @@ class WebClient final : public ApiCarrier,
                          });
   }
 
-  void Refuse(Response response) {
+  void AnswerAndClose(Response response) {
     const auto shared = std::make_shared<Response>(std::move(response));
     http::async_write(
         socket_.next_layer(), *shared,

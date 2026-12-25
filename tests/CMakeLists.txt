@@ -107,6 +107,8 @@ add_executable(t1000_core_tests
   unit/told_events_test.cc
   unit/utf8_test.cc
   unit/view_geometry_test.cc
+  unit/viewer_files_test.cc
+  unit/viewer_link_test.cc
   unit/wait_commands_test.cc
   unit/waiting_test.cc
   unit/web_key_test.cc

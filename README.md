@@ -136,6 +136,10 @@ set `api.websocket.enabled`. T1000 then writes its address and an access token t
 `listen`, `port`, `token_file`, `hosts` and `origins`, with the meaning described under
 "Use it from other machines" above. It has no TLS either.
 
+With the WebSocket on, T1000 also serves the page for people who watch and help, at the
+same port. `t1000 viewer` prints its link. Whoever has the link can use all sessions, as
+the token is in it. The page itself is not finished: for now it only says so.
+
 ## Write a plugin
 
 A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
@@ -151,3 +155,7 @@ describes the interface, and is all a plugin in C needs. The interface is versio
 ## License
 
 AGPL-3.0-or-later. See [LICENSE](LICENSE).
+
+| Part | From | License |
+|---|---|---|
+| [viewer/public_suffix_list.dat](viewer/public_suffix_list.dat) | The [Public Suffix List](https://publicsuffix.org), unchanged | [MPL-2.0](LICENSES/MPL-2.0.txt) |

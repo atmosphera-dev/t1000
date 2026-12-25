@@ -6,8 +6,10 @@ The page is tests/viewer/page. For the variables see serve_test.py and chromium.
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import socket
+import subprocess
 import threading
 import unittest
 from urllib.parse import quote
@@ -225,6 +227,56 @@ class ViewerPageTest(ViewerTestCase):
         self.show(self.connect("agent"), "/color")
         self.wait("viewer.shown")
         self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_t1000_serves_the_viewer(self):
+        # Without the origin of the test's own server.
+        service = self.serve_api(api={"websocket": {"enabled": True}})
+        link = subprocess.run([os.environ["T1000"], "viewer"], env=self.environment, text=True,
+                              capture_output=True, timeout=HANG_SECONDS, check=True).stdout.strip()
+        access = self.web_access()
+        origin = access["url"].replace("ws:", "http:").removesuffix("/api")
+        self.assertEqual(link, f"{origin}/#token={access['token']}")
+        browser = Chromium(HANG_SECONDS)
+        self.addCleanup(browser.close)
+
+        def load(url):
+            browser.call("Page.navigate", url=url)
+            browser.run("""new Promise(resolve => {
+                if (document.readyState === "complete") resolve();
+                else addEventListener("load", () => resolve());
+            })""")
+
+        load(link)
+        self.assertIn("not there yet", browser.run("document.body.textContent"))
+        # Every module there is, by the rules that T1000 gives the page.
+        names = sorted(path.name for path in (ROOT / "viewer").glob("*.js"))
+        browser.run(f"""Promise.all({json.dumps(names)}.map(name => import("/" + name)))
+            .then(() => null)""")
+        connect = """(async () => {
+            const { Connection, takeToken } = await import("/connection.js");
+            const { readSuffixes, registrableDomain } = await import("/suffixes.js");
+            const list = await (await fetch("/public_suffix_list.dat")).text();
+            const connection = new Connection({
+              url: `ws://${location.host}/api`,
+              token: takeToken(location, history, sessionStorage),
+              name: "viewer",
+            });
+            connection.open();
+            const state = await new Promise(resolve => {
+              connection.listen({ changed: resolve });
+            });
+            connection.close();
+            return [state, location.hash,
+                    registrableDomain("www.example.co.uk", readSuffixes(list))];
+        })()"""
+        self.assertEqual(browser.run(connect), ["open", "", "example.co.uk"])
+        # Loaded again, it still knows the token. Another tab does not.
+        load(f"{origin}/")
+        self.assertEqual(browser.run(connect), ["open", "", "example.co.uk"])
+        browser.run("sessionStorage.clear()")
+        self.assertEqual(browser.run(connect), ["refused", "", "example.co.uk"])
+        self.assertEqual(browser.errors, [])
         self.assert_stops(service)
 
     def test_says_that_the_token_is_wrong(self):

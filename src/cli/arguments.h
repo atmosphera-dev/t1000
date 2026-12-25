@@ -14,7 +14,7 @@
 
 namespace t1000 {
 
-enum class Command { kVersion, kCheck, kServe };
+enum class Command { kVersion, kCheck, kServe, kViewer };
 
 struct Arguments {
   Command command = Command::kVersion;

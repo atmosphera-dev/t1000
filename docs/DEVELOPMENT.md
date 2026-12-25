@@ -90,6 +90,17 @@ back. `node --test tests/viewer/*_test.mjs` runs their unit tests, and
 `integration.viewer_page` uses them in a headless browser with the bare page in
 `tests/viewer/page`.
 
+T1000 serves the files that `viewer_files` in `CMakeLists.txt` names, at the port of the
+WebSocket. They are compiled in, so build again after a change.
+
+`viewer/public_suffix_list.dat` says which part of a host name somebody has registered.
+It is a copy of the original and must stay one, with its license notice. To update it, and
+then run the tests:
+
+```sh
+curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat
+```
+
 ### After a change of the plugin interface
 
 `include/t1000/plugin.h` is what plugins are built against. Change the numbers in
