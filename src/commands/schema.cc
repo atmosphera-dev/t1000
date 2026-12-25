@@ -3,6 +3,7 @@
 #include "commands/schema.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <string_view>
@@ -43,6 +44,17 @@ bool IsLess(const Json& a, const Json& b) {
   }
   return IsNegative(a) ? a.get<int64_t>() < b.get<int64_t>()
                        : a.get<uint64_t>() < b.get<uint64_t>();
+}
+
+// The same number as an integer, or |number| itself if it is not a whole one or
+// has no integer type that holds it.
+Json ToInteger(const Json& number) {
+  const double value = number.get<double>();
+  if (std::trunc(value) != value || value < -0x1p63 || value >= 0x1p64) {
+    return number;
+  }
+  return value < 0 ? Json(static_cast<int64_t>(value))
+                   : Json(static_cast<uint64_t>(value));
 }
 
 bool HasType(const Json& value, const std::string& type) {
@@ -158,6 +170,19 @@ std::optional<std::string> FindSchemaProblem(const Json& schema) {
     }
   }
   return FindRequiredProblem(schema);
+}
+
+void MakeWholeNumbersIntegers(const Json& schema, Json& parameters) {
+  if (!parameters.is_object()) {
+    return;
+  }
+  for (const auto& [name, property] : schema["properties"].items()) {
+    const auto found = parameters.find(name);
+    if (property["type"] == "integer" && found != parameters.end() &&
+        found->is_number_float()) {
+      *found = ToInteger(*found);
+    }
+  }
 }
 
 std::optional<ParameterProblem> FindParameterProblem(const Json& schema,
