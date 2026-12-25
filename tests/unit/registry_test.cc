@@ -63,7 +63,8 @@ TEST_F(RegistryTest, GivesTheCallToTheHandlerAndTheAnswerToTheCaller) {
   const CallAnswer answer = Call("a.b", {{"number", 7}}, "me");
   ASSERT_EQ(calls_.size(), 1u);
   EXPECT_NE(calls_[0].id, 0u);
-  EXPECT_EQ(calls_[0].caller, "me");
+  EXPECT_EQ(calls_[0].plugin, "me");
+  EXPECT_EQ(calls_[0].caller, (Caller{"me", CallerKind::kAgent}));
   EXPECT_EQ(calls_[0].command, "a.b");
   EXPECT_EQ(calls_[0].parameters, Json({{"number", 7}}));
   EXPECT_FALSE(answer);
@@ -119,10 +120,12 @@ TEST_F(RegistryTest, EmitsTheStartAndTheEndOfEveryCall) {
   Call("a.b", {{"number", 7}}, "me");
   ASSERT_EQ(emitted_.size(), 1u);
   EXPECT_EQ(emitted_[0].name, "call.started");
-  EXPECT_EQ(emitted_[0].data, Json({{"call", calls_[0].id},
-                                    {"caller", "me"},
-                                    {"command", "a.b"},
-                                    {"parameters", {{"number", 7}}}}));
+  EXPECT_EQ(emitted_[0].data,
+            Json({{"call", calls_[0].id},
+                  {"plugin", "me"},
+                  {"caller", {{"label", "me"}, {"kind", "agent"}}},
+                  {"command", "a.b"},
+                  {"parameters", {{"number", 7}}}}));
   replies_[0](Value({{"x", 1}}));
   Run();
   ASSERT_EQ(emitted_.size(), 2u);
@@ -132,9 +135,13 @@ TEST_F(RegistryTest, EmitsTheStartAndTheEndOfEveryCall) {
   EXPECT_EQ(emitted_[1].data,
             Json({{"call", calls_[0].id}, {"result", {{"x", 1}}}}));
 
-  Call("no.such", {{"y", 2}});
+  registry_->Call("me", {"Ann", CallerKind::kPerson}, "no.such", {{"y", 2}},
+                  [](const CommandResult&) {});
+  Run();
   ASSERT_EQ(emitted_.size(), 4u);
   EXPECT_EQ(emitted_[2].data["parameters"], Json({{"y", 2}}));
+  EXPECT_EQ(emitted_[2].data["caller"],
+            Json({{"label", "Ann"}, {"kind", "person"}}));
   EXPECT_NE(emitted_[2].data["call"], emitted_[0].data["call"]);
   EXPECT_EQ(emitted_[3].data["call"], emitted_[2].data["call"]);
   EXPECT_EQ(emitted_[3].data["error"]["code"], "unknown-command");
@@ -155,7 +162,8 @@ TEST_F(RegistryTest, MeasuresHowLongACallTook) {
   EXPECT_FALSE(registry.Register(
       {"a.b", "", NumberSchema(),
        [&reply](const CommandCall&, CommandDone done) { reply = done; }}));
-  registry.Call("test", "a.b", Json::object(), [](const CommandResult&) {});
+  registry.Call("test", {"test"}, "a.b", Json::object(),
+                [](const CommandResult&) {});
   core->RunDue();
   now += std::chrono::milliseconds(1234);
   reply({});
@@ -192,7 +200,7 @@ TEST_F(RegistryTest, RefusesNewCallsButFinishesOpenOnes) {
   EXPECT_EQ(open.code(), "");
 }
 
-TEST_F(RegistryTest, EndsTheCallsOfOneCallerOrAll) {
+TEST_F(RegistryTest, EndsTheCallsOfOnePluginOrAll) {
   AddSlow("a.b");
   const CallAnswer mine = Call("a.b", Json::object(), "me");
   const CallAnswer other = Call("a.b", Json::object(), "you");
@@ -211,10 +219,11 @@ TEST_F(RegistryTest, EndsTheCallsOfOneCallerOrAll) {
 TEST_F(RegistryTest, ACompletionMayCallAgain) {
   AddSlow("a.b");
   CallAnswer second;
-  registry_->Call("test", "no.such", Json::object(), [&](const CommandResult&) {
-    registry_->Call("test", "no.such-either", Json::object(),
-                    second.Function());
-  });
+  registry_->Call("test", {"test"}, "no.such", Json::object(),
+                  [&](const CommandResult&) {
+                    registry_->Call("test", {"test"}, "no.such-either",
+                                    Json::object(), second.Function());
+                  });
   Run();
   EXPECT_EQ(second.code(), "unknown-command");
 }
@@ -226,7 +235,8 @@ TEST_F(RegistryTest, RepliesMayComeAfterTheRegistryIsGone) {
     EXPECT_FALSE(registry.Register(
         {"a.b", "", NumberSchema(),
          [&reply](const CommandCall&, CommandDone done) { reply = done; }}));
-    registry.Call("test", "a.b", Json::object(), [](const CommandResult&) {});
+    registry.Call("test", {"test"}, "a.b", Json::object(),
+                  [](const CommandResult&) {});
     Run();
   }
   reply({});

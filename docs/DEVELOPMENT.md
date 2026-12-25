@@ -38,7 +38,8 @@ To change the Alloy version, change `alloy-sdk.json`.
 
 The build also runs Cargo for the workspace in `rust/`. For that, install
 [rustup](https://rustup.rs); it gets the Rust version `rust-toolchain.toml` names.
-Without Rust, pass `-DT1000_RUST=OFF`.
+Without Rust, pass `-DT1000_RUST=OFF`; that T1000 has no MCP server. The one from
+`rust/t1000-mcp` goes to `build/dist/lib/plugins/`, where `t1000 serve` finds it.
 
 ## Test
 
@@ -67,6 +68,9 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
+
+The tests in `rust/t1000-mcp/tests/service.rs` need a built T1000 with guests. Cargo
+skips them, and `ctest` runs them as `integration.mcp`.
 
 ### After a change of the plugin interface
 

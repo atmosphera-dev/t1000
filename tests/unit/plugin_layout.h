@@ -13,6 +13,10 @@
   SIZE(t1000_string, 16);                       \
   OFFSET(t1000_string, data, 0);                \
   OFFSET(t1000_string, size, 8);                \
+  SIZE(t1000_caller, 24);                       \
+  OFFSET(t1000_caller, label, 0);               \
+  OFFSET(t1000_caller, kind, 16);               \
+  OFFSET(t1000_caller, reserved, 20);           \
   SIZE(t1000_host_api, 64);                     \
   OFFSET(t1000_host_api, struct_size, 0);       \
   OFFSET(t1000_host_api, interface_version, 4); \

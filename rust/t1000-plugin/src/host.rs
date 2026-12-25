@@ -5,6 +5,7 @@ use std::fmt;
 
 use t1000_plugin_sys as sys;
 
+use crate::caller::{Audience, Caller};
 use crate::glue::contain;
 use crate::text::{borrow, view};
 
@@ -116,24 +117,50 @@ impl Host {
         name: &str,
         description: &str,
         schema: &str,
+        audience: Audience,
     ) -> Result<(), HostError> {
         HostError::check(host_call!(
             self,
             register_command,
             borrow(name),
             borrow(description),
-            borrow(schema)
+            borrow(schema),
+            audience.code()
         ))
     }
 
-    /// Calls a command. `parameters` is a JSON object. If this returns `Ok`,
-    /// `done` runs once, on the delivery thread; otherwise it is dropped here.
+    /// Calls a command for the plugin itself. `parameters` is a JSON object. If
+    /// this returns `Ok`, `done` runs once, on the delivery thread; otherwise it
+    /// is dropped here.
     pub fn call(
         &self,
         command: &str,
         parameters: &str,
         done: impl FnOnce(Outcome<'_>) + Send + 'static,
     ) -> Result<(), HostError> {
+        self.call_as(None, command, parameters, done)
+    }
+
+    /// The same for `caller`.
+    pub fn call_for(
+        &self,
+        caller: &Caller,
+        command: &str,
+        parameters: &str,
+        done: impl FnOnce(Outcome<'_>) + Send + 'static,
+    ) -> Result<(), HostError> {
+        self.call_as(Some(caller), command, parameters, done)
+    }
+
+    fn call_as(
+        &self,
+        caller: Option<&Caller>,
+        command: &str,
+        parameters: &str,
+        done: impl FnOnce(Outcome<'_>) + Send + 'static,
+    ) -> Result<(), HostError> {
+        let caller = caller.map(Caller::lend);
+        let caller = caller.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
         let pending = Box::into_raw(Box::new(Pending {
             host: *self,
             done: Box::new(done),
@@ -143,6 +170,7 @@ impl Host {
             call,
             borrow(command),
             borrow(parameters),
+            caller,
             Some(complete),
             pending.cast()
         ));

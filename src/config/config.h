@@ -15,9 +15,16 @@
 
 namespace t1000 {
 
+// The MCP plugin that comes with T1000.
+struct McpConfig {
+  std::optional<bool> enabled;     // Nothing: if this T1000 was built with it.
+  Json settings = Json::object();  // What the plugin gets.
+};
+
 struct Config {
   std::chrono::minutes idle_timeout{480};  // Zero: never.
   uint64_t max_sessions = 0;               // Zero: no limit.
+  McpConfig mcp;
   std::vector<PluginFile> plugins;
 };
 
@@ -26,8 +33,8 @@ struct ConfigResult {
   std::string error;  // Names the key, or the place in the file. Empty if fine.
 };
 
-// |text| is a JSON object, with // and /* */ comments. Relative plugin paths
-// start at |directory|, which must be absolute.
+// |text| is a JSON object, with // and /* */ comments. Relative paths start at
+// |directory|, which must be absolute.
 ConfigResult ParseConfig(std::string_view text,
                          const std::filesystem::path& directory);
 

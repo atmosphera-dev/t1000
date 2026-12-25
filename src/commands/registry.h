@@ -9,10 +9,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "commands/event_bus.h"
 #include "commands/json.h"
 #include "core/task_queue.h"
+#include "session/caller.h"
 
 namespace t1000 {
 
@@ -36,8 +38,9 @@ Json ErrorJson(const CommandError& error);
 bool IsWord(std::string_view text);
 
 struct CommandCall {
-  uint64_t id = 0;  // The registry's. Never 0, and never used twice.
-  std::string caller;
+  uint64_t id = 0;     // The registry's. Never 0, and never used twice.
+  std::string plugin;  // The ID of the plugin the call came through.
+  Caller caller;       // For whom.
   std::string command;
   Json parameters = Json::object();
 };
@@ -50,11 +53,20 @@ using CommandDone = std::function<void(const CommandResult&)>;
 using CommandHandler =
     std::function<void(const CommandCall& call, CommandDone reply)>;
 
+// Who a command is for. The registry does not refuse the others: this tells
+// those who offer commands to somebody which ones to show.
+enum class Audience {
+  kAgent,     // Agents, and people as well.
+  kPerson,    // People only.
+  kInternal,  // Plugins and other programs.
+};
+
 struct CommandDefinition {
   std::string name;  // Words joined by ".", at least two: "session.open".
   std::string description;
   Json schema;  // Of the form in schema.h.
   CommandHandler handler;
+  Audience audience = Audience::kAgent;
 };
 
 enum class RegisterProblem { kBadName, kBadSchema, kExists };
@@ -68,9 +80,9 @@ struct RegisterError {
 // going on. Methods may be called from any thread and return at once. Calls
 // work until the core thread stops; those made later complete nothing.
 //
-// Every call emits "call.started" {call, caller, command, parameters} and
-// "call.finished" {call, result or error, duration_ms}, also a call that is
-// refused.
+// Every call emits "call.started" {call, plugin, caller: {label, kind},
+// command, parameters} and "call.finished" {call, result or error,
+// duration_ms}, also a call that is refused.
 class CommandRegistry {
  public:
   CommandRegistry(std::shared_ptr<TaskQueue> core,
@@ -82,9 +94,14 @@ class CommandRegistry {
   // Nothing if it worked. Calls can use the command from then on.
   std::optional<RegisterError> Register(CommandDefinition command);
 
+  // All commands there are now, by name.
+  std::vector<std::shared_ptr<const CommandDefinition>> List() const;
+
   // |done| is called once, on the core thread and never from inside this call.
-  // It must not block. |caller| names who calls.
-  void Call(const std::string& caller,
+  // It must not block. |plugin| names the plugin the call comes through, and
+  // |caller| for whom it is.
+  void Call(const std::string& plugin,
+            const Caller& caller,
             const std::string& command,
             Json parameters,
             CommandDone done);
@@ -92,7 +109,7 @@ class CommandRegistry {
   // To shut down. Calls refused or ended this way complete as "shutting-down".
   // What an ended call has set in motion goes on, but its answer goes nowhere.
   void RefuseNewCalls();
-  void EndCallsOf(const std::string& caller);
+  void EndCallsOf(const std::string& plugin);
   void EndAllCalls();
 
  private:

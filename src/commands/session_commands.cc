@@ -110,7 +110,8 @@ CommandDefinition OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
   command.name = "session.open";
   command.description =
       "Opens a browser session, which shares nothing with other sessions. "
-      "Returns its handle and the protection it runs with.";
+      "Returns its handle and the protection it runs with. Open a tab in it "
+      "with tab.open, and close it with session.close when you are done.";
   command.schema = Schema(
       {{"storage",
         {{"type", "string"},
@@ -144,7 +145,9 @@ CommandDefinition ListSessionsCommand(std::shared_ptr<SessionManager> manager) {
   CommandDefinition command;
   command.name = "session.list";
   command.description =
-      "Lists the sessions and their tabs, in the order they were opened.";
+      "Lists all sessions and their tabs, in the order they were opened. Use "
+      "it "
+      "to find a handle again.";
   command.schema = Schema(Json::object());
   command.handler = [manager](const CommandCall&, CommandDone reply) {
     manager->ListSessions(Answer(std::move(reply), DescribeSessions));

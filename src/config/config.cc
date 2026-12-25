@@ -60,6 +60,54 @@ void ReadSessions(const Json& json, Config& config) {
   }
 }
 
+void RequireText(const Json& json, const std::string& what) {
+  if (!json.is_string() || json == "") {
+    throw ConfigError(what + " must be a text that is not empty");
+  }
+}
+
+void RequireTexts(const Json& json, const std::string& what) {
+  if (!json.is_array()) {
+    throw ConfigError(what + " must be a list");
+  }
+  for (size_t i = 0; i < json.size(); ++i) {
+    RequireText(json[i], what + "[" + std::to_string(i) + "]");
+  }
+}
+
+McpConfig ReadMcp(const Json& json, const std::filesystem::path& directory) {
+  RequireObject(json, "mcp");
+  RequireKnownKeys(
+      json, "mcp.",
+      {"enabled", "listen", "port", "token_file", "hosts", "origins"});
+  McpConfig mcp;
+  mcp.settings = json;
+  mcp.settings.erase("enabled");
+  if (json.contains("enabled")) {
+    if (!json["enabled"].is_boolean()) {
+      throw ConfigError("mcp.enabled must be true or false");
+    }
+    mcp.enabled = json["enabled"];
+  }
+  if (json.contains("listen")) {
+    RequireText(json["listen"], "mcp.listen");
+  }
+  if (json.contains("port")) {
+    ReadCount(json["port"], "mcp.port", UINT16_MAX);
+  }
+  if (json.contains("token_file")) {
+    RequireText(json["token_file"], "mcp.token_file");
+    mcp.settings["token_file"] =
+        directory / json["token_file"].get<std::string>();
+  }
+  for (const char* list : {"hosts", "origins"}) {
+    if (json.contains(list)) {
+      RequireTexts(json[list], std::string("mcp.") + list);
+    }
+  }
+  return mcp;
+}
+
 PluginFile ReadPlugin(const Json& json,
                       const std::string& key,
                       const std::filesystem::path& directory) {
@@ -79,10 +127,13 @@ PluginFile ReadPlugin(const Json& json,
 
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
-  RequireKnownKeys(json, "", {"sessions", "plugins"});
+  RequireKnownKeys(json, "", {"sessions", "mcp", "plugins"});
   Config config;
   if (json.contains("sessions")) {
     ReadSessions(json["sessions"], config);
+  }
+  if (json.contains("mcp")) {
+    config.mcp = ReadMcp(json["mcp"], directory);
   }
   const Json plugins = json.value("plugins", Json::array());
   if (!plugins.is_array()) {

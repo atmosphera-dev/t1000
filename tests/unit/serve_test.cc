@@ -25,6 +25,26 @@ TEST(ChooseConfigFileTest, OnlyTheUsualFileMayBeMissing) {
   EXPECT_EQ(ChooseConfigFile("", std::nullopt), std::nullopt);
 }
 
+TEST(ChoosePluginsTest, AddsTheOneForMcpLast) {
+  Config config;
+  config.plugins = {{"/a.so", {}}};
+  config.mcp.settings = {{"port", 7}};
+  const auto plugins = ChoosePlugins(config, "/opt/lib", true);
+  ASSERT_EQ(plugins.size(), 2u);
+  EXPECT_EQ(plugins[0].path, "/a.so");
+  EXPECT_EQ(plugins[1].path, "/opt/lib/plugins/t1000-mcp.so");
+  EXPECT_EQ(plugins[1].config, Json({{"port", 7}}));
+}
+
+TEST(ChoosePluginsTest, DoesWhatTheConfigurationSays) {
+  Config config;
+  EXPECT_TRUE(ChoosePlugins(config, "/opt/lib", false).empty());
+  config.mcp.enabled = false;
+  EXPECT_TRUE(ChoosePlugins(config, "/opt/lib", true).empty());
+  config.mcp.enabled = true;
+  EXPECT_EQ(ChoosePlugins(config, "/opt/lib", false).size(), 1u);
+}
+
 TEST(ReadyLineTest, SaysWhatIsRunning) {
   EXPECT_EQ(ReadyLine("/a/config.json", 2),
             "t1000 is ready (plugins: 2, configuration: /a/config.json)");

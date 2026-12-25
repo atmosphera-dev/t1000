@@ -77,7 +77,10 @@ class ServeTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.home)}
+        self.runtime = self.home / "run"
+        self.runtime.mkdir()
+        self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.home),
+                            "XDG_RUNTIME_DIR": str(self.runtime)}
         self.server = Server()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -93,6 +96,9 @@ class ServeTest(unittest.TestCase):
         file.parent.mkdir(exist_ok=True)
         file.write_text(config if isinstance(config, str) else json.dumps(config))
         return str(file)
+
+    def access_file(self):
+        return self.runtime / "t1000/mcp.json"
 
     def serve(self, *arguments):
         service = Service(arguments, self.environment)
@@ -136,8 +142,32 @@ class ServeTest(unittest.TestCase):
     def test_runs_without_a_configuration(self):
         service = self.serve()
         self.assertEqual(service.wait_for(READY),
-                         f"{READY} (plugins: 0, configuration: none)")
+                         f"{READY} (plugins: {int(WITH_RUST)}, configuration: none)")
+        self.assertEqual(self.access_file().exists(), WITH_RUST)
         self.assert_stops(service, signal.SIGINT)
+        self.assertFalse(self.access_file().exists())
+
+    def test_mcp_can_be_turned_off(self):
+        service = self.serve("--config", self.write_config({"mcp": {"enabled": False}}))
+        self.assertIn("(plugins: 0,", service.wait_for(READY))
+        self.assertFalse(self.access_file().exists())
+        self.assert_stops(service)
+
+    @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
+    def test_only_one_service_offers_mcp(self):
+        first = self.serve()
+        first.wait_for(READY)
+        access = self.access_file().read_text()
+        self.assert_refuses(self.serve(), 1, "t1000-mcp.so", "another T1000",
+                            '"mcp": {"enabled": false}')
+        self.assertEqual(self.access_file().read_text(), access)
+        first.process.kill()  # This one cannot remove its file.
+        first.finish()
+        self.assertEqual(self.access_file().read_text(), access)
+        second = self.serve()
+        second.wait_for(READY)
+        self.assertNotEqual(self.access_file().read_text(), access)
+        self.assert_stops(second)
 
     def test_reads_the_usual_configuration_file(self):
         file = self.write_config(
@@ -146,7 +176,7 @@ class ServeTest(unittest.TestCase):
             "t1000/config.json")
         service = self.serve()
         self.assertEqual(service.wait_for(READY),
-                         f"{READY} (plugins: 1, configuration: {file})")
+                         f"{READY} (plugins: {1 + WITH_RUST}, configuration: {file})")
         self.assert_stops(service)
         self.assertIn("[visit-c] stopped", service.lines)
 
