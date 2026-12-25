@@ -4,6 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+#include <string_view>
+
 namespace t1000 {
 namespace {
 
@@ -14,6 +17,14 @@ TEST(ToTextTest, ReplacesWhatIsNotUtf8) {
             "{\"title\":\"a\xef\xbf\xbd"
             "b\"}");
   EXPECT_EQ(ToText("caf\xc3\xa9"), "\"caf\xc3\xa9\"");
+}
+
+TEST(ParseJsonTest, RefusesNulBytesAndNumbersThatAreTooBig) {
+  using std::string_view_literals::operator""sv;
+  EXPECT_FALSE(ParseJson("{}\0{}"sv));
+  EXPECT_FALSE(ParseJson("{}\0"sv));
+  EXPECT_FALSE(ParseJson("1e1000"));
+  EXPECT_EQ(ParseJson("\"\\u0000\""), Json(std::string(1, '\0')));
 }
 
 TEST(ParseJsonTest, TakesOneValueOnly) {

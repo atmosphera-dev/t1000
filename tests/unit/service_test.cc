@@ -123,11 +123,13 @@ class ServiceTest : public testing::Test {
   Json Call(const std::string& command,
             const Json& parameters = Json::object()) {
     std::promise<std::string> answer;
-    EXPECT_EQ(plugin_.Call(command, ToText(parameters),
-                           [&answer](const std::string& text) {
-                             answer.set_value(text);
-                           }),
-              T1000_OK);
+    const t1000_status status = plugin_.Call(
+        command, ToText(parameters),
+        [&answer](const std::string& text) { answer.set_value(text); });
+    if (status != T1000_OK) {
+      ADD_FAILURE() << command << " refused with status " << status;
+      return {};  // There will be no answer.
+    }
     const std::string text = answer.get_future().get();
     const std::string error = "error ";
     return *ParseJson(text.starts_with(error) ? text.substr(error.size())
@@ -153,7 +155,7 @@ TEST(SessionOptionsFromTest, TakesTheConfiguredValues) {
 
 TEST_F(ServiceTest, GivesPluginsTheCommandsAndEventsOfSessions) {
   options_.max_sessions = 1;
-  Start();
+  ASSERT_NO_FATAL_FAILURE(Start());
   const std::string session = Call("session.open")["session"];
   EXPECT_EQ(Call("session.open")["code"], "too-many-sessions");
   EXPECT_EQ(Call("session.list")["sessions"][0]["session"], session);
@@ -175,7 +177,7 @@ TEST_F(ServiceTest, ListsTheCommands) {
 }
 
 TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {
-  Start();
+  ASSERT_NO_FATAL_FAILURE(Start());
   Call("session.open");
   service_->Stop();
   EXPECT_EQ(journal_.Lines(), (Lines{"plugin stops", "close"}));
@@ -223,7 +225,7 @@ TEST_F(ServiceTest, SaysWhyItCannotOfferTheApi) {
 }
 
 TEST_F(ServiceTest, ForceEndsSessionsThatDoNotClose) {
-  Start(true);
+  ASSERT_NO_FATAL_FAILURE(Start(true));
   Call("session.open");
   Call("session.open");
   std::future<void> stopped =
@@ -241,7 +243,7 @@ TEST_F(ServiceTest, ForceWorksWhileAPluginIsStillStopping) {
     journal_.Add("plugin stops");
     go_on.get_future().wait();
   };
-  Start(true);
+  ASSERT_NO_FATAL_FAILURE(Start(true));
   Call("session.open");
   std::future<void> stopped =
       std::async(std::launch::async, [this] { service_->Stop(); });

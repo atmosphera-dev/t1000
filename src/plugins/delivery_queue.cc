@@ -21,8 +21,10 @@ void DeliveryQueue::PostEvent(EventText event) {
   }
   events_.emplace_back(next_number_++, std::move(event));
   if (events_.size() > max_events_) {
+    if (dropped_++ == 0) {
+      first_dropped_ = events_.front().first;
+    }
     events_.pop_front();
-    ++dropped_;
   }
   changed_.notify_one();
 }
@@ -56,8 +58,11 @@ void DeliveryQueue::Close() {
 }
 
 bool DeliveryQueue::IsEventNext() const {
-  return tasks_.empty() ||
-         (!events_.empty() && events_.front().first < tasks_.front().first);
+  if (tasks_.empty() || events_.empty()) {
+    return tasks_.empty();
+  }
+  const uint64_t event = dropped_ > 0 ? first_dropped_ : events_.front().first;
+  return event < tasks_.front().first;
 }
 
 }  // namespace t1000

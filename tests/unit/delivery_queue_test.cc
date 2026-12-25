@@ -55,7 +55,7 @@ TEST_F(DeliveryQueueTest, DropsTheOldestEventsButNoTask) {
   queue_.PostEvent({"d", ""});
   PostTask("3");
   EXPECT_EQ(TakeAll(),
-            (Names{"1", "2", "events.dropped{\"count\":2}", "c", "d", "3"}));
+            (Names{"1", "events.dropped{\"count\":2}", "2", "c", "d", "3"}));
 }
 
 TEST_F(DeliveryQueueTest, CountsAgainAfterItHasTold) {

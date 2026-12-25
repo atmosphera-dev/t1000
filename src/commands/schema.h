@@ -30,8 +30,12 @@ struct ParameterProblem {
   std::string message;  // A sentence for the caller.
 };
 
+// Turns numbers like 800.0 into 800 where |schema| asks for an integer: in JSON
+// Schema they are the same. Leaves alone what is not whole or does not fit.
+void MakeWholeNumbersIntegers(const Json& schema, Json& parameters);
+
 // The first thing about |parameters| that |schema| does not allow, or nothing.
-// |schema| must be of the form above.
+// |schema| must be of the form above. Takes 800.0 for no integer, see above.
 std::optional<ParameterProblem> FindParameterProblem(const Json& schema,
                                                      const Json& parameters);
 

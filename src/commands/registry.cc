@@ -143,6 +143,7 @@ class CommandRegistry::State final
                                ". Check its name, and that the plugin "
                                "that offers it is loaded."));
     }
+    MakeWholeNumbersIntegers(command->schema, call.parameters);
     if (const auto problem =
             FindParameterProblem(command->schema, call.parameters)) {
       return Finish(call.id, BadParameters(*problem));

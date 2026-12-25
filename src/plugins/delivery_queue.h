@@ -22,8 +22,8 @@ struct EventText {
 };
 
 // What waits for one plugin, in the order it came. Tasks are never dropped. Of
-// the events only the newest |max_events| are kept; a "events.dropped" event
-// takes the place of the ones that went. May be used from any thread.
+// the events only the newest |max_events| are kept; an "events.dropped" event
+// takes the place of the first one that went. May be used from any thread.
 class DeliveryQueue {
  public:
   using Task = std::function<void()>;
@@ -54,7 +54,8 @@ class DeliveryQueue {
   uint64_t next_number_ = 0;
   std::deque<std::pair<uint64_t, Task>> tasks_;
   std::deque<std::pair<uint64_t, EventText>> events_;
-  uint64_t dropped_ = 0;  // Events that went from the front of |events_|.
+  uint64_t dropped_ = 0;        // Events that went from the front of |events_|.
+  uint64_t first_dropped_ = 0;  // The number of the first of them.
   bool closed_ = false;
 };
 
