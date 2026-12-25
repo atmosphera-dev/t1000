@@ -60,7 +60,14 @@ Json ToInteger(const Json& number) {
 bool HasType(const Json& value, const std::string& type) {
   return (type == "string" && value.is_string()) ||
          (type == "integer" && value.is_number_integer()) ||
-         (type == "boolean" && value.is_boolean());
+         (type == "boolean" && value.is_boolean()) ||
+         (type == "array" && value.is_array());
+}
+
+std::string WithArticle(const std::string& type) {
+  return type == "array"     ? "a list of objects"
+         : type == "integer" ? "an integer"
+                             : "a " + type;
 }
 
 std::optional<std::string> FindPropertyProblem(const Json& property) {
@@ -68,12 +75,23 @@ std::optional<std::string> FindPropertyProblem(const Json& property) {
     return "is not an object";
   }
   if (const auto key = FindUnknownKey(
-          property, {"type", "description", "enum", "minimum", "maximum"})) {
+          property,
+          {"type", "description", "enum", "minimum", "maximum", "items"})) {
     return "uses " + Quote(*key) + ", which T1000 does not support";
   }
   const Json type = property.value("type", Json());
-  if (type != "string" && type != "integer" && type != "boolean") {
-    return "needs a \"type\": \"string\", \"integer\" or \"boolean\"";
+  if (type != "string" && type != "integer" && type != "boolean" &&
+      type != "array") {
+    return "needs a \"type\": \"string\", \"integer\", \"boolean\" or "
+           "\"array\"";
+  }
+  if (property.contains("items") != (type == "array")) {
+    return "has \"items\" without being an array, or is one without them";
+  }
+  if (type == "array") {
+    if (const auto problem = FindSchemaProblem(property["items"])) {
+      return "has \"items\" with a problem: " + *problem;
+    }
   }
   if (property.contains("description") &&
       !property["description"].is_string()) {
@@ -125,12 +143,27 @@ std::string DescribeUnknown(const std::string& name, const Json& properties) {
               : "This command takes: " + ListNames(properties) + ".");
 }
 
+std::optional<std::string> FindItemProblem(const Json& schema,
+                                           const Json& items) {
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (const auto problem = FindParameterProblem(schema, items[i])) {
+      return "is wrong in item " + std::to_string(i + 1) + ": " +
+             (items[i].is_object() ? problem->message
+                                   : "It must be an object.");
+    }
+  }
+  return std::nullopt;
+}
+
 // What is wrong with the value of the parameter, as the end of a sentence.
 std::optional<std::string> FindValueProblem(const Json& property,
                                             const Json& value) {
   const std::string type = property["type"];
   if (!HasType(value, type)) {
-    return "must be " + std::string(type == "integer" ? "an " : "a ") + type;
+    return "must be " + WithArticle(type);
+  }
+  if (type == "array") {
+    return FindItemProblem(property["items"], value);
   }
   if (property.contains("enum")) {
     const Json& allowed = property["enum"];
@@ -178,9 +211,15 @@ void MakeWholeNumbersIntegers(const Json& schema, Json& parameters) {
   }
   for (const auto& [name, property] : schema["properties"].items()) {
     const auto found = parameters.find(name);
-    if (property["type"] == "integer" && found != parameters.end() &&
-        found->is_number_float()) {
+    if (found == parameters.end()) {
+      continue;
+    }
+    if (property["type"] == "integer" && found->is_number_float()) {
       *found = ToInteger(*found);
+    } else if (property["type"] == "array" && found->is_array()) {
+      for (Json& item : *found) {
+        MakeWholeNumbersIntegers(property["items"], item);
+      }
     }
   }
 }
@@ -205,8 +244,9 @@ std::optional<ParameterProblem> FindParameterProblem(const Json& schema,
   }
   for (const auto& [name, value] : parameters.items()) {
     if (const auto problem = FindValueProblem(properties[name], value)) {
-      return ParameterProblem{
-          name, "The parameter " + Quote(name) + " " + *problem + "."};
+      return ParameterProblem{name, "The parameter " + Quote(name) + " " +
+                                        *problem +
+                                        (problem->ends_with('.') ? "" : ".")};
     }
   }
   return std::nullopt;

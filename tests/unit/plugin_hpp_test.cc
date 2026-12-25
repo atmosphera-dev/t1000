@@ -105,7 +105,7 @@ TEST_F(PluginHppTest, KeepsExceptionsInsideThePlugin) {
   core_.queue()->Post([this] { events_->Emit({"test.a", Json::object()}); });
   EXPECT_TRUE(log_.WaitFor("[cpp] error: OnEvent() threw: test.a"));
   EXPECT_TRUE(log_.WaitFor("[cpp] called by cpp"));
-  registry_->Call("test", {"Ann"}, "cpp.throw", Json::object(),
+  registry_->Call("test", Caller{"Ann"}, "cpp.throw", Json::object(),
                   [this](const CommandResult& result) {
                     log_.Add("answer " + result.error->code);
                   });

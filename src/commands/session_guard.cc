@@ -1,0 +1,155 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/session_guard.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "commands/event_json.h"
+#include "commands/session_problems.h"
+
+namespace t1000 {
+namespace {
+
+// The text parameter |name|, or "". They have not been checked yet.
+std::string TextOf(const Json& parameters, const char* name) {
+  if (parameters.is_object()) {
+    const auto found = parameters.find(name);
+    if (found != parameters.end() && found->is_string()) {
+      return *found;
+    }
+  }
+  return "";
+}
+
+class SessionCall final : public GuardedCall {
+ public:
+  SessionCall(const SessionServices& services, const CommandCall& call)
+      : services_(services),
+        caller_(call.caller),
+        for_plugin_(call.for_plugin),
+        names_tab_(!TextOf(call.parameters, "tab").empty()),
+        names_popup_(!TextOf(call.parameters, "popup").empty()),
+        names_session_(!TextOf(call.parameters, "session").empty()),
+        session_(
+            services.manager->SessionOf(TextOf(call.parameters,
+                                               names_tab_     ? "tab"
+                                               : names_popup_ ? "popup"
+                                                              : "session"))),
+        period_(PeriodNow()) {
+    if (!session_.empty()) {
+      services_.told->Meet(caller_, session_);
+    }
+  }
+
+  const std::string& session() const override { return session_; }
+
+  std::optional<CommandResult> Refuse(PageUse use) override {
+    use_ = use;
+    if (use == PageUse::kNone) {
+      return std::nullopt;
+    }
+    if (session_.empty()) {
+      return names_tab_       ? std::optional(UnknownTab())
+             : names_popup_   ? std::optional(UnknownPopup())
+             : names_session_ ? std::optional(UnknownSession())
+                              : std::nullopt;
+    }
+    if (use == PageUse::kFilter) {
+      return std::nullopt;
+    }
+    if (services_.journals->HasEnded(session_)) {
+      return SessionHasEnded(services_.journals->Read(session_, 0));
+    }
+    const auto problem = services_.sharing->Check(
+        caller_, session_,
+        use == PageUse::kSee ? SessionUse::kSee : SessionUse::kAct);
+    if (problem) {
+      return DescribeSharingError(*problem);
+    }
+    if (use == PageUse::kAct) {
+      services_.told->Act(caller_, session_);
+    }
+    return std::nullopt;
+  }
+
+  bool MayBeTold() const override {
+    const bool hidden = session_.empty()
+                            ? services_.sharing->AnyBlindfold()
+                            : services_.sharing->HasBlindfold(session_);
+    return !hidden && PeriodNow() == period_;
+  }
+
+  CommandResult Filter(CommandResult result) const override {
+    if (use_ == PageUse::kNone || result.always_visible ||
+        caller_.kind == CallerKind::kPerson) {
+      return result;
+    }
+    const bool is_current = result.period.value_or(period_) == PeriodNow();
+    if (use_ == PageUse::kFilter) {
+      return is_current ? result : BlindfoldChanged();
+    }
+    if (is_current &&
+        !services_.sharing->Check(caller_, session_, SessionUse::kSee)) {
+      return result;
+    }
+    return use_ == PageUse::kSee
+               ? DescribeSharingError(SharingError::kBlindfolded)
+               : NotTold();
+  }
+
+  void AddEvents(CommandResult& result) override {
+    if (session_.empty() || for_plugin_ ||
+        caller_.kind == CallerKind::kPerson) {
+      return;
+    }
+    JournalPage page = services_.told->TakeNew(caller_, session_);
+    std::erase_if(page.entries, [&](const JournalEntry& entry) {
+      return IsBy(caller_, entry.event) ||
+             (result.tells && result.tells(entry));
+    });
+    Json events = NewEventsJson(std::move(page));
+    if (events.is_null()) {
+      return;
+    }
+    Json& told = result.error ? result.error->events : result.value["events"];
+    if (!told.is_array()) {
+      told = std::move(events);
+      return;
+    }
+    // A plugin passes on what it got for the same caller. That was news, too,
+    // and comes only once.
+    for (Json& event : events) {
+      told.push_back(std::move(event));
+    }
+  }
+
+ private:
+  uint64_t PeriodNow() const {
+    return session_.empty() ? services_.sharing->Changes()
+                            : services_.sharing->Period(session_);
+  }
+
+  const SessionServices services_;
+  const Caller caller_;
+  const bool for_plugin_;
+  const bool names_tab_;
+  const bool names_popup_;
+  const bool names_session_;
+  const std::string session_;
+  const uint64_t period_;
+  PageUse use_ = PageUse::kNone;
+};
+
+}  // namespace
+
+SessionGuard::SessionGuard(SessionServices services)
+    : services_(std::move(services)) {}
+
+std::unique_ptr<GuardedCall> SessionGuard::Start(const CommandCall& call) {
+  return std::make_unique<SessionCall>(services_, call);
+}
+
+}  // namespace t1000

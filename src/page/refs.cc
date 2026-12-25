@@ -4,6 +4,8 @@
 
 #include <charconv>
 
+#include "page/roles.h"
+
 namespace t1000 {
 namespace {
 
@@ -16,6 +18,28 @@ uint64_t ParseRef(std::string_view ref) {
   const char* const end = ref.data() + ref.size();
   const auto read = std::from_chars(ref.data() + 1, end, number);
   return read.ec == std::errc() && read.ptr == end ? number : 0;
+}
+
+// A snapshot tells such text on the line of the element itself. Boxes without a
+// meaning do not count as elements. Looks at the first ones only: an element
+// with more inside has lines of its own for that.
+std::string TextInside(const PageTree& tree, const NodePlace& place) {
+  constexpr size_t kMostNodes = 100;
+  std::string text;
+  std::vector<NodePlace> left = {place};
+  for (size_t seen = 0; !left.empty() && seen < kMostNodes; ++seen) {
+    const NodePlace next = left.back();
+    left.pop_back();
+    const RoleKind kind = LookUpRole(next.node->role).kind;
+    if (kind == RoleKind::kText) {
+      text += next.node->name + "\n";
+    } else if (next.node == place.node || next.node->ignored ||
+               kind == RoleKind::kStructure) {
+      const std::vector<NodePlace> inside = tree.ChildrenOf(next);
+      left.insert(left.end(), inside.rbegin(), inside.rend());
+    }
+  }
+  return text;
 }
 
 }  // namespace
@@ -44,10 +68,22 @@ bool ElementRefs::StillThere(const PageTree& tree, Element& element) {
   return place.node->incarnation == element.node_incarnation;
 }
 
-ElementRefs::Look ElementRefs::LookOf(const PageNode& node) {
-  return {node.role,    node.level,    node.name,       node.placeholder,
-          node.value,   node.states,   node.checked,    node.restriction,
-          node.invalid, node.selected, node.scrollable, node.number};
+ElementRefs::Look ElementRefs::LookOf(const PageTree& tree,
+                                      const NodePlace& place) {
+  const PageNode& node = *place.node;
+  return {node.role,
+          node.level,
+          node.name,
+          node.placeholder,
+          node.value,
+          node.states,
+          node.checked,
+          node.restriction,
+          node.invalid,
+          node.selected,
+          node.scrollable,
+          node.number,
+          TextInside(tree, place)};
 }
 
 void ElementRefs::Follow(const PageTree& tree) {
@@ -66,17 +102,22 @@ void ElementRefs::Follow(const PageTree& tree) {
   }
 }
 
-std::string ElementRefs::RefFor(const NodePlace& place) {
+std::string ElementRefs::RefFor(const PageTree& tree, const NodePlace& place) {
   const Key key(place.frame->id, place.node->id);
   uint64_t& number = numbers_[key];
   if (number == 0) {
     number = ++last_number_;
     elements_[number] = {key, place.frame->incarnation, place.node->incarnation,
-                         place.node->role, LookOf(*place.node)};
-  } else {
-    elements_[number].look = LookOf(*place.node);
+                         place.node->role, LookOf(tree, place)};
   }
   return "e" + std::to_string(number);
+}
+
+void ElementRefs::Told(const PageTree& tree, const NodePlace& place) {
+  const auto number = numbers_.find(Key(place.frame->id, place.node->id));
+  if (number != numbers_.end()) {
+    elements_.at(number->second).look = LookOf(tree, place);
+  }
 }
 
 RefResult ElementRefs::Resolve(const PageTree& tree,
@@ -94,7 +135,7 @@ RefResult ElementRefs::Resolve(const PageTree& tree,
   if (!place) {
     return {RefState::kStale, {}};
   }
-  return {RefState::kFound, place, LookOf(*place.node) != found->second.look};
+  return {RefState::kFound, place, LookOf(tree, place) != found->second.look};
 }
 
 }  // namespace t1000

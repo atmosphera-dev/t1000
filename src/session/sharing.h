@@ -4,6 +4,7 @@
 #define T1000_SESSION_SHARING_H_
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -12,6 +13,7 @@
 
 #include "session/caller.h"
 #include "session/journal.h"
+#include "session/periods.h"
 
 namespace t1000 {
 
@@ -69,6 +71,10 @@ class Sharing {
   // Changes whenever a blindfold starts or ends. Note it when something about
   // the page comes into being or is asked for, and pass it on with that.
   uint64_t Period(const std::string& session) const;
+  // The same for all sessions together.
+  uint64_t Changes() const { return changes_; }
+  bool AnyBlindfold() const;
+  bool HasBlindfold(const std::string& session) const;
   // Whether |caller| may see now what belongs to |period|. For agents, not if
   // there has been a blindfold since, also after the end of the session.
   bool MayHandOver(const Caller& caller,
@@ -93,7 +99,17 @@ class Sharing {
                                        const std::string& session);
   std::optional<SharingError> WithdrawHelp(const Caller& caller,
                                            const std::string& session);
+  // About the latest request, or an empty answer.
   HelpInfo Help(const Caller& caller, const std::string& session) const;
+
+  // One request, which goes on to tell of itself when there are newer ones.
+  struct HelpRequest;
+  // Null if there has been none, or the session has ended.
+  std::shared_ptr<const HelpRequest> LatestHelp(
+      const std::string& session) const;
+  HelpInfo Help(const Caller& caller,
+                const std::string& session,
+                const HelpRequest& request) const;
 
   // The connection of |caller| is gone. What it had taken waits for somebody
   // again.
@@ -103,28 +119,34 @@ class Sharing {
   // read it here. An event of a blindfolded period is not even written down, so
   // that nobody has to hide it later.
   void Note(const std::string& session, uint64_t period, JournalEvent event);
+  // |observer| is told at once of each event that is not written down, for the
+  // people who watch. It must not call this object.
+  void ObserveHidden(std::function<void(const std::string& session,
+                                        const JournalEvent& event)> observer);
+  // |observer| is told at once when a blindfold is over, however it ended, but
+  // not at the end of the session. It may ask this object, but not change it.
+  // The change is complete for everybody only when it returns, so what belongs
+  // to it has to be done by then and not in a task of its own.
+  void ObserveLifting(std::function<void(const std::string& session)> observer);
+  // |observer| is told at once when a person has taken a request for help, and
+  // when that request is over. If the person only leaves, it is still for
+  // people. The same goes for this one.
+  void ObserveHelping(
+      std::function<void(const std::string& session, bool helping)> observer);
   JournalPage ReadJournal(const Caller& caller,
                           const std::string& session,
                           uint64_t after) const;
+  // The newest number, or 0.
+  uint64_t LastEntry(const std::string& session) const;
 
   // With the last entry of its journal.
   void EndSession(const std::string& session, JournalEvent event);
 
  private:
   struct Session {
-    uint64_t period = 0;  // Odd while there is a blindfold.
+    uint64_t period = 0;  // See session/periods.h.
     bool blindfold_by_person = false;
-
-    HelpState help = HelpState::kNone;
-    uint64_t help_number = 0;
-    std::string reason;
-    std::string asked_by;
-    std::optional<Caller> helper;
-    // When it was first taken and when it ended.
-    std::optional<uint64_t> taken_period;
-    uint64_t taken_entry = 0;
-    uint64_t end_entry = 0;
-    bool hidden = false;
+    std::shared_ptr<HelpRequest> help;  // The latest one, or null.
   };
 
   static bool Blindfolded(const Session& session);
@@ -144,6 +166,10 @@ class Sharing {
                JournalEvent event);
 
   const std::shared_ptr<SessionJournals> journals_;
+  std::function<void(const std::string&, const JournalEvent&)> hidden_;
+  std::function<void(const std::string&)> lifted_;
+  std::function<void(const std::string&, bool)> helping_;
+  uint64_t changes_ = 0;
   std::map<std::string, Session> sessions_;
   // The last period of each ended session that had a blindfold.
   std::map<std::string, uint64_t> ended_periods_;

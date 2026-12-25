@@ -64,6 +64,8 @@ struct WaitResult {
   uint64_t page_state = 0;
 };
 
+using WaitId = uint64_t;
+
 // Lets callers wait for something to happen, without asking again and again.
 // Used on the core thread only. Waits that go on when this is destroyed
 // complete nothing.
@@ -78,9 +80,12 @@ class Waits {
   ~Waits();
 
   // |done| is called once, never from inside this call.
-  void Start(const Caller& caller,
-             const WaitOptions& options,
-             std::function<void(const WaitResult&)> done);
+  WaitId Start(const Caller& caller,
+               const WaitOptions& options,
+               std::function<void(const WaitResult&)> done);
+  // Nobody waits any more. |done| is not called unless the wait is over
+  // already.
+  void Stop(WaitId wait);
 
  private:
   class State;

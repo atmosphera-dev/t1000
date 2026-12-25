@@ -58,7 +58,8 @@ struct ScriptedPlugin {
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
                     std::function<void(const std::string&)> done,
-                    const t1000_caller* caller = nullptr) const {
+                    const t1000_caller* caller = nullptr,
+                    uint64_t* number = nullptr) const {
     using Done = std::function<void(const std::string&)>;
     auto* const kept = new Done(std::move(done));
     const t1000_status status = api->call(
@@ -68,7 +69,7 @@ struct ScriptedPlugin {
           (*mine)((outcome == T1000_RESULT ? "" : "error ") + ToString(json));
           delete mine;
         },
-        kept);
+        kept, number);
     if (status != T1000_OK) {
       delete kept;
     }

@@ -20,6 +20,8 @@
 namespace t1000 {
 namespace {
 
+const Caller kPerson{"Ann", CallerKind::kPerson};
+
 using std::chrono::hours;
 using std::chrono::seconds;
 using Calls = std::vector<std::string>;
@@ -300,6 +302,22 @@ TEST_F(SessionManagerTest, OpensASessionAndReportsItsProtection) {
   EXPECT_TRUE(answer->session.starts_with("s-"));
   EXPECT_EQ(answer->protection.filesystem, "data-writes-denied");
   EXPECT_TRUE(events_.empty());
+}
+
+TEST_F(SessionManagerTest, KnowsTheSessionOfAHandleAlsoAfterItsEnd) {
+  const std::string session = OpenSession();
+  const std::string first = OpenTab(session);
+  const std::string second = OpenTab(session);
+  EndView(0, 1);
+  const auto expect_all = [&] {
+    for (const std::string& handle : {session, first, second}) {
+      EXPECT_EQ(manager_->SessionOf(handle), session);
+    }
+  };
+  expect_all();
+  EndSession(0);
+  expect_all();
+  EXPECT_EQ(manager_->SessionOf("t-1"), "");
 }
 
 TEST_F(SessionManagerTest, AsksForMemoryStorageAndProtectionByDefault) {
@@ -847,11 +865,11 @@ TEST_F(SessionManagerTest, HasFilesForOpenSessionsOnly) {
   ASSERT_TRUE(files);
   EXPECT_EQ(FilesOf(session), files);
   EXPECT_NE(FilesOf(other), files);
-  files->WriteClipboard({{{"text/plain", "x"}}, ""});
-  EXPECT_TRUE(FilesOf(other)->ReadClipboard().formats.empty());
+  files->WriteClipboard(kPerson, {{{"text/plain", "x"}}, ""});
+  EXPECT_TRUE(FilesOf(other)->ReadClipboard(kPerson).contents->formats.empty());
   CloseSession(session);
   EXPECT_FALSE(FilesOf(session));
-  EXPECT_TRUE(files->ReadClipboard().formats.empty());
+  EXPECT_TRUE(files->ReadClipboard(kPerson).contents->formats.empty());
 }
 
 TEST_F(SessionManagerTest, TellsWhatPagesAskFor) {
@@ -879,7 +897,7 @@ TEST_F(SessionManagerTest, TellsWhatPagesAskFor) {
 TEST_F(SessionManagerTest, TellsPagesThatTheClipboardChanged) {
   const std::string session = OpenSession();
   OpenSession();
-  FilesOf(session)->WriteClipboard({{{"text/plain", "x"}}, ""});
+  FilesOf(session)->WriteClipboard(kPerson, {{{"text/plain", "x"}}, ""});
   EXPECT_TRUE(Asked(0, "clipboard changed"));
   EXPECT_FALSE(Asked(1, "clipboard changed"));
 }
@@ -894,7 +912,7 @@ TEST_F(SessionManagerTest, LimitsTheDownloadsOfASession) {
   requests->OnDownload(fake(0).views.at(0), "key", {});
   EXPECT_TRUE(requests->OnDownloadBytes("key", 0, "abc"));
   EXPECT_FALSE(requests->OnDownloadBytes("key", 3, "d"));
-  EXPECT_EQ(FilesOf(session)->ListDownloads().at(0).failure,
+  EXPECT_EQ(FilesOf(session)->ListDownloads(kPerson).at(0).failure,
             DownloadFailure::kTooLarge);
 }
 
@@ -904,11 +922,11 @@ TEST_F(SessionManagerTest, APickerEndsWithItsTab) {
   const EngineViewId view = fake(0).views.at(0);
   fake(0).requests()->OnFilePicker(view, 1, {}, [](const auto&) {});
   const auto files = FilesOf(session);
-  ASSERT_EQ(files->ListPickers().size(), 1u);
-  EXPECT_EQ(files->ListPickers()[0].tab, tab);
+  ASSERT_EQ(files->ListPickers(kPerson).size(), 1u);
+  EXPECT_EQ(files->ListPickers(kPerson)[0].tab, tab);
   CloseTab(tab);
   EndView(0, view);
-  EXPECT_TRUE(files->ListPickers().empty());
+  EXPECT_TRUE(files->ListPickers(kPerson).empty());
 }
 
 // Closing for lack of use.
@@ -1135,6 +1153,28 @@ class PageReadingTest : public SessionManagerTest {
   std::string tab_;
   uint64_t request_ = 0;
 };
+
+TEST_F(PageReadingTest, DoesNotTakeTheViewOfThePageBefore) {
+  const auto view = [this](uint64_t sequence, uint64_t document) {
+    PageUpdate update = Page(sequence, document, "Old");
+    update.frames[0].nodes[0].bounds = PageRect{0, 0, 100, 100};
+    return update;
+  };
+  Load(1);
+  Send(view(1, 1));
+  const auto first = Locate("");
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->bounds);
+  // Nothing comes of the next page.
+  Load(2);
+  const auto second = Locate("");
+  Pass(seconds(5));
+  ASSERT_TRUE(second);
+  EXPECT_FALSE(second->error);
+  EXPECT_FALSE(second->bounds);
+  Send(view(2, 2));
+  EXPECT_TRUE(Locate("")->bounds);
+}
 
 TEST_F(PageReadingTest, ANewTabHasNoPageYet) {
   const auto answer = Read();

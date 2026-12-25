@@ -27,6 +27,23 @@ uint64_t RemoveHidden(std::vector<JournalEntry>& entries) {
 
 }  // namespace
 
+struct Sharing::HelpRequest {
+  HelpState state = HelpState::kWaiting;
+  uint64_t number = 0;
+  std::string reason;
+  std::string asked_by;
+  std::optional<Caller> helper;
+  // When it was first taken and when it ended.
+  std::optional<uint64_t> taken_period;
+  uint64_t taken_entry = 0;
+  uint64_t end_entry = 0;
+  bool hidden = false;
+
+  bool IsOpen() const {
+    return state == HelpState::kWaiting || state == HelpState::kTaken;
+  }
+};
+
 Sharing::Sharing(std::shared_ptr<SessionJournals> journals)
     : journals_(std::move(journals)) {}
 
@@ -66,6 +83,17 @@ uint64_t Sharing::Period(const std::string& handle) const {
   return ended == ended_periods_.end() ? 0 : ended->second;
 }
 
+bool Sharing::AnyBlindfold() const {
+  return std::any_of(
+      sessions_.begin(), sessions_.end(),
+      [](const auto& session) { return Blindfolded(session.second); });
+}
+
+bool Sharing::HasBlindfold(const std::string& handle) const {
+  const Session* const session = Find(handle);
+  return session && Blindfolded(*session);
+}
+
 bool Sharing::MayHandOver(const Caller& caller,
                           const std::string& handle,
                           uint64_t period) const {
@@ -86,6 +114,7 @@ std::optional<SharingError> Sharing::TurnBlindfoldOn(
     return std::nullopt;
   }
   ++session->period;
+  ++changes_;
   session->blindfold_by_person = person;
   journals_->Add(handle, EventBy("blindfold.on", caller));
   return std::nullopt;
@@ -119,13 +148,11 @@ std::optional<SharingError> Sharing::AskForHelp(const Caller& caller,
   if (HelpIsOpen(*session)) {
     return SharingError::kAlreadyAsked;
   }
-  session->help = HelpState::kWaiting;
-  ++session->help_number;
-  session->reason = reason;
-  session->asked_by = caller.label;
-  session->helper.reset();
-  session->taken_period.reset();
-  session->hidden = false;
+  auto request = std::make_shared<HelpRequest>();
+  request->number = session->help ? session->help->number + 1 : 1;
+  request->reason = reason;
+  request->asked_by = caller.label;
+  session->help = std::move(request);
   JournalEvent event = EventBy("help.asked", caller);
   event.details["reason"] = reason;
   journals_->Add(handle, std::move(event));
@@ -144,17 +171,20 @@ std::optional<SharingError> Sharing::TakeHelp(const Caller& caller,
   if (!HelpIsOpen(*session)) {
     return SharingError::kNoHelpRequest;
   }
-  if (session->help == HelpState::kTaken) {
-    return session->helper == caller
-               ? std::nullopt
-               : std::optional(SharingError::kTakenByOther);
+  HelpRequest& help = *session->help;
+  if (help.state == HelpState::kTaken) {
+    return help.helper == caller ? std::nullopt
+                                 : std::optional(SharingError::kTakenByOther);
   }
-  session->help = HelpState::kTaken;
-  session->helper = caller;
+  help.state = HelpState::kTaken;
+  help.helper = caller;
   journals_->Add(handle, EventBy("help.taken", caller));
-  if (!session->taken_period) {
-    session->taken_period = session->period;
-    session->taken_entry = journals_->Last(handle);
+  if (!help.taken_period) {
+    help.taken_period = session->period;
+    help.taken_entry = journals_->Last(handle);
+  }
+  if (helping_) {
+    helping_(handle, true);
   }
   return std::nullopt;
 }
@@ -171,9 +201,9 @@ std::optional<SharingError> Sharing::GiveBack(const Caller& caller,
   if (!HelpIsOpen(*session)) {
     return SharingError::kNoHelpRequest;
   }
-  if (session->helper != caller) {
-    return session->helper ? SharingError::kTakenByOther
-                           : SharingError::kNotTaken;
+  if (session->help->helper != caller) {
+    return session->help->helper ? SharingError::kTakenByOther
+                                 : SharingError::kNotTaken;
   }
   LiftBlindfold(handle, *session, caller);
   EndHelp(handle, *session, HelpState::kGivenBack,
@@ -199,28 +229,37 @@ std::optional<SharingError> Sharing::WithdrawHelp(const Caller& caller,
 }
 
 HelpInfo Sharing::Help(const Caller& caller, const std::string& handle) const {
-  HelpInfo info;
+  const auto latest = LatestHelp(handle);
+  return latest ? Help(caller, handle, *latest) : HelpInfo();
+}
+
+std::shared_ptr<const Sharing::HelpRequest> Sharing::LatestHelp(
+    const std::string& handle) const {
   const Session* const session = Find(handle);
-  if (!session || session->help == HelpState::kNone) {
+  return session ? session->help : nullptr;
+}
+
+HelpInfo Sharing::Help(const Caller& caller,
+                       const std::string& handle,
+                       const HelpRequest& request) const {
+  HelpInfo info;
+  info.state = request.state;
+  info.number = request.number;
+  info.reason = request.reason;
+  info.asked_by = request.asked_by;
+  if (request.helper) {
+    info.helper = request.helper->label;
+  }
+  if (request.IsOpen() || !request.taken_period) {
     return info;
   }
-  info.state = session->help;
-  info.number = session->help_number;
-  info.reason = session->reason;
-  info.asked_by = session->asked_by;
-  if (session->helper) {
-    info.helper = session->helper->label;
-  }
-  if (HelpIsOpen(*session) || !session->taken_period) {
-    return info;
-  }
-  JournalPage page = journals_->Read(handle, session->taken_entry);
+  JournalPage page = journals_->Read(handle, request.taken_entry);
   std::erase_if(page.entries, [&](const JournalEntry& entry) {
-    return entry.number > session->end_entry || entry.event.always_visible;
+    return entry.number > request.end_entry || entry.event.always_visible;
   });
   info.actions_dropped =
-      std::min(page.dropped, session->end_entry - 1 - session->taken_entry);
-  info.actions_hidden = session->hidden;
+      std::min(page.dropped, request.end_entry - 1 - request.taken_entry);
+  info.actions_hidden = request.hidden;
   if (Check(caller, handle, SessionUse::kSee)) {
     info.actions_hidden |= RemoveHidden(page.entries) > 0;
   }
@@ -230,9 +269,10 @@ HelpInfo Sharing::Help(const Caller& caller, const std::string& handle) const {
 
 void Sharing::CallerGone(const Caller& caller) {
   for (auto& [handle, session] : sessions_) {
-    if (session.help == HelpState::kTaken && session.helper == caller) {
-      session.help = HelpState::kWaiting;
-      session.helper.reset();
+    HelpRequest* const help = session.help.get();
+    if (help && help->state == HelpState::kTaken && help->helper == caller) {
+      help->state = HelpState::kWaiting;
+      help->helper.reset();
       journals_->Add(handle, EventBy("help.left", caller));
     }
   }
@@ -245,7 +285,23 @@ void Sharing::Note(const std::string& handle,
   if (event.always_visible || !session ||
       (!Blindfolded(*session) && period == session->period)) {
     journals_->Add(handle, std::move(event));
+  } else if (hidden_) {
+    hidden_(handle, event);
   }
+}
+
+void Sharing::ObserveHidden(
+    std::function<void(const std::string&, const JournalEvent&)> observer) {
+  hidden_ = std::move(observer);
+}
+
+void Sharing::ObserveHelping(
+    std::function<void(const std::string&, bool)> observer) {
+  helping_ = std::move(observer);
+}
+
+void Sharing::ObserveLifting(std::function<void(const std::string&)> observer) {
+  lifted_ = std::move(observer);
 }
 
 JournalPage Sharing::ReadJournal(const Caller& caller,
@@ -258,24 +314,28 @@ JournalPage Sharing::ReadJournal(const Caller& caller,
   return page;
 }
 
+uint64_t Sharing::LastEntry(const std::string& handle) const {
+  return journals_->Last(handle);
+}
+
 void Sharing::EndSession(const std::string& handle, JournalEvent event) {
   if (const Session* const session = Find(handle);
       session && session->period > 0) {
     // A blindfold ends with the session, so what it hid stays hidden.
-    ended_periods_[handle] =
-        Blindfolded(*session) ? session->period + 1 : session->period;
+    const bool blindfolded = Blindfolded(*session);
+    ended_periods_[handle] = session->period + blindfolded;
+    changes_ += blindfolded;
   }
   sessions_.erase(handle);
   journals_->End(handle, std::move(event));
 }
 
 bool Sharing::Blindfolded(const Session& session) {
-  return session.period % 2 == 1;
+  return IsBlindfolded(session.period);
 }
 
 bool Sharing::HelpIsOpen(const Session& session) {
-  return session.help == HelpState::kWaiting ||
-         session.help == HelpState::kTaken;
+  return session.help && session.help->IsOpen();
 }
 
 const Sharing::Session* Sharing::Find(const std::string& handle) const {
@@ -292,7 +352,11 @@ void Sharing::LiftBlindfold(const std::string& handle,
                             const Caller& caller) {
   if (Blindfolded(session)) {
     ++session.period;
+    ++changes_;
     journals_->Add(handle, EventBy("blindfold.off", caller));
+    if (lifted_) {
+      lifted_(handle);
+    }
   }
 }
 
@@ -300,13 +364,16 @@ void Sharing::EndHelp(const std::string& handle,
                       Session& session,
                       HelpState state,
                       JournalEvent event) {
-  session.help = state;
+  HelpRequest& help = *session.help;
+  help.state = state;
   // There was a blindfold in the meantime, or all the time.
-  session.hidden =
-      session.taken_period && (*session.taken_period % 2 == 1 ||
-                               *session.taken_period != session.period);
+  help.hidden =
+      help.taken_period && IsPrivate({*help.taken_period, session.period});
   journals_->Add(handle, std::move(event));
-  session.end_entry = journals_->Last(handle);
+  help.end_entry = journals_->Last(handle);
+  if (helping_) {
+    helping_(handle, false);
+  }
 }
 
 }  // namespace t1000

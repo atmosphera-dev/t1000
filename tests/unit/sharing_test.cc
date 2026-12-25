@@ -455,6 +455,23 @@ TEST_F(SharingTest, ARequestWaitsAgainWhenItsHelperIsGone) {
                                  "blindfold.off", "help.given-back"}));
 }
 
+TEST_F(SharingTest, CountsTheBlindfoldsOfAllSessions) {
+  EXPECT_FALSE(sharing_.AnyBlindfold());
+  const uint64_t before = sharing_.Changes();
+  EXPECT_EQ(sharing_.TurnBlindfoldOn(kAgent, "s-2"), std::nullopt);
+  EXPECT_TRUE(sharing_.AnyBlindfold());
+  EXPECT_TRUE(sharing_.HasBlindfold("s-2"));
+  EXPECT_FALSE(sharing_.HasBlindfold(kSession));
+  EXPECT_EQ(sharing_.TurnBlindfoldOff(kAgent, "s-2"), std::nullopt);
+  EXPECT_FALSE(sharing_.AnyBlindfold());
+  const uint64_t later = sharing_.Changes();
+  EXPECT_NE(later, before);
+  EXPECT_EQ(sharing_.TurnBlindfoldOn(kAgent, "s-3"), std::nullopt);
+  sharing_.EndSession("s-3", {"session.ended", "", {}, true});
+  EXPECT_FALSE(sharing_.AnyBlindfold());
+  EXPECT_NE(sharing_.Changes(), later);
+}
+
 TEST_F(SharingTest, AnythingSharedEndsWithTheSession) {
   Ask();
   Take();

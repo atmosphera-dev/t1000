@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A page server, a running T1000 and MCP clients for it.
 
+mod pages;
+
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -14,10 +16,10 @@ use std::{
 use rmcp::{
     RoleClient,
     model::{
-        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
-        ProtocolVersion,
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ClientRequest,
+        Implementation, ProtocolVersion, Request,
     },
-    service::{ClientLifecycleMode, ClientServiceExt, RunningService},
+    service::{ClientLifecycleMode, ClientServiceExt, PeerRequestOptions, RunningService},
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
         streamable_http_client::StreamableHttpClientTransportConfig,
@@ -32,6 +34,8 @@ use tokio::{
     time::timeout,
 };
 
+pub use pages::SECRET;
+
 /// Only something that is stuck takes this long.
 const PATIENCE: Duration = Duration::from_secs(150);
 
@@ -39,7 +43,7 @@ pub async fn within<T>(work: impl Future<Output = T>) -> T {
     timeout(PATIENCE, work).await.expect("it is stuck")
 }
 
-/// Serves a page at `/`. `/held` gets no answer.
+/// Serves the pages of [`pages`]. `/held` gets no answer.
 pub struct Pages {
     port: u16,
     held: Arc<Notify>,
@@ -82,11 +86,12 @@ async fn answer(mut stream: TcpStream, held: Arc<Notify>) {
         let _ = stream.read_u8().await;
         return;
     }
-    let page = "<!doctype html><title>A page</title><p>Hello";
+    let request = String::from_utf8_lossy(&request);
+    let path = request.split(' ').nth(1).unwrap_or("/");
+    let (headers, body) = pages::answer(path);
     let answer = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{page}",
-        page.len()
+        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     );
     let _ = stream.write_all(answer.as_bytes()).await;
 }
@@ -99,12 +104,22 @@ impl Home {
         Self(tempfile::tempdir().unwrap())
     }
 
+    /// With the plugin that lets agents play a person.
+    pub async fn start_t1000_with_person(&self) -> T1000 {
+        let plugin = program("T1000_TEST_PLUGINS").join("person.so");
+        let config = serde_json::json!({"plugins": [{"path": plugin}]});
+        fs::create_dir(self.0.path().join("t1000")).unwrap();
+        fs::write(self.0.path().join("t1000/config.json"), config.to_string()).unwrap();
+        self.start_t1000().await
+    }
+
     pub async fn start_t1000(&self) -> T1000 {
         let mut process = Command::new(program("T1000"))
             .arg("serve")
             .env("XDG_RUNTIME_DIR", self.0.path())
             .env("XDG_CONFIG_HOME", self.0.path())
             .stdout(Stdio::piped())
+            .stderr(self.open_log())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
@@ -112,6 +127,21 @@ impl Home {
         let ready = within(output.next_line()).await.unwrap();
         assert!(ready.expect("no ready line").contains("is ready"));
         T1000 { process }
+    }
+
+    fn log_file(&self) -> PathBuf {
+        self.0.path().join("log")
+    }
+
+    fn open_log(&self) -> fs::File {
+        let mut options = fs::OpenOptions::new();
+        let file = options.create(true).append(true).open(self.log_file());
+        file.unwrap()
+    }
+
+    /// All that T1000 has written to stderr.
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.log_file()).unwrap_or_default()
     }
 
     pub fn access_file(&self) -> PathBuf {
@@ -144,6 +174,14 @@ impl Home {
         let transport = TokioChildProcess::new(wrapper).unwrap();
         let service = client_config(name).serve_with_lifecycle(transport, lifecycle);
         Client(within(service).await.unwrap())
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("The log of T1000:\n{}", self.log());
+        }
     }
 }
 
@@ -213,11 +251,52 @@ impl Client {
         result.structured_content.unwrap()
     }
 
+    /// The page that a call returns, which has to work.
+    pub async fn page(&self, tool: &str, arguments: Value) -> String {
+        let result = self.call(tool, arguments).await;
+        assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
+        // Whatever else there is, comes first.
+        let text = result.content.last().unwrap().as_text();
+        text.expect("no text").text.clone()
+    }
+
     /// The text of a call that has to fail.
     pub async fn error(&self, tool: &str, arguments: Value) -> String {
         let result = self.call(tool, arguments).await;
         assert_eq!(result.is_error, Some(true), "{tool}: {result:?}");
         result.content[0].as_text().unwrap().text.clone()
+    }
+
+    /// Calls a command as the person Ann.
+    pub async fn as_person(&self, command: &str, parameters: Value) -> Value {
+        let call = serde_json::json!({"command": command, "parameters": parameters.to_string()});
+        self.result("person_call", call).await
+    }
+
+    /// The same for a command that returns a text.
+    pub async fn text_as_person(&self, command: &str, parameters: Value) -> String {
+        let call = serde_json::json!({"command": command, "parameters": parameters.to_string()});
+        self.page("person_call", call).await
+    }
+
+    /// All events plugins have heard, as text.
+    pub async fn heard(&self) -> String {
+        self.result("person_heard", serde_json::json!({}))
+            .await
+            .to_string()
+    }
+
+    /// Starts a call and gives it up once `started` is done.
+    pub async fn give_up(&self, tool: &str, arguments: Value, started: impl Future<Output = ()>) {
+        let request = CallToolRequestParams::new(tool.to_owned())
+            .with_arguments(arguments.as_object().unwrap().clone());
+        let sent = self.0.peer().send_cancellable_request(
+            ClientRequest::CallToolRequest(Request::new(request)),
+            PeerRequestOptions::no_options(),
+        );
+        let sent = within(sent).await.unwrap();
+        within(started).await;
+        within(sent.cancel(None)).await.unwrap();
     }
 
     /// Opens a session with a tab, and returns both handles.
@@ -229,6 +308,14 @@ impl Client {
             .clone();
         (session, tab)
     }
+}
+
+/// The reference of the element whose line in `page` has all of `parts` in it.
+pub fn reference(page: &str, parts: &str) -> String {
+    let line = page.lines().find(|line| line.contains(parts));
+    let line = line.unwrap_or_else(|| panic!("no {parts:?} in\n{page}"));
+    let (_, rest) = line.split_once("[ref=").expect("no reference");
+    rest.split_once(']').unwrap().0.to_owned()
 }
 
 /// The process IDs of all guests on this machine.

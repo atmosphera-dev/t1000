@@ -4,7 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "print_files.h"
 
@@ -31,7 +33,8 @@ class DownloadsTest : public testing::Test {
     EXPECT_EQ(downloads_.Peek(key, 0, kAll), "");
   }
 
-  Downloads downloads_{kLimit};
+  uint64_t period_ = 0;
+  Downloads downloads_{kLimit, [this] { return period_; }};
 };
 
 TEST_F(DownloadsTest, HandsOutACompleteDownloadInChunks) {
@@ -51,6 +54,25 @@ TEST_F(DownloadsTest, HandsOutACompleteDownloadInChunks) {
   EXPECT_EQ(downloads_.Read(id, 11, 7).bytes, "");
   EXPECT_FALSE(downloads_.Read(id, 11, 7).error);
   EXPECT_EQ(downloads_.Read(id, 12, 7).error, ReadDownloadError::kBadOffset);
+}
+
+TEST_F(DownloadsTest, SaysFromWhichPeriodsEachIs) {
+  Start("complete");
+  Start("failed");
+  Start("running");
+  Start("too-large");
+  period_ = 2;
+  downloads_.Complete("complete");
+  downloads_.Fail("failed", DownloadFailure::kInterrupted);
+  downloads_.Write("too-large", kLimit, "x");
+  period_ = 4;
+  std::vector<Periods> periods;
+  for (const DownloadInfo& info : downloads_.List()) {
+    periods.push_back(info.periods);
+    EXPECT_EQ(downloads_.PeriodsOf(info.id), info.periods);
+  }
+  EXPECT_EQ(periods, (std::vector<Periods>{{0, 2}, {0, 2}, {0, 4}, {0, 2}}));
+  EXPECT_EQ(downloads_.PeriodsOf(9), std::nullopt);
 }
 
 TEST_F(DownloadsTest, KeepsAnEmptyDownload) {

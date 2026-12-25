@@ -226,15 +226,19 @@ typedef struct t1000_host_api {
    *   tab.ended       {session, tab, reason, engine_reason}: a tab is gone,
    *                   and its session goes on.
    *   tab.crashed     {session, tab}: the page crashed. The tab is still there.
+   *   page.loaded     {session, tab, status}: a page has loaded, also one that
+   *                   nobody asked for. The status is that of HTTP, or 0.
+   *   page.failed     {session, tab, error}: a page could not be loaded. The
+   *                   error is the browser's, a negative number.
+   *   help.*          {session, by, by_kind}: "asked" (with a reason), "taken",
+   *                   "left", "given-back" or "withdrawn". by_kind is "agent"
+   *                   or "person".
+   *   blindfold.*     {session, by, by_kind}: "on" or "off".
    *   tab.cursor      {session, tab, cursor}: the mouse cursor over the tab
    *                   changed. It is a CSS name like "pointer", or "custom".
    *   popup.offered   {session, tab, popup, url}: the page in that tab opened a
    *                   window, which waits to be accepted or refused.
    *   popup.ended     {session, tab, popup}: it is gone before anybody decided.
-   *   page.loaded     {session, tab, status}: a page has loaded, also one that
-   *                   nobody asked for. The status is that of HTTP, or 0.
-   *   page.failed     {session, tab, error}: a page could not be loaded. The
-   *                   error is the browser's, a negative number.
    *   call.started    {call, plugin, caller, command, parameters}: somebody
    *                   called a command, through the plugin with this ID. The
    *                   caller is {label, kind}, with the kind "agent" or
@@ -242,6 +246,14 @@ typedef struct t1000_host_api {
    *   call.finished   {call, result or error, duration_ms}: that call ended.
    *                   The error is as described at T1000_ERROR.
    *   events.dropped  {count}: see on_event().
+   *
+   * All but the last three also have a "number", which counts the events of
+   * their session. While a session has a blindfold, there are no events about
+   * its pages, and "call.started" and "call.finished" have "hidden": true
+   * instead of the parameters and of the result or error. So has a call that
+   * ends when a blindfold has been turned on or off since its start. A call
+   * that names no session counts as one of a session with a blindfold if there
+   * is any.
    *
    * A plugin that subscribes to "call." also hears of its own calls. If it
    * makes a call for each of these events, that never ends.
@@ -270,7 +282,8 @@ typedef struct t1000_host_api {
    *    "properties": {
    *      "NAME": {"type": "string", "enum": ["a", "b"]},
    *      "NAME": {"type": "integer", "minimum": 0, "maximum": 9},
-   *      "NAME": {"type": "boolean", "description": "What it is for."}},
+   *      "NAME": {"type": "boolean", "description": "What it is for."},
+   *      "NAME": {"type": "array", "items": {another schema like this one}}},
    *    "required": ["NAME"],
    *    "additionalProperties": false}
    *
@@ -294,7 +307,10 @@ typedef struct t1000_host_api {
    * command "command.list" returns all commands with their schemas.
    *
    * |caller| is for whom the plugin calls. NULL: for itself, as an agent whose
-   * label is the plugin's ID.
+   * label is the plugin's ID. For an agent, the result or error of a call that
+   * names a session or a tab also has "events": what happened in that session
+   * since this agent's last call, if anything did. The plugin itself subscribes
+   * instead.
    *
    * If this returns T1000_OK, T1000 calls |done| exactly once with |user_data|:
    * on the delivery thread, and before stop(). When T1000 shuts down, a call
@@ -304,6 +320,10 @@ typedef struct t1000_host_api {
    * parameters, also arrives as an error there.
    *
    * If this returns anything else, |done| is not called.
+   *
+   * |*number| is set to the number of the call before this returns T1000_OK,
+   * for cancel(). It is the one in the events "call.started" and
+   * "call.finished". NULL if the plugin does not want it.
    *
    * On any other thread than the delivery thread, |done| may have run before
    * this function returns. |user_data| may be NULL; what it points to must be
@@ -318,7 +338,22 @@ typedef struct t1000_host_api {
                        t1000_string parameters,
                        const t1000_caller* caller,
                        t1000_completion done,
-                       void* user_data);
+                       void* user_data,
+                       uint64_t* number);
+
+  /*
+   * Gives up a call the plugin made. It completes with the error "cancelled",
+   * unless its answer is on the way already; |done| runs once in any case. What
+   * the call only waits for ends, like "wait". What it has set in motion goes
+   * on.
+   *
+   * |number| is what call() has set. Nothing happens if that call is over, or
+   * was not made by this plugin.
+   *
+   * When: from start() on, until T1000 shuts down.
+   * Returns: T1000_OK; T1000_E_NOT_RUNNING.
+   */
+  t1000_status (*cancel)(t1000_host* host, uint64_t number);
 
   /*
    * Answers a call that on_command() got. |call| is its number there. |outcome|
@@ -442,8 +477,8 @@ typedef struct t1000_entry {
   /*
    * Names the plugin in the log, as a caller, and in front of its commands. A
    * word of lower-case letters, digits and "-", starting with a letter:
-   * "recorder". Not "call", "command", "events", "session", "t1000" or
-   * "tab". Two plugins with the same ID cannot run together.
+   * "recorder". Not a word that T1000's own commands and events start with,
+   * like "page" or "session". Two plugins with the same ID cannot run together.
    */
   t1000_string id;
 

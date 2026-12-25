@@ -225,6 +225,7 @@ impl Shared {
             code: "failed".to_owned(),
             message: format!("T1000 gave a list of commands that is not as expected: {error}"),
             details: None,
+            events: None,
         })?;
         let tools = Arc::new(tools);
         *self.tools.lock().unwrap_or_else(PoisonError::into_inner) = tools.clone();

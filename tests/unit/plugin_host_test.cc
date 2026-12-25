@@ -88,7 +88,7 @@ class PluginHostTest : public testing::Test {
 
   // Calls a command from outside of any plugin, and writes the answer.
   void CallFromOutside(const std::string& command) {
-    registry_->Call("outside", {"Ann", CallerKind::kPerson}, command,
+    registry_->Call("outside", Caller{"Ann", CallerKind::kPerson}, command,
                     Json::object(),
                     [this, command](const CommandResult& result) {
                       journal_.Add(command + " " +
@@ -208,6 +208,29 @@ TEST_F(PluginHostTest, CompletesCallsWithResultsAndErrors) {
   EXPECT_TRUE(journal_.WaitFor("bad-parameters"));
 }
 
+TEST_F(PluginHostTest, APluginCanGiveUpItsCalls) {
+  AddCommand("core.hold", [this](const CommandCall& call, const CommandDone&) {
+    call.at_end([this] { journal_.Add("hold ended"); });
+  });
+  StartTwo();
+  uint64_t number = 0;
+  EXPECT_EQ(
+      one_.Call(
+          "core.hold", "{}",
+          [this](const std::string& answer) { journal_.Add(CodeOf(answer)); },
+          nullptr, &number),
+      T1000_OK);
+  EXPECT_NE(number, 0u);
+  // Not its own.
+  EXPECT_EQ(two_.api->cancel(two_.host, number), T1000_OK);
+  WaitForCore();
+  EXPECT_EQ(journal_.Lines(), Lines{});
+  EXPECT_EQ(one_.api->cancel(one_.host, number), T1000_OK);
+  EXPECT_TRUE(journal_.WaitFor("hold ended"));
+  EXPECT_TRUE(journal_.WaitFor("cancelled"));
+  EXPECT_EQ(one_.api->cancel(one_.host, number), T1000_OK);
+}
+
 TEST_F(PluginHostTest, SaysForWhomAPluginCalls) {
   one_.start = [&] { return one_.Register("one.run"); };
   one_.on_command = [&](uint64_t call, const std::string&, const std::string&) {
@@ -231,7 +254,7 @@ TEST_F(PluginHostTest, RefusesCallsThatAreNotJsonOrHaveNoCompletion) {
   EXPECT_EQ(one_.Call("core.echo", "{", fail), T1000_E_INVALID);
   EXPECT_EQ(one_.Call("core.echo", "", fail), T1000_E_INVALID);
   EXPECT_EQ(one_.api->call(one_.host, Borrow("core.echo"), Borrow("{}"),
-                           nullptr, nullptr, nullptr),
+                           nullptr, nullptr, nullptr, nullptr),
             T1000_E_INVALID);
   EXPECT_TRUE(
       log_.WaitFor("[one] warning: call() of \"core.echo\" refused: the "
@@ -574,8 +597,8 @@ TEST_F(PluginHostTest, RunsARealPluginWrittenInC) {
   EXPECT_TRUE(log_.WaitFor("[visit-c] visited: result {\"title\":\"A page\"}"));
   Emit("tab.test");
   EXPECT_TRUE(log_.WaitFor("[visit-c] event: tab.test {}"));
-  registry_->Call("outside", {"Ann"}, "visit-c.run", {{"url", "http://b/"}},
-                  [this](const CommandResult& result) {
+  registry_->Call("outside", Caller{"Ann"}, "visit-c.run",
+                  {{"url", "http://b/"}}, [this](const CommandResult& result) {
                     journal_.Add("answer " + ToText(result.value));
                   });
   EXPECT_TRUE(journal_.WaitFor("answer {\"title\":\"A page\"}"));

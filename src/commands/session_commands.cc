@@ -9,14 +9,15 @@
 #include <utility>
 #include <vector>
 
+#include "commands/acting.h"
+#include "commands/event_json.h"
+#include "commands/page_commands.h"
+#include "commands/schema_parts.h"
+#include "commands/session_problems.h"
+#include "session/sharing.h"
+
 namespace t1000 {
 namespace {
-
-CommandResult Succeeded(Json value) {
-  CommandResult result;
-  result.value = std::move(value);
-  return result;
-}
 
 const char* StorageName(StorageMode storage) {
   return storage == StorageMode::kStateless ? "stateless" : "memory";
@@ -34,20 +35,6 @@ const char* StateName(LifeState state) {
   return "unknown";
 }
 
-const char* ReasonName(EndReason reason) {
-  switch (reason) {
-    case EndReason::kClosed:
-      return "closed";
-    case EndReason::kIdle:
-      return "idle";
-    case EndReason::kShutdown:
-      return "shutdown";
-    case EndReason::kFailed:
-      return "failed";
-  }
-  return "unknown";
-}
-
 // The names `t1000 check --json` also uses.
 Json ProtectionJson(const ProtectionReached& protection) {
   return {{"filesystem", protection.filesystem},
@@ -55,44 +42,6 @@ Json ProtectionJson(const ProtectionReached& protection) {
           {"scratch", protection.scratch},
           {"sandbox", protection.sandbox},
           {"limits", protection.limits}};
-}
-
-CommandResult UnknownSession() {
-  return Failed("unknown-session",
-                "There is no such session. Use session.list to see the "
-                "sessions, or open one with session.open.");
-}
-
-CommandResult UnknownTab() {
-  return Failed("unknown-tab",
-                "There is no such tab. Use session.list to see the tabs, or "
-                "open one with tab.open.");
-}
-
-// |properties| and |required| as in schema.h.
-Json Schema(Json properties, Json required = Json::array()) {
-  return {{"type", "object"},
-          {"properties", std::move(properties)},
-          {"required", std::move(required)},
-          {"additionalProperties", false}};
-}
-
-Json SessionProperty() {
-  return {{"type", "string"},
-          {"description", "The session, as session.open returned it."}};
-}
-
-Json TabProperty() {
-  return {{"type", "string"},
-          {"description", "The tab, as tab.open returned it."}};
-}
-
-Json SizeProperty(const std::string& what, int standard) {
-  return {{"type", "integer"},
-          {"minimum", 1},
-          {"maximum", std::numeric_limits<int>::max()},
-          {"description", what + " of the page in pixels. Without it: " +
-                              std::to_string(standard) + "."}};
 }
 
 // Answers with what |describe| makes of the manager's result.
@@ -105,14 +54,43 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-CommandDefinition OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
+// The event that tells the same as this result of a navigation, or "".
+std::string EventOf(NavigationOutcome outcome) {
+  switch (outcome) {
+    case NavigationOutcome::kLoaded:
+      return "page.loaded";
+    case NavigationOutcome::kNetworkError:
+      return "page.failed";
+    case NavigationOutcome::kCrashed:
+      return "tab.crashed";
+    default:
+      return "";
+  }
+}
+
+// Fits the first |kind| of event in |tab| after the number |after|, and no
+// other one: the page may go on to the next by itself.
+std::function<bool(const JournalEntry&)> FirstOf(const std::string& kind,
+                                                 const std::string& tab,
+                                                 uint64_t after) {
+  return [=, seen = false](const JournalEntry& entry) mutable {
+    if (seen || entry.number <= after || entry.event.kind != kind ||
+        entry.event.tab != tab) {
+      return false;
+    }
+    seen = true;
+    return true;
+  };
+}
+
+CommandDefinition OpenSessionCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "session.open";
   command.description =
       "Opens a browser session, which shares nothing with other sessions. "
       "Returns its handle and the protection it runs with. Open a tab in it "
       "with tab.open, and close it with session.close when you are done.";
-  command.schema = Schema(
+  command.schema = ObjectSchema(
       {{"storage",
         {{"type", "string"},
          {"enum", {"memory", "stateless"}},
@@ -127,7 +105,8 @@ CommandDefinition OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
          {"description",
           "Run without write protection, also where it would work. Only for "
           "machines that cannot provide it."}}}});
-  command.handler = [manager](const CommandCall& call, CommandDone reply) {
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 CommandDone reply) {
     SessionOptions options;
     options.storage = call.parameters.value("storage", "") == "stateless"
                           ? StorageMode::kStateless
@@ -141,46 +120,67 @@ CommandDefinition OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-CommandDefinition ListSessionsCommand(std::shared_ptr<SessionManager> manager) {
+CommandDefinition ListSessionsCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "session.list";
   command.description =
       "Lists all sessions and their tabs, in the order they were opened. Use "
       "it "
       "to find a handle again.";
-  command.schema = Schema(Json::object());
-  command.handler = [manager](const CommandCall&, CommandDone reply) {
-    manager->ListSessions(Answer(std::move(reply), DescribeSessions));
+  command.schema = ObjectSchema(Json::object());
+  command.page_use = PageUse::kFilter;
+  command.handler = [services](const CommandCall& call, CommandDone reply) {
+    services.manager->ListSessions(
+        [services, caller = call.caller, reply = std::move(reply),
+         // Before the look at the sessions, so that it is not older than this.
+         changes = services.sharing->Changes()](
+            const std::vector<SessionInfo>& sessions) {
+          CommandResult result =
+              DescribeSessions(sessions, *services.sharing, caller);
+          result.period = changes;
+          reply(result);
+        });
   };
   return command;
 }
 
-CommandDefinition CloseSessionCommand(std::shared_ptr<SessionManager> manager) {
+CommandDefinition CloseSessionCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "session.close";
   command.description =
       "Closes a session with all of its tabs, and returns once it is gone. "
-      "Closing it again is not an error.";
-  command.schema = Schema({{"session", SessionProperty()}}, {"session"});
-  command.handler = [manager](const CommandCall& call, CommandDone reply) {
-    manager->CloseSession(call.parameters["session"],
-                          Answer(std::move(reply), DescribeClosedSession));
+      "Closing it again is not an error. If a person is helping there, this "
+      "ends their help, and what they did on the page is lost.";
+  command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 CommandDone reply) {
+    manager->CloseSession(
+        call.parameters["session"],
+        [reply = std::move(reply)](const CloseResult& closed) {
+          CommandResult result = DescribeClosedSession(closed);
+          result.tells = [](const JournalEntry& entry) {
+            return entry.event.kind == "session.ended";
+          };
+          reply(result);
+        });
   };
   return command;
 }
 
-CommandDefinition OpenTabCommand(std::shared_ptr<SessionManager> manager) {
+CommandDefinition OpenTabCommand(const SessionServices& services) {
   const TabOptions standard;
   CommandDefinition command;
   command.name = "tab.open";
   command.description =
       "Opens an empty tab in a session and returns its handle. Go to a page "
       "with tab.goto.";
-  command.schema = Schema({{"session", SessionProperty()},
-                           {"width", SizeProperty("Width", standard.width)},
-                           {"height", SizeProperty("Height", standard.height)}},
-                          {"session"});
-  command.handler = [manager](const CommandCall& call, CommandDone reply) {
+  command.schema =
+      ObjectSchema({{"session", SessionProperty()},
+                    {"width", SizeProperty("Width", standard.width)},
+                    {"height", SizeProperty("Height", standard.height)}},
+                   {"session"});
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 CommandDone reply) {
     TabOptions options;
     options.width = call.parameters.value("width", options.width);
     options.height = call.parameters.value("height", options.height);
@@ -190,36 +190,78 @@ CommandDefinition OpenTabCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-CommandDefinition CloseTabCommand(std::shared_ptr<SessionManager> manager) {
+CommandDefinition CloseTabCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error.";
-  command.schema = Schema({{"tab", TabProperty()}}, {"tab"});
-  command.handler = [manager](const CommandCall& call, CommandDone reply) {
-    manager->CloseTab(call.parameters["tab"],
-                      Answer(std::move(reply), DescribeClosedTab));
+      "error. If a person is helping there, the page they work on is lost, but "
+      "they still help until they give the session back.";
+  command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 CommandDone reply) {
+    const std::string tab = call.parameters["tab"];
+    manager->CloseTab(
+        tab, [tab, reply = std::move(reply)](const CloseResult& closed) {
+          CommandResult result = DescribeClosedTab(closed);
+          result.tells = [tab](const JournalEntry& entry) {
+            return entry.event.kind == "tab.ended" && entry.event.tab == tab;
+          };
+          reply(result);
+        });
   };
   return command;
 }
 
-CommandDefinition GoToUrlCommand(std::shared_ptr<SessionManager> manager) {
+CommandDefinition GoToUrlCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.goto";
   command.description =
       "Goes to a URL and returns once the page has loaded or failed. The "
       "status is the HTTP status, also for an error page like 404, or 0 if the "
-      "page has none.";
-  command.schema =
-      Schema({{"tab", TabProperty()},
-              {"url",
-               {{"type", "string"},
-                {"description", "A complete URL, with its scheme."}}}},
-             {"tab", "url"});
-  command.handler = [manager](const CommandCall& call, CommandDone reply) {
-    manager->GoToUrl(call.parameters["tab"], call.parameters["url"],
-                     Answer(std::move(reply), DescribeNavigation));
+      "page has none. With read you get the page at once, which saves a call.";
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"url", TextProperty("A complete URL, with its scheme.")},
+       {"read", FlagProperty("Also return the page, as page.read does.")}},
+      {"tab", "url"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    const std::string tab = call.parameters["tab"];
+    const bool read = call.parameters.value("read", false);
+    const uint64_t before = services.sharing->LastEntry(call.session);
+    const auto answer = [tab, before, reply](CommandResult result,
+                                             NavigationOutcome outcome) {
+      result.tells = FirstOf(EventOf(outcome), tab, before);
+      reply(result);
+    };
+    Act(services, call, reply,
+        [services, tab, url = call.parameters["url"], read,
+         answer](SessionActions& actions) {
+          actions.GoToUrl(
+              tab, url,
+              [services, tab, read,
+               answer](const NavigationResult& navigation) {
+                if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
+                  return answer(DescribeNavigation(navigation),
+                                navigation.outcome);
+                }
+                ReadSettledPage(
+                    services, tab,
+                    [navigation, answer](const ReadPageResult& page) {
+                      CommandResult result = DescribePage(page);
+                      if (!result.error) {
+                        // The text starts with the title.
+                        result.value["status"] = navigation.status;
+                      }
+                      // An error says nothing about the load.
+                      answer(std::move(result),
+                             result.error ? NavigationOutcome::kAborted
+                                          : navigation.outcome);
+                    });
+              });
+        });
   };
   return command;
 }
@@ -267,24 +309,21 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
     case OpenTabError::kUnknownSession:
       return UnknownSession();
     case OpenTabError::kUnknownPopup:
-      return Failed("unknown-popup", "There is no such popup.");
+      return UnknownPopup();
     case OpenTabError::kNotReady:
       return Failed("not-ready",
                     "The session is still starting. Wait until session.open "
                     "has returned.");
     case OpenTabError::kBadSize:
-      return Failed("bad-parameters",
-                    "Width and height must be at least 1 and at most " +
-                        std::to_string(kMaxPictureSide) +
-                        ", and the tab may have at most " +
-                        std::to_string(kMaxPicturePixels) + " pixels.");
+      return BadSize();
     case OpenTabError::kFailed:
       return Failed("tab-failed",
                     "The session could not open a tab. Try again, or open a "
                     "new session.");
     case OpenTabError::kClosed:
       return Failed("closed",
-                    "The session or the tab was closed. Open a new one.");
+                    "The session, the tab or the popup is gone. Open a new "
+                    "one.");
   }
   std::abort();
 }
@@ -322,23 +361,22 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
                     "empty answer. If a page should be there, go to it again: "
                     "it may have crashed.");
     case NavigationOutcome::kCrashed:
-      return Failed("crashed",
-                    "The page crashed. Go to it again; if the whole session "
-                    "has ended, open a new one.");
+      return AlwaysVisible(
+          Failed("crashed",
+                 "The page crashed. Go to it again; if the whole session has "
+                 "ended, open a new one."));
     case NavigationOutcome::kSuperseded:
-      return Failed("superseded",
-                    "A newer tab.goto in the same tab replaced this one.");
+      return AlwaysVisible(Failed(
+          "superseded", "A newer tab.goto in the same tab replaced this one."));
     case NavigationOutcome::kClosed:
-      return Failed("closed",
-                    "The session or the tab was closed. Open a new one.");
+      return DescribePageError(PageError::kClosed);
     case NavigationOutcome::kRejected:
-      return Failed("url-rejected",
-                    "Alloy does not accept this URL. Give a complete one, like "
-                    "https://example.com/.");
+      return AlwaysVisible(
+          Failed("url-rejected",
+                 "Alloy does not accept this URL. Give a complete one, like "
+                 "https://example.com/."));
     case NavigationOutcome::kNotReady:
-      return Failed("not-ready",
-                    "The tab is still opening. Wait until tab.open has "
-                    "returned.");
+      return DescribePageError(PageError::kNotReady);
     case NavigationOutcome::kUnknownTab:
       return UnknownTab();
   }
@@ -354,17 +392,28 @@ CommandResult DescribeClosedTab(const CloseResult& closed) {
   return closed.known ? Succeeded({{"forced", closed.forced}}) : UnknownTab();
 }
 
-CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions) {
+CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
+                               const Sharing& sharing,
+                               const Caller& caller) {
   Json list = Json::array();
+  bool has_private = false;
   for (const SessionInfo& session : sessions) {
+    const bool may_see =
+        !sharing.Check(caller, session.session, SessionUse::kSee);
     Json tabs = Json::array();
     for (const TabInfo& tab : session.tabs) {
-      tabs.push_back({{"tab", tab.tab},
-                      {"state", StateName(tab.state)},
-                      {"title", tab.title}});
+      Json described = {{"tab", tab.tab}, {"state", StateName(tab.state)}};
+      if (may_see) {
+        const bool shown =
+            !tab.title_is_private || caller.kind == CallerKind::kPerson;
+        described["title"] = shown ? tab.title : "";
+        has_private |= tab.title_is_private;
+      }
+      tabs.push_back(std::move(described));
     }
     list.push_back(
         {{"session", session.session},
+         {"blindfold", sharing.HasBlindfold(session.session)},
          {"name", session.name},
          {"storage", StorageName(session.storage)},
          {"state", StateName(session.state)},
@@ -374,58 +423,66 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions) {
           std::chrono::duration_cast<std::chrono::seconds>(session.unused)
               .count()}});
   }
-  return Succeeded({{"sessions", std::move(list)}});
+  CommandResult result = Succeeded({{"sessions", std::move(list)}});
+  result.is_private = has_private;
+  return result;
 }
 
-Event DescribeSessionEvent(const SessionEvent& event) {
-  Json data = {{"session", event.session}};
-  if (event.kind != SessionEvent::Kind::kSessionEnded) {
-    data["tab"] = event.tab;
+Event DescribeJournalEntry(const std::string& session,
+                           const JournalEntry& entry) {
+  Event event{entry.event.kind, EventJson(entry)};
+  event.data.erase("event");
+  if (entry.number == 0) {
+    event.data.erase("number");
   }
-  switch (event.kind) {
-    case SessionEvent::Kind::kTabCrashed:
-      return {"tab.crashed", std::move(data)};
-    case SessionEvent::Kind::kCursorChanged:
-      data["cursor"] = event.cursor;
-      return {"tab.cursor", std::move(data)};
-    case SessionEvent::Kind::kPopupOffered:
-      data["popup"] = event.popup;
-      data["url"] = event.url;
-      return {"popup.offered", std::move(data)};
-    case SessionEvent::Kind::kPopupEnded:
-      data["popup"] = event.popup;
-      return {"popup.ended", std::move(data)};
-    case SessionEvent::Kind::kPageLoaded: {
-      const bool failed = event.status < 0;
-      data[failed ? "error" : "status"] = event.status;
-      return {failed ? "page.failed" : "page.loaded", std::move(data)};
-    }
-    case SessionEvent::Kind::kTabEnded:
-    case SessionEvent::Kind::kSessionEnded:
-      break;
-  }
-  data["reason"] = ReasonName(event.reason);
-  data["engine_reason"] = event.engine_reason;
-  return {event.kind == SessionEvent::Kind::kTabEnded ? "tab.ended"
-                                                      : "session.ended",
-          std::move(data)};
+  event.data["session"] = session;
+  return event;
 }
 
 void RegisterSessionCommands(CommandRegistry& registry,
-                             std::shared_ptr<SessionManager> manager) {
-  for (CommandDefinition (*const create)(std::shared_ptr<SessionManager>) :
+                             const SessionServices& services) {
+  for (CommandDefinition (*const create)(const SessionServices&) :
        {OpenSessionCommand, ListSessionsCommand, CloseSessionCommand,
         OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
-    if (registry.Register(create(manager))) {
+    if (registry.Register(create(services))) {
       std::abort();
     }
   }
 }
 
-void ForwardSessionEvents(SessionManager& manager,
-                          std::shared_ptr<EventBus> events) {
-  manager.AddObserver([events = std::move(events)](const SessionEvent& event) {
-    events->Emit(DescribeSessionEvent(event));
+void ForwardJournals(const SessionServices& services,
+                     std::shared_ptr<EventBus> events) {
+  services.sharing->ObserveHidden(
+      [core = services.core, events](const std::string& session,
+                                     const JournalEvent& hidden) {
+        Event event = DescribeJournalEntry(session, {0, hidden});
+        event.readers = EventReaders::kPeople;
+        // The journals tell of their entries in tasks as well, so this keeps
+        // its place among them.
+        core->Post([events, event = std::move(event)] { events->Emit(event); });
+      });
+  services.journals->AddObserver(
+      [events = std::move(events)](const std::string& session,
+                                   const JournalEntry& entry) {
+        events->Emit(DescribeJournalEntry(session, entry));
+      });
+}
+
+void ForwardCursors(SessionManager& manager,
+                    std::shared_ptr<Sharing> sharing,
+                    std::shared_ptr<EventBus> events) {
+  manager.AddObserver([sharing = std::move(sharing),
+                       events = std::move(events)](const SessionEvent& event) {
+    if (event.kind != SessionEvent::Kind::kCursorChanged) {
+      return;
+    }
+    const bool hidden = sharing->HasBlindfold(event.session) ||
+                        sharing->Period(event.session) != event.period;
+    events->Emit({"tab.cursor",
+                  {{"session", event.session},
+                   {"tab", event.tab},
+                   {"cursor", event.cursor}},
+                  hidden ? EventReaders::kPeople : EventReaders::kAll});
   });
 }
 

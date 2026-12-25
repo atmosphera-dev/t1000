@@ -5,8 +5,8 @@
 #include <future>
 #include <utility>
 
-#include "commands/list_command.h"
-#include "commands/session_commands.h"
+#include "commands/session_guard.h"
+#include "serve/core_commands.h"
 
 namespace t1000 {
 
@@ -21,22 +21,26 @@ Service::Service(const MakeEngine& make_engine,
                  const SessionManagerOptions& options,
                  LogSink log)
     : engine_(std::make_shared<ForcibleEngine>(make_engine(core_.queue()))),
-      manager_(
-          std::make_shared<SessionManager>(core_.queue(), engine_, options)),
+      sessions_(MakeSessionServices(
+          core_.queue(),
+          background_.queue(),
+          std::make_shared<SessionManager>(core_.queue(), engine_, options))),
       events_(std::make_shared<EventBus>(core_.queue())),
-      registry_(std::make_shared<CommandRegistry>(core_.queue(), events_)),
+      registry_(std::make_shared<CommandRegistry>(
+          core_.queue(),
+          events_,
+          std::make_shared<SessionGuard>(sessions_))),
       plugins_(core_.queue(), registry_, events_, log),
       api_(
           core_.queue(),
           registry_,
           events_,
-          [events = events_](const Caller& caller) {
+          [sessions = sessions_, events = events_](const Caller& caller) {
+            LetGoOf(sessions, caller);
             events->Emit(DescribeGoneCaller(caller));
           },
           std::move(log)) {
-  RegisterListCommand(registry_);
-  RegisterSessionCommands(*registry_, manager_);
-  ForwardSessionEvents(*manager_, events_);
+  RegisterCoreCommands(registry_, sessions_, events_);
 }
 
 std::optional<std::string> Service::Start(
@@ -61,8 +65,9 @@ void Service::Stop() {
   plugins_.Stop();
   api_.Stop();  // Every call has its answer now.
   std::promise<void> closed;
-  manager_->Shutdown([&closed] { closed.set_value(); });
+  sessions_.manager->Shutdown([&closed] { closed.set_value(); });
   closed.get_future().wait();
+  background_.Stop();
   core_.Stop();
 }
 

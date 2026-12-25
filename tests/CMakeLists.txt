@@ -22,7 +22,10 @@ endfunction()
 
 t1000_add_test_plugin(visit_c plugins/visit.c)
 t1000_add_test_plugin(visit_cpp plugins/visit.cc)
-target_link_libraries(visit_cpp PRIVATE nlohmann_json::nlohmann_json)
+t1000_add_test_plugin(person plugins/person.cc)
+foreach(plugin visit_cpp person)
+  target_link_libraries(${plugin} PRIVATE nlohmann_json::nlohmann_json)
+endforeach()
 foreach(broken START VERSION ENTRY)
   string(TOLOWER broken_${broken} name)
   t1000_add_test_plugin(${name} plugins/broken.c)
@@ -30,6 +33,7 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/after_blindfold_test.cc
   unit/api_access_test.cc
   unit/api_client_test.cc
   unit/api_connection_test.cc
@@ -39,27 +43,35 @@ add_executable(t1000_core_tests
   unit/api_protocol_test.cc
   unit/api_server_test.cc
   unit/api_websocket_test.cc
+  unit/base64_test.cc
   unit/byte_store_test.cc
   unit/compose_test.cc
   unit/config_test.cc
+  unit/crop_test.cc
   unit/delivery_queue_test.cc
   unit/downloads_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
+  unit/event_json_test.cc
+  unit/file_commands_test.cc
   unit/forcible_engine_test.cc
   unit/gestures_test.cc
+  unit/help_commands_test.cc
   unit/ids_test.cc
+  unit/input_commands_test.cc
   unit/input_queue_test.cc
   unit/json_test.cc
   unit/keys_test.cc
   unit/list_command_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
+  unit/page_commands_test.cc
   unit/page_refs_test.cc
   unit/page_scrolling_test.cc
   unit/page_snapshot_test.cc
   unit/page_text_test.cc
   unit/page_tree_test.cc
+  unit/periods_test.cc
   unit/picked_files_test.cc
   unit/picture_test.cc
   unit/plugin_host_test.cc
@@ -68,6 +80,7 @@ add_executable(t1000_core_tests
   unit/plugin_layout_test.cc
   unit/plugin_loader_test.cc
   unit/plugin_test.cc
+  unit/popup_commands_test.cc
   unit/print_types_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc
@@ -75,6 +88,7 @@ add_executable(t1000_core_tests
   unit/service_test.cc
   unit/session_commands_test.cc
   unit/session_files_test.cc
+  unit/session_guard_test.cc
   unit/session_journal_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
@@ -85,8 +99,10 @@ add_executable(t1000_core_tests
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/task_queue_test.cc
+  unit/told_events_test.cc
   unit/utf8_test.cc
   unit/view_geometry_test.cc
+  unit/wait_commands_test.cc
   unit/waiting_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
@@ -229,7 +245,8 @@ if(T1000_RUST)
   set_tests_properties(integration.mcp PROPERTIES
     LABELS integration
     ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
-T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio"
+T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:person>"
     RUN_SERIAL ON
     TIMEOUT 900)
 endif()

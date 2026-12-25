@@ -24,7 +24,7 @@ enum class RefState {
 struct RefResult {
   RefState state = RefState::kUnknown;
   NodePlace place;  // Of a found one. Valid until the next update.
-  // It is not as it was when RefFor() was last called for it.
+  // It is not as it was when somebody was last told about it.
   bool changed = false;
 };
 
@@ -35,9 +35,11 @@ class ElementRefs {
   // Call this after each update that |tree| applied, with the same tree.
   void Follow(const PageTree& tree);
 
-  // The reference of an element, a new one if it has none yet. For telling
-  // somebody about the element as it is now.
-  std::string RefFor(const NodePlace& place);
+  // The reference of an element, a new one if it has none yet.
+  std::string RefFor(const PageTree& tree, const NodePlace& place);
+  // Somebody has been told about the element as it is now. It must have a
+  // reference.
+  void Told(const PageTree& tree, const NodePlace& place);
 
   RefResult Resolve(const PageTree& tree, std::string_view ref) const;
 
@@ -58,6 +60,7 @@ class ElementRefs {
     bool selected = false;
     bool scrollable = false;
     std::optional<double> number;
+    std::string text;  // Inside, but in no element of its own.
 
     bool operator==(const Look&) const = default;
   };
@@ -67,10 +70,10 @@ class ElementRefs {
     uint64_t frame_incarnation = 0;
     uint64_t node_incarnation = 0;
     std::string role;
-    Look look;  // At the last RefFor().
+    Look look;  // At the last Told(), or when it got its reference.
   };
 
-  static Look LookOf(const PageNode& node);
+  static Look LookOf(const PageTree& tree, const NodePlace& place);
 
   static bool StillThere(const PageTree& tree, Element& element);
 

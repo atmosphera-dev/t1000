@@ -62,6 +62,11 @@ void KeepJournals(SessionManager& manager, std::shared_ptr<Sharing> sharing) {
   manager.StampEvents([sharing](const std::string& session) {
     return sharing->Period(session);
   });
+  manager.AddNoticeObserver(
+      [sharing](const std::string& session, const PageNotice& notice) {
+        sharing->Note(session, notice.period,
+                      {notice.kind, notice.tab, notice.details});
+      });
   manager.AddObserver(
       [sharing = std::move(sharing)](const SessionEvent& event) {
         const auto described = DescribeForJournal(event);

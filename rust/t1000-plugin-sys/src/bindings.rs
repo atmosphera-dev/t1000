@@ -91,7 +91,11 @@ pub struct t1000_host_api {
             caller: *const t1000_caller,
             done: t1000_completion,
             user_data: *mut ::core::ffi::c_void,
+            number: *mut u64,
         ) -> t1000_status,
+    >,
+    pub cancel: ::core::option::Option<
+        unsafe extern "C" fn(host: *mut t1000_host, number: u64) -> t1000_status,
     >,
     pub reply: ::core::option::Option<
         unsafe extern "C" fn(
@@ -104,7 +108,7 @@ pub struct t1000_host_api {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of t1000_host_api"][::core::mem::size_of::<t1000_host_api>() - 64usize];
+    ["Size of t1000_host_api"][::core::mem::size_of::<t1000_host_api>() - 72usize];
     ["Alignment of t1000_host_api"][::core::mem::align_of::<t1000_host_api>() - 8usize];
     ["Offset of field: t1000_host_api::struct_size"]
         [::core::mem::offset_of!(t1000_host_api, struct_size) - 0usize];
@@ -121,8 +125,10 @@ const _: () = {
         [::core::mem::offset_of!(t1000_host_api, register_command) - 40usize];
     ["Offset of field: t1000_host_api::call"]
         [::core::mem::offset_of!(t1000_host_api, call) - 48usize];
+    ["Offset of field: t1000_host_api::cancel"]
+        [::core::mem::offset_of!(t1000_host_api, cancel) - 56usize];
     ["Offset of field: t1000_host_api::reply"]
-        [::core::mem::offset_of!(t1000_host_api, reply) - 56usize];
+        [::core::mem::offset_of!(t1000_host_api, reply) - 64usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

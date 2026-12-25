@@ -7,8 +7,10 @@ use std::{collections::HashMap, sync::mpsc, thread};
 use axum::http::{HeaderName, HeaderValue};
 use rmcp::{
     RoleClient, ServiceError,
-    model::{CallToolResult, ClientCapabilities, ClientConfig, ProtocolVersion},
-    service::{ClientLifecycleMode, ClientServiceExt, RunningService},
+    model::{
+        CallToolResult, ClientCapabilities, ClientConfig, ClientRequest, ProtocolVersion, Request,
+    },
+    service::{ClientLifecycleMode, ClientServiceExt, PeerRequestOptions, RunningService},
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
@@ -23,6 +25,8 @@ use super::*;
 use crate::core::Done;
 
 const TOKEN: &str = "s3cret";
+/// The number of every call.
+const HELD: u64 = 42;
 /// How long to wait for something that is bound to happen.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -33,6 +37,7 @@ type Client = RunningService<RoleClient, ClientConfig>;
 /// `test.late`.
 struct TestCore {
     held: mpsc::Sender<Done>,
+    cancelled: mpsc::Sender<u64>,
     lists: Mutex<u32>,
 }
 
@@ -60,7 +65,13 @@ impl TestCore {
 }
 
 impl Core for TestCore {
-    fn call(&self, caller: Option<&Caller>, command: &str, parameters: &str, done: Done) {
+    fn call(
+        &self,
+        caller: Option<&Caller>,
+        command: &str,
+        parameters: &str,
+        done: Done,
+    ) -> Option<u64> {
         match command {
             "command.list" => {
                 assert!(caller.is_none());
@@ -77,12 +88,18 @@ impl Core for TestCore {
             "test.hold" => self.held.send(done).unwrap(),
             other => panic!("{other} was called"),
         }
+        Some(HELD)
+    }
+
+    fn cancel(&self, call: u64) {
+        self.cancelled.send(call).unwrap();
     }
 }
 
 struct Fixture {
     server: Server,
     held: mpsc::Receiver<Done>,
+    cancelled: mpsc::Receiver<u64>,
 }
 
 impl Fixture {
@@ -92,12 +109,18 @@ impl Fixture {
 
     fn start_with(settings: &Settings) -> Self {
         let (sender, held) = mpsc::channel();
+        let (cancel_sender, cancelled) = mpsc::channel();
         let core = TestCore {
             held: sender,
+            cancelled: cancel_sender,
             lists: Mutex::new(0),
         };
         let server = Server::start(core, settings, TOKEN.to_owned()).unwrap();
-        Self { server, held }
+        Self {
+            server,
+            held,
+            cancelled,
+        }
     }
 
     fn address(&self) -> String {
@@ -161,6 +184,16 @@ async fn call(client: &Client, tool: &str) -> Result<CallToolResult, ServiceErro
     client
         .call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments))
         .await
+}
+
+/// Lets the client go on while it waits.
+async fn arrival<T>(receiver: &mpsc::Receiver<T>) -> T {
+    loop {
+        if let Ok(value) = receiver.try_recv() {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 fn text(result: &CallToolResult) -> &str {
@@ -233,6 +266,34 @@ fn calls_run_at_the_same_time() {
 }
 
 #[test]
+fn call_that_the_client_gives_up_is_cancelled() {
+    let fixture = Fixture::start();
+    run_client(async {
+        // One client says so, the other is just gone.
+        for says_so in [true, false] {
+            let client = connect(fixture.server.url(), "a", current()).await;
+            let peer = client.peer().clone();
+            let request = CallToolRequestParams::new("test_hold");
+            let sent = peer
+                .send_cancellable_request(
+                    ClientRequest::CallToolRequest(Request::new(request)),
+                    PeerRequestOptions::no_options(),
+                )
+                .await
+                .unwrap();
+            let _done = arrival(&fixture.held).await;
+            if says_so {
+                sent.cancel(Some("no more".to_owned())).await.unwrap();
+            } else {
+                drop(client.cancel().await);
+            }
+            assert_eq!(arrival(&fixture.cancelled).await, HELD);
+        }
+    });
+    fixture.server.stop();
+}
+
+#[test]
 fn only_requests_with_the_token_get_in() {
     let fixture = Fixture::start();
     run_client(async {
@@ -285,7 +346,7 @@ fn web_pages_do_not_get_in() {
 
 #[test]
 fn stop_lets_the_last_answers_leave() {
-    let Fixture { server, held } = Fixture::start();
+    let Fixture { server, held, .. } = Fixture::start();
     run_client(async {
         let url = server.url().to_owned();
         let client = connect(&url, "a", current()).await;
@@ -349,8 +410,10 @@ fn address_that_does_not_work_is_named() {
         .parse()
         .unwrap();
     let (sender, _held) = mpsc::channel();
+    let (cancelled, _) = mpsc::channel();
     let core = TestCore {
         held: sender,
+        cancelled,
         lists: Mutex::new(0),
     };
     let settings = Settings {

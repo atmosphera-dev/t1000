@@ -42,18 +42,33 @@ add_library(t1000_core STATIC
   src/api/server.cc
   src/api/unix_server.cc
   src/api/websocket_server.cc
+  src/commands/acting.cc
+  src/commands/base64.cc
+  src/commands/command.cc
   src/commands/event_bus.cc
+  src/commands/event_json.cc
+  src/commands/file_commands.cc
+  src/commands/help_commands.cc
+  src/commands/input_commands.cc
   src/commands/json.cc
   src/commands/list_command.cc
+  src/commands/page_commands.cc
+  src/commands/popup_commands.cc
   src/commands/registry.cc
   src/commands/schema.cc
+  src/commands/schema_parts.cc
   src/commands/session_commands.cc
+  src/commands/session_guard.cc
+  src/commands/session_problems.cc
+  src/commands/session_services.cc
+  src/commands/wait_commands.cc
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
+  src/feed/crop.cc
   src/feed/encode.cc
   src/feed/picture.cc
   src/feed/settled.cc
@@ -78,21 +93,23 @@ add_library(t1000_core STATIC
   src/plugins/host.cc
   src/plugins/loader.cc
   src/plugins/plugin.cc
+  src/serve/core_commands.cc
   src/serve/forcible_engine.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
   src/session/ids.cc
   src/session/journal.cc
   src/session/journal_feed.cc
+  src/session/page_settled.cc
   src/session/session_manager.cc
   src/session/sharing.cc
+  src/session/told_events.cc
   src/session/waiting.cc
 )
 target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
 target_link_libraries(t1000_core PUBLIC
-  t1000_plugin_interface nlohmann_json::nlohmann_json PNG::PNG
-  Threads::Threads "${T1000_TURBOJPEG_LIBRARY}"
-  ${CMAKE_DL_LIBS})
+  t1000_plugin_interface nlohmann_json::nlohmann_json PNG::PNG Threads::Threads
+  "${T1000_TURBOJPEG_LIBRARY}" ${CMAKE_DL_LIBS})
 target_link_libraries(t1000_core PRIVATE Boost::headers)
 target_compile_definitions(t1000_core PRIVATE T1000_VERSION="${PROJECT_VERSION}")
 t1000_enable_warnings(t1000_core)

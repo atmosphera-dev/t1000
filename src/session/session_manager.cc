@@ -57,6 +57,7 @@ struct Tab {
   std::map<uint64_t, NavigationDone> requests;  // Those not completed yet.
   uint64_t latest_request = 0;
   uint64_t title_document = 0;
+  uint64_t title_period = 0;  // In which the engine told it.
   std::string title;
   std::vector<CloseDone> closers;
   PageTree page;
@@ -80,6 +81,7 @@ struct Tab {
 struct Popup {
   std::string handle;
   EngineViewId opener = 0;
+  uint64_t period = 0;  // In which the page opened it.
 };
 
 struct Session {
@@ -153,7 +155,8 @@ NavigationResult Unfinished(NavigationOutcome outcome) {
 
 // Used on the core thread only, except NewId(). Completions and events are
 // posted, so none of them runs while this is changing.
-class SessionManager::State final : public std::enable_shared_from_this<State> {
+class SessionManager::State final : public SessionActions,
+                                    public std::enable_shared_from_this<State> {
  public:
   State(std::shared_ptr<TaskQueue> core,
         std::shared_ptr<Engine> engine,
@@ -242,7 +245,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void AcceptPopup(const std::string& handle,
                    const TabOptions& options,
-                   OpenTabDone done) {
+                   OpenTabDone done) override {
     const auto found = popups_.find(handle);
     if (found == popups_.end()) {
       return RefuseTab(ended_.contains(handle) ? OpenTabError::kClosed
@@ -264,7 +267,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
              });
   }
 
-  void RefusePopup(const std::string& handle, const CloseDone& done) {
+  void RefusePopup(const std::string& handle, const CloseDone& done) override {
     const auto found = popups_.find(handle);
     if (found == popups_.end()) {
       return Report(done, CloseResult{ended_.contains(handle), false});
@@ -279,7 +282,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void ResizeTab(const std::string& handle,
                  const ViewSize& size,
-                 ResizeDone done) {
+                 ResizeDone done) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, ResizeTabResult{ended_.contains(handle)
@@ -301,7 +304,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void GoToUrl(const std::string& handle,
                const std::string& url,
-               NavigationDone done) {
+               NavigationDone done) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, Unfinished(ended_.contains(handle)
@@ -322,14 +325,30 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     tab->requests[request] = std::move(done);
   }
 
-  void GetFiles(const std::string& handle, const FilesDone& done) {
-    Session* const session = FindSession(handle);
-    std::shared_ptr<SessionFiles> files;
-    if (session && session->state == LifeState::kOpen) {
-      session->last_use = core_->Now();
-      files = session->files;
+  void AgentActs(const std::string& handle) override {
+    const auto [session, tab] = FindTab(handle);
+    if (tab) {
+      session->files->OnActed(tab->view, false);
     }
-    Report(done, std::move(files));
+  }
+
+  std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
+    Session* const session = FindSession(handle);
+    if (!session || session->state != LifeState::kOpen) {
+      return nullptr;
+    }
+    session->last_use = core_->Now();
+    return session->files;
+  }
+
+  void GetFiles(const std::string& handle, const FilesDone& done) {
+    Report(done, FilesOf(handle));
+  }
+
+  void EmptyPrivateClipboard(const std::string& handle) {
+    if (Session* const session = FindSession(handle)) {
+      session->files->EmptyPrivateClipboard();
+    }
   }
 
   void ReadPage(const std::string& handle,
@@ -351,10 +370,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     WithPage(
         handle,
         [this, ref, done](Session&, Tab& tab) {
-          const RefResult found = Resolve(tab, ref);
+          const RefResult found =
+              ref.empty() ? RefResult{RefState::kFound, RootNow(tab), false}
+                          : Resolve(tab, ref);
           LocateResult result;
           result.error = ErrorOf(found.state);
-          if (!result.error) {
+          if (!result.error && found.place) {
             result.bounds = found.place.node->bounds;
             result.in_view = PartInView(tab.page, found.place);
           }
@@ -363,6 +384,11 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         [this, done](PageError error) {
           Report(done, LocateResult{error, {}, {}});
         });
+  }
+
+  bool HasLoadedPage(const std::string& handle) {
+    const Tab* const tab = FindTab(handle).second;
+    return tab && IsPageHere(*tab) && !IsLoading(*tab);
   }
 
   void FollowPage(PageFollowerId id,
@@ -390,7 +416,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void SendInput(const std::string& handle,
                  const std::string& caller,
                  const TabInput& input,
-                 const InputDone& done) {
+                 const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
@@ -403,7 +429,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void ActOnElement(const std::string& handle,
                     const std::string& caller,
                     const ElementOperation& operation,
-                    const InputDone& done) {
+                    const InputDone& done) override {
     if (!IsInputText(operation.value)) {
       return Report(done, InputResult{InputError::kBadInput,
                                       "the value is too long or not UTF-8"});
@@ -416,6 +442,19 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void ReleaseInput(const std::string& handle, const std::string& caller) {
     if (Session* const session = FindSession(handle)) {
       session->input->ReleaseCaller(caller);
+    }
+  }
+
+  void ReleaseAllInput(const std::string& caller) {
+    for (auto& [handle, session] : sessions_) {
+      session.input->ReleaseCaller(caller);
+    }
+  }
+
+  void ExcludeInput(const std::string& handle,
+                    const std::function<bool(const std::string&)>& excluded) {
+    if (Session* const session = FindSession(handle)) {
+      session->input->Exclude(excluded);
     }
   }
 
@@ -479,6 +518,20 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     session->closers.push_back(std::move(done));
     BeginClose(*session, EndReason::kClosed);
+  }
+
+  std::string SessionOf(const std::string& handle) const {
+    if (sessions_.contains(handle)) {
+      return handle;
+    }
+    if (const auto tab = tabs_.find(handle); tab != tabs_.end()) {
+      return tab->second.first;
+    }
+    if (const auto popup = popups_.find(handle); popup != popups_.end()) {
+      return popup->second.first;
+    }
+    const auto ended = ended_.find(handle);
+    return ended == ended_.end() ? "" : ended->second;
   }
 
   void Touch(const std::string& handle) {
@@ -580,9 +633,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     void OnTitleChanged(EngineViewId view,
                         uint64_t document,
                         const std::string& title) override {
-      ForTab(view, [&](State&, Session& session, Tab& tab) {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
         tab.title_document = document;
         tab.title = title;
+        tab.title_period = state.PeriodOf(session.handle);
         session.input->Changed(view);
       });
     }
@@ -666,6 +720,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   std::shared_ptr<SessionFiles> MakeFiles(const std::string& handle) {
     SessionFiles::Callbacks callbacks;
+    callbacks.period = [weak = weak_from_this(), handle] {
+      const auto state = weak.lock();
+      return state ? state->PeriodOf(handle) : 0;
+    };
     callbacks.notice = [weak = weak_from_this(), handle](PageNotice notice) {
       if (const auto state = weak.lock()) {
         state->AnnounceNotice(handle, std::move(notice));
@@ -719,6 +777,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                   uint64_t document,
                   uint64_t geometry,
                   const Input& input) override {
+      session().files->OnActed(view, IsInputOfPerson(caller));
       return session().engine->SendInput(
           view, caller.empty() ? "t1000" : caller, document, geometry, input);
     }
@@ -903,7 +962,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (const CloseDone& done : session.closers) {
       Report(done, CloseResult{true, session.forced});
     }
-    ended_.insert(session.handle);
+    ended_.emplace(session.handle, session.handle);
     sessions_.erase(std::string(session.handle));
     ReportShutdown();
   }
@@ -993,6 +1052,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Popup& popup = session.popups[id];
     popup.handle = NewPopupHandle();
     popup.opener = tab.view;
+    popup.period = PeriodOf(session.handle);
     popups_[popup.handle] = {session.handle, id};
     SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
     event.tab = tab.handle;
@@ -1088,8 +1148,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   static bool IsLoading(const Tab& tab) {
-    return !tab.requests.empty() || (!IsPageBefore(tab) && tab.page.Root() &&
-                                     !tab.page.Root().frame->loaded);
+    const NodePlace root = RootNow(tab);
+    return !tab.requests.empty() || (root && !root.frame->loaded);
   }
 
   // Shows the page to those who follow it, unless what is here is about an
@@ -1171,6 +1231,18 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Whether all the engine has described is still a page before that one.
   static bool IsPageBefore(const Tab& tab) {
     return tab.page.document() < LatestPage(tab);
+  }
+
+  // Whether the title is that of the page we would tell about, not of one
+  // before.
+  static bool HasTitle(const Tab& tab) {
+    return tab.title_document ==
+           std::max(tab.page.document(), tab.loaded_document);
+  }
+
+  // The root of the page, or nothing if only a page before it is here.
+  static NodePlace RootNow(const Tab& tab) {
+    return IsPageBefore(tab) ? NodePlace() : tab.page.Root();
   }
 
   // Whether at least some of the page is here, as it is now.
@@ -1287,8 +1359,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     static const PageTree kNothing;
     const PageTree& page = IsPageBefore(tab) ? kNothing : tab.page;
     SnapshotHeader header;
-    if (tab.title_document ==
-        std::max(tab.page.document(), tab.loaded_document)) {
+    if (HasTitle(tab)) {
       header.title = tab.title;
     }
     header.tab = tab.handle;
@@ -1403,7 +1474,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       SessionEvent event = EventOf(SessionEvent::Kind::kPopupEnded, session);
       event.tab = session.tabs.at(found->second.opener).handle;
       event.popup = found->second.handle;
-      Announce(std::move(event));
+      const uint64_t opened = found->second.period;
+      event.period = PeriodToTell({opened, opened}, PeriodOf(session.handle));
+      Post(std::move(event));
     }
     ForgetPopup(session, id);
   }
@@ -1411,7 +1484,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Forgets the popup, except that it existed.
   void ForgetPopup(Session& session, EnginePopupId id) {
     const std::string handle = session.popups.at(id).handle;
-    ended_.insert(handle);
+    ended_.emplace(handle, session.handle);
     popups_.erase(handle);
     session.popups.erase(id);
   }
@@ -1423,7 +1496,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     session.files->RemoveTab(tab.view);
     session.input->EndView(tab.view);
-    ended_.insert(tab.handle);
+    ended_.emplace(tab.handle, session.handle);
     tabs_.erase(tab.handle);
     session.tabs.erase(EngineViewId(tab.view));
   }
@@ -1512,10 +1585,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Report(done, std::move(result));
   }
 
+  uint64_t PeriodOf(const std::string& session) const {
+    return period_ ? period_(session) : 0;
+  }
+
   void Announce(SessionEvent event) {
-    if (period_) {
-      event.period = period_(event.session);
-    }
+    event.period = PeriodOf(event.session);
+    Post(std::move(event));
+  }
+
+  void Post(SessionEvent event) {
     core_->Post([weak = weak_from_this(), event = std::move(event)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->observers_) {
@@ -1578,7 +1657,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     info.state = session.state;
     info.protection = session.protection;
     for (const auto& [view, tab] : session.tabs) {
-      info.tabs.push_back({tab.handle, tab.state, tab.title});
+      info.tabs.push_back({tab.handle, tab.state, tab.title,
+                           !HasTitle(tab) && IsBlindfolded(tab.title_period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -1596,8 +1676,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   std::map<std::string, std::pair<std::string, EngineViewId>> tabs_;
   // Where an undecided popup is: its session and the engine's ID.
   std::map<std::string, std::pair<std::string, EnginePopupId>> popups_;
-  // Handles that existed, to tell them from unknown ones.
-  std::set<std::string> ended_;
+  // Handles that existed, to tell them from unknown ones, with their session.
+  std::map<std::string, std::string> ended_;
   std::map<ObserverId, SessionObserver> observers_;
   std::map<ObserverId, NoticeObserver> notice_observers_;
   std::function<uint64_t(const std::string&)> period_;  // Or empty.
@@ -1666,10 +1746,18 @@ void SessionManager::GoToUrl(const std::string& tab,
   });
 }
 
+void SessionManager::Do(std::function<void(SessionActions&)> work) {
+  core_->Post([state = state_, work = std::move(work)] { work(*state); });
+}
+
 void SessionManager::GetFiles(const std::string& session, FilesDone done) {
   core_->Post([state = state_, session, done = std::move(done)] {
     state->GetFiles(session, done);
   });
+}
+
+void SessionManager::EmptyPrivateClipboard(const std::string& session) {
+  state_->EmptyPrivateClipboard(session);
 }
 
 void SessionManager::ReadPage(const std::string& tab,
@@ -1686,6 +1774,13 @@ void SessionManager::LocateElement(
     std::function<void(const LocateResult&)> done) {
   core_->Post([state = state_, tab, ref, done = std::move(done)] {
     state->LocateElement(tab, ref, done);
+  });
+}
+
+void SessionManager::HasLoadedPage(const std::string& tab,
+                                   std::function<void(bool)> done) {
+  core_->Post([state = state_, tab, done = std::move(done)] {
+    done(state->HasLoadedPage(tab));
   });
 }
 
@@ -1725,6 +1820,16 @@ void SessionManager::ActOnElement(const std::string& tab,
   });
 }
 
+void SessionManager::ExcludeInput(
+    const std::string& session,
+    const std::function<bool(const std::string&)>& excluded) {
+  state_->ExcludeInput(session, excluded);
+}
+
+void SessionManager::ReleaseAllInput(const std::string& caller) {
+  state_->ReleaseAllInput(caller);
+}
+
 void SessionManager::ReleaseInput(const std::string& session,
                                   const std::string& caller) {
   core_->Post([state = state_, session, caller] {
@@ -1756,6 +1861,10 @@ void SessionManager::CloseSession(const std::string& session, CloseDone done) {
   core_->Post([state = state_, session, done = std::move(done)] {
     state->CloseSession(session, done);
   });
+}
+
+std::string SessionManager::SessionOf(const std::string& handle) const {
+  return state_->SessionOf(handle);
 }
 
 void SessionManager::Touch(const std::string& handle) {

@@ -173,6 +173,9 @@ std::string ApiAnswer(const Json& id, const CommandResult& result) {
   if (!result.error->details.is_null()) {
     data["details"] = result.error->details;
   }
+  if (!result.error->events.is_null()) {
+    data["events"] = result.error->events;
+  }
   message["error"] = {{"code", ApiErrorNumber(result.error->code)},
                       {"message", result.error->message},
                       {"data", std::move(data)}};

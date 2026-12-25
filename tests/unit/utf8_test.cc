@@ -39,5 +39,28 @@ TEST(Utf8Test, CountsAsPagesDo) {
   EXPECT_EQ(CountUtf16("\U0001F600!"), 3u);
 }
 
+TEST(IsCutCharacterTest, TellsAStartFromABadByte) {
+  for (const char* start :
+       {"\xC3", "\xE2", "\xE2\x82", "\xE0", "\xE0\xA4", "\xED", "\xF0",
+        "\xF0\x9F", "\xF0\x9F\x98", "\xF4", "\xF4\x8F"}) {
+    EXPECT_TRUE(IsCutCharacter(start));
+  }
+  for (const char* other : {"", "a", "\xFF", "\x80", "\xC3\xA9",
+                            "\xC3"
+                            "a",
+                            "\xE0\x80", "\xED\xA0", "\xF5", "\xF4\x90"}) {
+    EXPECT_FALSE(IsCutCharacter(other)) << testing::PrintToString(other);
+  }
+}
+
+TEST(ValidUtf8SizeTest, StopsBeforeTheFirstBadCharacter) {
+  EXPECT_EQ(ValidUtf8Size(""), 0u);
+  EXPECT_EQ(ValidUtf8Size("caf\xc3\xa9"), 5u);
+  EXPECT_EQ(ValidUtf8Size("caf\xc3"), 3u);
+  EXPECT_EQ(ValidUtf8Size("a\xff"
+                          "b"),
+            1u);
+}
+
 }  // namespace
 }  // namespace t1000

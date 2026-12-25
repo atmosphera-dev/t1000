@@ -43,9 +43,13 @@ const t1000_host_api kHostFunctions = {
        t1000_string parameters,
        const t1000_caller* caller,
        t1000_completion done,
-       void* user_data) noexcept {
+       void* user_data,
+       uint64_t* number) noexcept {
       return FromHandle(host).Call(ToView(command), ToView(parameters), caller,
-                                   done, user_data);
+                                   done, user_data, number);
+    },
+    [](t1000_host* host, uint64_t number) noexcept {
+      return FromHandle(host).Cancel(number);
     },
     [](t1000_host* host,
        uint64_t call,
@@ -62,17 +66,22 @@ std::string Quote(std::string_view text) {
 // Fills |error| from a JSON object as described at T1000_ERROR.
 bool ReadError(const Json& json, CommandError& error) {
   for (const auto& [key, value] : json.items()) {
-    if (key != "code" && key != "message" && key != "details") {
+    if (key != "code" && key != "message" && key != "details" &&
+        key != "events") {
       return false;
     }
   }
   const Json code = json.value("code", Json());
   const Json message = json.value("message", Json());
+  // They are in an error that the plugin got from a call and passes on.
+  const Json events = json.value("events", Json());
   if (!code.is_string() || !IsWord(code.get<std::string>()) ||
-      !message.is_string() || message == "") {
+      !message.is_string() || message == "" ||
+      !(events.is_null() || events.is_array())) {
     return false;
   }
   error = {code, message, json.value("details", Json())};
+  error.events = events;
   return true;
 }
 
@@ -102,23 +111,19 @@ std::optional<CommandResult> ReadAnswer(int32_t outcome,
   return result;
 }
 
-std::optional<Caller> ReadCaller(const t1000_caller* caller,
-                                 const std::string& id,
+std::optional<Caller> ReadCaller(const t1000_caller& caller,
                                  std::string& problem) {
-  if (!caller) {
-    return Caller{id, CallerKind::kAgent};
-  }
-  if (ToView(caller->label).empty()) {
+  if (ToView(caller.label).empty()) {
     problem = "the caller has no label";
     return std::nullopt;
   }
-  if (caller->kind != T1000_AGENT && caller->kind != T1000_PERSON) {
+  if (caller.kind != T1000_AGENT && caller.kind != T1000_PERSON) {
     problem = "the caller is neither T1000_AGENT nor T1000_PERSON";
     return std::nullopt;
   }
-  return Caller{ToString(caller->label), caller->kind == T1000_PERSON
-                                             ? CallerKind::kPerson
-                                             : CallerKind::kAgent};
+  return Caller{ToString(caller.label), caller.kind == T1000_PERSON
+                                            ? CallerKind::kPerson
+                                            : CallerKind::kAgent};
 }
 
 std::optional<Audience> ReadAudience(int32_t audience) {
@@ -266,7 +271,8 @@ t1000_status Plugin::Call(std::string_view command,
                           std::string_view parameters,
                           const t1000_caller* caller,
                           t1000_completion done,
-                          void* user_data) {
+                          void* user_data,
+                          uint64_t* number) {
   const std::string function = "call() of " + Quote(command);
   if (!done) {
     return Refuse(function, "there is no completion function");
@@ -275,10 +281,13 @@ t1000_status Plugin::Call(std::string_view command,
   if (!parsed) {
     return Refuse(function, "the parameters are not JSON");
   }
-  std::string problem;
-  const auto who = ReadCaller(caller, id_, problem);
-  if (!who) {
-    return Refuse(function, problem);
+  std::optional<Caller> who;
+  if (caller) {
+    std::string problem;
+    who = ReadCaller(*caller, problem);
+    if (!who) {
+      return Refuse(function, problem);
+    }
   }
   // Locked until the registry has the call, so that RefuseCalls() leaves none
   // behind.
@@ -286,8 +295,8 @@ t1000_status Plugin::Call(std::string_view command,
   if (state_ != State::kRunning) {
     return T1000_E_NOT_RUNNING;
   }
-  registry_->Call(
-      id_, *who, std::string(command), std::move(*parsed),
+  const uint64_t call = registry_->Call(
+      id_, who, std::string(command), std::move(*parsed),
       [this, done, user_data](const CommandResult& result) {
         queue_.PostTask([done, user_data, failed = result.error.has_value(),
                          json = ToText(result.error ? ErrorJson(*result.error)
@@ -295,6 +304,18 @@ t1000_status Plugin::Call(std::string_view command,
           done(user_data, failed ? T1000_ERROR : T1000_RESULT, Borrow(json));
         });
       });
+  if (number) {
+    *number = call;
+  }
+  return T1000_OK;
+}
+
+t1000_status Plugin::Cancel(uint64_t number) {
+  std::lock_guard lock(mutex_);
+  if (state_ != State::kRunning) {
+    return T1000_E_NOT_RUNNING;
+  }
+  registry_->Cancel(id_, number);
   return T1000_OK;
 }
 

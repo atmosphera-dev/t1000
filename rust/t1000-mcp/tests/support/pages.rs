@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The local pages that the agents of the test work on.
+
+/// What only a person may see.
+pub const SECRET: &str = "hunter2";
+
+const FORM: &str = "<!doctype html><title>Sign up</title><h1>Sign up</h1>
+<form action=/welcome>
+<label>Name <input name=name required></label>
+<label>Plan <select name=plan><option>Free<option>Team<option>Company</select></label>
+<label><input type=checkbox name=terms required> I agree</label>
+<button>Create account</button></form>";
+
+const SHOP: &str = "<!doctype html><title>Shop</title><h1>Tea shop</h1>
+<ul><li>Green tea <button onclick=add(4)>Add green tea</button>
+<li>Black tea <button onclick=add(3)>Add black tea</button></ul>
+<p id=total>Total: 0</p><button id=pay disabled onclick=pay()>Pay</button><p id=state></p>
+<script>let sum=0;function add(price){sum+=price;total.textContent='Total: '+sum;
+document.getElementById('pay').disabled=false}
+function pay(){state.textContent='Paying';
+setTimeout(()=>{document.body.innerHTML='<h1>Thank you</h1><p>Paid '+sum},700)}</script>";
+
+const FILES: &str = "<!doctype html><title>Files</title><h1>Files</h1>
+<a href=/report.csv>Download the report</a>
+<input type=file id=file aria-label=\"Your photo\"><p id=got></p>
+<script>file.onchange=async()=>{const one=file.files[0];
+got.textContent='Got '+one.name+' with '+await one.text()}</script>";
+
+const PRIVATE: &str = "<!doctype html><title>Yours</title>
+<button onclick=\"box.select();document.execCommand('copy')\">Copy it</button>
+<a href=/private.csv>Statement</a><textarea id=box>";
+
+/// Has a paste button of its own.
+const PASTE: &str = "<!doctype html><title>Paste</title><label>Field <input></label>
+<button onclick=\"navigator.clipboard.readText().then(
+text=>out.textContent='Got <'+text+'>',error=>out.textContent='No: '+error)\">Paste here</button>
+<p id=out>";
+
+const OPENER: &str = "<!doctype html><title>Opener</title>
+<button onclick=\"window.open('/welcome?you')\">Open</button>";
+
+/// Changes all the time.
+const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
+<script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
+
+/// The headers and the body of the answer.
+pub fn answer(path: &str) -> (&'static str, String) {
+    let html = "Content-Type: text/html; charset=utf-8\r\n";
+    let (page, query) = path.split_once('?').unwrap_or((path, ""));
+    let body = match page {
+        "/account" => format!("<!doctype html><title>{SECRET}</title><p>{SECRET}"),
+        "/form" => FORM.to_owned(),
+        "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
+        "/shop" => SHOP.to_owned(),
+        "/files" => FILES.to_owned(),
+        "/opener" => OPENER.to_owned(),
+        "/private" => format!("{PRIVATE}{SECRET}</textarea>"),
+        "/private.csv" => {
+            let headers = "Content-Type: text/csv\r\n\
+                           Content-Disposition: attachment; filename=statement.csv\r\n";
+            return (headers, SECRET.to_owned());
+        }
+        "/paste" => PASTE.to_owned(),
+        "/ticker" => TICKER.to_owned(),
+        "/report.csv" => {
+            let headers = "Content-Type: text/csv\r\n\
+                           Content-Disposition: attachment; filename=report.csv\r\n";
+            return (headers, "month,sum\njune,7\n".to_owned());
+        }
+        _ => "<!doctype html><title>A page</title><p>Hello".to_owned(),
+    };
+    (html, body)
+}

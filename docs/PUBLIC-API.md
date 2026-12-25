@@ -179,11 +179,38 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold` |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
-| `tab.goto` | `tab`, `url` | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded |
+| `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
+| `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
+| `popup.accept` | `popup`, `width`?, `height`? | `tab` |
+| `popup.refuse` | `popup` | |
+| `page.read` | `tab`, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use |
+| `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
+| `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
+| `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
+| `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
+| `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
+| `page.type` | `tab`, `text`, `read`? | |
+| `page.press` | `tab`, `keys`, `read`? | |
+| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
+| `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
+| `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
+| `download.read` | `session`, `download`, `offset`?, `size`? | `text` or `base64`, `offset`, `file_size`, and if there is more, `next_offset` |
+| `download.remove` | `session`, `download` | |
+| `files.answer` | `session`, `picker`, `files`: a list of `name`, `text` or `base64`, `type`? | `next` |
+| `files.refuse` | `session`, `picker` | |
+| `clipboard.read` | `session` | `text`, `html`, or `empty` |
+| `clipboard.write` | `session`, `text`, `html`? | |
+| `help.ask` | `session`, `reason` | As `help.status`. For agents |
+| `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |
+| `help.withdraw` | `session` | `state`. For agents |
+| `help.take` | `session` | As `help.status`. For people |
+| `help.give-back` | `session` | `state`. For people |
+| `blindfold.on` | `session` | `blindfold`: `true` |
+| `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
@@ -192,8 +219,24 @@ of `tab`, `state` and `title`. A `state` is `starting`, `open` or `closing`.
 `protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
 `limits`, which describe how the session is locked in.
 
+`popup` is a handle as well, from the event `popup.offered`. `download` and `picker` are
+numbers in their session, from the events `download.started` and `filepicker.opened`.
+The descriptions in `command.list` say more about each command.
+
 All programs of a user see and use the same sessions. Close those you open: they do
 not end with your connection.
+
+## Help and the blindfold
+
+A person helps an agent that has asked: `help.take`, then the commands above, then
+`help.give-back`. Until then agents get the error `helping` when they act.
+
+While a session has a blindfold, agents get nothing of its pages, and nothing of that time
+afterwards. Commands that show something end as `blindfolded`; those that do something
+answer only with `not_told`. People see everything all the time.
+
+If the client that has taken a request leaves, the request is open again, and the keys
+and buttons the client held are released.
 
 ## Events
 
@@ -212,14 +255,44 @@ connection gets no events.
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
+| `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
+| `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
+| `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
+| `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
+| `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
+| `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
+| `input.*` | `session`, `tab`, `by`, `by_kind`, and the parameters of what a person did with `page.act` and the like |
+| `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
-| `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`) |
+| `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
 | `events.dropped` | `count`. See "Read all the time" |
 
 Plugins can add events, which start with the plugin's name. The `call.` events tell of
 all calls, whoever makes them. For calls through this API, `plugin` is `api`, and
 `label` is the `caller` of the `hello`.
+
+Most events also have a `number`, which counts the events of their session. While a
+session has a blindfold, only clients of the kind `person` get the events about its
+pages; these have no `number`. Agents get what is left.
+
+What a session keeps from under a blindfold stays hidden from agents when that is over:
+downloads, file pickers and popups. An event about a call by a person who gets such a
+thing has `hidden` instead of the result for them. The clipboard is emptied when the
+blindfold ends, if its content was copied under it. A copy that is still under way when a
+blindfold begins or ends is lost. A person who still needs the text copies it again.
+
+While the blindfold is on, a page gets such content only for a person: the last input of
+its tab must be a person's, and no agent may have acted on the tab since the copy began.
+To all other pages the clipboard is empty. A person who wants to paste there copies it
+again. An agent can still paste what it has written itself with `clipboard.write`.
+
+T1000 believes a client that says it is a person. So do not give the API's token, or
+the account that T1000 runs as, to an agent that must not see what a blindfold hides.
+
+For an agent, the result of a call with a `session`, `tab` or `popup` can also have
+`events`, a list of what happened in the session since its last call, each with `event`
+and `number`. In an error it is `data.events`.
 
 Events and answers come in the order in which T1000 learned of them. The
 `call.finished` of a call comes before its answer.
@@ -270,9 +343,17 @@ Commands have more codes. Those of the commands above:
 
 | Command | Codes |
 |---|---|
-| All with `session` or `tab` | `unknown-session`, `unknown-tab`, `not-ready`, `closed` |
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping` |
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
-| `tab.open` | `tab-failed` |
+| `tab.open`, `popup.accept` | `tab-failed` |
+| All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
+| `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
+| `page.screenshot` | `no-picture`, `picture-failed` |
+| `wait` | `timeout` |
+| `download.read`, `download.remove` | `unknown-download`, `not-complete` |
+| `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
+| `clipboard.write` | `too-large` |
+| `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `set-by-person`, `only-agents`, `only-people` |
 | `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `url-rejected` |
 
 ## The end

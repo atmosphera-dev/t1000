@@ -7,15 +7,40 @@ mod support;
 
 use rmcp::service::ClientLifecycleMode;
 use serde_json::json;
-use support::{Home, Pages, current, guests};
+use support::{Home, Pages, SECRET, current, guests, reference};
 
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 31] = [
+    "blindfold_off",
+    "blindfold_on",
+    "clipboard_read",
+    "clipboard_write",
+    "download_list",
+    "download_read",
+    "download_remove",
+    "events_read",
+    "files_answer",
+    "files_refuse",
+    "help_ask",
+    "help_status",
+    "help_withdraw",
+    "page_act",
+    "page_click",
+    "page_drag",
+    "page_press",
+    "page_read",
+    "page_screenshot",
+    "page_scroll",
+    "page_type",
+    "popup_accept",
+    "popup_refuse",
     "session_close",
     "session_list",
     "session_open",
     "tab_close",
     "tab_goto",
     "tab_open",
+    "tab_resize",
+    "wait",
 ];
 
 #[tokio::test]
@@ -134,5 +159,492 @@ async fn wrapper_goes_on_when_t1000_starts_again() {
         let page = json!({"tab": tab, "url": pages.url("/")});
         assert_eq!(agent.result("tab_goto", page).await["title"], "A page");
     }
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_person_helps() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+
+    let help = json!({"session": session, "reason": "Open the page you like."});
+    assert_eq!(agent.result("help_ask", help).await["state"], "waiting");
+    let page = json!({"tab": tab, "url": pages.url("/")});
+    let error = agent.error("tab_goto", page.clone()).await;
+    assert!(error.contains("help_withdraw"), "{error}");
+    assert!(error.ends_with("(error: helping)"), "{error}");
+    let until_ended = json!({"tab": tab, "until": "help-ended"});
+    let work = async {
+        agent.as_person("help.take", in_session.clone()).await;
+        assert_eq!(
+            agent.as_person("tab.goto", page.clone()).await["title"],
+            "A page"
+        );
+        agent.as_person("help.give-back", in_session.clone()).await;
+    };
+    let (ended, ()) = tokio::join!(agent.result("wait", until_ended), work);
+    assert_eq!(ended["state"], "given-back");
+    assert_eq!(ended["helper"], "Ann");
+    assert_eq!(ended["actions"][0]["event"], "page.loaded");
+    // The session is the agent's again.
+    assert_eq!(agent.result("tab_goto", page).await["title"], "A page");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn only_a_person_pastes_what_they_copied_in_private() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    let to_paste = json!({"tab": tab, "url": pages.url("/paste"), "read": true});
+    let page = agent.page("tab_goto", to_paste).await;
+    let act =
+        |name: &str, action| json!({"tab": tab, "ref": reference(&page, name), "action": action});
+    let field = act("\"Field\"", "focus");
+    let button = act("button \"Paste here", "press");
+    let paste = json!({"tab": tab, "keys": "Control+v"});
+    let opened = agent.result("tab_open", in_session.clone()).await;
+    let private_tab = &opened["tab"];
+    agent.result("blindfold_on", in_session.clone()).await;
+
+    // Nobody has asked for help, so the agent may still act.
+    let private = json!({"tab": private_tab, "url": pages.url("/private"), "read": true});
+    let private = agent.text_as_person("tab.goto", private).await;
+    let copy = reference(&private, "button \"Copy it");
+    let copy = json!({"tab": private_tab, "ref": copy, "action": "press"});
+    let copy_it = async || {
+        let other = json!({"session": session, "text": "something else"});
+        agent.result("clipboard_write", other).await;
+        agent.as_person("page.act", copy.clone()).await;
+        for attempt in 0.. {
+            let copied = agent
+                .text_as_person("clipboard.read", in_session.clone())
+                .await;
+            if copied == SECRET {
+                break;
+            }
+            assert!(attempt < 100, "{copied}");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    copy_it().await;
+    let mut told = Vec::new();
+    for (tool, arguments) in [
+        ("page_act", field.clone()),
+        ("page_press", paste.clone()),
+        ("page_act", button.clone()),
+    ] {
+        told.push(agent.call(tool, arguments).await);
+    }
+    let see = json!({"tab": tab});
+    for attempt in 0.. {
+        let page = agent.text_as_person("page.read", see.clone()).await;
+        assert!(!page.contains(SECRET), "{page}");
+        if page.contains("Got <>") {
+            break;
+        }
+        assert!(attempt < 100, "{page}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    // The person gets it both ways, after copying it again. One after the other:
+    // the button takes the focus, and a busy page gets to the keys only later.
+    copy_it().await;
+    agent.as_person("page.act", field).await;
+    let typed = format!("]: \"{SECRET}\"");
+    let read = format!("Got <{SECRET}>");
+    for (command, arguments, shown) in [("page.press", paste, typed), ("page.act", button, read)] {
+        agent.as_person(command, arguments).await;
+        for attempt in 0.. {
+            let page = agent.text_as_person("page.read", see.clone()).await;
+            if page.contains(&shown) {
+                break;
+            }
+            assert!(attempt < 100, "{page}");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    for tab in [&tab, private_tab] {
+        let home_page = json!({"tab": tab, "url": pages.url("/")});
+        agent.as_person("tab.goto", home_page).await;
+    }
+    agent.result("blindfold_off", in_session.clone()).await;
+    told.push(agent.call("events_read", in_session).await);
+    told.push(agent.call("page_read", see).await);
+    let told = serde_json::to_string(&told).unwrap();
+    assert!(!told.contains(SECRET), "{told}");
+    let heard = agent.heard().await;
+    assert!(!heard.contains(SECRET), "{heard}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    agent.result("blindfold_on", in_session.clone()).await;
+    let help = json!({"session": session, "reason": "Get the statement."});
+    agent.result("help_ask", help).await;
+    agent.as_person("help.take", in_session.clone()).await;
+    let private = json!({"tab": tab, "url": pages.url("/private"), "read": true});
+    let page = agent.text_as_person("tab.goto", private).await;
+    let press = |name| {
+        let press = json!({"tab": tab, "ref": reference(&page, name), "action": "press"});
+        agent.as_person("page.act", press)
+    };
+    press("button \"Copy it").await;
+    // Alloy gives up a copy that is on its way when the page starts to load
+    // something else, which the link does.
+    for attempt in 0.. {
+        let copied = agent
+            .text_as_person("clipboard.read", in_session.clone())
+            .await;
+        if copied == SECRET {
+            break;
+        }
+        assert!(attempt < 100, "{copied}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    press("link \"Statement").await;
+    for attempt in 0.. {
+        let list = agent.as_person("download.list", in_session.clone()).await;
+        if list["downloads"][0]["state"] == "complete" {
+            break;
+        }
+        assert!(attempt < 100, "{list}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let form = json!({"tab": tab, "url": pages.url("/form")});
+    agent.as_person("tab.goto", form).await;
+    agent.as_person("help.give-back", in_session.clone()).await;
+
+    let download = json!({"session": session, "download": 1});
+    let mut told = Vec::new();
+    for (tool, arguments) in [
+        ("session_list", json!({})),
+        ("events_read", in_session.clone()),
+        ("help_status", in_session.clone()),
+        ("page_read", json!({"tab": tab})),
+        ("download_list", in_session.clone()),
+        ("download_read", download.clone()),
+        ("download_remove", download.clone()),
+        (
+            "wait",
+            json!({"tab": tab, "until": "event", "event": "download.ended", "after": 0, "seconds": 1}),
+        ),
+        ("clipboard_read", in_session.clone()),
+    ] {
+        told.push(agent.call(tool, arguments).await);
+    }
+    assert_eq!(told[4].structured_content, Some(json!({"downloads": []})));
+    for failed in [5, 6, 7] {
+        assert_eq!(told[failed].is_error, Some(true), "{:?}", told[failed]);
+    }
+    assert_eq!(told[8].structured_content, Some(json!({"empty": true})));
+    // It cannot paste the text into a page to read it there, either.
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let field = json!({"tab": tab, "ref": reference(&page, "\"Name\""), "action": "focus"});
+    agent.result("page_act", field).await;
+    let paste = json!({"tab": tab, "keys": "Control+v", "read": true});
+    let pasted = agent.page("page_press", paste.clone()).await;
+    assert!(!pasted.contains(SECRET), "{pasted}");
+    // It would have worked.
+    let mine = json!({"session": session, "text": "my own text"});
+    let written = agent.call("clipboard_write", mine).await;
+    assert_eq!(written.is_error, Some(false), "{written:?}");
+    let pasted = agent.page("page_press", paste).await;
+    assert!(pasted.contains("my own text"), "{pasted}");
+    let told = serde_json::to_string(&told).unwrap();
+    let heard = agent.heard().await;
+    for secret in [SECRET, "statement.csv", "private.csv", "clipboard.written"] {
+        assert!(!told.contains(secret), "{told}");
+        assert!(!heard.contains(secret), "{heard}");
+    }
+    // It is still there for people.
+    let read = agent.text_as_person("download.read", download).await;
+    assert_eq!(read, SECRET);
+    t1000.stop().await;
+    assert!(!home.log().contains(SECRET), "{}", home.log());
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_blindfold_hides_what_the_person_does() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    agent.result("blindfold_on", in_session.clone()).await;
+    let help = json!({"session": session, "reason": "Log in."});
+    agent.result("help_ask", help).await;
+    agent.as_person("help.take", in_session.clone()).await;
+    let account = json!({"tab": tab, "url": pages.url("/account")});
+    let seen = agent.as_person("tab.goto", account).await;
+    assert_eq!(seen["title"], SECRET);
+
+    // All that the agent gets, while the blindfold is on and afterwards.
+    let mut told = Vec::new();
+    let element = json!({"tab": tab, "until": "element", "text": "hunter", "seconds": 1});
+    let looks = [
+        ("session_list", json!({})),
+        ("events_read", in_session.clone()),
+        ("help_status", in_session.clone()),
+        ("wait", element),
+        ("wait", json!({"tab": tab, "until": "loaded"})),
+        ("page_read", json!({"tab": tab})),
+        ("page_screenshot", json!({"tab": tab})),
+        ("clipboard_read", in_session.clone()),
+        ("download_list", in_session.clone()),
+    ];
+    for (tool, arguments) in looks.clone() {
+        told.push(agent.call(tool, arguments).await);
+    }
+    let looks_count = looks.len();
+    assert_eq!(told[3].is_error, Some(true));
+    for (result, (tool, _)) in told.iter().zip(&looks) {
+        // Nothing can be read out of a picture here, so there must be none.
+        assert!(
+            result.content.iter().all(|part| part.as_text().is_some()),
+            "{tool}: {result:?}"
+        );
+        if [
+            "page_read",
+            "page_screenshot",
+            "clipboard_read",
+            "download_list",
+        ]
+        .contains(tool)
+        {
+            let text = &result.content[0].as_text().unwrap().text;
+            assert!(text.ends_with("(error: blindfolded)"), "{tool}: {text}");
+        }
+    }
+    let home_page = json!({"tab": tab, "url": pages.url("/")});
+    agent.as_person("tab.goto", home_page).await;
+    agent.as_person("help.give-back", in_session.clone()).await;
+    for (tool, arguments) in looks {
+        told.push(agent.call(tool, arguments).await);
+    }
+    // It sees the page again, but not what was there before.
+    assert_eq!(
+        told[looks_count].structured_content.as_ref().unwrap()["sessions"][0]["tabs"][0]["title"],
+        "A page"
+    );
+    let told = serde_json::to_string(&told).unwrap();
+    for secret in [SECRET, "account"] {
+        assert!(!told.contains(secret), "{told}");
+    }
+    let heard = agent.heard().await;
+    assert!(!heard.contains(SECRET), "{heard}");
+    assert!(!heard.contains("account"), "{heard}");
+    assert!(heard.contains("help.given-back"), "{heard}");
+    t1000.stop().await;
+    let log = home.log();
+    assert!(log.contains("agents can connect"), "{log}");
+    assert!(!log.contains(SECRET) && !log.contains("account"), "{log}");
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_wait_that_nobody_wants_any_more_ends() {
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agents = [
+        home.connect("direct").await,
+        home.connect_through_stdio("wrapped", current()).await,
+    ];
+    for (already, agent) in agents.into_iter().enumerate() {
+        let (session, _) = agent.open_tab().await;
+        let wait = json!({"session": session, "until": "event", "event": "no.such",
+            "seconds": 100_000});
+        let has_heard = async |text: &str, times: usize| {
+            while agent.heard().await.matches(text).count() < times {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let started = format!("\"session\":{session},\"until\":\"event\"");
+        agent.give_up("wait", wait, has_heard(&started, 1)).await;
+        support::within(has_heard("\"code\":\"cancelled\"", already + 1)).await;
+        agent
+            .result("session_close", json!({"session": session}))
+            .await;
+    }
+    t1000.stop().await;
+}
+
+/// The proof that an agent can do its work with nothing but the wrapper.
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_fills_in_a_form() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (_, tab) = agent.open_tab().await;
+    let form = json!({"tab": tab, "url": pages.url("/form"), "read": true});
+    let page = agent.page("tab_goto", form).await;
+    let act = async |element: &str, action: &str, value: Option<&str>| {
+        let mut call = json!({"tab": tab, "ref": reference(&page, element), "action": action});
+        if let Some(value) = value {
+            call["value"] = value.into();
+        }
+        agent.result("page_act", call).await;
+    };
+    act("textbox \"Name\"", "set-value", Some("Ann")).await;
+    act("checkbox", "press", None).await;
+    let plan = reference(&page, "combobox \"Plan\"");
+    let plans = agent
+        .page("page_read", json!({"tab": tab, "ref": plan}))
+        .await;
+    let team = json!({"tab": tab, "ref": reference(&plans, "\"Team\""), "action": "press"});
+    agent.result("page_act", team).await;
+    let send = json!({"tab": tab, "ref": reference(&page, "button \"Create account\""),
+        "action": "press", "read": true});
+    let page = agent.page("page_act", send).await;
+    assert!(page.contains("heading \"Welcome\""), "{page}");
+    assert!(page.contains("name=Ann&plan=Team&terms=on"), "{page}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_buys_something() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let shop = json!({"tab": tab, "url": pages.url("/shop"), "read": true});
+    let page = agent.page("tab_goto", shop).await;
+    for tea in ["Add green tea", "Add black tea"] {
+        let press = json!({"tab": tab, "ref": reference(&page, tea), "action": "press"});
+        agent.result("page_act", press).await;
+    }
+    let total = json!({"tab": tab, "until": "element", "text": "Total: 7"});
+    agent.page("wait", total).await;
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let pay = json!({"tab": tab, "ref": reference(&page, "button \"Pay\""), "action": "press"});
+    agent.result("page_act", pay).await;
+    let thanks = json!({"tab": tab, "until": "element", "role": "heading", "text": "Thank"});
+    agent.page("wait", thanks).await;
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    assert!(page.contains("Paid 7"), "{page}");
+
+    // Another agent sees the same page, and a picture of it.
+    let other = home.connect_through_stdio("other", current()).await;
+    let list = other.result("session_list", json!({})).await;
+    assert_eq!(list["sessions"][0]["session"], session);
+    let picture = other.call("page_screenshot", json!({"tab": tab})).await;
+    assert_eq!(picture.is_error, Some(false), "{picture:?}");
+    let image = picture.content.last().unwrap().as_image().unwrap();
+    assert_eq!(image.mime_type, "image/png");
+    assert!(image.data.starts_with("iVBOR"));
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_downloads_and_uploads() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let files = json!({"tab": tab, "url": pages.url("/files"), "read": true});
+    let page = agent.page("tab_goto", files).await;
+    let press = async |page: &str, element: &str| {
+        let press = json!({"tab": tab, "ref": reference(page, element), "action": "press"});
+        agent.result("page_act", press).await;
+    };
+    press(&page, "link \"Download the report\"").await;
+    let ended = json!({"tab": tab, "until": "event", "event": "download.ended"});
+    let ended = agent.result("wait", ended).await;
+    assert_eq!(ended["state"], "complete");
+    assert_eq!(ended["name"], "report.csv");
+    let list = json!({"session": session});
+    let list = agent.result("download_list", list).await;
+    let report = json!({"session": session, "download": list["downloads"][0]["download"]});
+    let report = agent.page("download_read", report).await;
+    assert_eq!(report, "month,sum\njune,7\n");
+
+    // Alloy counts the page as a new one after a download, so the references
+    // from before are stale.
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    press(&page, "Your photo").await;
+    let opened = json!({"tab": tab, "until": "event", "event": "filepicker.opened"});
+    let opened = agent.result("wait", opened).await;
+    let photo = json!([{"name": "photo.txt", "base64": "Y2hlZXNl"}]);
+    let answer = json!({"session": session, "picker": opened["picker"], "files": photo});
+    agent.result("files_answer", answer).await;
+    let got = json!({"tab": tab, "until": "element", "text": "Got photo.txt with cheese"});
+    agent.page("wait", got).await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_page_that_never_settles_is_read_all_the_same() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (_, tab) = agent.open_tab().await;
+    let ticker = json!({"tab": tab, "url": pages.url("/ticker"), "read": true});
+    let page = agent.page("tab_goto", ticker).await;
+    assert!(page.contains("Tick "), "{page}");
+    let picture = agent.call("page_screenshot", json!({"tab": tab})).await;
+    assert_eq!(picture.is_error, Some(false), "{picture:?}");
+    let element = json!({"tab": tab, "until": "element", "text": "never", "seconds": 1});
+    let error = agent.error("wait", element).await;
+    assert!(error.contains("page_read"), "{error}");
+    assert!(error.ends_with("(error: timeout)"), "{error}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_decides_about_popups() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (_, tab) = agent.open_tab().await;
+    let opener = json!({"tab": tab, "url": pages.url("/opener"), "read": true});
+    let page = agent.page("tab_goto", opener).await;
+    let press = json!({"tab": tab, "ref": reference(&page, "button \"Open\""), "action": "press"});
+    let offered = json!({"tab": tab, "until": "event", "event": "popup.offered"});
+
+    agent.result("page_act", press.clone()).await;
+    let popup = agent.result("wait", offered.clone()).await;
+    assert!(popup["url"].as_str().unwrap().ends_with("/welcome?you"));
+    let accept = json!({"popup": popup["popup"]});
+    let child = agent.result("popup_accept", accept.clone()).await["tab"].clone();
+    let page = agent.page("page_read", json!({"tab": child})).await;
+    assert!(page.contains("heading \"Welcome\""), "{page}");
+    let error = agent.error("popup_accept", accept).await;
+    assert!(error.ends_with("(error: closed)"), "{error}");
+
+    agent.result("page_act", press).await;
+    let popup = agent.result("wait", offered).await;
+    let refuse = json!({"popup": popup["popup"]});
+    assert_eq!(agent.page("popup_refuse", refuse).await, "Done.");
+    let list = agent.result("session_list", json!({})).await;
+    assert_eq!(list["sessions"][0]["tabs"].as_array().unwrap().len(), 2);
     t1000.stop().await;
 }

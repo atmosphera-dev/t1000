@@ -9,31 +9,21 @@
 #include <utility>
 #include <vector>
 
-#include "command_recorder.h"
-#include "fake_engine.h"
+#include "session/journal_feed.h"
+#include "session_command_test.h"
 
 namespace t1000 {
 namespace {
 
 // The commands on a real session manager with an engine the test plays.
-class SessionCommandsTest : public CommandTest {
+class SessionCommandsTest : public SessionCommandTest {
  protected:
-  SessionCommandsTest() {
-    RegisterSessionCommands(*registry_, manager_);
-    ForwardSessionEvents(*manager_, events_);
-    Run();
-  }
-
-  EngineSessionEvents& Engine(size_t session) {
-    return *engine_->sessions.at(session)->events();
-  }
-
   // The handle of a new open session.
   std::string OpenSession(const Json& parameters = Json::object()) {
     const CallAnswer answer = Call("session.open", parameters);
     ProtectionReached protection;
     protection.filesystem = "data-writes-denied";
-    const size_t session = engine_->sessions.size() - 1;
+    const size_t session = engine->sessions.size() - 1;
     Engine(session).OnPrepared(protection, {});
     Engine(session).OnStateChanged("ACTIVE");
     Run();
@@ -45,7 +35,7 @@ class SessionCommandsTest : public CommandTest {
   // The handle of a new open tab in the first session.
   std::string OpenTab(const std::string& session) {
     const CallAnswer answer = Call("tab.open", {{"session", session}});
-    Engine(0).OnViewReady(engine_->sessions[0]->views.back());
+    Engine(0).OnViewReady(engine->sessions[0]->views.back());
     Run();
     EXPECT_EQ(answer.code(), "");
     return answer.value()["tab"];
@@ -60,16 +50,12 @@ class SessionCommandsTest : public CommandTest {
     }
     return names;
   }
-
-  const std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
-  const std::shared_ptr<SessionManager> manager_ =
-      std::make_shared<SessionManager>(core_, engine_);
 };
 
 TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   const std::string session = OpenSession({{"name", "mine"}});
   const std::string tab = OpenTab(session);
-  EXPECT_EQ(engine_->sessions[0]->calls,
+  EXPECT_EQ(engine->sessions[0]->calls,
             (std::vector<std::string>{"accept", "create 1280x800"}));
 
   const CallAnswer page =
@@ -107,13 +93,13 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
 
 TEST_F(SessionCommandsTest, PassesTheOptionsOn) {
   Call("session.open", {{"storage", "stateless"}, {"allow_unprotected", true}});
-  EXPECT_EQ(engine_->sessions[0]->options.storage, StorageMode::kStateless);
-  EXPECT_TRUE(engine_->sessions[0]->options.allow_unprotected);
+  EXPECT_EQ(engine->sessions[0]->options.storage, StorageMode::kStateless);
+  EXPECT_TRUE(engine->sessions[0]->options.allow_unprotected);
   const std::string session = OpenSession();
-  EXPECT_EQ(engine_->sessions[1]->options.storage, StorageMode::kMemory);
-  EXPECT_FALSE(engine_->sessions[1]->options.allow_unprotected);
+  EXPECT_EQ(engine->sessions[1]->options.storage, StorageMode::kMemory);
+  EXPECT_FALSE(engine->sessions[1]->options.allow_unprotected);
   Call("tab.open", {{"session", session}, {"width", 300}, {"height", 200}});
-  EXPECT_EQ(engine_->sessions[1]->calls.back(), "create 300x200");
+  EXPECT_EQ(engine->sessions[1]->calls.back(), "create 300x200");
 }
 
 TEST_F(SessionCommandsTest, ChecksTheParametersOfEveryCommand) {
@@ -220,75 +206,73 @@ TEST(DescribeNavigationTest, HasACodeForEveryError) {
             Json({{"status", -102}}));
 }
 
-TEST(DescribeSessionEventTest, SaysWhatHappenedAndWhy) {
-  SessionEvent event;
-  event.kind = SessionEvent::Kind::kTabCrashed;
-  event.session = "s-1";
-  event.tab = "t-1";
-  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.crashed");
-  EXPECT_EQ(DescribeSessionEvent(event).data,
-            Json({{"session", "s-1"}, {"tab", "t-1"}}));
-  event.kind = SessionEvent::Kind::kTabEnded;
-  event.engine_reason = "closed";
-  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.ended");
-  EXPECT_EQ(DescribeSessionEvent(event).data,
-            Json({{"session", "s-1"},
-                  {"tab", "t-1"},
-                  {"reason", "closed"},
-                  {"engine_reason", "closed"}}));
-  event.kind = SessionEvent::Kind::kSessionEnded;
-  event.tab = "";
-  const std::vector<std::pair<EndReason, std::string>> reasons = {
-      {EndReason::kClosed, "closed"},
-      {EndReason::kIdle, "idle"},
-      {EndReason::kShutdown, "shutdown"},
-      {EndReason::kFailed, "failed"},
-  };
-  for (const auto& [reason, name] : reasons) {
-    event.reason = reason;
-    const Event described = DescribeSessionEvent(event);
-    EXPECT_EQ(described.name, "session.ended");
-    EXPECT_EQ(described.data["reason"], name);
-    EXPECT_FALSE(described.data.contains("tab"));
-  }
+TEST(DescribeJournalEntryTest, HasTheSessionAndTheDetails) {
+  const Event event = DescribeJournalEntry(
+      "s-1", {3, {"tab.ended", "t-1", {{"reason", "closed"}}, true}});
+  EXPECT_EQ(event.name, "tab.ended");
+  EXPECT_EQ(event.data, Json({{"session", "s-1"},
+                              {"tab", "t-1"},
+                              {"number", 3},
+                              {"reason", "closed"}}));
 }
 
-TEST(DescribeSessionEventTest, TellsOfPopupsAndTheCursor) {
+TEST(DescribeJournalEntryTest, SaysHowALoadEnded) {
   SessionEvent event;
-  event.session = "s-1";
+  event.kind = SessionEvent::Kind::kPageLoaded;
   event.tab = "t-1";
-  event.kind = SessionEvent::Kind::kCursorChanged;
-  event.cursor = "pointer";
-  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.cursor");
-  EXPECT_EQ(DescribeSessionEvent(event).data,
-            Json({{"session", "s-1"}, {"tab", "t-1"}, {"cursor", "pointer"}}));
+  event.status = 404;
+  const Event loaded =
+      DescribeJournalEntry("s-1", {1, *DescribeForJournal(event)});
+  EXPECT_EQ(loaded.name, "page.loaded");
+  EXPECT_EQ(loaded.data["status"], 404);
+  event.status = -102;
+  const Event failed =
+      DescribeJournalEntry("s-1", {2, *DescribeForJournal(event)});
+  EXPECT_EQ(failed.name, "page.failed");
+  EXPECT_EQ(failed.data["error"], -102);
+}
+
+TEST(DescribeJournalEntryTest, TellsOfPopups) {
+  SessionEvent event;
+  event.tab = "t-1";
   event.popup = "p-1";
   event.url = "http://a/";
   event.kind = SessionEvent::Kind::kPopupOffered;
-  EXPECT_EQ(DescribeSessionEvent(event).name, "popup.offered");
-  EXPECT_EQ(DescribeSessionEvent(event).data, Json({{"session", "s-1"},
-                                                    {"tab", "t-1"},
-                                                    {"popup", "p-1"},
-                                                    {"url", "http://a/"}}));
+  const Event offered =
+      DescribeJournalEntry("s-1", {1, *DescribeForJournal(event)});
+  EXPECT_EQ(offered.name, "popup.offered");
+  EXPECT_EQ(offered.data, Json({{"session", "s-1"},
+                                {"tab", "t-1"},
+                                {"number", 1},
+                                {"popup", "p-1"},
+                                {"url", "http://a/"}}));
   event.kind = SessionEvent::Kind::kPopupEnded;
-  EXPECT_EQ(DescribeSessionEvent(event).name, "popup.ended");
-  EXPECT_EQ(DescribeSessionEvent(event).data,
-            Json({{"session", "s-1"}, {"tab", "t-1"}, {"popup", "p-1"}}));
+  const Event ended =
+      DescribeJournalEntry("s-1", {2, *DescribeForJournal(event)});
+  EXPECT_EQ(ended.name, "popup.ended");
+  EXPECT_EQ(ended.data["popup"], "p-1");
 }
 
-TEST(DescribeSessionEventTest, SaysHowALoadEnded) {
-  SessionEvent event;
-  event.kind = SessionEvent::Kind::kPageLoaded;
-  event.session = "s-1";
-  event.tab = "t-1";
-  event.status = 404;
-  EXPECT_EQ(DescribeSessionEvent(event).name, "page.loaded");
-  EXPECT_EQ(DescribeSessionEvent(event).data,
-            Json({{"session", "s-1"}, {"tab", "t-1"}, {"status", 404}}));
-  event.status = -102;
-  EXPECT_EQ(DescribeSessionEvent(event).name, "page.failed");
-  EXPECT_EQ(DescribeSessionEvent(event).data,
-            Json({{"session", "s-1"}, {"tab", "t-1"}, {"error", -102}}));
+TEST_F(SessionCommandsTest, TellsOfTheCursorButNotUnderABlindfold) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  Engine(0).OnCursorChanged(1, "pointer");
+  Run();
+  EXPECT_EQ(emitted_.back().name, "tab.cursor");
+  EXPECT_EQ(emitted_.back().data,
+            Json({{"session", session}, {"tab", tab}, {"cursor", "pointer"}}));
+  emitted_.clear();
+  // One that is on its way when the blindfold starts, and one under it that is
+  // on its way when it ends.
+  Engine(0).OnCursorChanged(1, "text");
+  services.sharing->TurnBlindfoldOn(kAgent, session);
+  Run();
+  Engine(0).OnCursorChanged(1, "help");
+  services.sharing->TurnBlindfoldOff(kAgent, session);
+  Run();
+  for (const Event& event : emitted_) {
+    EXPECT_NE(event.name, "tab.cursor");
+  }
 }
 
 TEST(DescribeSessionsTest, NamesEveryState) {
@@ -298,7 +282,10 @@ TEST(DescribeSessionsTest, NamesEveryState) {
   sessions[1].storage = StorageMode::kStateless;
   sessions[1].unused = std::chrono::seconds(61);
   sessions[2].state = LifeState::kClosing;
-  const Json list = DescribeSessions(sessions).value["sessions"];
+  const Sharing sharing(
+      std::make_shared<SessionJournals>(std::make_shared<TaskQueue>()));
+  const Json list =
+      DescribeSessions(sessions, sharing, kAgent).value["sessions"];
   EXPECT_EQ(list[0]["state"], "starting");
   EXPECT_EQ(list[1]["state"], "open");
   EXPECT_EQ(list[1]["storage"], "stateless");

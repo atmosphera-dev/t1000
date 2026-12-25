@@ -34,6 +34,8 @@
 namespace t1000 {
 namespace {
 
+const Caller kPerson{"Ann", CallerKind::kPerson};
+
 // Only a stuck test waits this long.
 constexpr std::chrono::seconds kPatience{90};
 
@@ -253,6 +255,7 @@ class Guest final : public AlloyGuestSessionHandler {
         files_(std::make_shared<SessionFiles>(
             uint64_t{1} << 30,
             SessionFiles::Callbacks{
+                [period = period_, step = step_] { return *period += *step; },
                 [notices = notices_](const PageNotice& notice) {
                   notices->Add(notice);
                 },
@@ -276,6 +279,20 @@ class Guest final : public AlloyGuestSessionHandler {
     return session &&
            monitor_.Wait([this] { return active_ || closed_; }, "a session") &&
            monitor_.Get([this] { return active_ && !closed_; });
+  }
+
+  // From now on nothing begins and ends in the same period, as if there were a
+  // short blindfold all the time.
+  void KeepMovingOn() {
+    With([step = step_](SessionFiles&) { return *step = 2; });
+  }
+  // Waits until |count| things have asked for the period since then.
+  void WaitUntilAskedForPeriod(uint64_t count) {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (With([this](SessionFiles&) { return *period_; }) < 2 * count) {
+      ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
   }
 
   CefRefPtr<PageView> OpenView() {
@@ -329,6 +346,9 @@ class Guest final : public AlloyGuestSessionHandler {
  private:
   const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<Notices> notices_ = std::make_shared<Notices>();
+  // For the core thread.
+  const std::shared_ptr<uint64_t> period_ = std::make_shared<uint64_t>(0);
+  const std::shared_ptr<uint64_t> step_ = std::make_shared<uint64_t>(0);
   const std::shared_ptr<SessionFiles> files_;
   std::vector<CefRefPtr<PageView>> views_;
   EngineViewId last_view_ = 0;
@@ -414,7 +434,8 @@ TEST_F(PageRequestsTest, HandsFilesToAPage) {
   EXPECT_EQ(notice.details["accept"], ".txt, .bin");
   const auto error = guest->With([&](SessionFiles& files) {
     return files.AnswerPicker(
-        1, {{"empty.txt", "", ""}, {"\u05e9 \u20ac.bin", "x/large", large}});
+        kPerson, 1,
+        {{"empty.txt", "", ""}, {"\u05e9 \u20ac.bin", "x/large", large}});
   });
   EXPECT_FALSE(error);
   page->ExpectTitle("empty.txt,text/plain,0 \u05e9 \u20ac.bin,x/large,5000000");
@@ -436,7 +457,8 @@ TEST_F(PageRequestsTest, HandsAFolderToAPage) {
             "folder");
   EXPECT_FALSE(guest->With([](SessionFiles& files) {
     return files.AnswerPicker(
-        1, {{"top/sub/b.txt", "", "second"}, {"top/a.txt", "", "first"}});
+        kPerson, 1,
+        {{"top/sub/b.txt", "", "second"}, {"top/a.txt", "", "first"}});
   }));
   page->ExpectTitle("top/a.txt,text/plain,5 top/sub/b.txt,text/plain,6");
   EXPECT_EQ(server_.Uploads(), (std::vector<std::string>{"first", "second"}));
@@ -459,7 +481,8 @@ TEST_F(PageRequestsTest, APageMayReadAFolderButNotWriteIt) {
   guest->notices().Wait("filepicker.opened");
   EXPECT_FALSE(guest->With([](SessionFiles& files) {
     return files.AnswerPicker(
-        1, {{"top/sub/b.txt", "", "second"}, {"top/a.txt", "", "first"}});
+        kPerson, 1,
+        {{"top/sub/b.txt", "", "second"}, {"top/a.txt", "", "first"}});
   }));
   page->ExpectTitle("a.txt sub sub/b.txt second NotAllowedError");
 }
@@ -471,8 +494,8 @@ TEST_F(PageRequestsTest, TellsAPageThatItsPickerWasRefused) {
       OpenPage(*guest, PageThat(kUploadScript, "<input type=file hidden>"));
   page->Click();
   EXPECT_EQ(guest->notices().Wait("filepicker.opened").details["kind"], "file");
-  EXPECT_TRUE(
-      guest->With([](SessionFiles& files) { return files.RefusePicker(1); }));
+  EXPECT_TRUE(guest->With(
+      [](SessionFiles& files) { return files.RefusePicker(kPerson, 1); }));
   page->ExpectTitle("cancelled");
 }
 
@@ -486,7 +509,7 @@ TEST_F(PageRequestsTest, APickerEndsWithItsPage) {
   page->Go(server_.Url("/page/next"));
   EXPECT_EQ(guest->notices().Wait("filepicker.ended").details["state"], "gone");
   EXPECT_EQ(guest->With([](SessionFiles& files) {
-    return files.AnswerPicker(1, {{"a", "", ""}});
+    return files.AnswerPicker(kPerson, 1, {{"a", "", ""}});
   }),
             PickerError::kUnknownPicker);
 }
@@ -514,16 +537,38 @@ TEST_F(PageRequestsTest, CopiesInOneTabAndPastesInAnotherOfTheSameSession) {
   elsewhere->ExpectTitle("read:");
   EXPECT_EQ(other->notices().Count("clipboard.written"), 0u);
 
-  const auto read = [](SessionFiles& files) { return files.ReadClipboard(); };
+  const auto read = [](SessionFiles& files) {
+    return *files.ReadClipboard(kPerson).contents;
+  };
   EXPECT_EQ(guest->With(read).formats.at("text/plain"), text);
   EXPECT_TRUE(other->With(read).formats.empty());
+}
+
+TEST_F(PageRequestsTest, RefusesACopyThatCameTooLate) {
+  const auto guest = OpenGuest();
+  ASSERT_TRUE(guest);
+  guest->With([](SessionFiles& files) {
+    return files.WriteClipboard(kPerson, {{{"text/plain", "before"}}, ""});
+  });
+  const auto page = OpenPage(
+      *guest,
+      PageThat("await navigator.clipboard.writeText('late');show('written');"));
+  const auto to = OpenPage(*guest, PageThat(kPasteScript));
+  guest->KeepMovingOn();
+  page->Click();
+  // Chromium tells the page so whatever the answer is.
+  page->ExpectTitle("written");
+  guest->WaitUntilAskedForPeriod(2);  // At its start and at its end.
+  to->Click();
+  to->ExpectTitle("read:before");
+  EXPECT_EQ(guest->notices().Count("clipboard.written"), 0u);
 }
 
 TEST_F(PageRequestsTest, RefusesACopyThatIsTooLargeAndKeepsTheOldOne) {
   const auto guest = OpenGuest();
   ASSERT_TRUE(guest);
   guest->With([](SessionFiles& files) {
-    return files.WriteClipboard({{{"text/plain", "before"}}, ""});
+    return files.WriteClipboard(kPerson, {{{"text/plain", "before"}}, ""});
   });
   const auto page = OpenPage(
       *guest,
@@ -557,13 +602,15 @@ TEST_F(PageRequestsTest, EditsWithTheClipboardOfTheSession) {
   page->Edit(MENU_ID_COPY);
   page->ExpectTitle("copied");
   guest->notices().Wait("clipboard.written");
-  const ClipboardContents copied =
-      guest->With([](SessionFiles& files) { return files.ReadClipboard(); });
+  const ClipboardContents copied = guest->With([](SessionFiles& files) {
+    return *files.ReadClipboard(kPerson).contents;
+  });
   EXPECT_EQ(copied.formats.at("text/plain"), "one two");
   EXPECT_NE(copied.formats.at("text/html").find("two</b>"), std::string::npos);
 
   EXPECT_FALSE(guest->With([](SessionFiles& files) {
     return files.WriteClipboard(
+        kPerson,
         {{{"text/plain", "\u20ac"}, {"text/html", "<i>\u20ac</i>"}}, ""});
   }));
   page->Edit(MENU_ID_PASTE);

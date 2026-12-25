@@ -444,10 +444,10 @@ void AnswerClipboardQuestion(PageRequests& requests,
   const ClipboardBuffer buffer = BufferOf(request);
   if (request.IsSequenceQuery()) {
     request.CompleteSequence(
-        ClipboardSequence(requests.ClipboardVersion(buffer)));
+        ClipboardSequence(requests.ClipboardVersion(view, buffer)));
     return;
   }
-  const ClipboardContents& contents = requests.Clipboard(buffer);
+  const ClipboardContents& contents = requests.Clipboard(view, buffer);
   const std::string format = request.GetRequestedFormat();
   if (format != "@types") {
     AnswerClipboardRead(request, contents, format);
@@ -604,8 +604,8 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
   void TakeClipboard(const CefRefPtr<AlloyGuestClipboardRequest>& request) {
     link_.Post([link = link_, view = view_, request,
                 offer = OfferOf(*request)](PageRequests& requests) {
-      if (requests.OnClipboardOffer(view, offer)) {
-        FetchClipboard(link, view, request, offer);
+      if (const auto start = requests.OnClipboardOffer(view, offer)) {
+        FetchClipboard(link, view, request, offer, *start);
       } else {
         request->Deny();
       }
@@ -616,20 +616,23 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
       const Link& link,
       EngineViewId view,
       const CefRefPtr<AlloyGuestClipboardRequest>& request,
-      const ClipboardOffer& offer) {
+      const ClipboardOffer& offer,
+      const CopyStart& start) {
     std::make_shared<ClipboardWrite>(
         request,
-        [link, view, request,
-         offer](std::optional<ClipboardContents> contents) {
-          link.Post([view, request, offer,
+        [link, view, request, offer,
+         start](std::optional<ClipboardContents> contents) {
+          link.Post([view, request, offer, start,
                      contents = std::move(contents)](PageRequests& requests) {
             if (!contents) {
               requests.OnClipboardLost(offer);
               request->Deny();
-              return;
+            } else if (requests.OnClipboardWrite(view, offer, *contents,
+                                                 start)) {
+              request->CompleteWrite(kSource, NowUs());
+            } else {
+              request->Deny();
             }
-            requests.OnClipboardWrite(view, offer, *contents);
-            request->CompleteWrite(kSource, NowUs());
           });
         })
         ->ReadNext();

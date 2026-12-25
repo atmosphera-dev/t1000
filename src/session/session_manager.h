@@ -14,6 +14,42 @@
 
 namespace t1000 {
 
+// What a SessionManager can do to a session at once, in the task of whoever
+// calls. See the methods of the same names there; what they start completes in
+// a later task as well.
+class SessionActions {
+ public:
+  virtual ~SessionActions() = default;
+
+  virtual void GoToUrl(const std::string& tab,
+                       const std::string& url,
+                       std::function<void(const NavigationResult&)> done) = 0;
+  virtual void ResizeTab(const std::string& tab,
+                         const ViewSize& size,
+                         std::function<void(const ResizeTabResult&)> done) = 0;
+  virtual void AcceptPopup(const std::string& popup,
+                           const TabOptions& options,
+                           std::function<void(const OpenTabResult&)> done) = 0;
+  virtual void RefusePopup(
+      const std::string& popup,
+      const std::function<void(const CloseResult&)>& done) = 0;
+  virtual void SendInput(
+      const std::string& tab,
+      const std::string& caller,
+      const TabInput& input,
+      const std::function<void(const InputResult&)>& done) = 0;
+  virtual void ActOnElement(
+      const std::string& tab,
+      const std::string& caller,
+      const ElementOperation& operation,
+      const std::function<void(const InputResult&)>& done) = 0;
+  // An agent is about to do something that the tab's page can answer by reading
+  // the clipboard, see SessionFiles. Does nothing if there is no such tab.
+  virtual void AgentActs(const std::string& tab) = 0;
+  // See SessionManager::GetFiles().
+  virtual std::shared_ptr<SessionFiles> FilesOf(const std::string& session) = 0;
+};
+
 // Owns the browser sessions and their tabs. Every method may be called from any
 // thread and returns at once; the work happens on the core thread, in the order
 // of the calls.
@@ -64,11 +100,20 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // Calls |work| in a task of its own, in which it can check something and act
+  // on it before anything else happens. The reference is good until it returns.
+  void Do(std::function<void(SessionActions&)> work);
+
   // The downloads, file pickers and clipboard of an open session, or null. Use
   // them on the core thread only. They may be kept, but are empty once the
   // session is closing.
   void GetFiles(const std::string& session,
                 std::function<void(const std::shared_ptr<SessionFiles>&)> done);
+
+  // To be called when a blindfold of the session has ended: empties its
+  // clipboard if that was copied under it. On the core thread only, and done
+  // when it returns.
+  void EmptyPrivateClipboard(const std::string& session);
 
   // The page as text, with references to its elements. Waits a moment for a
   // page that has just loaded or changed its size, or that nobody asked for,
@@ -77,10 +122,14 @@ class SessionManager {
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
 
-  // Where the element is that |ref| from ReadPage() stands for.
+  // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,
                      const std::string& ref,
                      std::function<void(const LocateResult&)> done);
+
+  // Whether the tab's page is here and not on its way to another one. |done| is
+  // called in the same task, so that nothing can happen in between.
+  void HasLoadedPage(const std::string& tab, std::function<void(bool)> done);
 
   // Shows |follower| the page as it is now and after every change, until it
   // returns true, on the core thread. There is nothing to show while the tab
@@ -121,6 +170,13 @@ class SessionManager {
   // The caller has gone away: lets go of the keys and buttons it holds, and
   // drops what it sent and has not begun.
   void ReleaseInput(const std::string& session, const std::string& caller);
+  // The same in all sessions. On the core thread only, and done when it
+  // returns.
+  void ReleaseAllInput(const std::string& caller);
+  // Keeps the input of some callers from all pages of the session, see
+  // InputQueue::Exclude(). On the core thread only, and done when it returns.
+  void ExcludeInput(const std::string& session,
+                    const std::function<bool(const std::string&)>& excluded);
 
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
@@ -130,6 +186,10 @@ class SessionManager {
                 std::function<void(const CloseResult&)> done);
   void CloseSession(const std::string& session,
                     std::function<void(const CloseResult&)> done);
+
+  // The session of a session, tab or popup, also of one that has ended. "" if
+  // there never was such a thing. On the core thread only.
+  std::string SessionOf(const std::string& handle) const;
 
   // Counts as use of the session, like the calls above. |handle| is a session
   // or a tab. Does nothing if there is no such thing.
@@ -150,8 +210,8 @@ class SessionManager {
   ObserverId AddNoticeObserver(NoticeObserver observer);
 
   // Observers are told of an event some time after it has happened. |period| is
-  // asked for SessionEvent::period right then, on the core thread, with the
-  // session. It must not block or call the manager.
+  // asked for SessionEvent::period or PageNotice::period right then, on the
+  // core thread, with the session. It must not block or call the manager.
   void StampEvents(std::function<uint64_t(const std::string&)> period);
 
   // Closes all sessions and opens no more. Completes when the engine has let go

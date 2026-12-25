@@ -12,6 +12,7 @@
 #include "api/server.h"
 #include "commands/event_bus.h"
 #include "commands/registry.h"
+#include "commands/session_services.h"
 #include "config/config.h"
 #include "core/task_queue.h"
 #include "engine/engine.h"
@@ -23,8 +24,8 @@ namespace t1000 {
 
 SessionManagerOptions SessionOptionsFrom(const Config& config);
 
-// The running T1000: the core thread, the session manager, the commands, the
-// plugins and the public API.
+// The running T1000: the core thread, the sessions, the commands, the plugins
+// and the public API.
 class Service {
  public:
   // Makes the engine for the given core thread.
@@ -56,8 +57,9 @@ class Service {
 
  private:
   CoreThread core_;
+  CoreThread background_;  // See SessionServices.
   const std::shared_ptr<ForcibleEngine> engine_;
-  const std::shared_ptr<SessionManager> manager_;
+  const SessionServices sessions_;
   const std::shared_ptr<EventBus> events_;
   const std::shared_ptr<CommandRegistry> registry_;
   PluginHost plugins_;

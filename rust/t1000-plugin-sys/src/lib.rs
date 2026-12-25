@@ -30,7 +30,7 @@ mod tests {
         assert_eq!(offset_of!(t1000_caller, kind), 16);
         assert_eq!(offset_of!(t1000_caller, reserved), 20);
 
-        assert_eq!(size_of::<t1000_host_api>(), 64);
+        assert_eq!(size_of::<t1000_host_api>(), 72);
         assert_eq!(offset_of!(t1000_host_api, struct_size), 0);
         assert_eq!(offset_of!(t1000_host_api, interface_version), 4);
         assert_eq!(offset_of!(t1000_host_api, log), 8);
@@ -39,7 +39,8 @@ mod tests {
         assert_eq!(offset_of!(t1000_host_api, subscribe), 32);
         assert_eq!(offset_of!(t1000_host_api, register_command), 40);
         assert_eq!(offset_of!(t1000_host_api, call), 48);
-        assert_eq!(offset_of!(t1000_host_api, reply), 56);
+        assert_eq!(offset_of!(t1000_host_api, cancel), 56);
+        assert_eq!(offset_of!(t1000_host_api, reply), 64);
 
         assert_eq!(size_of::<t1000_plugin_api>(), 48);
         assert_eq!(offset_of!(t1000_plugin_api, struct_size), 0);

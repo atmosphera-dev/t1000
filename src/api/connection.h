@@ -91,7 +91,8 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
   // For the server:
 
   bool HasSubscribed() const { return !prefixes_.empty(); }
-  bool Wants(std::string_view event) const;
+  // Also whether it may have it.
+  bool Wants(const Event& event) const;
   // |message| is an event it wants.
   void SendEvent(ApiMessage message);
   // Takes no more messages. Answers still go out.

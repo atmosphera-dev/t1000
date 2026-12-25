@@ -122,11 +122,16 @@ class Host {
 
   // |done| must not be empty. It is destroyed after it has run, or here if this
   // returns a failure. If start fails, neither happens. Without |caller|, the
-  // plugin calls for itself.
+  // plugin calls for itself. |*number| gets the number of the call, for
+  // Cancel().
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
                     Completion done,
-                    const t1000_caller* caller = nullptr) const;
+                    const t1000_caller* caller = nullptr,
+                    uint64_t* number = nullptr) const;
+  t1000_status Cancel(uint64_t number) const noexcept {
+    return api_->cancel(host_, number);
+  }
 
   t1000_status Reply(uint64_t call, std::string_view result) const noexcept {
     return api_->reply(host_, call, T1000_RESULT, Borrow(result));
@@ -162,11 +167,12 @@ struct Host::Pending {
 inline t1000_status Host::Call(std::string_view command,
                                std::string_view parameters,
                                Completion done,
-                               const t1000_caller* caller) const {
+                               const t1000_caller* caller,
+                               uint64_t* number) const {
   auto pending = std::make_unique<Pending>(Pending{*this, std::move(done)});
   const t1000_status status =
       api_->call(host_, Borrow(command), Borrow(parameters), caller, Complete,
-                 pending.get());
+                 pending.get(), number);
   if (status == T1000_OK) {
     // Complete() owns it, and may have deleted it already.
     static_cast<void>(pending.release());

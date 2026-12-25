@@ -1,0 +1,318 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/wait_commands.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+
+#include "commands/event_json.h"
+#include "commands/help_commands.h"
+#include "commands/schema_parts.h"
+#include "commands/session_problems.h"
+
+namespace t1000 {
+namespace {
+
+constexpr int kStandardSeconds = 30;
+constexpr size_t kMaxEventsRead = 200;
+
+struct Condition {
+  const char* name;
+  WaitFor what;
+};
+constexpr Condition kConditions[] = {
+    {"loaded", WaitFor::kPageLoaded}, {"element", WaitFor::kElement},
+    {"gone", WaitFor::kNoElement},    {"changed", WaitFor::kElementChanged},
+    {"event", WaitFor::kEvent},       {"help-ended", WaitFor::kHelpEnded},
+};
+
+Json ConditionNames() {
+  Json names = Json::array();
+  for (const Condition& condition : kConditions) {
+    names.push_back(condition.name);
+  }
+  return names;
+}
+
+WaitFor ConditionOf(const std::string& name) {
+  for (const Condition& condition : kConditions) {
+    if (name == condition.name) {
+      return condition.what;
+    }
+  }
+  std::abort();  // The schema allows no other.
+}
+
+// What the caller has left out for this condition, or nothing.
+std::optional<std::string> FindMissing(const WaitOptions& options) {
+  switch (options.what) {
+    case WaitFor::kPageLoaded:
+      if (options.tab.empty()) {
+        return "Until \"loaded\" needs the tab.";
+      }
+      break;
+    case WaitFor::kElement:
+    case WaitFor::kNoElement:
+      if (options.tab.empty() ||
+          (options.element.role.empty() && options.element.text.empty())) {
+        return "Until \"element\" and \"gone\" need the tab, and a role, a "
+               "text "
+               "or both.";
+      }
+      break;
+    case WaitFor::kElementChanged:
+      if (options.tab.empty() || options.ref.empty()) {
+        return "Until \"changed\" needs the tab and a ref from page.read.";
+      }
+      break;
+    case WaitFor::kEvent:
+      if (options.kinds.empty()) {
+        return "Until \"event\" needs the name of an event, like "
+               "\"download.ended\".";
+      }
+      break;
+    case WaitFor::kHelpEnded:
+      break;
+  }
+  if (options.session.empty()) {
+    return "Give the session, or a tab in it.";
+  }
+  return std::nullopt;
+}
+
+WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
+  const Json& given = call.parameters;
+  WaitOptions options;
+  options.what = ConditionOf(given["until"]);
+  options.session = call.session;
+  options.tab = given.value("tab", "");
+  options.element.role = given.value("role", "");
+  options.element.text = given.value("text", "");
+  options.ref = given.value("ref", "");
+  if (given.contains("event")) {
+    options.kinds.push_back(given["event"]);
+  }
+  options.after = given.contains("after")
+                      ? given["after"].get<uint64_t>()
+                      : told.LastAction(call.caller, call.session);
+  // More than anybody waits, and still a time that can be counted.
+  constexpr uint64_t kMostSeconds = std::numeric_limits<int32_t>::max();
+  options.time_limit = std::chrono::seconds(std::min(
+      given.value("seconds", uint64_t{kStandardSeconds}), kMostSeconds));
+  return options;
+}
+
+CommandDefinition WaitCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "wait";
+  command.description =
+      "Waits until something has happened, and returns as soon as it has. Use "
+      "it after an action whose effect takes time, instead of reading the page "
+      "again and again.";
+  Json until = TextProperty(
+      "\"loaded\": the tab has loaded its page. \"element\": an element with "
+      "this role and text is there. \"gone\": it is not there. \"changed\": "
+      "the "
+      "element ref looks different, or is gone. \"event\": this event has come "
+      "since your last action. \"help-ended\": the request for help is over; "
+      "the state in the answer says whether the person gave the session back "
+      "(\"given-back\") or an agent withdrew the request (\"withdrawn\").");
+  until["enum"] = ConditionNames();
+  command.schema = ObjectSchema(
+      {{"until", std::move(until)},
+       {"tab", TabProperty()},
+       {"session", TextProperty("The session. Not needed with a tab.")},
+       {"role", TextProperty("As page.read shows it, like \"button\", or "
+                             "\"text\" for plain text.")},
+       {"text", TextProperty("Part of the element's name, value or text.")},
+       {"ref", TextProperty("The element, as page.read returned it.")},
+       {"event", TextProperty("Like \"download.ended\", \"filepicker.opened\", "
+                              "\"page.loaded\" or \"tab.crashed\".")},
+       {"after", NumberProperty("Only events with a number above this one. "
+                                "Without it: those since your last action.")},
+       {"seconds", NumberProperty("How long to wait at most. 0 just looks. "
+                                  "Without it: " +
+                                  std::to_string(kStandardSeconds) + ".")}},
+      {"until"});
+  command.page_use = PageUse::kFilter;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    const WaitOptions options = ReadOptions(call, *services.told);
+    if (const auto missing = FindMissing(options)) {
+      return reply(AlwaysVisible(Failed("bad-parameters", *missing)));
+    }
+    const WaitId wait = services.waits->Start(
+        call.caller, options,
+        [services, options, reply](const WaitResult& result) {
+          CommandResult answer = DescribeWait(
+              options, result, services.journals->Read(options.session, 0));
+          answer.period = services.sharing->Period(options.session);
+          reply(answer);
+        });
+    call.at_end([waits = services.waits, wait] { waits->Stop(wait); });
+  };
+  return command;
+}
+
+CommandDefinition ReadEventsCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "events.read";
+  command.description =
+      "Lists what happened in a session: pages loaded, crashes, downloads, "
+      "file "
+      "pickers, what people did. New events come with the results of other "
+      "calls by themselves; use this to see older ones again.";
+  command.schema = ObjectSchema(
+      {{"session", SessionProperty()},
+       {"after", NumberProperty("Only events with a number above this one. "
+                                "Without it: from the start.")}},
+      {"session"});
+  command.page_use = PageUse::kFilter;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    JournalPage page = services.sharing->ReadJournal(
+        call.caller, call.session, call.parameters.value("after", uint64_t{0}));
+    const bool more = page.entries.size() > kMaxEventsRead;
+    if (more) {
+      page.entries.resize(kMaxEventsRead);
+    }
+    CommandResult result = Succeeded({{"list", EventsJson(page.entries)}});
+    if (more) {
+      result.value["more_after"] = page.entries.back().number;
+    }
+    if (page.dropped > 0) {
+      result.value["lost"] = page.dropped;
+    }
+    if (page.withheld > 0) {
+      result.value["hidden_by_blindfold"] = page.withheld;
+    }
+    if (!page.entries.empty()) {
+      result.tells =
+          [first = page.entries.front().number,
+           last = page.entries.back().number](const JournalEntry& entry) {
+            return entry.number >= first && entry.number <= last;
+          };
+    }
+    reply(result);
+  };
+  return command;
+}
+
+std::string SecondsText(const WaitOptions& options) {
+  const auto seconds =
+      std::chrono::duration_cast<std::chrono::seconds>(options.time_limit);
+  return std::to_string(seconds.count()) +
+         (seconds.count() == 1 ? " second" : " seconds");
+}
+
+CommandResult DescribeTimeout(const WaitOptions& options) {
+  const std::string time = SecondsText(options);
+  std::string message;
+  switch (options.what) {
+    case WaitFor::kPageLoaded:
+      message = "The page is still loading after " + time +
+                ". It may never finish; page.read shows what is there.";
+      break;
+    case WaitFor::kElement:
+      message = "There was no such element within " + time +
+                ". See with page.read what is there.";
+      break;
+    case WaitFor::kNoElement:
+      message = "The element is still there after " + time +
+                ". See with page.read what the page says.";
+      break;
+    case WaitFor::kElementChanged:
+      message = "The element has not changed within " + time +
+                ". See with page.read what the page says.";
+      break;
+    case WaitFor::kEvent:
+      message = "There was no such event within " + time +
+                ". See with events.read what happened.";
+      break;
+    case WaitFor::kHelpEnded:
+      message = "The person has not given the session back within " + time +
+                ". Wait again, or go on without them with help.withdraw.";
+      break;
+  }
+  return Failed("timeout", message);
+}
+
+CommandResult DescribeEndOfHelp(const HelpInfo& help) {
+  CommandResult result = Succeeded(HelpJson(help));
+  std::set<uint64_t> told;
+  for (const JournalEntry& action : help.actions) {
+    told.insert(action.number);
+  }
+  result.tells = [told = std::move(told)](const JournalEntry& entry) {
+    return entry.event.kind.starts_with("help.") || told.contains(entry.number);
+  };
+  return result;
+}
+
+CommandResult DescribeFound(const WaitOptions& options,
+                            const WaitResult& result) {
+  switch (options.what) {
+    case WaitFor::kPageLoaded:
+      return Succeeded({{"loaded", true}});
+    case WaitFor::kNoElement:
+      return Succeeded({{"gone", true}});
+    case WaitFor::kElement:
+    case WaitFor::kElementChanged: {
+      if (!result.element) {
+        return Succeeded({{"gone", true}});
+      }
+      Json found = {{"text", result.element->text}};
+      if (!result.element->ref.empty()) {
+        found["ref"] = result.element->ref;
+      }
+      return Succeeded(std::move(found));
+    }
+    case WaitFor::kEvent: {
+      CommandResult found = Succeeded(EventJson(*result.event));
+      found.tells = [number = result.event->number](const JournalEntry& entry) {
+        return entry.number == number;
+      };
+      return found;
+    }
+    case WaitFor::kHelpEnded:
+      return DescribeEndOfHelp(*result.help);
+  }
+  std::abort();
+}
+
+}  // namespace
+
+CommandResult DescribeWait(const WaitOptions& options,
+                           const WaitResult& result,
+                           const JournalPage& journal) {
+  switch (result.outcome) {
+    case WaitOutcome::kFound:
+      return DescribeFound(options, result);
+    case WaitOutcome::kTimeout:
+      return DescribeTimeout(options);
+    case WaitOutcome::kBlindfolded:
+      return DescribeSharingError(SharingError::kBlindfolded);
+    case WaitOutcome::kSessionEnded:
+      return SessionHasEnded(journal);
+    case WaitOutcome::kPageError:
+      return DescribePageError(*result.page_error);
+  }
+  std::abort();
+}
+
+void RegisterWaitCommands(CommandRegistry& registry,
+                          const SessionServices& services) {
+  if (registry.Register(WaitCommand(services)) ||
+      registry.Register(ReadEventsCommand(services))) {
+    std::abort();
+  }
+}
+
+}  // namespace t1000

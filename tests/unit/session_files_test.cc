@@ -13,6 +13,8 @@
 namespace t1000 {
 namespace {
 
+const Caller kPerson{"Ann", CallerKind::kPerson};
+
 constexpr EngineViewId kView = 1;
 constexpr EngineViewId kOtherView = 2;
 constexpr uint64_t kLimit = 100;
@@ -70,8 +72,8 @@ class SessionFilesTest : public testing::Test {
              ClipboardBuffer buffer,
              const ClipboardContents& contents) {
     const ClipboardOffer offer = OfferOf(buffer, contents);
-    if (files_.OnClipboardOffer(view, offer)) {
-      files_.OnClipboardWrite(view, offer, contents);
+    if (const auto start = files_.OnClipboardOffer(view, offer)) {
+      EXPECT_TRUE(files_.OnClipboardWrite(view, offer, contents, *start));
     }
   }
 
@@ -82,9 +84,11 @@ class SessionFilesTest : public testing::Test {
   Answers answers_;
   std::vector<PageNotice> notices_;
   int clipboard_changes_ = 0;
+  uint64_t period_ = 0;
   SessionFiles files_{
       kLimit,
-      {[this](PageNotice notice) { notices_.push_back(notice); },
+      {[this] { return period_; },
+       [this](PageNotice notice) { notices_.push_back(notice); },
        [this] { ++clipboard_changes_; }}};
 };
 
@@ -105,7 +109,7 @@ TEST_F(SessionFilesTest, TellsOfADownloadFromStartToEnd) {
                 {"state", "complete"},
                 {"size", "5"}});
   EXPECT_FALSE(files_.DownloadSize("key"));
-  EXPECT_EQ(files_.ReadDownload(1, 0, 10).bytes, "hello");
+  EXPECT_EQ(files_.ReadDownload(kPerson, 1, 0, 10).bytes, "hello");
 }
 
 TEST_F(SessionFilesTest, TellsOnceWhyADownloadFailed) {
@@ -142,18 +146,18 @@ TEST_F(SessionFilesTest, RemovesDownloads) {
   files_.OnDownload(kView, "done", {});
   files_.OnDownloadBytes("done", 0, std::string(kLimit, 'x'));
   files_.OnDownloadComplete("done");
-  EXPECT_FALSE(files_.RemoveDownload(2));
-  EXPECT_TRUE(files_.RemoveDownload(1));
-  EXPECT_FALSE(files_.RemoveDownload(1));
+  EXPECT_FALSE(files_.RemoveDownload(kPerson, 2));
+  EXPECT_TRUE(files_.RemoveDownload(kPerson, 1));
+  EXPECT_FALSE(files_.RemoveDownload(kPerson, 1));
   EXPECT_EQ(notices_.size(), 2u);  // Those from before.
-  EXPECT_TRUE(files_.ListDownloads().empty());
+  EXPECT_TRUE(files_.ListDownloads(kPerson).empty());
 
   files_.OnDownload(kView, "running", {});
   EXPECT_TRUE(files_.OnDownloadBytes("running", 0, std::string(kLimit, 'x')));
-  EXPECT_TRUE(files_.RemoveDownload(2));
+  EXPECT_TRUE(files_.RemoveDownload(kPerson, 2));
   EXPECT_EQ(notices_.back().kind, "download.ended");
   EXPECT_EQ(notices_.back().details["reason"], "cancelled");
-  EXPECT_TRUE(files_.ListDownloads().empty());
+  EXPECT_TRUE(files_.ListDownloads(kPerson).empty());
   EXPECT_FALSE(files_.OnDownloadBytes("running", 0, "x"));
   EXPECT_FALSE(files_.OnDownloadComplete("running"));
   files_.OnDownloadFailed("running", DownloadFailure::kInterrupted);
@@ -171,10 +175,10 @@ TEST_F(SessionFilesTest, AnswersAPicker) {
   ExpectNotice(
       "filepicker.opened", "tab",
       {{"picker", "1"}, {"kind", "file"}, {"accept", "image/*, .pdf"}});
-  ASSERT_EQ(files_.ListPickers().size(), 1u);
-  EXPECT_EQ(files_.ListPickers()[0].id, 1u);
-  EXPECT_EQ(files_.ListPickers()[0].tab, "tab");
-  EXPECT_FALSE(files_.AnswerPicker(1, {{"a.txt", "", "secret"}}));
+  ASSERT_EQ(files_.ListPickers(kPerson).size(), 1u);
+  EXPECT_EQ(files_.ListPickers(kPerson)[0].id, 1u);
+  EXPECT_EQ(files_.ListPickers(kPerson)[0].tab, "tab");
+  EXPECT_FALSE(files_.AnswerPicker(kPerson, 1, {{"a.txt", "", "secret"}}));
   ExpectNotice("filepicker.ended", "tab",
                {{"picker", "1"},
                 {"state", "answered"},
@@ -184,8 +188,8 @@ TEST_F(SessionFilesTest, AnswersAPicker) {
   EXPECT_EQ(answers_.count, 1);
   ASSERT_TRUE(answers_.last);
   EXPECT_EQ(answers_.last->at(0)->content, "secret");
-  EXPECT_TRUE(files_.ListPickers().empty());
-  EXPECT_EQ(files_.AnswerPicker(1, {{"a.txt", "", ""}}),
+  EXPECT_TRUE(files_.ListPickers(kPerson).empty());
+  EXPECT_EQ(files_.AnswerPicker(kPerson, 1, {{"a.txt", "", ""}}),
             PickerError::kUnknownPicker);
   // Alloy tells of every request that ended, also of this one.
   files_.OnFilePickerGone(kView, 7);
@@ -194,22 +198,22 @@ TEST_F(SessionFilesTest, AnswersAPicker) {
 
 TEST_F(SessionFilesTest, APickerWaitsAfterABadAnswer) {
   Offer(7);
-  EXPECT_EQ(files_.AnswerPicker(1, {{"a", "", ""}, {"b", "", ""}}),
+  EXPECT_EQ(files_.AnswerPicker(kPerson, 1, {{"a", "", ""}, {"b", "", ""}}),
             PickerError::kTooManyFiles);
   EXPECT_EQ(answers_.count, 0);
   EXPECT_EQ(notices_.size(), 1u);
-  EXPECT_FALSE(files_.AnswerPicker(1, {{"a", "", ""}}));
+  EXPECT_FALSE(files_.AnswerPicker(kPerson, 1, {{"a", "", ""}}));
   EXPECT_EQ(answers_.count, 1);
 }
 
 TEST_F(SessionFilesTest, RefusesAPicker) {
   Offer(7, PickerKind::kFolder);
-  EXPECT_TRUE(files_.RefusePicker(1));
+  EXPECT_TRUE(files_.RefusePicker(kPerson, 1));
   ExpectNotice("filepicker.ended", "tab",
                {{"picker", "1"}, {"state", "refused"}});
   EXPECT_EQ(answers_.count, 1);
   EXPECT_FALSE(answers_.last);
-  EXPECT_FALSE(files_.RefusePicker(1));
+  EXPECT_FALSE(files_.RefusePicker(kPerson, 1));
 }
 
 TEST_F(SessionFilesTest, ForgetsAPickerWhosePageWentAway) {
@@ -217,25 +221,28 @@ TEST_F(SessionFilesTest, ForgetsAPickerWhosePageWentAway) {
   Offer(7);
   Offer(7, PickerKind::kFiles, kOtherView);
   files_.OnFilePickerGone(kOtherView, 8);
-  EXPECT_EQ(files_.ListPickers().size(), 2u);
+  EXPECT_EQ(files_.ListPickers(kPerson).size(), 2u);
   files_.OnFilePickerGone(kOtherView, 7);
   ExpectNotice("filepicker.ended", "other",
                {{"picker", "2"}, {"state", "gone"}});
   files_.RemoveTab(kView);
   ExpectNotice("filepicker.ended", "tab", {{"picker", "1"}, {"state", "gone"}});
-  EXPECT_TRUE(files_.ListPickers().empty());
+  EXPECT_TRUE(files_.ListPickers(kPerson).empty());
   EXPECT_EQ(answers_.count, 0);
 }
 
 TEST_F(SessionFilesTest, SharesTheClipboardBetweenTabs) {
-  const uint64_t before = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  const uint64_t before =
+      files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste);
   EXPECT_NE(before, 0u);
   Write(kView, ClipboardBuffer::kCopyPaste, Text("copied"));
   ExpectNotice("clipboard.written", "tab",
                {{"formats", "text/plain"}, {"size", "6"}});
-  EXPECT_NE(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), before);
+  EXPECT_NE(files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste),
+            before);
   EXPECT_EQ(clipboard_changes_, 1);
-  EXPECT_EQ(files_.ReadClipboard().formats.at("text/plain"), "copied");
+  EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats.at("text/plain"),
+            "copied");
   files_.OnClipboardRead(kOtherView, ClipboardBuffer::kCopyPaste, "text/plain");
   ExpectNotice("clipboard.read", "other",
                {{"format", "text/plain"}, {"size", "6"}});
@@ -246,30 +253,35 @@ TEST_F(SessionFilesTest, SharesTheClipboardBetweenTabs) {
 TEST_F(SessionFilesTest, ReplacesTheWholeClipboard) {
   Write(kView, ClipboardBuffer::kCopyPaste,
         {{{"text/html", "<b>"}, {"text/plain", "b"}}, "u"});
-  EXPECT_FALSE(files_.WriteClipboard(Text("mine")));
-  EXPECT_EQ(files_.ReadClipboard().formats, Text("mine").formats);
-  EXPECT_EQ(files_.ReadClipboard().source_url, "");
+  EXPECT_FALSE(files_.WriteClipboard(kPerson, Text("mine")));
+  EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
+            Text("mine").formats);
+  EXPECT_EQ(files_.ReadClipboard(kPerson).contents->source_url, "");
   EXPECT_EQ(clipboard_changes_, 2);
 }
 
 TEST_F(SessionFilesTest, RefusesFormatNamesThatPagesCannotRead) {
-  files_.WriteClipboard(Text("before"));
+  files_.WriteClipboard(kPerson, Text("before"));
   for (const std::string name : {"", "\u00e9", "a\x01\xff"}) {
-    EXPECT_EQ(files_.WriteClipboard({{{name, "x"}}, ""}),
+    EXPECT_EQ(files_.WriteClipboard(kPerson, {{{name, "x"}}, ""}),
               ClipboardError::kBadFormat);
   }
-  EXPECT_EQ(files_.WriteClipboard({{{std::string("a\0", 2), "x"}}, ""}),
-            ClipboardError::kBadFormat);
-  EXPECT_EQ(files_.ReadClipboard().formats, Text("before").formats);
+  EXPECT_EQ(
+      files_.WriteClipboard(kPerson, {{{std::string("a\0", 2), "x"}}, ""}),
+      ClipboardError::kBadFormat);
+  EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
+            Text("before").formats);
 }
 
 TEST_F(SessionFilesTest, RefusesAClipboardThatIsTooLarge) {
   constexpr auto kCopyPaste = ClipboardBuffer::kCopyPaste;
   const std::string half(kClipboardLimit / 2, 'x');
-  EXPECT_FALSE(files_.WriteClipboard({{{"a", half}, {"b", half}}, ""}));
-  files_.WriteClipboard(Text("before"));
-  EXPECT_EQ(files_.WriteClipboard({{{"a", half}, {"b", half + "x"}}, ""}),
-            ClipboardError::kTooLarge);
+  EXPECT_FALSE(
+      files_.WriteClipboard(kPerson, {{{"a", half}, {"b", half}}, ""}));
+  files_.WriteClipboard(kPerson, Text("before"));
+  EXPECT_EQ(
+      files_.WriteClipboard(kPerson, {{{"a", half}, {"b", half + "x"}}, ""}),
+      ClipboardError::kTooLarge);
   EXPECT_FALSE(
       files_.OnClipboardOffer(kView, {kCopyPaste, {"a"}, kClipboardLimit + 1}));
   ExpectNotice("clipboard.refused", "tab",
@@ -279,7 +291,8 @@ TEST_F(SessionFilesTest, RefusesAClipboardThatIsTooLarge) {
   EXPECT_FALSE(files_.OnClipboardOffer(
       kView, {ClipboardBuffer::kSelection, {"a"}, ~uint64_t{0}}));
   EXPECT_EQ(notices_.size(), 1u);
-  EXPECT_EQ(files_.ReadClipboard().formats, Text("before").formats);
+  EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
+            Text("before").formats);
 }
 
 TEST_F(SessionFilesTest, BoundsWhatIsStillArriving) {
@@ -290,18 +303,21 @@ TEST_F(SessionFilesTest, BoundsWhatIsStillArriving) {
   EXPECT_FALSE(files_.OnClipboardOffer(kOtherView, one));
   files_.OnClipboardLost(all);
   EXPECT_TRUE(files_.OnClipboardOffer(kView, all));
-  files_.OnClipboardWrite(kView, all, {});
+  EXPECT_TRUE(files_.OnClipboardWrite(kView, all, {}, {}));
   EXPECT_TRUE(files_.OnClipboardOffer(kOtherView, one));
 }
 
 TEST_F(SessionFilesTest, KeepsTheSelectionApart) {
-  files_.WriteClipboard(Text("copied"));
-  const uint64_t version = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  files_.WriteClipboard(kPerson, Text("copied"));
+  const uint64_t version =
+      files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste);
   Write(kView, ClipboardBuffer::kSelection, Text("marked"));
   EXPECT_TRUE(notices_.empty());
-  EXPECT_EQ(files_.ReadClipboard().formats, Text("copied").formats);
-  EXPECT_EQ(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
-  EXPECT_EQ(files_.Clipboard(ClipboardBuffer::kSelection).formats,
+  EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
+            Text("copied").formats);
+  EXPECT_EQ(files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste),
+            version);
+  EXPECT_EQ(files_.Clipboard(kView, ClipboardBuffer::kSelection).formats,
             Text("marked").formats);
 }
 
@@ -316,15 +332,17 @@ TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
   files_.OnDownloadComplete("done");
   files_.OnDownload(kView, "running", {});
   Offer(7);
-  files_.WriteClipboard(Text("copied"));
-  const uint64_t version = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  files_.WriteClipboard(kPerson, Text("copied"));
+  const uint64_t version =
+      files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste);
   notices_.clear();
   clipboard_changes_ = 0;
   files_.End();
-  EXPECT_TRUE(files_.ListDownloads().empty());
-  EXPECT_TRUE(files_.ListPickers().empty());
-  EXPECT_TRUE(files_.ReadClipboard().formats.empty());
-  EXPECT_NE(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
+  EXPECT_TRUE(files_.ListDownloads(kPerson).empty());
+  EXPECT_TRUE(files_.ListPickers(kPerson).empty());
+  EXPECT_TRUE(files_.ReadClipboard(kPerson).contents->formats.empty());
+  EXPECT_NE(files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste),
+            version);
 
   EXPECT_FALSE(files_.OnDownloadBytes("running", 0, "x"));
   EXPECT_FALSE(files_.OnDownload(kView, "new", {}));
@@ -334,11 +352,115 @@ TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
   EXPECT_EQ(answers_.count, 1);
   EXPECT_FALSE(answers_.last);
   Write(kView, ClipboardBuffer::kCopyPaste, Text("late"));
-  EXPECT_FALSE(files_.WriteClipboard(Text("late")));
+  EXPECT_FALSE(files_.OnClipboardWrite(kView, {}, Text("late"), {}))
+      << "it began before the end";
+  EXPECT_FALSE(files_.WriteClipboard(kPerson, Text("late")));
   files_.OnAnswered(kView, kMenuRefused);
-  EXPECT_TRUE(files_.ReadClipboard().formats.empty());
+  EXPECT_TRUE(files_.ReadClipboard(kPerson).contents->formats.empty());
   EXPECT_TRUE(notices_.empty());
   EXPECT_EQ(clipboard_changes_, 0);
+}
+
+// The rest of this is in after_blindfold_test.cc.
+TEST_F(SessionFilesTest, TellsOfPrivateThingsInTheirOwnPeriod) {
+  period_ = 1;
+  Offer(1);
+  files_.OnDownload(kView, "key", {"a.txt", "text/plain", "u"});
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  period_ = 2;
+  files_.OnDownloadComplete("key");
+  EXPECT_EQ(notices_.back().period, 1u);
+  files_.OnClipboardRead(kView, ClipboardBuffer::kCopyPaste, "text/plain");
+  EXPECT_EQ(notices_.back().period, 1u);
+  files_.OnFilePickerGone(kView, 1);
+  EXPECT_EQ(notices_.back().kind, "filepicker.ended");
+  EXPECT_EQ(notices_.back().period, 1u);
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("open"));
+  files_.OnClipboardRead(kView, ClipboardBuffer::kCopyPaste, "text/plain");
+  EXPECT_EQ(notices_.back().period, 2u);
+}
+
+TEST_F(SessionFilesTest, TakesACopyOnlyInThePeriodInWhichItBegan) {
+  ClipboardOffer offer = OfferOf(ClipboardBuffer::kCopyPaste, Text("late"));
+  offer.size = kClipboardLimit;
+  for (const uint64_t later : {1, 2, 3}) {
+    period_ = 0;
+    Write(kView, ClipboardBuffer::kCopyPaste, Text("early"));
+    const auto start = files_.OnClipboardOffer(kView, offer);
+    ASSERT_TRUE(start) << "what came too late takes no room";
+    notices_.clear();
+    period_ = later;
+    EXPECT_FALSE(files_.OnClipboardWrite(kView, offer, Text("late"), *start));
+    EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
+              Text("early").formats);
+    EXPECT_TRUE(notices_.empty());
+  }
+}
+
+TEST_F(SessionFilesTest, EachTabHasThePrivateClipboardOnlyForAPerson) {
+  const auto has = [this](EngineViewId view) {
+    return !files_.Clipboard(view, ClipboardBuffer::kCopyPaste).formats.empty();
+  };
+  const auto version = [this](EngineViewId view) {
+    return files_.ClipboardVersion(view, ClipboardBuffer::kCopyPaste);
+  };
+  period_ = 1;
+  files_.OnActed(kView, true);
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  EXPECT_TRUE(has(kView));
+  EXPECT_FALSE(has(kOtherView)) << "nobody has touched it";
+  const uint64_t nothing = version(kOtherView);
+  files_.OnActed(kOtherView, true);
+  EXPECT_TRUE(has(kOtherView));
+  EXPECT_NE(version(kOtherView), nothing);
+  files_.OnActed(kOtherView, false);
+  EXPECT_FALSE(has(kOtherView));
+  EXPECT_TRUE(has(kView));
+  files_.OnActed(kOtherView, true);
+  EXPECT_FALSE(has(kOtherView)) << "it may still read for the agent";
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("again"));
+  EXPECT_TRUE(has(kOtherView));
+  EXPECT_FALSE(has(99));
+}
+
+TEST_F(SessionFilesTest, AnsweringAPickerCountsAsActing) {
+  const Caller agent{"claude", CallerKind::kAgent};
+  const auto has = [this] {
+    return !files_.Clipboard(kView, ClipboardBuffer::kCopyPaste)
+                .formats.empty();
+  };
+  Offer(1);
+  Offer(2);
+  Offer(3);
+  period_ = 1;
+  files_.OnActed(kView, true);
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  EXPECT_FALSE(files_.AnswerPicker(kPerson, 1, {{"a", "", ""}}));
+  EXPECT_TRUE(has());
+  EXPECT_FALSE(files_.AnswerPicker(agent, 2, {{"a", "", ""}}));
+  EXPECT_FALSE(has());
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  files_.OnActed(kView, true);
+  EXPECT_TRUE(has());
+  EXPECT_TRUE(files_.RefusePicker(agent, 3));
+  EXPECT_FALSE(has());
+}
+
+TEST_F(SessionFilesTest, EmptiesOnlyAPrivateClipboard) {
+  Write(kView, ClipboardBuffer::kSelection, Text("marked"));
+  period_ = 1;
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  period_ = 2;
+  clipboard_changes_ = 0;
+  files_.EmptyPrivateClipboard();
+  // Pages have to hear that there is nothing more to paste.
+  EXPECT_EQ(clipboard_changes_, 1);
+  EXPECT_TRUE(
+      files_.Clipboard(kView, ClipboardBuffer::kCopyPaste).formats.empty());
+  EXPECT_EQ(files_.Clipboard(kView, ClipboardBuffer::kSelection).formats,
+            Text("marked").formats);
+  files_.EmptyPrivateClipboard();
+  EXPECT_EQ(clipboard_changes_, 1);
 }
 
 }  // namespace

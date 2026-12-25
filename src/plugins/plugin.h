@@ -34,11 +34,9 @@ std::optional<CommandResult> ReadAnswer(int32_t outcome,
                                         std::string_view json,
                                         std::string& problem);
 
-// Reads who a call is for. Without |caller| it is the plugin itself, an agent
-// named |id|. Nothing if it is not as described at t1000_caller; |problem| then
-// says why.
-std::optional<Caller> ReadCaller(const t1000_caller* caller,
-                                 const std::string& id,
+// Reads who a call is for. Nothing if it is not as described at t1000_caller;
+// |problem| then says why.
+std::optional<Caller> ReadCaller(const t1000_caller& caller,
                                  std::string& problem);
 
 // Nothing if it is not one of T1000_FOR_*.
@@ -94,7 +92,9 @@ class Plugin {
                     std::string_view parameters,
                     const t1000_caller* caller,
                     t1000_completion done,
-                    void* user_data);
+                    void* user_data,
+                    uint64_t* number);
+  t1000_status Cancel(uint64_t number);
   t1000_status Reply(uint64_t call, int32_t outcome, std::string_view json);
 
  private:
