@@ -247,13 +247,13 @@ typedef struct t1000_host_api {
    *                   The error is as described at T1000_ERROR.
    *   events.dropped  {count}: see on_event().
    *
-   * All but the last three also have a "number", which counts the events of
-   * their session. While a session has a blindfold, there are no events about
-   * its pages, and "call.started" and "call.finished" have "hidden": true
-   * instead of the parameters and of the result or error. So has a call that
-   * ends when a blindfold has been turned on or off since its start. A call
-   * that names no session counts as one of a session with a blindfold if there
-   * is any.
+   * All but "tab.cursor" and the last three also have a "number", which counts
+   * the events of their session. While a session has a blindfold, there are no
+   * events about its pages, and "call.started" and "call.finished" have
+   * "hidden": true instead of the parameters and of the result or error. So has
+   * a call that ends when a blindfold has been turned on or off since its
+   * start. A call that names no session counts as one of a session with a
+   * blindfold if there is any.
    *
    * A plugin that subscribes to "call." also hears of its own calls. If it
    * makes a call for each of these events, that never ends.

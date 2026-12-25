@@ -132,7 +132,19 @@ class CommandRegistry::State final
     return commands;
   }
 
-  uint64_t NewId() { return ++last_id_; }
+  CommandCall Describe(const std::string& plugin,
+                       const std::optional<Caller>& caller,
+                       const std::string& command,
+                       Json parameters) {
+    CommandCall call;
+    call.id = ++last_id_;
+    call.plugin = plugin;
+    call.caller = caller.value_or(Caller{plugin, CallerKind::kAgent});
+    call.for_plugin = !caller;
+    call.command = command;
+    call.parameters = std::move(parameters);
+    return call;
+  }
 
   // On the core thread:
 
@@ -310,17 +322,24 @@ uint64_t CommandRegistry::Call(const std::string& plugin,
                                const std::string& command,
                                Json parameters,
                                CommandDone done) {
-  CommandCall call;
-  call.id = state_->NewId();
-  call.plugin = plugin;
-  call.caller = caller.value_or(Caller{plugin, CallerKind::kAgent});
-  call.for_plugin = !caller;
-  call.command = command;
-  call.parameters = std::move(parameters);
+  CommandCall call =
+      state_->Describe(plugin, caller, command, std::move(parameters));
   const uint64_t id = call.id;
   core_->Post([state = state_, call = std::move(call), done = std::move(done)] {
     state->Start(call, done);
   });
+  return id;
+}
+
+uint64_t CommandRegistry::CallNow(const std::string& plugin,
+                                  const std::optional<Caller>& caller,
+                                  const std::string& command,
+                                  Json parameters,
+                                  const CommandDone& done) {
+  CommandCall call =
+      state_->Describe(plugin, caller, command, std::move(parameters));
+  const uint64_t id = call.id;
+  state_->Start(std::move(call), done);
   return id;
 }
 

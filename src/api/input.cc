@@ -290,15 +290,17 @@ void InputNotes::LetGo() {
 void InputNotes::AddPointer(const HoldButton& button) {
   if (button.down) {
     Flush();
-    pressed_[button.button] = button.point;
+    pressed_[{tab_, button.button}] = {period_, button.point};
     return;
   }
-  const auto found = pressed_.find(button.button);
+  const auto found = pressed_.find({tab_, button.button});
   if (found == pressed_.end()) {
     return;
   }
-  const ViewPoint from = found->second;
+  const ViewPoint from = found->second.point;
   const ViewPoint to = button.point;
+  Flush();
+  period_ = found->second.period;
   pressed_.erase(found);
   const bool is_drag =
       std::abs(to.x - from.x) > kMaxSlip || std::abs(to.y - from.y) > kMaxSlip;
@@ -313,8 +315,8 @@ void InputNotes::AddPointer(const HoldButton& button) {
   if (button.button != MouseButton::kLeft) {
     details_["button"] = NameOf(button.button);
   }
-  if (!held_.empty()) {
-    details_["held"] = Held();
+  if (const std::string held = Held(); !held.empty()) {
+    details_["held"] = held;
   }
   Flush();
 }
@@ -328,9 +330,9 @@ void InputNotes::AddWheel(const TurnWheel& wheel) {
 void InputNotes::AddKey(const KeyEvent& key) {
   if (ModifierOf(key.key) != 0) {
     if (key.down) {
-      held_.insert(key.name);
+      held_[tab_].insert(key.name);
     } else {
-      held_.erase(key.name);
+      held_[tab_].erase(key.name);
     }
     return;
   }
@@ -369,8 +371,11 @@ void InputNotes::Begin(const std::string& kind) {
 
 std::string InputNotes::Held() const {
   std::string all;
-  for (const std::string& name : held_) {
-    all += (all.empty() ? "" : "+") + name;
+  const auto found = held_.find(tab_);
+  if (found != held_.end()) {
+    for (const std::string& name : found->second) {
+      all += (all.empty() ? "" : "+") + name;
+    }
   }
   return all;
 }
@@ -499,7 +504,7 @@ void LiveInput::Start(Item item) {
           services_.sharing->Check(caller_, session_, SessionUse::kAct)) {
     return Fail(item, DescribeSharingError(*refusal), true);
   }
-  item.action = Resolve(std::move(item.action));
+  item.action = Resolve(item.tab, std::move(item.action));
   if (std::holds_alternative<NoInput>(item.action)) {
     if (item.done) {
       item.done(Succeeded(Json::object()));
@@ -516,9 +521,9 @@ void LiveInput::Start(Item item) {
        });
 }
 
-LiveAction LiveInput::Resolve(LiveAction action) {
+LiveAction LiveInput::Resolve(const std::string& tab, LiveAction action) {
   if (const auto* const alt_graph = std::get_if<AltGraph>(&action)) {
-    alt_graph_ = alt_graph->down;
+    held_[tab].alt_graph = alt_graph->down;
     return NoInput();
   }
   if (const auto* const scroll = std::get_if<ScrollBy>(&action)) {
@@ -535,21 +540,22 @@ LiveAction LiveInput::Resolve(LiveAction action) {
   }
   if (const auto* const button = As<HoldButton>(action);
       button && button->down) {
-    held_buttons_.insert(button->button);
+    held_[tab].buttons.insert(button->button);
   }
   auto* const key = As<KeyEvent>(action);
   if (!key) {
     return action;
   }
-  if (alt_graph_ && key->key.character > ' ') {
+  Held& held = held_[tab];
+  if (held.alt_graph && key->key.character > ' ') {
     // The layout made a character with it that no command key belongs to.
     return key->down ? LiveAction(TabInput(TypeText{key->name}))
                      : LiveAction(NoInput());
   }
   if (key->down) {
-    held_keys_[key->key.native_code] = key->key;
+    held.keys[key->key.native_code] = key->key;
   }
-  key->types = key->key.character != 0 && !HoldsCommandKey(held_keys_);
+  key->types = key->key.character != 0 && !HoldsCommandKey(held.keys);
   return action;
 }
 
@@ -589,7 +595,7 @@ void LiveInput::Done(const Item& item,
   }
   if (!result.error) {
     if (IsRelease(item.action)) {
-      Released(item.action);
+      Released(item.tab, item.action);
     }
     if (caller_.kind == CallerKind::kPerson) {
       notes_.Add(period, item.tab, item.action);
@@ -644,22 +650,25 @@ void LiveInput::Fail(const Item& item,
   }
 }
 
-void LiveInput::Released(const LiveAction& action) {
+void LiveInput::Released(const std::string& tab, const LiveAction& action) {
+  Held& held = held_[tab];
   if (const auto* const key = As<KeyEvent>(action)) {
-    held_keys_.erase(key->key.native_code);
+    held.keys.erase(key->key.native_code);
   } else if (const auto* const button = As<HoldButton>(action)) {
-    held_buttons_.erase(button->button);
+    held.buttons.erase(button->button);
   }
 }
 
 void LiveInput::LetGo() {
-  if (!held_keys_.empty() || !held_buttons_.empty()) {
-    held_keys_.clear();
-    held_buttons_.clear();
+  const bool holds =
+      std::any_of(held_.begin(), held_.end(), [](const auto& tab) {
+        return !tab.second.keys.empty() || !tab.second.buttons.empty();
+      });
+  held_.clear();
+  if (holds) {
     services_.manager->ReleaseInput(session_, InputCaller(caller_));
   }
   notes_.LetGo();
-  alt_graph_ = false;
 }
 
 }  // namespace t1000

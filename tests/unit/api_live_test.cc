@@ -18,6 +18,8 @@
 #include "api/server.h"
 #include "api_client.h"
 #include "api_web_client.h"
+#include "commands/help_commands.h"
+#include "commands/session_guard.h"
 #include "live_test.h"
 #include "temporary_directory.h"
 
@@ -296,7 +298,8 @@ class LiveServerTest : public testing::Test {
         Events().OnStateChanged("ACTIVE");
       });
     });
-    registry_ = std::make_shared<CommandRegistry>(core_.queue(), events_);
+    registry_ = std::make_shared<CommandRegistry>(
+        core_.queue(), events_, std::make_shared<SessionGuard>(services_));
     server_ = std::make_unique<ApiServer>(
         core_.queue(), registry_, events_,
         LiveTabs::Create(services_, *events_, background_.queue()),
@@ -342,6 +345,51 @@ class LiveServerTest : public testing::Test {
   std::promise<std::string> tab_;
   uint64_t sequence_ = 0;
 };
+
+TEST_F(LiveServerTest, KeepsTheOrderOfCommandsAndInput) {
+  RegisterHelpCommands(*registry_, services_);
+  const std::string tab = tab_.get_future().get();
+  UnixTestClient client(runtime_.path() / "t1000/api.sock");
+  client.SayHello("agent");
+  const auto request = [](int id, const char* method, const Json& parameters) {
+    return Json{{"id", id}, {"method", method}, {"params", parameters}};
+  };
+  const Json watch =
+      client.Ask(request(1, "pictures.subscribe", {{"tab", tab}}));
+  const Json id = watch["result"]["subscription"];
+  ASSERT_TRUE(id.is_number()) << watch;
+  std::promise<std::string> found;
+  On([&] { found.set_value(services_.manager->SessionOf(tab)); });
+  const Json session = {{"session", found.get_future().get()}};
+  Json ask = session;
+  ask["reason"] = "Look.";
+  for (int round = 0; round < 20; ++round) {
+    client.Ask(request(2, "help.ask", ask));
+    // From here on an agent may only withdraw it. That and the input are both
+    // there before the core gets to the first one.
+    std::promise<void> go_on;
+    On([waits = go_on.get_future().share()] { waits.wait(); });
+    client.Send(request(3, "help.withdraw", session));
+    client.Send(request(4, "input.key",
+                        {{"subscription", id},
+                         {"action", "down"},
+                         {"key", "Unidentified"},
+                         {"code", ""}}));
+    client.Send(request(5, "events.subscribe",
+                        {{"prefixes", Json::array({"nothing."})}}));
+    // The connection answers this one itself.
+    EXPECT_EQ(client.Read().value_or(Json())["id"], 5);
+    go_on.set_value();
+    std::map<int, Json> answers;
+    while (answers.size() < 2) {
+      const Json answer = client.Read().value_or(Json());
+      ASSERT_TRUE(answer.contains("id")) << answer;
+      answers[answer["id"]] = answer;
+    }
+    EXPECT_TRUE(answers[3].contains("result")) << answers[3];
+    EXPECT_TRUE(answers[4].contains("result")) << answers[4];
+  }
+}
 
 TEST_F(LiveServerTest, SendsFilesOnTheUnixSocket) {
   const std::string tab = tab_.get_future().get();

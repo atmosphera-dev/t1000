@@ -188,6 +188,36 @@ TEST_F(InputNotesTest, NeverMixesPeriods) {
   EXPECT_EQ(Written(), (Lines{"1 input.type text=a", "2 input.type text=b"}));
 }
 
+TEST_F(InputNotesTest, AClickBelongsToThePeriodOfItsPress) {
+  const auto button = [this](uint64_t period, int x, bool down) {
+    notes_.Add(period, "t1",
+               TabInput(HoldButton{{x, 0}, MouseButton::kLeft, down, 1}));
+  };
+  button(1, 5, true);
+  button(2, 5, false);
+  button(2, 6, true);
+  button(3, 90, false);
+  button(4, 7, true);
+  button(4, 7, false);
+  EXPECT_EQ(Written(), (Lines{"1 input.click x=5 y=0",
+                              "2 input.drag to_x=90 to_y=0 x=6 y=0",
+                              "4 input.click x=7 y=0"}));
+}
+
+TEST_F(InputNotesTest, KnowsWhatIsHeldInEachTab) {
+  const auto button = [this](const std::string& tab, int x, bool down) {
+    notes_.Add(1, tab,
+               TabInput(HoldButton{{x, 0}, MouseButton::kLeft, down, 1}));
+  };
+  Hold(true);
+  button("t1", 1, true);
+  button("t2", 2, true);
+  button("t2", 2, false);
+  button("t1", 1, false);
+  EXPECT_EQ(Written(), (Lines{"1 input.click in t2 x=2 y=0",
+                              "1 input.click held=Control x=1 y=0"}));
+}
+
 TEST_F(InputNotesTest, NeverMixesTabs) {
   notes_.Add(1, "t1", TabInput(TypeText{"a"}));
   notes_.Add(1, "t2", TabInput(TypeText{"b"}));
@@ -355,6 +385,28 @@ TEST_F(LiveInputTest, CommandKeysTypeNothing) {
   Key("up", "Control", "ControlLeft");
   EXPECT_EQ(Sent().size(), 4u);
   EXPECT_EQ(Noted(), Lines{R"(input.press {"keys":"Control+a"})"});
+}
+
+TEST_F(LiveInputTest, AKeyCountsOnlyInTheTabWhereItIsHeld) {
+  const CallAnswer other = Ask("tab.open", {{"session", session_}});
+  Engine().OnViewReady(2);
+  Engine().OnViewGeometry(2, 1);
+  Run();
+  Engine().OnTitleChanged(2, 1, "Another");
+  Engine().OnNavigationComplete(2, 1, 1, 200);
+  Draw(1280, 800, 1, 1);
+  const uint64_t first = id_;
+  const CallAnswer watch =
+      Do(ann_, "pictures.subscribe", {{"tab", other.value()["tab"]}});
+  Key("down", "Control", "ControlLeft");
+  Sent();
+  id_ = watch.value()["subscription"];
+  Type("c", "KeyC");
+  AcceptInput(2);
+  EXPECT_EQ(Sent(), (Lines{"key down 67", "char 99", "key up 67"}));
+  id_ = first;
+  Type("c", "KeyC");
+  EXPECT_EQ(Sent(), (Lines{"key down 67 C", "key up 67 C"}));
 }
 
 TEST_F(LiveInputTest, TypesWhatThePersonsKeyboardSays) {
@@ -553,6 +605,18 @@ TEST_F(LiveInputTest, AgentsHearNothingOfABlindfoldedText) {
     }
   }
   EXPECT_EQ(people, (Lines{"a", "b", "c"}));
+}
+
+TEST_F(LiveInputTest, AgentsDoNotHearWhereAPrivateClickBegan) {
+  Blindfold(true, kPerson);
+  Pointer("down", 77);
+  AcceptInput();
+  Blindfold(false, kPerson);
+  Pointer("up", 77);
+  Pointer("down", 5);
+  Pointer("up", 5);
+  AcceptInput();
+  EXPECT_EQ(Noted(), Lines{R"(input.click {"x":"5","y":"0"})"});
 }
 
 TEST_F(LiveInputTest, AnAgentWaitsWhileAPersonHelps) {
