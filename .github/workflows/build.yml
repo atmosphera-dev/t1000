@@ -72,8 +72,8 @@ jobs:
             -e "s|@@APP@@|$lib/t1000|g" \
             -e "s|@@BOOTSTRAP@@|$lib/alloy_guest_host|g" \
             -e "s|@@ENGINE@@|$lib/alloy_guest_engine|g" \
-            sdk/*/packaging/alloy-guest.apparmor.in |
-            sudo tee /etc/apparmor.d/t1000-ci-alloy-guest
+            build/dist/packaging/alloy-guest.apparmor.in >build/t1000-ci-alloy-guest
+          sudo install -m 0644 build/t1000-ci-alloy-guest /etc/apparmor.d/
           sudo apparmor_parser -r /etc/apparmor.d/t1000-ci-alloy-guest
 
       - name: Unit tests

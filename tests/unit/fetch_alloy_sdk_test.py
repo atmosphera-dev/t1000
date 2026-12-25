@@ -88,13 +88,36 @@ class FetchAlloySdkTest(unittest.TestCase):
             fetch.install(self.pin, self.destination, archive)
         self.assert_nothing_installed()
 
-    def test_leaves_an_unknown_directory_alone(self):
+    def assert_replaced(self, target):
+        """Install over |target|, which holds a file that must go away."""
+        (target / "old").touch()
+        sdk = fetch.install(self.pin, self.destination, self.archive)
+        self.assertEqual(sdk, target)
+        self.assertFalse((sdk / "old").exists())
+        self.assertEqual((sdk / "ARCHIVE.sha256").read_text().strip(), self.pin["sha256"])
+        self.assertEqual([path.name for path in self.destination.iterdir()], [sdk.name])
+
+    def test_replaces_an_sdk_without_a_recorded_archive(self):
+        sdk = fetch.install(self.pin, self.destination, self.archive)
+        (sdk / "ARCHIVE.sha256").unlink(missing_ok=True)
+        self.assert_replaced(sdk)
+
+    def test_replaces_an_sdk_from_another_archive_of_the_same_version(self):
+        sdk = fetch.install(self.pin, self.destination, self.archive)
+        (sdk / "ARCHIVE.sha256").write_text("0" * 64 + "\n")
+        self.assert_replaced(sdk)
+
+    def test_replaces_a_directory_that_is_not_an_sdk(self):
         target = self.destination / fetch.sdk_name(self.pin)
         target.mkdir(parents=True)
-        (target / "mine").touch()
-        with self.assertRaisesRegex(fetch.FetchError, "remove it first"):
+        self.assert_replaced(target)
+
+    def test_keeps_the_old_sdk_when_the_new_archive_is_refused(self):
+        sdk = fetch.install(self.pin, self.destination, self.archive)
+        self.pin["sha256"] = "0" * 64
+        with self.assertRaisesRegex(fetch.FetchError, "sha256"):
             fetch.install(self.pin, self.destination, self.archive)
-        self.assertTrue((target / "mine").exists())
+        self.assertTrue((sdk / "lib/program").exists())
 
     def test_the_repository_pin_is_complete(self):
         pin = fetch.read_pin(fetch.ROOT / "alloy-sdk.json")

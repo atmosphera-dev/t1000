@@ -24,9 +24,10 @@ build/dist/lib/t1000 --version
 ```
 
 `fetch-alloy-sdk` downloads the Alloy SDK pinned in `alloy-sdk.json`, checks its
-sha256 and unpacks it into `sdk/`. With `--archive FILE` it uses a file you
-already have. To build with an SDK unpacked elsewhere, pass
-`-DALLOY_SDK_DIR=/path/to/sdk`; it must be the pinned version.
+sha256 and unpacks it into `sdk/`. An SDK there that came from another archive is
+replaced. With `--archive FILE` it uses a file you already have. To build with
+an SDK unpacked elsewhere, pass `-DALLOY_SDK_DIR=/path/to/sdk`; it must be the
+pinned version.
 
 The build puts a runnable copy in `build/dist/`: `t1000` sits in `lib/` beside
 `libcef.so` and Alloy's guest programs, and `Resources/` is next to `lib/`. Alloy
@@ -65,9 +66,9 @@ sed -e "s|@@PROFILE@@|t1000-dev|g" \
   -e "s|@@APP@@|$lib/t1000|g" \
   -e "s|@@BOOTSTRAP@@|$lib/alloy_guest_host|g" \
   -e "s|@@ENGINE@@|$lib/alloy_guest_engine|g" \
-  sdk/*/packaging/alloy-guest.apparmor.in |
-  sudo tee /etc/apparmor.d/t1000-dev-alloy-guest
-sudo apparmor_parser -r /etc/apparmor.d/t1000-dev-alloy-guest
+  build/dist/packaging/alloy-guest.apparmor.in >build/t1000-dev-alloy-guest &&
+  sudo install -m 0644 build/t1000-dev-alloy-guest /etc/apparmor.d/ &&
+  sudo apparmor_parser -r /etc/apparmor.d/t1000-dev-alloy-guest
 ```
 
 ## Commit

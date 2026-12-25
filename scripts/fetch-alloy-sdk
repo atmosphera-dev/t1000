@@ -14,6 +14,8 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+# Inside an unpacked SDK, the sha256 of the archive it came from. CMake reads it.
+ARCHIVE_RECORD = "ARCHIVE.sha256"
 CHUNK = 1024 * 1024
 NETWORK_TIMEOUT_SECONDS = 60
 
@@ -39,6 +41,17 @@ def is_pinned_sdk(directory, pin):
         version.get("alloy") == pin["version"]
         and version.get("linux_x64_experimental_api_hash") == pin["api_hash"]
     )
+
+
+def record_archive(directory, sha256):
+    (directory / ARCHIVE_RECORD).write_text(sha256 + "\n", encoding="ascii")
+
+
+def is_from_archive(directory, sha256):
+    try:
+        return (directory / ARCHIVE_RECORD).read_text(encoding="ascii").strip() == sha256
+    except (OSError, ValueError):
+        return False
 
 
 def file_sha256(path):
@@ -71,13 +84,21 @@ def unpack(archive, destination):
         raise FetchError(f"zstd failed on {archive} with status {zstd.returncode}")
 
 
+def put_in_place(source, target, work):
+    """Move |source| to |target|. What was there goes to |work|, to be deleted."""
+    if target.exists() or target.is_symlink():
+        target.rename(work / "replaced")
+    source.rename(target)
+
+
 def install(pin, destination, archive=None):
-    """Return the SDK directory in |destination|, unpacking it when missing."""
+    """Return the SDK directory in |destination|.
+
+    It is reused if it came from the pinned archive, and replaced otherwise.
+    """
     target = destination / sdk_name(pin)
-    if is_pinned_sdk(target, pin):
+    if is_pinned_sdk(target, pin) and is_from_archive(target, pin["sha256"]):
         return target
-    if target.exists():
-        raise FetchError(f"{target} exists but is not the pinned SDK; remove it first")
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".fetch-", dir=destination) as directory:
         work = Path(directory)
@@ -88,9 +109,11 @@ def install(pin, destination, archive=None):
         unpacked = work / "unpacked"
         unpacked.mkdir()
         unpack(archive, unpacked)
-        if not is_pinned_sdk(unpacked / target.name, pin):
+        sdk = unpacked / target.name
+        if not is_pinned_sdk(sdk, pin):
             raise FetchError(f"the archive does not hold {target.name}")
-        (unpacked / target.name).rename(target)
+        record_archive(sdk, pin["sha256"])
+        put_in_place(sdk, target, work)
     return target
 
 
