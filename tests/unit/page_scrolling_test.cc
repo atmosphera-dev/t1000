@@ -118,6 +118,56 @@ TEST_F(PageScrollingTest, TheStepGoesOnUntilTheElementIsInView) {
   EXPECT_TRUE(std::holds_alternative<NothingToDo>(ask()));
 }
 
+TEST_F(PageScrollingTest, GoesOnFromWhereThePageHasSettled) {
+  // A page of 800x600 with a button 1900 down, which goes elsewhere.
+  const auto load = [&](int scrolled) {
+    Load(Box(1, {0, 0, 800, 600}, {}, {scrolled, 0, 5000},
+             {At({0, 1900.0 - scrolled, 20, 20})}));
+  };
+  const auto step = ScrollIntoView();
+  const auto ask = [&] { return step(tree_, tree_.Find("main", 9)); };
+  const auto take_moves = [&] {
+    int moves = 0;
+    StepResult result = ask();
+    for (; std::holds_alternative<SendIt>(result); result = ask()) {
+      ++moves;
+    }
+    EXPECT_TRUE(std::holds_alternative<AskAgain>(result));
+    return moves;
+  };
+  load(0);
+  EXPECT_EQ(take_moves(), 3);
+  load(600);
+  EXPECT_TRUE(std::get<AskAgain>(ask()).restart) << "it still moves";
+  const auto later = std::get<AskAgain>(ask());
+  EXPECT_FALSE(later.restart);
+  EXPECT_GT(later.pause.count(), 0);
+  later.quiet();
+  EXPECT_EQ(take_moves(), 2) << "from there";
+  load(1800);
+  std::get<AskAgain>(ask()).quiet();
+  EXPECT_TRUE(std::holds_alternative<NothingToDo>(ask())) << "it is in view";
+}
+
+TEST_F(PageScrollingTest, GivesUpOnAPageThatAlwaysGoesBack) {
+  Load(Box(1, {0, 0, 800, 600}, {}, {0, 0, 5000}, {At({0, 700, 20, 20})}));
+  const auto step = ScrollIntoView();
+  int moves = 0;
+  while (true) {
+    const StepResult result = step(tree_, tree_.Find("main", 9));
+    if (const auto* const later = std::get_if<AskAgain>(&result)) {
+      later->quiet();
+    } else if (std::holds_alternative<SendIt>(result)) {
+      ASSERT_LT(++moves, 100);
+    } else {
+      ASSERT_TRUE(std::holds_alternative<InputResult>(result));
+      EXPECT_EQ(std::get<InputResult>(result).error, InputError::kNotOnScreen);
+      break;
+    }
+  }
+  EXPECT_EQ(moves, 6);
+}
+
 TEST_F(PageScrollingTest, GivesUpOnAPageThatKeepsGrowing) {
   const auto step = ScrollIntoView();
   int scrolled = 0;

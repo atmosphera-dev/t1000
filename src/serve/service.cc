@@ -30,7 +30,15 @@ Service::Service(const MakeEngine& make_engine,
           core_.queue(),
           events_,
           std::make_shared<SessionGuard>(sessions_))),
-      plugins_(core_.queue(), registry_, events_, std::move(log)) {
+      plugins_(core_.queue(), registry_, events_, log),
+      api_(
+          core_.queue(),
+          registry_,
+          events_,
+          [events = events_](const Caller& caller) {
+            events->Emit(DescribeGoneCaller(caller));
+          },
+          std::move(log)) {
   RegisterCoreCommands(registry_, sessions_, events_);
 }
 
@@ -39,11 +47,22 @@ std::optional<std::string> Service::Start(
   return plugins_.Start(plugins);
 }
 
+std::optional<std::string> Service::OfferApi(
+    const ApiOptions& options,
+    const ApiEnvironment& environment) {
+  auto problem = api_.Start(options, environment);
+  if (problem) {
+    problem = "Cannot offer the public API: " + *problem + ".";
+  }
+  return problem;
+}
+
 void Service::Stop() {
   if (std::exchange(stopped_, true)) {
     return;
   }
   plugins_.Stop();
+  api_.Stop();  // Every call has its answer now.
   std::promise<void> closed;
   sessions_.manager->Shutdown([&closed] { closed.set_value(); });
   closed.get_future().wait();

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "api/server.h"
 #include "commands/event_bus.h"
 #include "commands/registry.h"
 #include "commands/session_services.h"
@@ -23,8 +24,8 @@ namespace t1000 {
 
 SessionManagerOptions SessionOptionsFrom(const Config& config);
 
-// The running T1000: the core thread, the sessions, the commands and the
-// plugins.
+// The running T1000: the core thread, the sessions, the commands, the plugins
+// and the public API.
 class Service {
  public:
   // Makes the engine for the given core thread.
@@ -41,8 +42,13 @@ class Service {
   // Returns what is wrong if a plugin does not start. Only once.
   std::optional<std::string> Start(const std::vector<PluginSource>& plugins);
 
-  // Stops the plugins, then closes the sessions, and waits until all is gone.
-  // Does nothing the second time.
+  // Lets other programs in. After Start(), so that they find the commands of
+  // the plugins. Returns what is wrong if it does not work. Only once.
+  std::optional<std::string> OfferApi(const ApiOptions& options,
+                                      const ApiEnvironment& environment);
+
+  // Stops the plugins and the public API, then closes the sessions, and waits
+  // until all is gone. Does nothing the second time.
   void Stop();
 
   // Ends the sessions without waiting for their pages. From any thread, also
@@ -57,6 +63,7 @@ class Service {
   const std::shared_ptr<EventBus> events_;
   const std::shared_ptr<CommandRegistry> registry_;
   PluginHost plugins_;
+  ApiServer api_;
   bool stopped_ = false;
 };
 

@@ -378,6 +378,17 @@ TEST_F(SessionGuardRulesTest, SomeCallersGetNoEvents) {
   EXPECT_EQ(EventsWith(Call("wait", tab, "recorder")), Names{});
 }
 
+TEST_F(SessionGuardRulesTest, ClosingIsNoNewsForWhoCloses) {
+  const CallAnswer tab = Ask("tab.close", {{"tab", tab_}});
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(tab.value(), Json({{"forced", false}}));
+  const CallAnswer session = Ask("session.close", {{"session", session_}});
+  Engine().OnClosed("closed");
+  Run();
+  EXPECT_EQ(session.value(), Json({{"forced", false}}));
+}
+
 TEST_F(SessionGuardRulesTest, AnswersDoNotRepeatWhatTheyTell) {
   // The load itself, which GoTo() has caused, is not among them.
   EXPECT_EQ(EventsWith(Ask("events.read", {{"session", session_}})), Names{});

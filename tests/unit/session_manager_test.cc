@@ -1650,6 +1650,20 @@ TEST_F(SessionManagerTest, AnObserverMayDestroyTheManager) {
   EXPECT_EQ(heard, 1);
 }
 
+TEST_F(SessionManagerTest, ANoticeObserverMayDestroyTheManager) {
+  int heard = 0;
+  for (int i = 0; i < 2; ++i) {
+    manager_->AddNoticeObserver([&](const std::string&, const PageNotice&) {
+      ++heard;
+      manager_.reset();
+    });
+  }
+  OpenTab(OpenSession());
+  fake(0).requests()->OnFilePicker(1, 1, {}, [](const auto&) {});
+  Run();
+  EXPECT_EQ(heard, 1);
+}
+
 TEST_F(PageFollowingTest, CanBeStopped) {
   Load(1);
   Send(Page(1, 1, "A"));

@@ -63,7 +63,8 @@ struct Tab {
   bool page_requested = false;  // A complete update is on its way.
   ElementRefs refs;
   std::map<uint64_t, PageReader> readers;
-  // While somebody waits for the page: readers, or whoever opens the tab.
+  // While somebody waits for the page: readers, followers, or whoever opens the
+  // tab.
   std::optional<TaskQueue::TaskId> silence_timer;
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   uint64_t geometry = 0;         // The view's generation.
@@ -1211,9 +1212,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (!IsPageHere(tab)) {
       return false;
     }
-    // An early description of the page has only the start of it.
-    // Those who asked for the page know that it is still loading; nobody knows
-    // that of a popup or behind a link.
+    // An early description of the page has only the start of it. Those who
+    // asked for the page know that it is still loading; nobody knows that of a
+    // popup or behind a link.
     const bool lags_behind =
         (document == tab.loaded_document || tab.requests.empty()) &&
         !tab.page.Root().frame->loaded;
@@ -1549,7 +1550,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     core_->Post([weak = weak_from_this(), session, notice = std::move(notice)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->notice_observers_) {
-          observer(session, notice);
+          if (!state->abandoned_) {
+            observer(session, notice);
+          }
         }
       }
     });

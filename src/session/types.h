@@ -237,15 +237,15 @@ struct SessionEvent {
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
-    // A load has ended, asked for or started by the page itself. Not told if it
-    // was aborted, for example by a download, or crashed.
-    kPageLoaded,
     // A page opened a window. It stays a popup until somebody accepts or
     // refuses it.
     kPopupOffered,
     // An undecided popup is gone: it closed itself, or the page that opened it
     // is gone or went elsewhere.
     kPopupEnded,
+    // A load has ended, asked for or started by the page itself. Not told if it
+    // was aborted, for example by a download, or crashed.
+    kPageLoaded,
     kCursorChanged,  // Over the tab.
   };
   Kind kind = Kind::kSessionEnded;

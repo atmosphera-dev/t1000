@@ -179,18 +179,18 @@ TEST(DescribeForJournalTest, NamesTheEventsOfTheSessionManager) {
   event.session = "s-1";
   event.tab = "t-1";
   event.kind = SessionEvent::Kind::kTabCrashed;
-  EXPECT_EQ(DescribeForJournal(event).kind, "tab.crashed");
-  EXPECT_EQ(DescribeForJournal(event).tab, "t-1");
-  EXPECT_TRUE(DescribeForJournal(event).details.empty());
-  EXPECT_TRUE(DescribeForJournal(event).always_visible);
+  EXPECT_EQ(DescribeForJournal(event)->kind, "tab.crashed");
+  EXPECT_EQ(DescribeForJournal(event)->tab, "t-1");
+  EXPECT_TRUE(DescribeForJournal(event)->details.empty());
+  EXPECT_TRUE(DescribeForJournal(event)->always_visible);
   event.kind = SessionEvent::Kind::kTabEnded;
-  EXPECT_EQ(DescribeForJournal(event).kind, "tab.ended");
+  EXPECT_EQ(DescribeForJournal(event)->kind, "tab.ended");
   event.kind = SessionEvent::Kind::kSessionEnded;
   event.engine_reason = "failed badly";
-  EXPECT_EQ(DescribeForJournal(event).kind, "session.ended");
-  EXPECT_EQ(DescribeForJournal(event).details.at("engine_reason"),
+  EXPECT_EQ(DescribeForJournal(event)->kind, "session.ended");
+  EXPECT_EQ(DescribeForJournal(event)->details.at("engine_reason"),
             "failed badly");
-  EXPECT_TRUE(DescribeForJournal(event).always_visible);
+  EXPECT_TRUE(DescribeForJournal(event)->always_visible);
 }
 
 TEST(DescribeForJournalTest, TellsHowALoadEnded) {
@@ -198,13 +198,30 @@ TEST(DescribeForJournalTest, TellsHowALoadEnded) {
   event.tab = "t-1";
   event.kind = SessionEvent::Kind::kPageLoaded;
   event.status = 404;
-  EXPECT_EQ(DescribeForJournal(event).kind, "page.loaded");
-  EXPECT_EQ(DescribeForJournal(event).tab, "t-1");
-  EXPECT_EQ(DescribeForJournal(event).details.at("status"), "404");
-  EXPECT_FALSE(DescribeForJournal(event).always_visible);
+  EXPECT_EQ(DescribeForJournal(event)->kind, "page.loaded");
+  EXPECT_EQ(DescribeForJournal(event)->tab, "t-1");
+  EXPECT_EQ(DescribeForJournal(event)->details.at("status"), "404");
+  EXPECT_FALSE(DescribeForJournal(event)->always_visible);
   event.status = -105;
-  EXPECT_EQ(DescribeForJournal(event).kind, "page.failed");
-  EXPECT_EQ(DescribeForJournal(event).details.at("error"), "-105");
+  EXPECT_EQ(DescribeForJournal(event)->kind, "page.failed");
+  EXPECT_EQ(DescribeForJournal(event)->details.at("error"), "-105");
+}
+
+TEST(DescribeForJournalTest, TellsOfPopupsButNotOfTheCursor) {
+  SessionEvent event;
+  event.tab = "t-1";
+  event.popup = "p-1";
+  event.url = "http://a/";
+  event.kind = SessionEvent::Kind::kPopupOffered;
+  EXPECT_EQ(DescribeForJournal(event)->kind, "popup.offered");
+  EXPECT_EQ(DescribeForJournal(event)->details.at("popup"), "p-1");
+  EXPECT_EQ(DescribeForJournal(event)->details.at("url"), "http://a/");
+  EXPECT_FALSE(DescribeForJournal(event)->always_visible);
+  event.kind = SessionEvent::Kind::kPopupEnded;
+  EXPECT_EQ(DescribeForJournal(event)->kind, "popup.ended");
+  EXPECT_FALSE(DescribeForJournal(event)->always_visible);
+  event.kind = SessionEvent::Kind::kCursorChanged;
+  EXPECT_FALSE(DescribeForJournal(event));
 }
 
 TEST(DescribeForJournalTest, SaysWhySomethingEnded) {
@@ -212,7 +229,7 @@ TEST(DescribeForJournalTest, SaysWhySomethingEnded) {
     SessionEvent event;
     event.kind = SessionEvent::Kind::kTabEnded;
     event.reason = end;
-    return DescribeForJournal(event).details.at("reason");
+    return DescribeForJournal(event)->details.at("reason");
   };
   EXPECT_EQ(reason(EndReason::kClosed), "closed");
   EXPECT_EQ(reason(EndReason::kIdle), "idle");
@@ -241,6 +258,7 @@ TEST(KeepJournalsTest, WritesDownWhatTheManagerTells) {
   queue->RunDue();
   events->OnViewReady(1);
   events->OnNavigationComplete(1, 0, 3, 200);
+  events->OnCursorChanged(1, "pointer");
   events->OnNavigationComplete(1, 0, 0, kNavigationCrashed);
   events->OnViewClosed(1, "closed");
   queue->RunDue();

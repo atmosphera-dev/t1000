@@ -59,6 +59,11 @@ struct NothingToDo {};
 // Ask again when the page has changed; if it never does, this is the error.
 struct AskAgain {
   InputError otherwise = InputError::kNoAnswer;
+  // If not 0, the step is also asked again after this time, and |quiet| is
+  // called before that. The time starts anew only if |restart|.
+  TaskQueue::Duration pause{};
+  bool restart = false;
+  std::function<void()> quiet{};
 };
 using StepResult = std::variant<SendIt, NothingToDo, AskAgain, InputResult>;
 using InputStep = std::function<StepResult()>;
@@ -160,6 +165,10 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   void Finish(std::optional<InputError> error, const std::string& detail = "");
   void Complete(const Operation& operation, const InputResult& result);
 
+  void StartPause(const AskAgain& later);
+  void StopPause();
+  void PausePassed(uint64_t number, const std::function<void()>& quiet);
+
   void StartLimit();
   void StopLimit();
   void LimitPassed(uint64_t number);
@@ -184,6 +193,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   bool starting_ = false;
   std::optional<Operation> running_;
   std::optional<TaskQueue::TaskId> timer_;
+  std::optional<TaskQueue::TaskId> pause_timer_;
   std::vector<Hold> holds_;  // In the order they went down.
   std::set<std::string> gone_;
   std::map<EngineViewId, uint64_t> focused_;  // The page that has the focus.

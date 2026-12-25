@@ -19,6 +19,9 @@
 
 namespace t1000 {
 
+// "caller.gone" {label, kind}: nothing more will come from this caller.
+Event DescribeGoneCaller(const Caller& caller);
+
 // Lower-case words of letters, digits and "-", starting with a letter.
 bool IsWord(std::string_view text);
 

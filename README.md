@@ -45,10 +45,10 @@ write protection.
 build/dist/lib/t1000 serve
 ```
 
-This starts T1000 with its MCP server and the plugins your configuration names,
-prints one line when it is ready, and runs until it gets SIGTERM or SIGINT
-(Ctrl+C). It then closes all sessions. A second signal ends them without waiting
-for their pages.
+This starts T1000 with its MCP server, its public API and the plugins your
+configuration names, prints one line when it is ready, and runs until it gets
+SIGTERM or SIGINT (Ctrl+C). It then closes all sessions. A second signal ends them
+without waiting for their pages.
 
 The configuration is `~/.config/t1000/config.json` (or in `$XDG_CONFIG_HOME`), or
 the file you give with `--config FILE`. Everything in it is optional, and comments
@@ -65,6 +65,10 @@ are allowed:
     "listen": "127.0.0.1",       // See "Use it from other machines"
     "port": 0                    // 0: any free port
   },
+  "api": {
+    "socket": {"enabled": true},    // false: no socket for other programs
+    "websocket": {"enabled": false} // See "Use it from other programs"
+  },
   "plugins": [
     // Started in this order. A relative path starts at this file.
     {"path": "/opt/t1000/example.so", "config": {"what": "the plugin needs"}}
@@ -75,7 +79,7 @@ are allowed:
 | Exit code | Meaning |
 |---|---|
 | 0 | It was stopped by a signal |
-| 1 | A plugin did not load or start; the message says which and why |
+| 1 | A plugin or the public API did not start; the message says which and why |
 | 2 | Wrong arguments or configuration |
 | 3 | `libcef.so` is not the Alloy build T1000 was made for |
 
@@ -118,6 +122,19 @@ T1000 only listens on its own machine unless you name another address:
 
 T1000 speaks HTTP without TLS, so the token crosses the network readable. Put a
 proxy with TLS in front, or use a VPN or an SSH tunnel.
+
+## Use it from other programs
+
+Any program of the same user can connect to `$XDG_RUNTIME_DIR/t1000/api.sock`, call
+all commands and hear what happens. [docs/PUBLIC-API.md](docs/PUBLIC-API.md) describes
+the protocol, and [docs/examples/t1000_client.py](docs/examples/t1000_client.py) is a
+small client in Python. Only one T1000 of a user can offer the API at a time.
+
+Web pages and programs on other machines need a WebSocket, which is off unless you
+set `api.websocket.enabled`. T1000 then writes its address and an access token to
+`$XDG_RUNTIME_DIR/t1000/api.json`. `api.websocket` has the same keys as `mcp`:
+`listen`, `port`, `token_file`, `hosts` and `origins`, with the meaning described under
+"Use it from other machines" above. It has no TLS either.
 
 ## Write a plugin
 

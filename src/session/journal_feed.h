@@ -4,6 +4,7 @@
 #define T1000_SESSION_JOURNAL_FEED_H_
 
 #include <memory>
+#include <optional>
 
 #include "session/journal.h"
 #include "session/session_manager.h"
@@ -12,8 +13,9 @@
 
 namespace t1000 {
 
-// What the journal says about an event of the session manager.
-JournalEvent DescribeForJournal(const SessionEvent& event);
+// What the journal says about an event of the session manager. Nothing about
+// the cursor: only viewers care, and it changes all the time.
+std::optional<JournalEvent> DescribeForJournal(const SessionEvent& event);
 
 // Writes the manager's events into the journals from now on, and ends what is
 // shared in a session with the session.

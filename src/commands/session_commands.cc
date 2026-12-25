@@ -127,8 +127,15 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
-    manager->CloseSession(call.parameters["session"],
-                          Answer(std::move(reply), DescribeClosedSession));
+    manager->CloseSession(
+        call.parameters["session"],
+        [reply = std::move(reply)](const CloseResult& closed) {
+          CommandResult result = DescribeClosedSession(closed);
+          result.tells = [](const JournalEntry& entry) {
+            return entry.event.kind == "session.ended";
+          };
+          reply(result);
+        });
   };
   return command;
 }
@@ -165,8 +172,15 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
-    manager->CloseTab(call.parameters["tab"],
-                      Answer(std::move(reply), DescribeClosedTab));
+    const std::string tab = call.parameters["tab"];
+    manager->CloseTab(
+        tab, [tab, reply = std::move(reply)](const CloseResult& closed) {
+          CommandResult result = DescribeClosedTab(closed);
+          result.tells = [tab](const JournalEntry& entry) {
+            return entry.event.kind == "tab.ended" && entry.event.tab == tab;
+          };
+          reply(result);
+        });
   };
   return command;
 }

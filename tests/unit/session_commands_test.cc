@@ -222,12 +222,12 @@ TEST(DescribeJournalEntryTest, SaysHowALoadEnded) {
   event.tab = "t-1";
   event.status = 404;
   const Event loaded =
-      DescribeJournalEntry("s-1", {1, DescribeForJournal(event)});
+      DescribeJournalEntry("s-1", {1, *DescribeForJournal(event)});
   EXPECT_EQ(loaded.name, "page.loaded");
   EXPECT_EQ(loaded.data["status"], 404);
   event.status = -102;
   const Event failed =
-      DescribeJournalEntry("s-1", {2, DescribeForJournal(event)});
+      DescribeJournalEntry("s-1", {2, *DescribeForJournal(event)});
   EXPECT_EQ(failed.name, "page.failed");
   EXPECT_EQ(failed.data["error"], -102);
 }
@@ -239,7 +239,7 @@ TEST(DescribeJournalEntryTest, TellsOfPopups) {
   event.url = "http://a/";
   event.kind = SessionEvent::Kind::kPopupOffered;
   const Event offered =
-      DescribeJournalEntry("s-1", {1, DescribeForJournal(event)});
+      DescribeJournalEntry("s-1", {1, *DescribeForJournal(event)});
   EXPECT_EQ(offered.name, "popup.offered");
   EXPECT_EQ(offered.data, Json({{"session", "s-1"},
                                 {"tab", "t-1"},
@@ -248,7 +248,7 @@ TEST(DescribeJournalEntryTest, TellsOfPopups) {
                                 {"url", "http://a/"}}));
   event.kind = SessionEvent::Kind::kPopupEnded;
   const Event ended =
-      DescribeJournalEntry("s-1", {2, DescribeForJournal(event)});
+      DescribeJournalEntry("s-1", {2, *DescribeForJournal(event)});
   EXPECT_EQ(ended.name, "popup.ended");
   EXPECT_EQ(ended.data["popup"], "p-1");
 }

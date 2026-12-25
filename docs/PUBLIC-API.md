@@ -1,0 +1,339 @@
+# T1000's public API
+
+Any program can use a running T1000: open sessions, go to pages, and hear what
+happens. This document is all you need to write a client.
+[examples/t1000_client.py](examples/t1000_client.py) is a small one in Python that
+needs nothing else.
+
+**Protocol version 0 is unstable.** It may change with every release of T1000. The
+`hello` below tells a client whether it and T1000 understand each other.
+
+## Connect
+
+Programs on the same machine use a Unix socket. Web pages and programs on other
+machines use a WebSocket, if the operator has turned it on. The messages are the same.
+
+### The Unix socket
+
+`t1000 serve` listens on the Unix stream socket `$XDG_RUNTIME_DIR/t1000/api.sock`
+(`/run/user/UID/t1000/api.sock` if the variable is not set). There is no token: the
+socket is open to programs of the same user and to nobody else.
+
+Each message, in both directions, is one JSON object in UTF-8 with its length in
+front: 4 bytes, an unsigned number, most significant byte first. It counts the bytes
+of the JSON text only.
+
+```
+00 00 00 08  {"id":1}
+```
+
+### The WebSocket
+
+It is off unless `api.websocket.enabled` is `true` in T1000's configuration. T1000 then
+writes `$XDG_RUNTIME_DIR/t1000/api.json`, which only the user can read:
+
+```json
+{"url": "ws://127.0.0.1:41234/api", "token": "0f3a..."}
+```
+
+Both are new after every start, unless the configuration has a `port` and a
+`token_file`. T1000 has no TLS; a proxy can add it.
+
+Show the token in one of two ways:
+
+- in the header `Authorization: Bearer TOKEN` of the request that opens the WebSocket;
+- as `token` in the parameters of the `hello`, which web pages have to use because
+  they cannot set headers.
+
+Each message is one text frame, in both directions. T1000 sends no parts of messages
+but accepts them. A client that has not said `hello` 30 seconds after it connected is cut
+off, and at most 64 such clients can be there at a time: one more, and the oldest of them
+is cut off. T1000 sends a ping after about 2.5 minutes without a sign of life, and cuts the
+client off if nothing comes back for as long again. WebSocket libraries answer pings by
+themselves while you read.
+
+T1000 answers with an HTTP error instead of a WebSocket if something is wrong:
+
+| Status | Meaning |
+|---|---|
+| 401 | The token in the header is wrong |
+| 403 | `Host` is not a name of this machine that T1000 knows (`localhost`, `127.0.0.1`, `[::1]`, the configured `listen` and `hosts`), or `Origin` is there and is neither T1000's own address nor in the configured `origins` |
+| 404 | The path is not `/api` |
+| 426 | It is not a request for a WebSocket |
+
+| Close code | Meaning |
+|---|---|
+| 1001 | T1000 stops |
+| 1008 | There was an error in the first message, which was sent before |
+| 1009 | A message was too long |
+
+### Both
+
+A message to T1000 can have up to 64 MiB (67108864 bytes), and the `hello` up to
+64 KiB (65536 bytes). Messages from T1000 have no fixed limit.
+The arrays and objects in a message to T1000 can be up to 128 levels deep in each
+other, which includes the message itself.
+
+Keep the connection open in both directions as long as you want answers. T1000 takes
+the end of either direction for the end of the client.
+
+## Messages
+
+The messages have the shape of JSON-RPC 2.0. Ignore fields you do not know; T1000
+does the same.
+
+**Request**, from the client:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "method": "tab.goto",
+ "params": {"tab": "t-1", "url": "https://example.com/"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A string or an integer of your choice. The answer has the same one |
+| `method` | `hello`, `events.subscribe`, or the name of a command |
+| `params` | An object. Can be left out if it is empty |
+
+T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
+other, but gets no answer, not even an error. An `id` of `null` is not allowed. There
+are no batches.
+
+**Answer**, from T1000, with either `result` or `error`:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "result": {"status": 200, "title": "Example Domain"}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 7, "error": {"code": -32000,
+ "message": "There is no such tab. Use session.list to see the tabs, or open one with tab.open.",
+ "data": {"code": "unknown-tab"}}}
+```
+
+`result` is always an object. Requests start in the order you send them and run at the
+same time, so answers come in any order. If the next request needs the result of
+one, wait for its answer.
+
+**Event**, from T1000, without an `id`:
+
+```json
+{"jsonrpc": "2.0", "method": "event",
+ "params": {"name": "tab.crashed", "data": {"session": "s-1", "tab": "t-1"}}}
+```
+
+`event` is the only `method` T1000 sends. Ignore others.
+
+## Say hello
+
+The first message must be this request:
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "hello",
+ "params": {"versions": [0], "name": "my-viewer", "kind": "person"}}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `versions` | The protocol versions the client speaks, as integers |
+| `name` | What to call the client. Any text that is not empty |
+| `kind` | `agent` for a program that works by itself, `person` for one that a person uses |
+| `token` | Only for the WebSocket, if the token was not in the header |
+
+```json
+{"jsonrpc": "2.0", "id": 1, "result": {"version": 0, "unstable": true,
+ "t1000": "0.1.0", "features": ["commands", "events"], "caller": "my-viewer #3"}}
+```
+
+| Result | Meaning |
+|---|---|
+| `version` | The version to speak from now on: the newest that both know |
+| `unstable` | `true` if this version may still change |
+| `t1000` | The version of T1000 |
+| `features` | What this T1000 offers. `commands` and `events` are described here. Ignore names you do not know |
+| `caller` | The name of this connection inside T1000. No other connection has the same |
+
+If anything is wrong with the first message, T1000 answers with an error and closes
+the connection. Requests may follow the `hello` without waiting for its answer. A
+second `hello` is an error and changes nothing.
+
+## Commands
+
+Every command of T1000 and its plugins is a method, with its own parameters.
+`command.list` describes all there are:
+
+```json
+{"commands": [{"name": "tab.close",
+  "description": "Closes a tab and returns once it is gone. ...",
+  "schema": {"type": "object", "properties": {"tab": {"type": "string"}},
+             "required": ["tab"], "additionalProperties": false},
+  "audience": "agent"}]}
+```
+
+`schema` is the JSON Schema of `params`. `audience` says who the command is meant for:
+`agent` (agents, and people as well), `person` (people only) or `internal` (programs).
+It is a hint, and T1000 does not refuse calls by it.
+
+These belong to T1000 itself. A `?` marks a parameter that can be left out.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold` |
+| `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
+| `tab.open` | `session`, `width`?, `height`? | `tab` |
+| `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
+| `tab.resize` | `tab`, `width`, `height`, `scale`? | |
+| `tab.close` | `tab` | `forced` |
+| `popup.accept` | `popup`, `width`?, `height`? | `tab` |
+| `popup.refuse` | `popup` | |
+| `page.read` | `tab`, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use |
+| `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
+| `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
+| `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
+| `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
+| `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
+| `page.type` | `tab`, `text`, `read`? | |
+| `page.press` | `tab`, `keys`, `read`? | |
+| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
+| `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
+| `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
+| `download.read` | `session`, `download`, `offset`?, `size`? | `text` or `base64`, `offset`, `file_size`, and if there is more, `next_offset` |
+| `download.remove` | `session`, `download` | |
+| `files.answer` | `session`, `picker`, `files`: a list of `name`, `text` or `base64`, `type`? | `next` |
+| `files.refuse` | `session`, `picker` | |
+| `clipboard.read` | `session` | `text`, `html`, or `empty` |
+| `clipboard.write` | `session`, `text`, `html`? | |
+| `help.ask` | `session`, `reason` | As `help.status`. For agents |
+| `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |
+| `help.withdraw` | `session` | `state`. For agents |
+| `help.take` | `session` | As `help.status`. For people |
+| `help.give-back` | `session` | `state`. For people |
+| `blindfold.on` | `session` | `blindfold`: `true` |
+| `blindfold.off` | `session` | `blindfold`: `false` |
+| `command.list` | | `commands` |
+
+`session` and `tab` are handles: texts without further meaning. They are the same for
+all clients, and stay valid when the client that opened them leaves. `tabs` is a list
+of `tab`, `state` and `title`. A `state` is `starting`, `open` or `closing`.
+`protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
+`limits`, which describe how the session is locked in.
+
+`popup` is a handle as well, from the event `popup.offered`. `download` and `picker` are
+numbers in their session, from the events `download.started` and `filepicker.opened`.
+The descriptions in `command.list` say more about each command.
+
+All programs of a user see and use the same sessions. Close those you open: they do
+not end with your connection.
+
+## Help and the blindfold
+
+A person helps an agent that has asked: `help.take`, then the commands above, then
+`help.give-back`. Until then agents get the error `helping` when they act.
+
+While a session has a blindfold, agents get nothing of its pages, and nothing of that time
+afterwards. Commands that show something end as `blindfolded`; those that do something
+answer only with `not_told`. People see everything all the time.
+
+## Events
+
+```json
+{"jsonrpc": "2.0", "id": 2, "method": "events.subscribe",
+ "params": {"prefixes": ["session.", "tab."]}}
+```
+
+From then on the connection gets every event whose name starts with one of the
+prefixes. `""` stands for all events. Each `events.subscribe` replaces the one before,
+so an empty list ends the events. The result is `{}`. Without `events.subscribe` a
+connection gets no events.
+
+| Event | `data` |
+|---|---|
+| `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
+| `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
+| `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
+| `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
+| `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
+| `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
+| `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
+| `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
+| `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
+| `input.*` | `session`, `tab`, `by`, `by_kind`, and the parameters of what a person did with `page.act` and the like |
+| `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
+| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
+| `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Both have `"hidden": true` instead of `parameters`, `result` and `error` if a blindfold hides them |
+| `caller.gone` | `label`, `kind`. A connection to this API has ended |
+| `events.dropped` | `count`. See "Read all the time" |
+
+Plugins can add events, which start with the plugin's name. The `call.` events tell of
+all calls, whoever makes them. For calls through this API, `plugin` is `api`, and
+`label` is the `caller` of the `hello`.
+
+Events and answers come in the order in which T1000 learned of them. The
+`call.finished` of a call comes before its answer.
+
+## Read all the time
+
+T1000 never waits for a client, so read even when you expect nothing.
+
+- **Events:** if more than 1000 wait for a client, the oldest go. An `events.dropped`
+  comes in their place and says how many went. You get it whatever your prefixes are.
+- **Answers** are never dropped while the connection lasts. If 64 MiB or more already wait for a client when the
+  next message comes, T1000 closes the connection and writes the reason to its log.
+
+## Errors
+
+| Field of `error` | Meaning |
+|---|---|
+| `message` | What is wrong and what to do about it, for a person or an agent |
+| `data.code` | A short word that does not change. Programs should look at this |
+| `data.details` | More about it, if there is more |
+| `code` | A number, as JSON-RPC asks for it |
+
+| `code` | `data.code` | Meaning |
+|---|---|---|
+| -32700 | `not-json` | The message is not one JSON value in UTF-8 |
+| -32600 | `bad-message` | It is JSON, but not a request as described here |
+| -32601 | `unknown-command` | There is no such method |
+| -32602 | `bad-parameters` | `details.field` names the parameter, if it is one |
+| -32000 | Any other | See below |
+
+The `id` is `null` if T1000 cannot tell which request it is about.
+
+| `data.code` | Meaning | Afterwards |
+|---|---|---|
+| `hello-first` | The first message is not a `hello` | Closed |
+| `unsupported-version` | T1000 speaks none of the client's versions. `details.versions` has its own | Closed |
+| `wrong-user` | The client belongs to another user (Unix socket) | Closed |
+| `wrong-token` | The `hello` does not have the right token (WebSocket) | Closed |
+| `too-long` | The message is longer than allowed (Unix socket; the WebSocket has close code 1009) | Closed |
+| `shutting-down` | T1000 is about to end | Closed soon |
+
+"Closed" means that T1000 closes the connection after this answer. It also does so
+after any other error in the first message. It does not wait for you: if sending fails,
+read what is still there, which says why. Calls that are still running then go on, but
+their answers go nowhere. After all other errors the connection goes on.
+
+Commands have more codes. Those of the commands above:
+
+| Command | Codes |
+|---|---|
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping` |
+| `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
+| `tab.open`, `popup.accept` | `tab-failed` |
+| All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
+| `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
+| `page.screenshot` | `no-picture`, `picture-failed` |
+| `wait` | `timeout` |
+| `download.read`, `download.remove` | `unknown-download`, `not-complete` |
+| `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
+| `clipboard.write` | `too-large` |
+| `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `set-by-person`, `only-agents`, `only-people` |
+| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `url-rejected` |
+
+## The end
+
+- If a client leaves, what its calls have set in motion goes on, and the answers go
+  nowhere.
+- If T1000 stops, all open calls end with `shutting-down`, and then T1000 closes the
+  connections. Requests it has not read by then get no answer. The sessions are gone. Connect again once T1000 runs.
