@@ -42,6 +42,8 @@ class PageTree {
   bool stale() const { return stale_; }
   uint64_t document() const { return document_; }
   uint64_t geometry() const { return geometry_; }
+  // Grows with every update that changes the page.
+  uint64_t sequence() const { return sequence_; }
 
   // Nothing while the engine has not described the page yet, for example right
   // after a navigation.

@@ -644,5 +644,56 @@ TEST_F(SnapshotTest, SurvivesAPageNestedDeeperThanItsStack) {
   EXPECT_NE(Body().find("too deep to show them all"), std::string::npos);
 }
 
+// Finding one element.
+
+TEST_F(SnapshotTest, FindsAnElementAsItsLineTellsIt) {
+  Element email = New("textField", "Email");
+  email.node.value = "a@b.c";
+  Load({Named("link", "Save  draft"), Named("button", "Save"), email,
+        New("list", "", {New("listItem", "", {Text("One apple")})}),
+        Block(New("paragraph", "", {Text("All"), Text(" good")}))});
+  const auto find = [this](const std::string& role, const std::string& text) {
+    const auto found = FindElement(tree_, {role, text}, refs_);
+    return found ? found->text : "none";
+  };
+  EXPECT_EQ(find("", "Save"), "- link \"Save draft\" [ref=e1]");
+  EXPECT_EQ(find("button", "Save"), "- button \"Save\" [ref=e2]");
+  EXPECT_EQ(find("button", ""), "- button \"Save\" [ref=e2]");
+  EXPECT_EQ(find("link", "Save \n draft"), "- link \"Save draft\" [ref=e1]");
+  EXPECT_EQ(find("textbox", "a@b"), "- textbox \"Email\" [ref=e3]: \"a@b.c\"");
+  EXPECT_EQ(find("listitem", "apple"), "- listitem: One apple");
+  EXPECT_EQ(find("text", "All good"), "- text: All good");
+  EXPECT_EQ(find("button", "save"), "none") << "upper case matters";
+  EXPECT_EQ(find("button", "draft"), "none");
+  EXPECT_EQ(find("textField", "Email"), "none") << "that is Chromium's word";
+  EXPECT_EQ(FindElement(tree_, {"button", ""}, refs_)->ref, "e2");
+  EXPECT_EQ(FindElement(tree_, {"listitem", ""}, refs_)->ref, "");
+}
+
+TEST_F(SnapshotTest, FindsAnElementWithAVeryLongLine) {
+  Element email = New("textField", "Email");
+  email.node.placeholder = std::string(31000, 'x');
+  Load({email});
+  const auto found = FindElement(tree_, {"textbox", "Email"}, refs_);
+  ASSERT_TRUE(found);
+  EXPECT_TRUE(found->text.starts_with("- textbox \"Email\" [ref=e1]"));
+}
+
+TEST_F(SnapshotTest, FindsNothingWithoutAPage) {
+  EXPECT_FALSE(FindElement(tree_, {"", ""}, refs_));
+}
+
+TEST_F(SnapshotTest, DescribesAnElementInFull) {
+  Load({New("main", "",
+            {Named("heading", "Orders"), Text(std::string(40000, 'x'))})});
+  Body();
+  const std::string text =
+      DescribeElement(tree_, refs_.Resolve(tree_, "e1").place, refs_);
+  EXPECT_TRUE(text.starts_with(
+      "- main [ref=e1]\n  - heading \"Orders\" [ref=e2]\n  - text: xxx"))
+      << text.substr(0, 100);
+  EXPECT_GT(text.size(), 40000u);
+}
+
 }  // namespace
 }  // namespace t1000

@@ -112,6 +112,7 @@ inline void PrintTo(SessionEvent::Kind kind, std::ostream* out) {
     T1000_PRINT_NAME(SessionEvent::Kind, kPopupOffered);
     T1000_PRINT_NAME(SessionEvent::Kind, kPopupEnded);
     T1000_PRINT_NAME(SessionEvent::Kind, kCursorChanged);
+    T1000_PRINT_NAME(SessionEvent::Kind, kPageLoaded);
   }
 }
 

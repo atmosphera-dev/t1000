@@ -99,8 +99,8 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   Engine(0).OnClosed("closed");
   Run();
   EXPECT_EQ(closed.value(), Json({{"forced", false}}));
-  EXPECT_EQ(EventNames(),
-            (std::vector<std::string>{"tab.ended", "session.ended"}));
+  EXPECT_EQ(EventNames(), (std::vector<std::string>{"page.loaded", "tab.ended",
+                                                    "session.ended"}));
   EXPECT_EQ(Call("session.close", {{"session", session}}).code(), "");
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
 }
@@ -274,6 +274,21 @@ TEST(DescribeSessionEventTest, TellsOfPopupsAndTheCursor) {
   EXPECT_EQ(DescribeSessionEvent(event).name, "popup.ended");
   EXPECT_EQ(DescribeSessionEvent(event).data,
             Json({{"session", "s-1"}, {"tab", "t-1"}, {"popup", "p-1"}}));
+}
+
+TEST(DescribeSessionEventTest, SaysHowALoadEnded) {
+  SessionEvent event;
+  event.kind = SessionEvent::Kind::kPageLoaded;
+  event.session = "s-1";
+  event.tab = "t-1";
+  event.status = 404;
+  EXPECT_EQ(DescribeSessionEvent(event).name, "page.loaded");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
+            Json({{"session", "s-1"}, {"tab", "t-1"}, {"status", 404}}));
+  event.status = -102;
+  EXPECT_EQ(DescribeSessionEvent(event).name, "page.failed");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
+            Json({{"session", "s-1"}, {"tab", "t-1"}, {"error", -102}}));
 }
 
 TEST(DescribeSessionsTest, NamesEveryState) {

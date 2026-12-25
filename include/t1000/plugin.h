@@ -231,6 +231,10 @@ typedef struct t1000_host_api {
    *   popup.offered   {session, tab, popup, url}: the page in that tab opened a
    *                   window, which waits to be accepted or refused.
    *   popup.ended     {session, tab, popup}: it is gone before anybody decided.
+   *   page.loaded     {session, tab, status}: a page has loaded, also one that
+   *                   nobody asked for. The status is that of HTTP, or 0.
+   *   page.failed     {session, tab, error}: a page could not be loaded. The
+   *                   error is the browser's, a negative number.
    *   call.started    {call, plugin, caller, command, parameters}: somebody
    *                   called a command, through the plugin with this ID. The
    *                   caller is {label, kind}, with the kind "agent" or

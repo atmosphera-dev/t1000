@@ -395,6 +395,11 @@ Event DescribeSessionEvent(const SessionEvent& event) {
     case SessionEvent::Kind::kPopupEnded:
       data["popup"] = event.popup;
       return {"popup.ended", std::move(data)};
+    case SessionEvent::Kind::kPageLoaded: {
+      const bool failed = event.status < 0;
+      data[failed ? "error" : "status"] = event.status;
+      return {failed ? "page.failed" : "page.loaded", std::move(data)};
+    }
     case SessionEvent::Kind::kTabEnded:
     case SessionEvent::Kind::kSessionEnded:
       break;

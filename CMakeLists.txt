@@ -71,7 +71,11 @@ add_library(t1000_core STATIC
   src/serve/service.cc
   src/serve/stop_signals.cc
   src/session/ids.cc
+  src/session/journal.cc
+  src/session/journal_feed.cc
   src/session/session_manager.cc
+  src/session/sharing.cc
+  src/session/waiting.cc
 )
 target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
 target_link_libraries(t1000_core PUBLIC

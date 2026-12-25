@@ -16,7 +16,9 @@
 #include "files/session_files.h"
 #include "input/tab_input.h"
 #include "page/actions.h"
+#include "page/refs.h"
 #include "page/snapshot.h"
+#include "page/tree.h"
 
 namespace t1000 {
 
@@ -144,6 +146,9 @@ enum class PageError {
 struct ReadPageResult {
   std::optional<PageError> error;
   std::string text;  // See page/snapshot.h.
+  // Grows with every change of the tab's page. 0 while there is no page, also
+  // between one page and the next.
+  uint64_t page_state = 0;
 };
 
 struct LocateResult {
@@ -154,6 +159,24 @@ struct LocateResult {
   std::optional<PageRect> bounds;
   std::optional<PageRect> in_view;
 };
+
+// Following a page.
+
+// Valid for the length of a call.
+struct PageView {
+  const PageTree& tree;  // Not stale, and has a root.
+  ElementRefs& refs;     // To tell somebody about elements.
+  // What a reference stands for now.
+  std::function<RefResult(const std::string& ref)> resolve;
+  // All of the page is here, as far as the engine tells. Otherwise something
+  // may be missing that is on the page.
+  bool known = false;
+  bool loading = false;
+};
+
+using PageFollowerId = uint64_t;
+// Returns true when it has seen enough.
+using PageFollower = std::function<bool(const PageView&)>;
 
 // Seeing a tab.
 
@@ -220,11 +243,18 @@ struct SessionEvent {
     // An undecided popup is gone: it closed itself, or the page that opened it
     // is gone or went elsewhere.
     kPopupEnded,
+    // A load has ended, asked for or started by the page itself. Not told if it
+    // was aborted, for example by a download, or crashed.
+    kPageLoaded,
     kCursorChanged,  // Over the tab.
   };
   Kind kind = Kind::kSessionEnded;
   std::string session;
   std::string tab;  // Empty for kSessionEnded. The opener of a popup.
+  // In which it happened, see SessionManager::StampEvents().
+  uint64_t period = 0;
+  // For kPageLoaded, as in NavigationResult: a negative one is an error.
+  int status = 0;
   // For kTabEnded and kSessionEnded:
   EndReason reason = EndReason::kClosed;
   std::string engine_reason;
