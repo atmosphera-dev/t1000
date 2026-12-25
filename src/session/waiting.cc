@@ -13,8 +13,9 @@ struct Wait {
   Caller caller;
   WaitOptions options;
   std::function<void(const WaitResult&)> done;
-  uint64_t period = 0;       // When it started. See Sharing.
-  uint64_t help_number = 0;  // Of the request it waits for.
+  uint64_t period = 0;  // When it started. See Sharing.
+  // The request whose end it waits for. Null if there was none.
+  std::shared_ptr<const Sharing::HelpRequest> help;
   std::optional<TaskQueue::TaskId> timer;
   std::optional<PageFollowerId> follower;
   WaitResult result;
@@ -121,7 +122,7 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     wait.options = options;
     wait.done = std::move(done);
     wait.period = sharing_->Period(options.session);
-    wait.help_number = sharing_->Help(caller, options.session).number;
+    wait.help = sharing_->LatestHelp(options.session);
     if (LookAtSession(wait)) {
       Finish(id);
       return id;
@@ -170,12 +171,11 @@ class Waits::State final : public std::enable_shared_from_this<State> {
                                  wait.period);
   }
 
-  // Help() leaves out what a blindfold hides now.
-  HelpInfo HideActions(const Wait& wait, HelpInfo help) const {
-    const std::string& session = wait.options.session;
-    return sharing_->Check(wait.caller, session, SessionUse::kSee)
-               ? sharing_->Help(wait.caller, session, wait.help_number)
-               : help;
+  // Without what a blindfold hides now.
+  HelpInfo HelpFor(const Wait& wait) const {
+    return wait.help
+               ? sharing_->Help(wait.caller, wait.options.session, *wait.help)
+               : HelpInfo();
   }
 
   // Everything but the page. True if the wait is over.
@@ -189,18 +189,18 @@ class Waits::State final : public std::enable_shared_from_this<State> {
       wait.result.outcome = WaitOutcome::kFound;
       return true;
     }
-    if (journals_->HasEnded(session)) {
-      wait.result.outcome = WaitOutcome::kSessionEnded;
-      return true;
-    }
-    if (wait.options.what == WaitFor::kHelpEnded) {
-      const HelpInfo help =
-          sharing_->Help(wait.caller, session, wait.help_number);
-      if (!IsOpen(help) || help.number != wait.help_number) {
+    const bool ended = journals_->HasEnded(session);
+    if (wait.options.what == WaitFor::kHelpEnded && (wait.help || !ended)) {
+      const HelpInfo help = HelpFor(wait);
+      if (!IsOpen(help)) {
         wait.result.outcome = WaitOutcome::kFound;
         wait.result.help = help;
         return true;
       }
+    }
+    if (ended) {
+      wait.result.outcome = WaitOutcome::kSessionEnded;
+      return true;
     }
     return false;
   }
@@ -286,7 +286,7 @@ class Waits::State final : public std::enable_shared_from_this<State> {
         result = {};
         result.outcome = WaitOutcome::kBlindfolded;
       } else if (result.help) {
-        result.help = state->HideActions(wait, std::move(*result.help));
+        result.help = state->HelpFor(wait);
       }
       wait.done(result);
     });

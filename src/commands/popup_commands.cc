@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 
+#include "commands/acting.h"
 #include "commands/schema_parts.h"
 #include "commands/session_commands.h"
 #include "commands/session_problems.h"
@@ -30,15 +31,19 @@ CommandDefinition AcceptCommand(const SessionServices& services) {
                     {"height", SizeProperty("Height", standard.height)}},
                    {"popup"});
   command.page_use = PageUse::kAct;
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 const CommandDone& reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     TabOptions options;
     options.width = call.parameters.value("width", options.width);
     options.height = call.parameters.value("height", options.height);
-    manager->AcceptPopup(call.parameters["popup"], options,
-                         [reply](const OpenTabResult& opened) {
-                           reply(DescribeOpenedTab(opened));
-                         });
+    Act(services, call, reply,
+        [popup = call.parameters["popup"], options,
+         reply](SessionActions& actions) {
+          actions.AcceptPopup(popup, options,
+                              [reply](const OpenTabResult& opened) {
+                                reply(DescribeOpenedTab(opened));
+                              });
+        });
   };
   return command;
 }
@@ -52,11 +57,13 @@ CommandDefinition RefuseCommand(const SessionServices& services) {
       "nobody decides about ends with the page that opened it.";
   command.schema = ObjectSchema({{"popup", PopupProperty()}}, {"popup"});
   command.page_use = PageUse::kAct;
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 const CommandDone& reply) {
-    manager->RefusePopup(
-        call.parameters["popup"], [reply](const CloseResult& closed) {
-          reply(closed.known ? Succeeded(Json::object()) : UnknownPopup());
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    Act(services, call, reply,
+        [popup = call.parameters["popup"], reply](SessionActions& actions) {
+          actions.RefusePopup(popup, [reply](const CloseResult& closed) {
+            reply(closed.known ? Succeeded(Json::object()) : UnknownPopup());
+          });
         });
   };
   return command;

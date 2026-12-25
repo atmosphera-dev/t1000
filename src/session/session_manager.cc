@@ -155,7 +155,8 @@ NavigationResult Unfinished(NavigationOutcome outcome) {
 
 // Used on the core thread only, except NewId(). Completions and events are
 // posted, so none of them runs while this is changing.
-class SessionManager::State final : public std::enable_shared_from_this<State> {
+class SessionManager::State final : public SessionActions,
+                                    public std::enable_shared_from_this<State> {
  public:
   State(std::shared_ptr<TaskQueue> core,
         std::shared_ptr<Engine> engine,
@@ -244,7 +245,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void AcceptPopup(const std::string& handle,
                    const TabOptions& options,
-                   OpenTabDone done) {
+                   OpenTabDone done) override {
     const auto found = popups_.find(handle);
     if (found == popups_.end()) {
       return RefuseTab(ended_.contains(handle) ? OpenTabError::kClosed
@@ -266,7 +267,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
              });
   }
 
-  void RefusePopup(const std::string& handle, const CloseDone& done) {
+  void RefusePopup(const std::string& handle, const CloseDone& done) override {
     const auto found = popups_.find(handle);
     if (found == popups_.end()) {
       return Report(done, CloseResult{ended_.contains(handle), false});
@@ -281,7 +282,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void ResizeTab(const std::string& handle,
                  const ViewSize& size,
-                 ResizeDone done) {
+                 ResizeDone done) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, ResizeTabResult{ended_.contains(handle)
@@ -303,7 +304,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void GoToUrl(const std::string& handle,
                const std::string& url,
-               NavigationDone done) {
+               NavigationDone done) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, Unfinished(ended_.contains(handle)
@@ -324,21 +325,24 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     tab->requests[request] = std::move(done);
   }
 
-  void AgentActed(const std::string& handle) {
+  void AgentActs(const std::string& handle) override {
     const auto [session, tab] = FindTab(handle);
     if (tab) {
       session->files->OnActed(tab->view, false);
     }
   }
 
-  void GetFiles(const std::string& handle, const FilesDone& done) {
+  std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
     Session* const session = FindSession(handle);
-    std::shared_ptr<SessionFiles> files;
-    if (session && session->state == LifeState::kOpen) {
-      session->last_use = core_->Now();
-      files = session->files;
+    if (!session || session->state != LifeState::kOpen) {
+      return nullptr;
     }
-    Report(done, std::move(files));
+    session->last_use = core_->Now();
+    return session->files;
+  }
+
+  void GetFiles(const std::string& handle, const FilesDone& done) {
+    Report(done, FilesOf(handle));
   }
 
   void EmptyPrivateClipboard(const std::string& handle) {
@@ -412,7 +416,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void SendInput(const std::string& handle,
                  const std::string& caller,
                  const TabInput& input,
-                 const InputDone& done) {
+                 const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
@@ -425,7 +429,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void ActOnElement(const std::string& handle,
                     const std::string& caller,
                     const ElementOperation& operation,
-                    const InputDone& done) {
+                    const InputDone& done) override {
     if (!IsInputText(operation.value)) {
       return Report(done, InputResult{InputError::kBadInput,
                                       "the value is too long or not UTF-8"});
@@ -438,6 +442,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void ReleaseInput(const std::string& handle, const std::string& caller) {
     if (Session* const session = FindSession(handle)) {
       session->input->ReleaseCaller(caller);
+    }
+  }
+
+  void ReleaseAllInput(const std::string& caller) {
+    for (auto& [handle, session] : sessions_) {
+      session.input->ReleaseCaller(caller);
     }
   }
 
@@ -1736,8 +1746,8 @@ void SessionManager::GoToUrl(const std::string& tab,
   });
 }
 
-void SessionManager::AgentActed(const std::string& tab) {
-  core_->Post([state = state_, tab] { state->AgentActed(tab); });
+void SessionManager::Do(std::function<void(SessionActions&)> work) {
+  core_->Post([state = state_, work = std::move(work)] { work(*state); });
 }
 
 void SessionManager::GetFiles(const std::string& session, FilesDone done) {
@@ -1747,8 +1757,7 @@ void SessionManager::GetFiles(const std::string& session, FilesDone done) {
 }
 
 void SessionManager::EmptyPrivateClipboard(const std::string& session) {
-  core_->Post(
-      [state = state_, session] { state->EmptyPrivateClipboard(session); });
+  state_->EmptyPrivateClipboard(session);
 }
 
 void SessionManager::ReadPage(const std::string& tab,
@@ -1813,10 +1822,12 @@ void SessionManager::ActOnElement(const std::string& tab,
 
 void SessionManager::ExcludeInput(
     const std::string& session,
-    std::function<bool(const std::string&)> excluded) {
-  core_->Post([state = state_, session, excluded = std::move(excluded)] {
-    state->ExcludeInput(session, excluded);
-  });
+    const std::function<bool(const std::string&)>& excluded) {
+  state_->ExcludeInput(session, excluded);
+}
+
+void SessionManager::ReleaseAllInput(const std::string& caller) {
+  state_->ReleaseAllInput(caller);
 }
 
 void SessionManager::ReleaseInput(const std::string& session,

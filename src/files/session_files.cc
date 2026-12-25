@@ -182,18 +182,16 @@ std::optional<ClipboardError> SessionFiles::WriteClipboard(
     return ClipboardError::kTooLarge;
   }
   if (!ended_) {
-    const uint64_t now = callbacks_.period();
-    SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents), {now, now},
+    SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents), Now(),
                  caller.kind == CallerKind::kAgent);
   }
   return std::nullopt;
 }
 
 void SessionFiles::EmptyPrivateClipboard() {
-  const uint64_t now = callbacks_.period();
   for (const auto& [name, buffer] : clipboard_) {
     if (IsPrivate(buffer.periods)) {
-      SetClipboard(name, {}, {now, now});
+      SetClipboard(name, {}, Now());
     }
   }
 }
@@ -209,9 +207,7 @@ void SessionFiles::OnActed(EngineViewId view, bool by_person) {
   }
   tab->second.person_was_last = by_person;
   if (!by_person) {
-    for (auto& [name, buffer] : clipboard_) {
-      buffer.agent_views.insert(view);
-    }
+    tab->second.last_agents_act = ++agents_acts_;
   }
 }
 
@@ -326,7 +322,7 @@ void SessionFiles::OnFilePickerGone(EngineViewId view, uint64_t request) {
   }
 }
 
-std::optional<uint64_t> SessionFiles::OnClipboardOffer(
+std::optional<CopyStart> SessionFiles::OnClipboardOffer(
     EngineViewId view,
     const ClipboardOffer& offer) {
   if (ended_) {
@@ -342,23 +338,24 @@ std::optional<uint64_t> SessionFiles::OnClipboardOffer(
     return std::nullopt;
   }
   arriving_ += offer.size;
-  return callbacks_.period();
+  return Now();
 }
 
-void SessionFiles::OnClipboardWrite(EngineViewId view,
+bool SessionFiles::OnClipboardWrite(EngineViewId view,
                                     const ClipboardOffer& offer,
                                     ClipboardContents contents,
-                                    uint64_t began) {
+                                    const CopyStart& start) {
   arriving_ -= offer.size;
-  const Periods periods{began, callbacks_.period()};
-  // See EmptyPrivateClipboard(): this one comes too late.
-  if (ended_ || (IsPrivate(periods) && !IsBlindfolded(periods.last))) {
-    return;
+  // It belongs to the period in which it began. If that is over, so is what the
+  // clipboard had from it, and another person may be here by now.
+  if (ended_ || start.period != callbacks_.period()) {
+    return false;
   }
   if (offer.buffer == ClipboardBuffer::kCopyPaste) {
-    Tell("clipboard.written", TabOf(view), DescribeOffer(offer), periods);
+    Tell("clipboard.written", TabOf(view), DescribeOffer(offer));
   }
-  SetClipboard(offer.buffer, std::move(contents), periods);
+  SetClipboard(offer.buffer, std::move(contents), start);
+  return true;
 }
 
 void SessionFiles::OnClipboardLost(const ClipboardOffer& offer) {
@@ -431,13 +428,17 @@ const SessionFiles::Picker* SessionFiles::FindPicker(const Caller& caller,
              : nullptr;
 }
 
+CopyStart SessionFiles::Now() const {
+  return {callbacks_.period(), agents_acts_};
+}
+
 bool SessionFiles::MayPaste(EngineViewId view, const Buffer& buffer) const {
   if (!IsPrivate(buffer.periods) || buffer.is_from_agent) {
     return true;
   }
   const auto tab = tabs_.find(view);
   return tab != tabs_.end() && tab->second.person_was_last &&
-         !buffer.agent_views.contains(view);
+         tab->second.last_agents_act <= buffer.agents_acts;
 }
 
 bool SessionFiles::AfterStep(const std::string& download, bool worked) {
@@ -472,13 +473,13 @@ SessionFiles::Picker SessionFiles::TakePicker(PickerId id,
 
 void SessionFiles::SetClipboard(ClipboardBuffer name,
                                 ClipboardContents contents,
-                                const Periods& periods,
+                                const CopyStart& start,
                                 bool is_from_agent) {
   Buffer& buffer = clipboard_.at(name);
   buffer.contents = std::move(contents);
-  buffer.periods = periods;
+  buffer.periods = {start.period, start.period};
   buffer.is_from_agent = is_from_agent;
-  buffer.agent_views.clear();
+  buffer.agents_acts = start.agents_acts;
   ++buffer.version;
   callbacks_.clipboard_changed();
 }
