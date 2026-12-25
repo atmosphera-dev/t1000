@@ -157,6 +157,7 @@ TEST_F(FeedTest, ResizesATabToAnotherScale) {
   Follower follower(FeedOf(tab));
   EXPECT_TRUE(EndedAs(GoTo(tab, "/quarters"), NavigationOutcome::kLoaded));
   const FeedPicture before = follower.WaitFor(ShowsQuarters);
+  ASSERT_TRUE(before.page);
   EXPECT_EQ(before.page->info().width, 900);
   EXPECT_EQ(before.page->info().height, 750);
   EXPECT_TRUE(WaitForTitle(tab, "600x500@1.5"));
@@ -170,6 +171,9 @@ TEST_F(FeedTest, ResizesATabToAnotherScale) {
   EXPECT_EQ(after.picture.page->info().height, 600);
   EXPECT_EQ(after.picture.page->info().scale, 2);
   EXPECT_TRUE(WaitForTitle(tab, "400x300@2"));
+  Pending<ResizeTabResult> unchanged;
+  manager_->ResizeTab(tab, {400, 300, 2}, unchanged.Function());
+  EXPECT_FALSE(unchanged.Get().error) << "the same size once more";
   if (!ShowsQuarters(after.picture)) {
     follower.WaitFor([](const FeedPicture& picture) {
       return !picture.stale && ShowsQuarters(picture);
