@@ -30,14 +30,14 @@ class SessionCall final : public GuardedCall {
       : services_(services),
         caller_(call.caller),
         for_plugin_(call.for_plugin),
-        names_tab_(!TextOf(call.parameters, "tab").empty()),
+        tab_(TextOf(call.parameters, "tab")),
+        names_tab_(!tab_.empty()),
         names_popup_(!TextOf(call.parameters, "popup").empty()),
         names_session_(!TextOf(call.parameters, "session").empty()),
-        session_(
-            services.manager->SessionOf(TextOf(call.parameters,
-                                               names_tab_     ? "tab"
-                                               : names_popup_ ? "popup"
-                                                              : "session"))),
+        session_(services.manager->SessionOf(
+            names_tab_
+                ? tab_
+                : TextOf(call.parameters, names_popup_ ? "popup" : "session"))),
         period_(PeriodNow()) {
     if (!session_.empty()) {
       services_.told->Meet(caller_, session_);
@@ -71,6 +71,9 @@ class SessionCall final : public GuardedCall {
     }
     if (use == PageUse::kAct) {
       services_.told->Act(caller_, session_);
+      if (caller_.kind == CallerKind::kAgent && names_tab_) {
+        services_.manager->AgentActed(tab_);
+      }
     }
     return std::nullopt;
   }
@@ -135,6 +138,7 @@ class SessionCall final : public GuardedCall {
   const SessionServices services_;
   const Caller caller_;
   const bool for_plugin_;
+  const std::string tab_;
   const bool names_tab_;
   const bool names_popup_;
   const bool names_session_;

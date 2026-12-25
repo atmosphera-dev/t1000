@@ -264,6 +264,29 @@ TEST_F(AfterBlindfoldTest, OnlyAPersonPastesWhatWasCopiedUnderIt) {
   EXPECT_FALSE(Has(AllForAgents(before), kSecret));
 }
 
+// Each of them can make a page read the clipboard.
+TEST_F(AfterBlindfoldTest, WhateverAnAgentDoesToATabCounts) {
+  const std::vector<std::pair<std::string, Json>> all = {
+      {"tab.goto", {{"url", "http://a/reads"}}},
+      {"tab.resize", {{"width", 390}, {"height", 844}}},
+      {"page.scroll", {{"down", 100}}},
+  };
+  Blindfold(true);
+  for (auto [command, parameters] : all) {
+    parameters["tab"] = tab_;
+    Press(kPerson);
+    Copy(kSecret);
+    EXPECT_EQ(Pasted(), kSecret);
+    CallAs(kPerson, command, parameters);
+    EXPECT_EQ(Pasted(), kSecret) << command;
+    Ask(command, parameters);
+    EXPECT_EQ(Pasted(), "") << command;
+    Load("Shop");
+    Draw(1280, 800);
+    AcceptInput();
+  }
+}
+
 TEST_F(AfterBlindfoldTest, AnAgentPastesWhatItWroteUnderIt) {
   Blindfold(true);
   Ask("clipboard.write", In({{"text", "mine"}}));

@@ -464,8 +464,10 @@ A message with wrong parameters is not told about in this way. While you write a
 send an `id`: then you get an answer, once the browser has taken the input.
 
 What still waited is then dropped too, and held keys and buttons are let go of: `lost` is how
-many messages that were. The codes are those of `page.click` below, and `helping` for an
-agent while a person helps.
+many messages that were. With the code `page-changed` it is only this one that is lost: the
+input behind it goes on to the new page, and what is held stays down, unless it was the
+release of a key or a button that was lost. The codes are those of `page.click` below, and
+`helping` for an agent while a person helps.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed

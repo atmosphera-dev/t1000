@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "api/packet.h"
@@ -66,6 +67,8 @@ class InputNotes {
   explicit InputNotes(Write write) : write_(std::move(write)) {}
 
   // Something has got through to |tab| that was sent in |period| (see Sharing).
+  // A click or a drag belongs to the one in which the button went down, as it
+  // tells where that was.
   void Add(uint64_t period, const std::string& tab, const LiveAction& action);
   // Nothing is held any more, although nobody has let go of it.
   void LetGo();
@@ -79,7 +82,13 @@ class InputNotes {
   void AddText(const std::string& text);
   // Goes on with |kind|, or starts it.
   void Begin(const std::string& kind);
+  // What is held in |tab_|.
   std::string Held() const;
+
+  struct Press {
+    uint64_t period = 0;
+    ViewPoint point;
+  };
 
   const Write write_;
   uint64_t period_ = 0;
@@ -89,8 +98,9 @@ class InputNotes {
   int64_t right_ = 0;  // Of a wheel.
   int64_t down_ = 0;
   int times_ = 0;  // Of a key.
-  std::set<std::string> held_;
-  std::map<MouseButton, ViewPoint> pressed_;
+  // These by tab.
+  std::map<std::string, std::set<std::string>> held_;
+  std::map<std::pair<std::string, MouseButton>, Press> pressed_;
 };
 
 // The input of one client to one session, in the order it came. One thing is
@@ -145,10 +155,21 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   void Send(const Item& item, std::function<void(const InputResult&)> done);
   void Done(const Item& item, uint64_t period, const InputResult& result);
   void Fail(const Item& item, const CommandResult& problem, bool drops_others);
-  // Knows about keys that only the ones held before give their meaning.
-  LiveAction Resolve(LiveAction action);
+  // What the client holds in one tab.
+  struct Held {
+    // Keys by their native code, and buttons. Until their release has got
+    // through.
+    std::map<int, KeyInput> keys;
+    std::set<MouseButton> buttons;
+    bool alt_graph = false;
+  };
+
+  // Knows about keys that only the ones held before in |tab| give their
+  // meaning.
+  LiveAction Resolve(const std::string& tab, LiveAction action);
   // A key or a button is up again.
-  void Released(const LiveAction& action);
+  void Released(const std::string& tab, const LiveAction& action);
+  // Lets go of everything in all tabs.
   void LetGo();
 
   const SessionServices services_;
@@ -160,11 +181,7 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   std::string pasting_in_;  // The tab that may not have the text yet, or "".
   uint64_t pastes_ = 0;
   bool advancing_ = false;
-  // What the client holds: keys by their native code, and buttons. Until their
-  // release has got through.
-  std::map<int, KeyInput> held_keys_;
-  std::set<MouseButton> held_buttons_;
-  bool alt_graph_ = false;
+  std::map<std::string, Held> held_;  // By tab.
   // What a wheel has turned besides whole pixels.
   double rest_right_ = 0;
   double rest_down_ = 0;

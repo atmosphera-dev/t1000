@@ -64,8 +64,9 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
-  // An agent is about to do something other than input that the tab's page can
-  // answer by reading the clipboard, see SessionFiles. Input counts by itself.
+  // An agent is about to do something that the tab's page can answer by reading
+  // the clipboard, see SessionFiles. SessionGuard says so for all commands that
+  // act on a tab. Input counts once more when it gets to the page.
   void AgentActed(const std::string& tab);
 
   // The downloads, file pickers and clipboard of an open session, or null. Use
