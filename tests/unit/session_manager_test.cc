@@ -2187,14 +2187,74 @@ TEST_F(PageInputTest, ChoosesInADropDownList) {
                    "default main/4", "collapse main/2"}));
 }
 
-TEST_F(PageInputTest, SelectsAllWithTheKeyboard) {
-  LoadWith({Make(2, "textField", "Name").With([](PageNode& node) {
-    node.states = {"editable", "focusable"};
-  })});
-  Read();
+// A page with a field, for text that follows an action on it.
+class PageFieldTest : public PageInputTest {
+ protected:
+  void SetUp() override {
+    PageInputTest::SetUp();
+    LoadWith({Field()});
+    Read();
+  }
+
+  static Element Field() {
+    return Make(2, "textField", "Name").With([](PageNode& node) {
+      node.states = {"editable", "focusable"};
+    });
+  }
+
+  // The page says that this node has the focus.
+  void Focus(int32_t node) {
+    Element root = Make(1, "rootWebArea", "", {Field()});
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
+    update.focused = true;
+    update.frames[0].focus = node;
+    Send(update);
+  }
+};
+
+TEST_F(PageFieldTest, SelectsAllWithTheKeyboard) {
   const auto answer = Act(ElementAction::kSelectText);
+  EXPECT_EQ(AcceptAll(), Calls{"focus main/2"}) << "keys could be there first";
+  Focus(1);
+  EXPECT_EQ(AcceptAll(), Calls{"focus main/2"});
+  Focus(2);
   EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "key down 17 C",
                                 "key down 65 C", "key up 65 C", "key up 17"}));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageFieldTest, TextWaitsForTheFocus) {
+  for (const ElementAction action :
+       {ElementAction::kPress, ElementAction::kFocus}) {
+    Focus(1);
+    const size_t before = AcceptAll().size();
+    const auto answer = Act(action);
+    const auto text = SendTo(tab_, TypeText{"a"});
+    EXPECT_EQ(AcceptAll().size(), before + 1);
+    EXPECT_FALSE(answer);
+    Focus(2);
+    EXPECT_EQ(AcceptAll().back(), "text a");
+    EXPECT_FALSE(answer->error);
+    EXPECT_FALSE(text->error);
+  }
+}
+
+TEST_F(PageFieldTest, GoesOnIfThePagePutsTheFocusElsewhere) {
+  const auto answer = Act(ElementAction::kPress);
+  AcceptAll();
+  Pass(std::chrono::milliseconds(999));
+  EXPECT_FALSE(answer);
+  Pass(std::chrono::milliseconds(1));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageFieldTest, GoesOnIfTheFieldIsGone) {
+  const auto answer = Act(ElementAction::kPress);
+  AcceptAll();
+  Describe(1, {Make(3, "button", "Stop")});
+  ASSERT_TRUE(answer);
   EXPECT_FALSE(answer->error);
 }
 
