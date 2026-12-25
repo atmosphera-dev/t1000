@@ -19,7 +19,7 @@ restart. The build puts it into `build/rust/release/`.
 | Claude Code | `claude mcp add t1000 -- /path/to/t1000-mcp-stdio` |
 | Codex | `codex mcp add t1000 -- /path/to/t1000-mcp-stdio` |
 | Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}` |
-| OpenCode | In `opencode.json`: `{"mcp": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"]}}}` |
+| OpenCode 2 | `opencode mcp add t1000 --global -- /path/to/t1000-mcp-stdio`, or in `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"]}}}}` |
 
 A client that speaks Streamable HTTP can connect directly. For a fixed address and
 token, set `mcp.port` and `mcp.token_file` in the

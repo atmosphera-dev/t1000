@@ -513,10 +513,11 @@ class Teller {
 // Turns items into lines, up to the limits.
 class Writer {
  public:
-  Writer(const SnapshotOptions& options,
+  Writer(const PageTree& tree,
+         const SnapshotOptions& options,
          const NodePlace& asked,
          ElementRefs& refs)
-      : options_(options), asked_(asked), refs_(refs) {}
+      : tree_(tree), options_(options), asked_(asked), refs_(refs) {}
 
   void Write(const Items& items, size_t depth = 0) {
     if (options_.max_depth > 0 && depth >= options_.max_depth) {
@@ -582,6 +583,9 @@ class Writer {
     }
     written_ += size;
     text_ += line + "\n";
+    if (item.wants_ref) {
+      refs_.Told(tree_, item.place);
+    }
   }
 
  private:
@@ -610,7 +614,7 @@ class Writer {
       value = Text(item, &cut);
     }
     if (item.wants_ref) {
-      line += " [ref=" + refs_.RefFor(item.place) + "]";
+      line += " [ref=" + refs_.RefFor(tree_, item.place) + "]";
     }
     for (const std::string& state : item.states) {
       line += " [" + state + "]";
@@ -646,6 +650,7 @@ class Writer {
     return std::string(start) + "...";
   }
 
+  const PageTree& tree_;
   const SnapshotOptions& options_;
   const NodePlace asked_;
   ElementRefs& refs_;
@@ -740,7 +745,7 @@ std::string DescribePage(const PageTree& tree,
   Teller teller(tree, asked);
   const Items items =
       asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
-  Writer writer(options, asked, refs);
+  Writer writer(tree, options, asked, refs);
   writer.Write(items);
   if (writer.empty()) {
     text += options.interactive_only ? "Nothing to act on here.\n"
@@ -758,7 +763,7 @@ std::string DescribeElement(const PageTree& tree,
   const Items items =
       asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
   const SnapshotOptions options = WithoutLimit();
-  Writer writer(options, asked, refs);
+  Writer writer(tree, options, asked, refs);
   writer.Write(items);
   return writer.text();
 }
@@ -776,9 +781,9 @@ std::optional<FoundElement> FindElement(const PageTree& tree,
     return std::nullopt;
   }
   const SnapshotOptions options = WithoutLimit();
-  Writer writer(options, {}, refs);
+  Writer writer(tree, options, {}, refs);
   writer.WriteLine(0, *found);
-  return FoundElement{found->wants_ref ? refs.RefFor(found->place) : "",
+  return FoundElement{found->wants_ref ? refs.RefFor(tree, found->place) : "",
                       writer.text().substr(0, writer.text().find('\n'))};
 }
 

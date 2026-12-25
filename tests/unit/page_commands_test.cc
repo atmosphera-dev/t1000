@@ -8,6 +8,7 @@
 #include <string>
 
 #include "commands/base64.h"
+#include "session/page_settled.h"
 #include "session_command_test.h"
 
 namespace t1000 {
@@ -77,6 +78,21 @@ TEST_F(PageCommandsTest, GoesToAPageAndReadsIt) {
   EXPECT_EQ(answer.value()["status"], 200);
   EXPECT_NE(TextOf(answer).find("Hello Ann"), std::string::npos);
   EXPECT_EQ(EventsWith(answer), std::vector<std::string>{});
+}
+
+TEST_F(PageCommandsTest, DoesNotTakeThePageBeforeForASettledOne) {
+  // The page goes to the next one by itself: that has a title, and nothing else
+  // of it is there yet.
+  Engine().OnTitleChanged(1, document_ + 1, "Bank");
+  Run();
+  bool settled = false;
+  WhenPageSettled(core_, services.manager, tab_, {}, [&] { settled = true; });
+  Run();
+  Pass(seconds(1));
+  EXPECT_FALSE(settled);
+  Load("Bank");
+  Pass(milliseconds(300));
+  EXPECT_TRUE(settled);
 }
 
 TEST_F(PageCommandsTest, ReadsAPageThatNeverSettlesAfterAWhile) {

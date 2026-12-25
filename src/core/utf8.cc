@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace t1000 {
 namespace {
@@ -47,6 +48,19 @@ size_t ValidUtf8Size(std::string_view text) {
     valid += size;
   }
   return valid;
+}
+
+bool IsCutCharacter(std::string_view text) {
+  // Of all ends there are, one with these bytes fits every start.
+  for (std::string whole(text); !text.empty() && whole.size() < 4;) {
+    whole += whole.size() == 1 && (text[0] == '\xE0' || text[0] == '\xF0')
+                 ? '\xBF'
+                 : '\x80';
+    if (CharacterSize(whole) == whole.size()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool IsUtf8(std::string_view text) {

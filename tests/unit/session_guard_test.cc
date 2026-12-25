@@ -43,7 +43,7 @@ const std::vector<CommandCase> kCommands = {
     {"download.list", PageUse::kSee, {{"session", "SESSION"}}},
     {"download.read", PageUse::kSee, {{"session", "SESSION"}, {"download", 1}}},
     {"download.remove",
-     PageUse::kSee,
+     PageUse::kAct,
      {{"session", "SESSION"}, {"download", 1}}},
     {"events.read", PageUse::kFilter, {{"session", "SESSION"}}},
     {"files.answer",
@@ -429,6 +429,28 @@ TEST_F(SessionGuardRulesTest, SomeCallersGetNoEvents) {
   const Json tab = {{"tab", tab_}, {"until", "loaded"}};
   EXPECT_EQ(EventsWith(CallAs(kPerson, "wait", tab)), Names{});
   EXPECT_EQ(EventsWith(Call("wait", tab, "recorder")), Names{});
+}
+
+TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
+  // Somebody else has loaded a page before.
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  Load("Bank");
+  engine->sessions[0]->accepts_urls = false;
+  const CallAnswer refused = Ask("tab.goto", {{"tab", tab_}, {"url", "x"}});
+  EXPECT_EQ(refused.code(), "url-rejected");
+  EXPECT_EQ(EventsWith(refused), Names{"page.loaded"});
+  // The page goes on to another one by itself before it is read.
+  engine->sessions[0]->accepts_urls = true;
+  const CallAnswer moved =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://c/"}, {"read", true}});
+  Load("Moved");
+  Engine().OnTitleChanged(1, ++document_, "There");
+  Engine().OnNavigationComplete(1, 0, document_, 404);
+  Show({});
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(moved.value()["status"], 200);
+  ASSERT_EQ(EventsWith(moved), Names{"page.loaded"});
+  EXPECT_EQ(moved.value()["events"][0]["status"], 404);
 }
 
 TEST_F(SessionGuardRulesTest, ClosingIsNoNewsForWhoCloses) {

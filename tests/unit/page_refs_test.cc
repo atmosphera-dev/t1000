@@ -43,8 +43,12 @@ class ElementRefsTest : public testing::Test {
     refs_.Follow(tree_);
   }
 
-  std::string RefFor(int32_t node) {
-    return refs_.RefFor(tree_.Find("main", node));
+  // Tells somebody about the element.
+  std::string RefFor(int32_t node) { return Tell(tree_.Find("main", node)); }
+  std::string Tell(const NodePlace& place) {
+    std::string ref = refs_.RefFor(tree_, place);
+    refs_.Told(tree_, place);
+    return ref;
   }
 
   // The name of the element, "stale" or "unknown".
@@ -152,7 +156,7 @@ TEST_F(ElementRefsTest, TellsFramesApart) {
       "main");
   Send(WholePage(2, {main, inner}));
   const std::string outside = RefFor(2);
-  const std::string inside = refs_.RefFor(tree_.Find("inner", 2));
+  const std::string inside = Tell(tree_.Find("inner", 2));
   EXPECT_NE(outside, inside);
   EXPECT_EQ(Resolve(inside), "inner");
   Send(PageChange(3, {}, {"inner"}));
@@ -186,6 +190,26 @@ TEST_F(ElementRefsTest, KnowsWhetherAnElementLooksAsWhenItWasTold) {
   EXPECT_TRUE(change([](PageNode& node) { node.level = 2; }));
   EXPECT_TRUE(change([](PageNode& node) { node.role = "link"; }));
   EXPECT_FALSE(change([](PageNode&) {}));
+}
+
+TEST_F(ElementRefsTest, SeesAnotherTextInsideAsAChange) {
+  const auto page = [](const std::string& text) {
+    Element span =
+        Make(3, "genericContainer", "", {Make(4, "staticText", text)});
+    span.node.ignored = true;
+    return MakeFrame("main", Make(1, "rootWebArea", "",
+                                  {Make(2, "genericContainer", "", {span}),
+                                   Make(5, "staticText", "Outside")}));
+  };
+  Send(WholePage(2, {page("Buy")}));
+  const std::string ref = RefFor(2);
+  Send(PageChange(3, {page("Buy")}));
+  EXPECT_FALSE(refs_.Resolve(tree_, ref).changed);
+  Send(PageChange(4, {page("Sold")}));
+  EXPECT_TRUE(refs_.Resolve(tree_, ref).changed);
+  // Naming it is not telling anybody about it.
+  EXPECT_EQ(refs_.RefFor(tree_, tree_.Find("main", 2)), ref);
+  EXPECT_TRUE(refs_.Resolve(tree_, ref).changed);
 }
 
 }  // namespace
