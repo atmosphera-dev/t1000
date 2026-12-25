@@ -67,6 +67,9 @@ jobs:
       - name: Verify and unpack the Alloy SDK
         run: scripts/fetch-alloy-sdk --archive ~/alloy-sdk.tar.zst
 
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+
       - name: Build
         run: |
           cmake -S . -B build -G Ninja

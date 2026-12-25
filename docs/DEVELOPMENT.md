@@ -36,6 +36,10 @@ finds its files by this layout, so move `dist/` only as a whole.
 
 To change the Alloy version, change `alloy-sdk.json`.
 
+The build also runs Cargo for the workspace in `rust/`. For that, install
+[rustup](https://rustup.rs); it gets the Rust version `rust-toolchain.toml` names.
+Without Rust, pass `-DT1000_RUST=OFF`.
+
 ## Test
 
 ```sh
@@ -54,6 +58,22 @@ needs no Alloy SDK:
 cmake -S . -B build-tsan -G Ninja -DT1000_SANITIZE=thread
 cmake --build build-tsan && ctest --test-dir build-tsan --output-on-failure
 ```
+
+The Rust workspace has its own tests and checks:
+
+```sh
+cd rust
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+### After a change of the plugin interface
+
+`include/t1000/plugin.h` is what plugins are built against. Change the numbers in
+`tests/unit/plugin_layout.h` and in `rust/t1000-plugin-sys/src/lib.rs` with it, and
+run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
+`bindgen`).
 
 ### Known problem: a session sometimes does not start
 

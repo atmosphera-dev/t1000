@@ -72,9 +72,19 @@ are allowed:
 | 2 | Wrong arguments or configuration |
 | 3 | `libcef.so` is not the Alloy build T1000 was made for |
 
-Plugins run inside T1000 with all its rights, so only use ones you trust. To write
-one, start with [include/t1000/plugin.h](include/t1000/plugin.h). The interface is
-version 0: it may change with every release.
+Plugins run inside T1000 with all its rights, so only use ones you trust.
+
+## Write a plugin
+
+A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
+describes the interface, and is all a plugin in C needs. The interface is version
+0: it may change with every release.
+
+| Language | Use | Example |
+|---|---|---|
+| C11 | `include/t1000/plugin.h` | [tests/plugins/visit.c](tests/plugins/visit.c) |
+| C++17 | `include/t1000/plugin.hpp` | [tests/plugins/visit.cc](tests/plugins/visit.cc) |
+| Rust | the crate in [rust/t1000-plugin](rust/t1000-plugin) | [rust/t1000-plugin/examples/visit.rs](rust/t1000-plugin/examples/visit.rs) |
 
 ## License
 

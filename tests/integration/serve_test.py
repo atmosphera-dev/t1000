@@ -3,6 +3,7 @@
 """Runs `t1000 serve` with real plugins and guests.
 
 $T1000 names the program and $T1000_TEST_PLUGINS the directory of the plugins.
+$T1000_RUST is 1 if the Rust plugin is there.
 """
 import json
 import os
@@ -16,6 +17,7 @@ import unittest
 from check_test import HANG_SECONDS, Server, T1000, TITLE, guest_processes
 
 PLUGINS = Path(os.environ["T1000_TEST_PLUGINS"])
+WITH_RUST = os.environ["T1000_RUST"] == "1"
 READY = "t1000 is ready"
 
 
@@ -148,10 +150,37 @@ class ServeTest(unittest.TestCase):
         self.assert_stops(service)
         self.assertIn("[visit-c] stopped", service.lines)
 
-    def test_a_c_plugin_opens_a_page(self):
-        service = self.serve_plugins(("visit_c", {"url": self.server.url("/")}))
-        self.assert_visited(service, "visit-c")
+    def check_visit(self, name):
+        service = self.serve_plugins((name, {"url": self.server.url("/")}))
+        self.assert_visited(service, name.replace("_", "-"))
         self.assert_stops(service)
+        self.assertEqual(self.server.requests.count("/"), 1)
+
+    def test_a_c_plugin_opens_a_page(self):
+        self.check_visit("visit_c")
+
+    def test_a_cpp_plugin_opens_a_page(self):
+        self.check_visit("visit_cpp")
+
+    @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
+    def test_a_rust_plugin_opens_a_page(self):
+        self.check_visit("visit_rust")
+
+    def check_visit_through(self, name):
+        """Let the C++ plugin call the command of another one."""
+        command = name.replace("_", "-") + ".run"
+        service = self.serve_plugins((name, {}), ("visit_cpp", {
+            "url": self.server.url("/"), "through": command}))
+        self.assert_visited(service, "visit-cpp")
+        self.assert_stops(service)
+        self.assertEqual(self.server.requests.count("/"), 1)
+
+    def test_a_plugin_calls_the_command_of_a_c_plugin(self):
+        self.check_visit_through("visit_c")
+
+    @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
+    def test_a_plugin_calls_the_command_of_a_rust_plugin(self):
+        self.check_visit_through("visit_rust")
 
     def test_stops_while_a_page_is_loading(self):
         service = self.serve_plugins(("visit_c", {"url": self.server.url("/held")}))

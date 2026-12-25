@@ -13,10 +13,16 @@ function(t1000_add_test_plugin name source)
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF
-    C_VISIBILITY_PRESET hidden)
+    C_VISIBILITY_PRESET hidden
+    # The oldest C++ plugin.hpp works with.
+    CXX_STANDARD 17
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
 endfunction()
 
 t1000_add_test_plugin(visit_c plugins/visit.c)
+t1000_add_test_plugin(visit_cpp plugins/visit.cc)
+target_link_libraries(visit_cpp PRIVATE nlohmann_json::nlohmann_json)
 foreach(broken START VERSION ENTRY)
   string(TOLOWER broken_${broken} name)
   t1000_add_test_plugin(${name} plugins/broken.c)
@@ -31,6 +37,7 @@ add_executable(t1000_core_tests
   unit/ids_test.cc
   unit/json_test.cc
   unit/plugin_host_test.cc
+  unit/plugin_hpp_test.cc
   unit/plugin_layout.c
   unit/plugin_layout_test.cc
   unit/plugin_loader_test.cc
@@ -50,7 +57,7 @@ target_include_directories(t1000_core_tests PRIVATE .)
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
 add_dependencies(t1000_core_tests
-  visit_c broken_start broken_version broken_entry)
+  visit_c visit_cpp broken_start broken_version broken_entry)
 target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
@@ -102,13 +109,23 @@ set_tests_properties(integration.check PROPERTIES
   RUN_SERIAL ON
   TIMEOUT 900)
 
+if(T1000_RUST)
+  add_custom_target(visit_rust ALL
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${T1000_RUST_OUTPUT}/examples/libvisit_rust.so"
+      "$<TARGET_FILE_DIR:visit_c>/visit_rust.so"
+    VERBATIM)
+  add_dependencies(visit_rust rust_workspace)
+endif()
+
 add_test(NAME integration.serve
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/serve_test.py" -v)
 set_tests_properties(integration.serve PROPERTIES
   LABELS integration
-  ENVIRONMENT
-    "T1000=$<TARGET_FILE:t1000>;T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>"
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 

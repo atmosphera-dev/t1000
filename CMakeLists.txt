@@ -13,6 +13,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
+option(T1000_RUST "Build the Rust workspace in rust/" ON)
+
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)
 
@@ -75,6 +77,11 @@ add_library(t1000_app STATIC
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
+
+if(T1000_RUST)
+  include(cmake/Rust.cmake)
+  t1000_add_rust_workspace()
+endif()
 
 add_executable(t1000 src/main.cc)
 target_compile_definitions(t1000 PRIVATE T1000_VERSION="${PROJECT_VERSION}")

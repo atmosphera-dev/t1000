@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[workspace]
+resolver = "3"
+members = ["t1000-plugin", "t1000-plugin-sys"]
