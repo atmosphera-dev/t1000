@@ -198,6 +198,88 @@ async fn a_person_helps() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn only_a_person_pastes_what_they_copied_in_private() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    let to_paste = json!({"tab": tab, "url": pages.url("/paste"), "read": true});
+    let page = agent.page("tab_goto", to_paste).await;
+    let act =
+        |name: &str, action| json!({"tab": tab, "ref": reference(&page, name), "action": action});
+    let field = act("\"Field\"", "focus");
+    let button = act("button \"Paste here", "press");
+    let paste = json!({"tab": tab, "keys": "Control+v"});
+    let opened = agent.result("tab_open", in_session.clone()).await;
+    let private_tab = &opened["tab"];
+    agent.result("blindfold_on", in_session.clone()).await;
+
+    // Nobody has asked for help, so the agent may still act.
+    let private = json!({"tab": private_tab, "url": pages.url("/private"), "read": true});
+    let private = agent.text_as_person("tab.goto", private).await;
+    let copy = reference(&private, "button \"Copy it");
+    let copy = json!({"tab": private_tab, "ref": copy, "action": "press"});
+    agent.as_person("page.act", copy.clone()).await;
+    for attempt in 0.. {
+        let copied = agent
+            .text_as_person("clipboard.read", in_session.clone())
+            .await;
+        if copied == SECRET {
+            break;
+        }
+        assert!(attempt < 100, "{copied}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let mut told = Vec::new();
+    for (tool, arguments) in [
+        ("page_act", field.clone()),
+        ("page_press", paste.clone()),
+        ("page_act", button.clone()),
+    ] {
+        told.push(agent.call(tool, arguments).await);
+    }
+    let see = json!({"tab": tab});
+    for attempt in 0.. {
+        let page = agent.text_as_person("page.read", see.clone()).await;
+        assert!(!page.contains(SECRET), "{page}");
+        if page.contains("Got <>") {
+            break;
+        }
+        assert!(attempt < 100, "{page}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    // The person gets it both ways, after copying it again.
+    agent.as_person("page.act", field).await;
+    agent.as_person("page.act", copy).await;
+    for attempt in 0.. {
+        agent.as_person("page.press", paste.clone()).await;
+        agent.as_person("page.act", button.clone()).await;
+        let page = agent.text_as_person("page.read", see.clone()).await;
+        if page.contains(&format!("Got <{SECRET}>")) {
+            break;
+        }
+        assert!(attempt < 100, "{page}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    for tab in [&tab, private_tab] {
+        let home_page = json!({"tab": tab, "url": pages.url("/")});
+        agent.as_person("tab.goto", home_page).await;
+    }
+    agent.result("blindfold_off", in_session.clone()).await;
+    told.push(agent.call("events_read", in_session).await);
+    told.push(agent.call("page_read", see).await);
+    let told = serde_json::to_string(&told).unwrap();
+    assert!(!told.contains(SECRET), "{told}");
+    let heard = agent.heard().await;
+    assert!(!heard.contains(SECRET), "{heard}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     let pages = Pages::start().await;
     let home = Home::new();

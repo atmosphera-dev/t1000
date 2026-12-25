@@ -232,12 +232,14 @@ TEST_F(SessionFilesTest, ForgetsAPickerWhosePageWentAway) {
 }
 
 TEST_F(SessionFilesTest, SharesTheClipboardBetweenTabs) {
-  const uint64_t before = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  const uint64_t before =
+      files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste);
   EXPECT_NE(before, 0u);
   Write(kView, ClipboardBuffer::kCopyPaste, Text("copied"));
   ExpectNotice("clipboard.written", "tab",
                {{"formats", "text/plain"}, {"size", "6"}});
-  EXPECT_NE(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), before);
+  EXPECT_NE(files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste),
+            before);
   EXPECT_EQ(clipboard_changes_, 1);
   EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats.at("text/plain"),
             "copied");
@@ -251,7 +253,7 @@ TEST_F(SessionFilesTest, SharesTheClipboardBetweenTabs) {
 TEST_F(SessionFilesTest, ReplacesTheWholeClipboard) {
   Write(kView, ClipboardBuffer::kCopyPaste,
         {{{"text/html", "<b>"}, {"text/plain", "b"}}, "u"});
-  EXPECT_FALSE(files_.WriteClipboard(Text("mine")));
+  EXPECT_FALSE(files_.WriteClipboard(kPerson, Text("mine")));
   EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
             Text("mine").formats);
   EXPECT_EQ(files_.ReadClipboard(kPerson).contents->source_url, "");
@@ -259,13 +261,14 @@ TEST_F(SessionFilesTest, ReplacesTheWholeClipboard) {
 }
 
 TEST_F(SessionFilesTest, RefusesFormatNamesThatPagesCannotRead) {
-  files_.WriteClipboard(Text("before"));
+  files_.WriteClipboard(kPerson, Text("before"));
   for (const std::string name : {"", "\u00e9", "a\x01\xff"}) {
-    EXPECT_EQ(files_.WriteClipboard({{{name, "x"}}, ""}),
+    EXPECT_EQ(files_.WriteClipboard(kPerson, {{{name, "x"}}, ""}),
               ClipboardError::kBadFormat);
   }
-  EXPECT_EQ(files_.WriteClipboard({{{std::string("a\0", 2), "x"}}, ""}),
-            ClipboardError::kBadFormat);
+  EXPECT_EQ(
+      files_.WriteClipboard(kPerson, {{{std::string("a\0", 2), "x"}}, ""}),
+      ClipboardError::kBadFormat);
   EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
             Text("before").formats);
 }
@@ -273,10 +276,12 @@ TEST_F(SessionFilesTest, RefusesFormatNamesThatPagesCannotRead) {
 TEST_F(SessionFilesTest, RefusesAClipboardThatIsTooLarge) {
   constexpr auto kCopyPaste = ClipboardBuffer::kCopyPaste;
   const std::string half(kClipboardLimit / 2, 'x');
-  EXPECT_FALSE(files_.WriteClipboard({{{"a", half}, {"b", half}}, ""}));
-  files_.WriteClipboard(Text("before"));
-  EXPECT_EQ(files_.WriteClipboard({{{"a", half}, {"b", half + "x"}}, ""}),
-            ClipboardError::kTooLarge);
+  EXPECT_FALSE(
+      files_.WriteClipboard(kPerson, {{{"a", half}, {"b", half}}, ""}));
+  files_.WriteClipboard(kPerson, Text("before"));
+  EXPECT_EQ(
+      files_.WriteClipboard(kPerson, {{{"a", half}, {"b", half + "x"}}, ""}),
+      ClipboardError::kTooLarge);
   EXPECT_FALSE(
       files_.OnClipboardOffer(kView, {kCopyPaste, {"a"}, kClipboardLimit + 1}));
   ExpectNotice("clipboard.refused", "tab",
@@ -303,14 +308,16 @@ TEST_F(SessionFilesTest, BoundsWhatIsStillArriving) {
 }
 
 TEST_F(SessionFilesTest, KeepsTheSelectionApart) {
-  files_.WriteClipboard(Text("copied"));
-  const uint64_t version = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  files_.WriteClipboard(kPerson, Text("copied"));
+  const uint64_t version =
+      files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste);
   Write(kView, ClipboardBuffer::kSelection, Text("marked"));
   EXPECT_TRUE(notices_.empty());
   EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
             Text("copied").formats);
-  EXPECT_EQ(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
-  EXPECT_EQ(files_.Clipboard(ClipboardBuffer::kSelection).formats,
+  EXPECT_EQ(files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste),
+            version);
+  EXPECT_EQ(files_.Clipboard(kView, ClipboardBuffer::kSelection).formats,
             Text("marked").formats);
 }
 
@@ -325,15 +332,17 @@ TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
   files_.OnDownloadComplete("done");
   files_.OnDownload(kView, "running", {});
   Offer(7);
-  files_.WriteClipboard(Text("copied"));
-  const uint64_t version = files_.ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  files_.WriteClipboard(kPerson, Text("copied"));
+  const uint64_t version =
+      files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste);
   notices_.clear();
   clipboard_changes_ = 0;
   files_.End();
   EXPECT_TRUE(files_.ListDownloads(kPerson).empty());
   EXPECT_TRUE(files_.ListPickers(kPerson).empty());
   EXPECT_TRUE(files_.ReadClipboard(kPerson).contents->formats.empty());
-  EXPECT_NE(files_.ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
+  EXPECT_NE(files_.ClipboardVersion(kView, ClipboardBuffer::kCopyPaste),
+            version);
 
   EXPECT_FALSE(files_.OnDownloadBytes("running", 0, "x"));
   EXPECT_FALSE(files_.OnDownload(kView, "new", {}));
@@ -343,7 +352,7 @@ TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
   EXPECT_EQ(answers_.count, 1);
   EXPECT_FALSE(answers_.last);
   Write(kView, ClipboardBuffer::kCopyPaste, Text("late"));
-  EXPECT_FALSE(files_.WriteClipboard(Text("late")));
+  EXPECT_FALSE(files_.WriteClipboard(kPerson, Text("late")));
   files_.OnAnswered(kView, kMenuRefused);
   EXPECT_TRUE(files_.ReadClipboard(kPerson).contents->formats.empty());
   EXPECT_TRUE(notices_.empty());
@@ -378,6 +387,55 @@ TEST_F(SessionFilesTest, ACopyIsFromThePeriodInWhichItBegan) {
   EXPECT_TRUE(files_.ReadClipboard(kPerson).is_private);
 }
 
+TEST_F(SessionFilesTest, EachTabHasThePrivateClipboardOnlyForAPerson) {
+  const auto has = [this](EngineViewId view) {
+    return !files_.Clipboard(view, ClipboardBuffer::kCopyPaste).formats.empty();
+  };
+  const auto version = [this](EngineViewId view) {
+    return files_.ClipboardVersion(view, ClipboardBuffer::kCopyPaste);
+  };
+  period_ = 1;
+  files_.OnActed(kView, true);
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  EXPECT_TRUE(has(kView));
+  EXPECT_FALSE(has(kOtherView)) << "nobody has touched it";
+  const uint64_t nothing = version(kOtherView);
+  files_.OnActed(kOtherView, true);
+  EXPECT_TRUE(has(kOtherView));
+  EXPECT_NE(version(kOtherView), nothing);
+  files_.OnActed(kOtherView, false);
+  EXPECT_FALSE(has(kOtherView));
+  EXPECT_TRUE(has(kView));
+  files_.OnActed(kOtherView, true);
+  EXPECT_FALSE(has(kOtherView)) << "it may still read for the agent";
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("again"));
+  EXPECT_TRUE(has(kOtherView));
+  EXPECT_FALSE(has(99));
+}
+
+TEST_F(SessionFilesTest, AnsweringAPickerCountsAsActing) {
+  const Caller agent{"claude", CallerKind::kAgent};
+  const auto has = [this] {
+    return !files_.Clipboard(kView, ClipboardBuffer::kCopyPaste)
+                .formats.empty();
+  };
+  Offer(1);
+  Offer(2);
+  Offer(3);
+  period_ = 1;
+  files_.OnActed(kView, true);
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  EXPECT_FALSE(files_.AnswerPicker(kPerson, 1, {{"a", "", ""}}));
+  EXPECT_TRUE(has());
+  EXPECT_FALSE(files_.AnswerPicker(agent, 2, {{"a", "", ""}}));
+  EXPECT_FALSE(has());
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  files_.OnActed(kView, true);
+  EXPECT_TRUE(has());
+  EXPECT_TRUE(files_.RefusePicker(agent, 3));
+  EXPECT_FALSE(has());
+}
+
 TEST_F(SessionFilesTest, EmptiesOnlyAPrivateClipboard) {
   Write(kView, ClipboardBuffer::kSelection, Text("marked"));
   period_ = 1;
@@ -387,8 +445,9 @@ TEST_F(SessionFilesTest, EmptiesOnlyAPrivateClipboard) {
   files_.EmptyPrivateClipboard();
   // Pages have to hear that there is nothing more to paste.
   EXPECT_EQ(clipboard_changes_, 1);
-  EXPECT_TRUE(files_.Clipboard(ClipboardBuffer::kCopyPaste).formats.empty());
-  EXPECT_EQ(files_.Clipboard(ClipboardBuffer::kSelection).formats,
+  EXPECT_TRUE(
+      files_.Clipboard(kView, ClipboardBuffer::kCopyPaste).formats.empty());
+  EXPECT_EQ(files_.Clipboard(kView, ClipboardBuffer::kSelection).formats,
             Text("marked").formats);
   files_.EmptyPrivateClipboard();
   EXPECT_EQ(clipboard_changes_, 1);

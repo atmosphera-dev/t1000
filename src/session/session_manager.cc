@@ -324,6 +324,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     tab->requests[request] = std::move(done);
   }
 
+  void AgentActed(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab) {
+      session->files->OnActed(tab->view, false);
+    }
+  }
+
   void GetFiles(const std::string& handle, const FilesDone& done) {
     Session* const session = FindSession(handle);
     std::shared_ptr<SessionFiles> files;
@@ -760,6 +767,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                   uint64_t document,
                   uint64_t geometry,
                   const Input& input) override {
+      session().files->OnActed(view, IsInputOfPerson(caller));
       return session().engine->SendInput(
           view, caller.empty() ? "t1000" : caller, document, geometry, input);
     }
@@ -1726,6 +1734,10 @@ void SessionManager::GoToUrl(const std::string& tab,
   core_->Post([state = state_, tab, url, done = std::move(done)] {
     state->GoToUrl(tab, url, done);
   });
+}
+
+void SessionManager::AgentActed(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->AgentActed(tab); });
 }
 
 void SessionManager::GetFiles(const std::string& session, FilesDone done) {

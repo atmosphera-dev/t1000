@@ -234,6 +234,9 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
       result.tells = FirstOf(EventOf(outcome), tab, before);
       reply(result);
     };
+    if (call.caller.kind == CallerKind::kAgent) {
+      services.manager->AgentActed(tab);
+    }
     services.manager->GoToUrl(
         tab, call.parameters["url"],
         [services, tab, read, answer](const NavigationResult& navigation) {

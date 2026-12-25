@@ -18,6 +18,19 @@ struct Caller {
   bool operator==(const Caller&) const = default;
 };
 
+// How the input of |caller| is marked. An agent and a person may have the same
+// name.
+inline std::string InputCaller(const Caller& caller) {
+  return (caller.kind == CallerKind::kPerson ? "person " : "agent ") +
+         caller.label;
+}
+inline bool IsInputOfAgent(const std::string& name) {
+  return name.starts_with("agent ");
+}
+inline bool IsInputOfPerson(const std::string& name) {
+  return name.starts_with("person ");
+}
+
 }  // namespace t1000
 
 #endif  // T1000_SESSION_CALLER_H_

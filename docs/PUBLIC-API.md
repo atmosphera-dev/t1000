@@ -282,6 +282,11 @@ thing has `hidden` instead of the result for them. The clipboard is emptied when
 blindfold ends, if its content was copied under it. A person who still needs the text
 copies it again.
 
+While the blindfold is on, a page gets such content only for a person: the last input of
+its tab must be a person's, and no agent may have acted on the tab since the copy. To all
+other pages the clipboard is empty. A person who wants to paste there copies it again. An
+agent can still paste what it has written itself with `clipboard.write`.
+
 T1000 believes a client that says it is a person. So do not give the API's token, or
 the account that T1000 runs as, to an agent that must not see what a blindfold hides.
 

@@ -40,11 +40,6 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
 // thread.
 void LetGoOf(const SessionServices& services, const Caller& caller);
 
-// How the input of |caller| is marked. An agent and a person may have the same
-// name.
-std::string InputCaller(const Caller& caller);
-bool IsInputOfAgent(const std::string& name);
-
 }  // namespace t1000
 
 #endif  // T1000_COMMANDS_SESSION_SERVICES_H_

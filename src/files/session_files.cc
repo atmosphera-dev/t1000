@@ -139,6 +139,9 @@ std::optional<PickerError> SessionFiles::AnswerPicker(
   const PickedFilesResult picked =
       MakePickedFiles(found->info.offer.kind, std::move(files));
   if (!picked.error) {
+    if (caller.kind == CallerKind::kAgent) {
+      OnActed(found->view, false);
+    }
     TakePicker(picker, "answered", std::move(details)).answer(picked.files);
   }
   return picked.error;
@@ -150,8 +153,12 @@ bool SessionFiles::IsPrivatePicker(PickerId picker) const {
 }
 
 bool SessionFiles::RefusePicker(const Caller& caller, PickerId picker) {
-  if (!FindPicker(caller, picker)) {
+  const Picker* const found = FindPicker(caller, picker);
+  if (!found) {
     return false;
+  }
+  if (caller.kind == CallerKind::kAgent) {
+    OnActed(found->view, false);
   }
   TakePicker(picker, "refused").answer(std::nullopt);
   return true;
@@ -164,6 +171,7 @@ ClipboardView SessionFiles::ReadClipboard(const Caller& caller) const {
 }
 
 std::optional<ClipboardError> SessionFiles::WriteClipboard(
+    const Caller& caller,
     ClipboardContents contents) {
   for (const auto& [format, bytes] : contents.formats) {
     if (!IsFormatName(format)) {
@@ -175,7 +183,8 @@ std::optional<ClipboardError> SessionFiles::WriteClipboard(
   }
   if (!ended_) {
     const uint64_t now = callbacks_.period();
-    SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents), {now, now});
+    SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents), {now, now},
+                 caller.kind == CallerKind::kAgent);
   }
   return std::nullopt;
 }
@@ -190,7 +199,20 @@ void SessionFiles::EmptyPrivateClipboard() {
 }
 
 void SessionFiles::AddTab(EngineViewId view, const std::string& tab) {
-  tabs_[view] = tab;
+  tabs_[view] = {tab};
+}
+
+void SessionFiles::OnActed(EngineViewId view, bool by_person) {
+  const auto tab = tabs_.find(view);
+  if (tab == tabs_.end()) {
+    return;
+  }
+  tab->second.person_was_last = by_person;
+  if (!by_person) {
+    for (auto& [name, buffer] : clipboard_) {
+      buffer.agent_views.insert(view);
+    }
+  }
 }
 
 void SessionFiles::RemoveTab(EngineViewId view) {
@@ -347,20 +369,27 @@ void SessionFiles::OnClipboardRead(EngineViewId view,
                                    ClipboardBuffer buffer,
                                    const std::string& format) {
   const Buffer& source = clipboard_.at(buffer);
-  const auto found = source.contents.formats.find(format);
-  if (found != source.contents.formats.end()) {
+  const auto& formats = Clipboard(view, buffer).formats;
+  const auto found = formats.find(format);
+  if (found != formats.end()) {
     Tell("clipboard.read", TabOf(view),
          {{"format", format}, {"size", std::to_string(found->second.size())}},
          source.periods);
   }
 }
 
-const ClipboardContents& SessionFiles::Clipboard(ClipboardBuffer buffer) const {
-  return clipboard_.at(buffer).contents;
+const ClipboardContents& SessionFiles::Clipboard(EngineViewId view,
+                                                 ClipboardBuffer buffer) const {
+  static const ClipboardContents kNothing;
+  const Buffer& source = clipboard_.at(buffer);
+  return MayPaste(view, source) ? source.contents : kNothing;
 }
 
-uint64_t SessionFiles::ClipboardVersion(ClipboardBuffer buffer) const {
-  return clipboard_.at(buffer).version;
+uint64_t SessionFiles::ClipboardVersion(EngineViewId view,
+                                        ClipboardBuffer buffer) const {
+  const Buffer& source = clipboard_.at(buffer);
+  // Two for each, since a page can get nothing first and then the contents.
+  return 2 * source.version + (MayPaste(view, source) ? 1 : 0);
 }
 
 void SessionFiles::OnAnswered(EngineViewId view, std::string_view answer) {
@@ -371,7 +400,7 @@ void SessionFiles::OnAnswered(EngineViewId view, std::string_view answer) {
 
 std::string SessionFiles::TabOf(EngineViewId view) const {
   const auto found = tabs_.find(view);
-  return found == tabs_.end() ? "" : found->second;
+  return found == tabs_.end() ? "" : found->second.handle;
 }
 
 void SessionFiles::Tell(std::string_view kind,
@@ -400,6 +429,15 @@ const SessionFiles::Picker* SessionFiles::FindPicker(const Caller& caller,
   return found != pickers_.end() && MayFind(caller, found->second.info.periods)
              ? &found->second
              : nullptr;
+}
+
+bool SessionFiles::MayPaste(EngineViewId view, const Buffer& buffer) const {
+  if (!IsPrivate(buffer.periods) || buffer.is_from_agent) {
+    return true;
+  }
+  const auto tab = tabs_.find(view);
+  return tab != tabs_.end() && tab->second.person_was_last &&
+         !buffer.agent_views.contains(view);
 }
 
 bool SessionFiles::AfterStep(const std::string& download, bool worked) {
@@ -434,10 +472,13 @@ SessionFiles::Picker SessionFiles::TakePicker(PickerId id,
 
 void SessionFiles::SetClipboard(ClipboardBuffer name,
                                 ClipboardContents contents,
-                                const Periods& periods) {
+                                const Periods& periods,
+                                bool is_from_agent) {
   Buffer& buffer = clipboard_.at(name);
   buffer.contents = std::move(contents);
   buffer.periods = periods;
+  buffer.is_from_agent = is_from_agent;
+  buffer.agent_views.clear();
   ++buffer.version;
   callbacks_.clipboard_changed();
 }

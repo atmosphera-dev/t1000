@@ -64,6 +64,10 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // An agent is about to do something other than input that the tab's page can
+  // answer by reading the clipboard, see SessionFiles. Input counts by itself.
+  void AgentActed(const std::string& tab);
+
   // The downloads, file pickers and clipboard of an open session, or null. Use
   // them on the core thread only. They may be kept, but are empty once the
   // session is closing.

@@ -865,7 +865,7 @@ TEST_F(SessionManagerTest, HasFilesForOpenSessionsOnly) {
   ASSERT_TRUE(files);
   EXPECT_EQ(FilesOf(session), files);
   EXPECT_NE(FilesOf(other), files);
-  files->WriteClipboard({{{"text/plain", "x"}}, ""});
+  files->WriteClipboard(kPerson, {{{"text/plain", "x"}}, ""});
   EXPECT_TRUE(FilesOf(other)->ReadClipboard(kPerson).contents->formats.empty());
   CloseSession(session);
   EXPECT_FALSE(FilesOf(session));
@@ -897,7 +897,7 @@ TEST_F(SessionManagerTest, TellsWhatPagesAskFor) {
 TEST_F(SessionManagerTest, TellsPagesThatTheClipboardChanged) {
   const std::string session = OpenSession();
   OpenSession();
-  FilesOf(session)->WriteClipboard({{{"text/plain", "x"}}, ""});
+  FilesOf(session)->WriteClipboard(kPerson, {{{"text/plain", "x"}}, ""});
   EXPECT_TRUE(Asked(0, "clipboard changed"));
   EXPECT_FALSE(Asked(1, "clipboard changed"));
 }

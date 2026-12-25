@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,7 +67,11 @@ struct ClipboardView {
 //
 // Whatever is kept here says from which periods it is, and callers say who they
 // are: agents do not find what came under a blindfold, also when that is over.
-// Pages can paste what was copied under it, but only as long as it lasts.
+//
+// Pages get what was copied under it only as long as it lasts, and only for a
+// person: the last input of their tab was a person's, and no agent has acted on
+// the tab since the copy. The second is because a page may read the clipboard
+// some time after the input that made it do so.
 class SessionFiles final : public PageRequests {
  public:
   struct Callbacks {
@@ -109,13 +114,17 @@ class SessionFiles final : public PageRequests {
   // Valid until the clipboard changes.
   ClipboardView ReadClipboard(const Caller& caller) const;
   // Replaces everything in the clipboard, or nothing after an error.
-  std::optional<ClipboardError> WriteClipboard(ClipboardContents contents);
+  std::optional<ClipboardError> WriteClipboard(const Caller& caller,
+                                               ClipboardContents contents);
 
   // For the session manager.
 
   // The blindfold is over. A page could show what was copied under it to all.
   void EmptyPrivateClipboard();
   void AddTab(EngineViewId view, const std::string& tab);
+  // Input is about to reach the tab, or something else that a page can answer
+  // by reading the clipboard.
+  void OnActed(EngineViewId view, bool by_person);
   // Ends what the tab still waits for.
   void RemoveTab(EngineViewId view);
   // Forgets everything and refuses all that still comes.
@@ -153,8 +162,10 @@ class SessionFiles final : public PageRequests {
   void OnClipboardRead(EngineViewId view,
                        ClipboardBuffer buffer,
                        const std::string& format) override;
-  const ClipboardContents& Clipboard(ClipboardBuffer buffer) const override;
-  uint64_t ClipboardVersion(ClipboardBuffer buffer) const override;
+  const ClipboardContents& Clipboard(EngineViewId view,
+                                     ClipboardBuffer buffer) const override;
+  uint64_t ClipboardVersion(EngineViewId view,
+                            ClipboardBuffer buffer) const override;
   void OnAnswered(EngineViewId view, std::string_view answer) override;
 
  private:
@@ -164,10 +175,18 @@ class SessionFiles final : public PageRequests {
     uint64_t request = 0;
     PickerAnswer answer;
   };
+  struct Tab {
+    std::string handle;
+    bool person_was_last = false;  // To act on it.
+  };
   struct Buffer {
     ClipboardContents contents;
     Periods periods;
     uint64_t version = 1;
+    // An agent has written it with a command, so it knows it.
+    bool is_from_agent = false;
+    // Where an agent has acted since then.
+    std::set<EngineViewId> agent_views;
   };
   using Details = std::map<std::string, std::string>;
 
@@ -181,6 +200,7 @@ class SessionFiles final : public PageRequests {
   bool Finds(const Caller& caller, DownloadId download) const;
   // Null if there is none for |caller|.
   const Picker* FindPicker(const Caller& caller, PickerId picker) const;
+  bool MayPaste(EngineViewId view, const Buffer& buffer) const;
   // Passes on the result of a step, and tells if the step made it fail.
   bool AfterStep(const std::string& download, bool worked);
   void TellDownloadEnded(const DownloadInfo& info);
@@ -188,11 +208,12 @@ class SessionFiles final : public PageRequests {
   Picker TakePicker(PickerId id, std::string_view state, Details details = {});
   void SetClipboard(ClipboardBuffer buffer,
                     ClipboardContents contents,
-                    const Periods& periods);
+                    const Periods& periods,
+                    bool is_from_agent = false);
 
   const Callbacks callbacks_;
   bool ended_ = false;
-  std::map<EngineViewId, std::string> tabs_;
+  std::map<EngineViewId, Tab> tabs_;
   Downloads downloads_;
   std::map<PickerId, Picker> pickers_;
   PickerId last_picker_ = 0;

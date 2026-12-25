@@ -444,10 +444,10 @@ void AnswerClipboardQuestion(PageRequests& requests,
   const ClipboardBuffer buffer = BufferOf(request);
   if (request.IsSequenceQuery()) {
     request.CompleteSequence(
-        ClipboardSequence(requests.ClipboardVersion(buffer)));
+        ClipboardSequence(requests.ClipboardVersion(view, buffer)));
     return;
   }
-  const ClipboardContents& contents = requests.Clipboard(buffer);
+  const ClipboardContents& contents = requests.Clipboard(view, buffer);
   const std::string format = request.GetRequestedFormat();
   if (format != "@types") {
     AnswerClipboardRead(request, contents, format);
