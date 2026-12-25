@@ -12,6 +12,10 @@
 #include <vector>
 
 #include "engine/engine.h"
+#include "feed/tab_feed.h"
+#include "files/session_files.h"
+#include "input/tab_input.h"
+#include "page/actions.h"
 #include "page/refs.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
@@ -25,6 +29,8 @@ struct SessionManagerOptions {
   std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
   // Zero: no limit.
   size_t max_sessions = 0;
+  // How many bytes the downloads of one session may take in memory together.
+  uint64_t download_limit = uint64_t{512} << 20;
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
@@ -64,8 +70,10 @@ struct OpenSessionResult {
 // Opening a tab.
 
 struct TabOptions {
+  // The viewport, as in ViewSize. See kMaxPicturePixels for the largest one.
   int width = 1280;
   int height = 800;
+  double scale = 1;
 };
 
 enum class OpenTabError {
@@ -79,6 +87,20 @@ enum class OpenTabError {
 struct OpenTabResult {
   std::optional<OpenTabError> error;
   std::string tab;
+};
+
+// Resizing a tab.
+
+enum class ResizeTabError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kBadSize,
+  kSuperseded,  // By a newer request for the same tab.
+  kClosed,
+};
+
+struct ResizeTabResult {
+  std::optional<ResizeTabError> error;
 };
 
 // Going to a URL.
@@ -123,7 +145,8 @@ enum class PageError {
 struct ReadPageResult {
   std::optional<PageError> error;
   std::string text;  // See page/snapshot.h.
-  // Grows with every change of the tab's page. 0 if there is no page yet.
+  // Grows with every change of the tab's page. 0 while there is no page, also
+  // between one page and the next.
   uint64_t page_state = 0;
 };
 
@@ -153,6 +176,19 @@ struct PageView {
 using PageFollowerId = uint64_t;
 // Returns true when it has seen enough.
 using PageFollower = std::function<bool(const PageView&)>;
+
+// Seeing a tab.
+
+enum class PictureError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kClosed,    // It ended before there was such a picture.
+};
+
+struct PictureResult {
+  std::optional<PictureError> error;
+  FeedPicture picture;  // Has a page unless there is an error.
+};
 
 // Closing a tab or a session.
 
@@ -203,19 +239,26 @@ struct SessionEvent {
     // A load has ended, asked for or started by the page itself. Not told if it
     // was aborted, for example by a download, or crashed.
     kPageLoaded,
+    kCursorChanged,  // Over the tab.
   };
   Kind kind = Kind::kSessionEnded;
   std::string session;
   std::string tab;  // Empty for kSessionEnded.
+  // In which it happened, see SessionManager::StampEvents().
+  uint64_t period = 0;
   // For kPageLoaded, as in NavigationResult: a negative one is an error.
   int status = 0;
   // For kTabEnded and kSessionEnded:
   EndReason reason = EndReason::kClosed;
   std::string engine_reason;
+  // For kCursorChanged: the CSS name, or "custom" for an image of the page's.
+  std::string cursor;
 };
 
 using ObserverId = uint64_t;
 using SessionObserver = std::function<void(const SessionEvent&)>;
+using NoticeObserver =
+    std::function<void(const std::string& session, const PageNotice&)>;
 
 }  // namespace t1000
 

@@ -28,11 +28,12 @@ TEST(ParseArgumentsTest, CheckDefaults) {
 }
 
 TEST(ParseArgumentsTest, CheckWithEveryOption) {
-  const ParsedArguments parsed =
-      ParseArguments({"check", "--url", "http://localhost:8080/",
-                      "--allow-unprotected", "--json", "--timeout", "5"});
+  const ParsedArguments parsed = ParseArguments(
+      {"check", "--url", "http://localhost:8080/", "--allow-unprotected",
+       "--json", "--timeout", "5", "--screenshot", "a.png"});
   ASSERT_TRUE(parsed.arguments);
   EXPECT_EQ(parsed.arguments->check.url, "http://localhost:8080/");
+  EXPECT_EQ(parsed.arguments->check.screenshot, "a.png");
   EXPECT_TRUE(parsed.arguments->check.allow_unprotected);
   EXPECT_EQ(parsed.arguments->check.timeout, seconds(5));
   EXPECT_TRUE(parsed.arguments->json);
@@ -66,6 +67,8 @@ TEST(ParseArgumentsTest, RejectsWrongCommandLines) {
       {"serve", "--config"},
       {"serve", "--config", ""},
       {"serve", "--json"},
+      {"check", "--screenshot", "a.png"},
+      {"check", "--url", "http://a/", "--screenshot"},
   };
   for (const auto& words : wrong) {
     const ParsedArguments parsed = ParseArguments(words);
@@ -88,8 +91,9 @@ TEST(ParseTimeoutTest, RejectsEverythingElse) {
 
 TEST(UsageTextTest, NamesEveryOption) {
   const std::string usage = UsageText();
-  for (const char* option : {"--version", "check", "--url", "serve", "--config",
-                             "--allow-unprotected", "--json", "--timeout"}) {
+  for (const char* option :
+       {"--version", "check", "--url", "serve", "--config",
+        "--allow-unprotected", "--json", "--timeout", "--screenshot"}) {
     EXPECT_NE(usage.find(option), std::string::npos) << option;
   }
 }

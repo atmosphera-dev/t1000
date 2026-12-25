@@ -24,16 +24,40 @@ void Require(bool worked, const char* what) {
   }
 }
 
-// The head of the request. Browsers send no body with GET.
+// The value of a header, or "".
+std::string HeaderOf(const std::string& request, const std::string& name) {
+  const std::string start = "\r\n" + name + ": ";
+  const size_t found = request.find(start);
+  if (found == std::string::npos) {
+    return "";
+  }
+  const size_t value = found + start.size();
+  return request.substr(value, request.find("\r\n", value) - value);
+}
+
+std::string BodyOf(const std::string& request) {
+  return request.substr(request.find("\r\n\r\n") + 4);
+}
+
+// How long the request is, or 0 while its head is not complete.
+size_t SizeOf(const std::string& request) {
+  const size_t head = request.find("\r\n\r\n");
+  if (head == std::string::npos) {
+    return 0;
+  }
+  const std::string body = HeaderOf(request, "Content-Length");
+  return head + 4 + (body.empty() ? 0 : std::stoul(body));
+}
+
 std::string ReadRequest(int connection) {
   std::string request;
-  char buffer[4096];
-  while (request.find("\r\n\r\n") == std::string::npos) {
-    const ssize_t size = recv(connection, buffer, sizeof(buffer), 0);
+  std::vector<char> buffer(1 << 16);
+  while (SizeOf(request) == 0 || request.size() < SizeOf(request)) {
+    const ssize_t size = recv(connection, buffer.data(), buffer.size(), 0);
     if (size <= 0) {
       return "";
     }
-    request.append(buffer, static_cast<size_t>(size));
+    request.append(buffer.data(), static_cast<size_t>(size));
   }
   return request;
 }
@@ -44,13 +68,8 @@ std::string PathOf(const std::string& request) {
 }
 
 std::string CookiesOf(const std::string& request) {
-  const std::string name = "\r\nCookie: ";
-  const size_t start = request.find(name);
-  if (start == std::string::npos) {
-    return "none";
-  }
-  const size_t value = start + name.size();
-  return request.substr(value, request.find("\r\n", value) - value);
+  const std::string cookies = HeaderOf(request, "Cookie");
+  return cookies.empty() ? "none" : cookies;
 }
 
 std::string Page(const std::string& title, const std::string& script = "") {
@@ -58,36 +77,35 @@ std::string Page(const std::string& title, const std::string& script = "") {
          "</script><p>Hello";
 }
 
-// |page| is the body for |path|, if the test has set one.
-std::string Response(const std::string& path,
-                     const std::string& request,
-                     const std::string& page) {
-  std::string status = "200 OK";
-  std::string headers;
-  std::string body;
-  if (!page.empty()) {
-    body = page;
-  } else if (path.starts_with("/page/")) {
-    body = Page(path.substr(6));
-  } else if (path == "/empty") {
-    status = "204 No Content";
-  } else if (path == "/held") {
-    body = Page("held");
-  } else if (path == "/set-cookie") {
-    headers = "Set-Cookie: test=yes; Path=/\r\n";
-    body = Page("set");
-  } else if (path == "/cookie") {
-    body = Page(CookiesOf(request));
-  } else if (path == "/hang") {
-    body = Page("hang", "onbeforeunload=onpagehide=()=>{for(;;);}");
-  } else {
-    status = "404 Not Found";
-    body = Page("missing");
+// The color comes first: a page may be drawn before all of it has arrived.
+std::string ColorPage(const std::string& color) {
+  return "<!doctype html><title>" + color +
+         "</title><style>body{background:" + color + "}</style>";
+}
+
+// Its title says what it sees of its viewport.
+std::string QuartersPage() {
+  return "<!doctype html><title>quarters</title><style>"
+         "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
+         "<script>(onresize=()=>{document.title=`${innerWidth}x${innerHeight}"
+         "@${devicePixelRatio}`})()</script>"
+         "<div style='background:rgb(200,30,60)'></div>"
+         "<div style='background:rgb(20,160,70)'></div>"
+         "<div style='background:rgb(40,80,220)'></div>"
+         "<div style='background:rgb(250,210,10)'></div>";
+}
+
+// The list opens below or above the select box, in one color except for the
+// option under the mouse.
+std::string SelectPage() {
+  std::string options;
+  for (int i = 0; i < 6; ++i) {
+    options += "<option>&nbsp;";
   }
-  return "HTTP/1.1 " + status + "\r\n" + headers +
-         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
-         "Connection: close\r\nContent-Length: " +
-         std::to_string(body.size()) + "\r\n\r\n" + body;
+  return "<!doctype html><title>select</title><style>body{background:"
+         "rgb(200,30,60)}select{position:fixed;inset:45vh 25vw;width:50vw}"
+         "option{background:rgb(20,160,70)}</style><select>" +
+         options + "</select>";
 }
 
 void SendAll(int connection, const std::string& text) {
@@ -155,6 +173,89 @@ void PageServer::Release() {
   changed_.notify_all();
 }
 
+std::string PageServer::FileContent(size_t size) {
+  std::string content(size, '\0');
+  for (size_t i = 0; i < size; ++i) {
+    content[i] = static_cast<char>(i % 251);  // Zeros and line ends included.
+  }
+  return content;
+}
+
+std::vector<std::string> PageServer::Uploads() {
+  std::lock_guard lock(mutex_);
+  return uploads_;
+}
+
+std::string PageServer::Response(const std::string& path,
+                                 const std::string& request) {
+  std::string status = "200 OK";
+  std::string headers;
+  std::string body;
+  if (path.starts_with("/page/")) {
+    body = Page(path.substr(6));
+  } else if (path == "/quarters") {
+    body = QuartersPage();
+  } else if (path.starts_with("/color/")) {
+    body = ColorPage(path.substr(7));
+  } else if (path == "/animated") {
+    body = Page("animated",
+                "let n=0;const step=()=>{n=(n+1)%200;document.documentElement"
+                ".style.background=`rgb(${n},0,0)`;requestAnimationFrame(step)"
+                "};step()");
+  } else if (path == "/empty") {
+    status = "204 No Content";
+  } else if (path == "/select") {
+    body = SelectPage();
+  } else if (path == "/link") {
+    body = Page("link") + "<a href=/page/next style='position:fixed;inset:0'>";
+  } else if (path == "/held") {
+    body = Page("held");
+  } else if (path == "/set-cookie") {
+    headers = "Set-Cookie: test=yes; Path=/\r\n";
+    body = Page("set");
+  } else if (path == "/cookie") {
+    body = Page(CookiesOf(request));
+  } else if (path == "/hang") {
+    body = Page("hang", "onbeforeunload=onpagehide=()=>{for(;;);}");
+  } else if (path == "/upload") {
+    std::lock_guard lock(mutex_);
+    uploads_.push_back(BodyOf(request));
+  } else {
+    body = PageAt(path);
+    if (body.empty()) {
+      status = "404 Not Found";
+      body = Page("missing");
+    }
+  }
+  return "HTTP/1.1 " + status + "\r\n" + headers +
+         "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
+         "Connection: close\r\nContent-Length: " +
+         std::to_string(body.size()) + "\r\n\r\n" + body;
+}
+
+// |path| is /KIND/SIZE/NAME.
+void PageServer::ServeFile(int connection, const std::string& path) {
+  const size_t size_at = path.find('/', 1) + 1;
+  const size_t name_at = path.find('/', size_at) + 1;
+  const size_t size = std::stoul(path.substr(size_at));
+  const std::string content = FileContent(size);
+  SendAll(connection,
+          "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+          "Content-Disposition: attachment; filename=\"" +
+              path.substr(name_at) +
+              "\"\r\nCache-Control: no-store\r\nConnection: close\r\n"
+              "Content-Length: " +
+              std::to_string(size) + "\r\n\r\n" + content.substr(0, size / 2));
+  if (path.starts_with("/cut-off/")) {
+    return;
+  }
+  if (path.starts_with("/slow/")) {
+    std::unique_lock lock(mutex_);
+    changed_.wait(lock, [this] { return released_; });
+  }
+  SendAll(connection, content.substr(size / 2));
+}
+
 void PageServer::Accept() {
   while (true) {
     const int connection = accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC);
@@ -172,13 +273,19 @@ void PageServer::Serve(int connection) {
   const std::string request = ReadRequest(connection);
   if (!request.empty()) {
     const std::string path = PathOf(request);
+    if (path.starts_with("/download/") || path.starts_with("/cut-off/") ||
+        path.starts_with("/slow/")) {
+      ServeFile(connection, path);
+      close(connection);
+      return;
+    }
     if (path == "/held") {
       std::unique_lock lock(mutex_);
       held_ = true;
       changed_.notify_all();
       changed_.wait(lock, [this] { return released_; });
     }
-    SendAll(connection, Response(path, request, PageAt(path)));
+    SendAll(connection, Response(path, request));
   }
   close(connection);
 }

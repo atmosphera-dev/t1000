@@ -1,0 +1,418 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Input into real pages, which write down what they saw in their title.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+
+#include "notices.h"
+#include "print_files.h"
+#include "print_input.h"
+#include "session_fixture.h"
+
+namespace t1000 {
+namespace {
+
+// A page whose title is what |body| logs, with "|" between.
+std::string LoggingPage(const std::string& body) {
+  return "<!doctype html><title>ready</title><style>body{margin:0}</style>"
+         "<script>let seen=[];function log(text){seen.push(text);"
+         "document.title=seen.join('|')}</script>" +
+         body;
+}
+
+class InputTest : public SessionTest {
+ protected:
+  // Opens a session with one tab that shows |html|. The rest of a test has no
+  // use without it.
+  void Show(const std::string& html) {
+    session_ = OpenSession();
+    ASSERT_NE(session_, "");
+    tab_ = OpenTab(session_);
+    server_.SetPage("/input", html);
+    ExpectLoads(tab_, "/input", "ready");
+  }
+
+  std::string ReadPage(const std::string& root = "") {
+    Pending<ReadPageResult> result;
+    ReadPageOptions options;
+    options.root = root;
+    manager_->ReadPage(tab_, options, result.Function());
+    return result.Get().text;
+  }
+
+  // The reference on the line of a page's text that has |start| in it, or "".
+  static std::string RefIn(const std::string& page, const std::string& start) {
+    const size_t line = page.find("- " + start);
+    if (line == std::string::npos) {
+      return "";
+    }
+    const size_t ref = page.find("[ref=", line);
+    return ref < page.find('\n', line)
+               ? page.substr(ref + 5, page.find(']', ref) - ref - 5)
+               : "";
+  }
+
+  std::string RefOf(const std::string& start) {
+    const std::string page = ReadPage();
+    const std::string ref = RefIn(page, start);
+    EXPECT_NE(ref, "") << start << " in:\n" << page;
+    return ref;
+  }
+
+  InputResult Act(const std::string& ref,
+                  ElementAction action,
+                  const std::string& value = "") {
+    Pending<InputResult> result;
+    manager_->ActOnElement(tab_, "agent", {ref, action, value, {}},
+                           result.Function());
+    return result.Get();
+  }
+
+  Pending<InputResult> StartSending(const TabInput& input,
+                                    const std::string& caller = "agent") {
+    Pending<InputResult> result;
+    manager_->SendInput(tab_, caller, input, result.Function());
+    return result;
+  }
+
+  InputResult Send(const TabInput& input) { return StartSending(input).Get(); }
+
+  static void ExpectOk(const InputResult& result) {
+    EXPECT_FALSE(result.error) << testing::PrintToString(result);
+  }
+
+  std::string Title() {
+    for (const SessionInfo& session : List()) {
+      for (const TabInfo& tab : session.tabs) {
+        if (tab.tab == tab_) {
+          return tab.title;
+        }
+      }
+    }
+    return "";
+  }
+
+  // Waits until the page has written this down, and nothing else.
+  void ExpectLog(const std::string& log) {
+    WaitUntil([&] { return Title() == log; });
+    EXPECT_EQ(Title(), log);
+  }
+
+  static bool WaitUntil(const std::function<bool()>& condition) {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (!condition()) {
+      if (std::chrono::steady_clock::now() > deadline) {
+        return false;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+  }
+
+  std::string session_;
+  std::string tab_;
+};
+
+TEST_F(InputTest, PressesAndOpensAndSteps) {
+  Show(LoggingPage(R"html(
+<button onclick="log('pressed '+navigator.userActivation.isActive)">Save</button>
+<input type=checkbox aria-label=Agree onchange="log('agree '+checked)">
+<input type=range aria-label=Volume min=0 max=10 value=5
+  onchange="log('volume '+value)">
+<details ontoggle="log('open '+open)"><summary>More</summary>Inside</details>
+<button disabled onclick="log('wrong')">Never</button>)html"));
+  ExpectOk(Act(RefOf("button \"Save\""), ElementAction::kPress));
+  ExpectLog("pressed true");
+  ExpectOk(Act(RefOf("checkbox \"Agree\""), ElementAction::kPress));
+  ExpectLog("pressed true|agree true");
+  const std::string volume = RefOf("slider \"Volume\"");
+  ExpectOk(Act(volume, ElementAction::kIncrement));
+  ExpectLog("pressed true|agree true|volume 6");
+  ExpectOk(Act(volume, ElementAction::kDecrement));
+  ExpectLog("pressed true|agree true|volume 6|volume 5");
+  const std::string more = RefOf("button \"More\"");
+  ExpectOk(Act(more, ElementAction::kCollapse));  // It is closed already.
+  ExpectOk(Act(more, ElementAction::kExpand));
+  const std::string opened =
+      "pressed true|agree true|volume 6|volume 5|open true";
+  ExpectLog(opened);
+  EXPECT_TRUE(WaitUntil(
+      [&] { return ReadPage().find("Inside") != std::string::npos; }));
+  ExpectOk(Act(more, ElementAction::kExpand));
+  ExpectOk(Act(more, ElementAction::kCollapse));
+  ExpectLog(opened + "|open false");
+  EXPECT_EQ(Act(RefOf("button \"Never\""), ElementAction::kPress).error,
+            InputError::kUnsupported);
+}
+
+TEST_F(InputTest, FillsAndSelectsAField) {
+  Show(LoggingPage(R"html(
+<input aria-label=Name value=old onfocus="log('focus')"
+  oninput="log(value)" onselect="log(selectionStart+'-'+selectionEnd)">)html"));
+  const std::string name = RefOf("textbox \"Name\"");
+  ExpectOk(Act(name, ElementAction::kFocus));
+  ExpectLog("focus");
+  ExpectOk(Act(name, ElementAction::kSetValue, "\u05e9\u20ac\U0001F600"));
+  ExpectLog("focus|\u05e9\u20ac\U0001F600");
+  ExpectOk(Act(name, ElementAction::kSelectText));
+  ExpectLog("focus|\u05e9\u20ac\U0001F600|0-4");
+  ExpectOk(Send(TypeText{"x"}));
+  ExpectLog("focus|\u05e9\u20ac\U0001F600|0-4|x");
+}
+
+TEST_F(InputTest, SelectsAPartOfAText) {
+  Show(LoggingPage(R"html(<input aria-label=Name value="abb c"
+  oninput="log(value)" onselect="log(selectionStart+'-'+selectionEnd)">)html"));
+  const std::string name = RefOf("textbox \"Name\"");
+  Pending<InputResult> selected;
+  manager_->ActOnElement(
+      tab_, "agent", {name, ElementAction::kSelectText, "", TextRange{1, 3}},
+      selected.Function());
+  ExpectOk(selected.Get());
+  ExpectLog("1-3");
+  ExpectOk(Send(TypeText{"x"}));
+  ExpectLog("1-3|ax c");
+}
+
+TEST_F(InputTest, TypesTextAndKeys) {
+  Show(LoggingPage(R"html(
+<textarea aria-label=Note autofocus></textarea>
+<script>const note=document.querySelector('textarea');
+onkeydown=event=>{if(event.key.length>1)log(event.key+
+  (event.ctrlKey?' ctrl':'')+(event.shiftKey?' shift':''))};
+note.oninput=()=>log(JSON.stringify(note.value));</script>)html"));
+  ExpectOk(Act(RefOf("textbox \"Note\""), ElementAction::kFocus));
+  ExpectOk(
+      Send(TypeText{"\u0416 \u6f22\u5b57 \u05e9 \U0001F468\u200D\U0001F469"}));
+  const std::string text =
+      "\"\u0416 \u6f22\u5b57 \u05e9 \U0001F468\u200D\U0001F469";
+  ExpectLog(text + "\"");
+  ExpectOk(Send(PressKeys{"Enter"}));
+  ExpectOk(Send(PressKeys{"B"}));
+  ExpectLog(text + "\"|Enter|" + text + "\\n\"|Shift shift|" + text + "\\nB\"");
+  ExpectOk(Send(PressKeys{"Control+a"}));
+  ExpectOk(Send(PressKeys{"Delete"}));
+  ExpectLog(text + "\"|Enter|" + text + "\\n\"|Shift shift|" + text +
+            "\\nB\"|Control ctrl|Delete|\"\"");
+}
+
+TEST_F(InputTest, PointsClicksDragsAndTurnsTheWheel) {
+  Show(LoggingPage(R"html(<div style="height:3000px"></div><script>
+let moves=0;const at=event=>event.clientX+','+event.clientY;
+onmousemove=event=>{moves+=event.buttons};
+onmousedown=event=>log('down '+at(event)+' '+event.button+' '+event.detail+
+  (event.shiftKey?' shift':''));
+onmouseup=event=>log('up '+at(event)+(moves>0?' dragged':''));
+ondblclick=()=>log('double');oncontextmenu=()=>log('menu');
+onscroll=()=>{if(scrollY==300)log('scrolled')};</script>)html"));
+  ClickAt click;
+  click.point = {10, 20};
+  click.held = "Shift";
+  ExpectOk(Send(click));
+  std::string log = "down 10,20 0 1 shift|up 10,20";
+  ExpectLog(log);
+  click.held = "";
+  click.button = MouseButton::kRight;
+  ExpectOk(Send(click));
+  log += "|down 10,20 2 1|menu|up 10,20";
+  EXPECT_TRUE(WaitUntil([&] {
+    const std::string title = Title();
+    return title == log || title ==
+                               "down 10,20 0 1 shift|up 10,20|"
+                               "down 10,20 2 1|up 10,20|menu";
+  })) << Title();
+  log = Title();
+  ExpectOk(Send(TurnWheel{{10, 20}, 0, 300, ""}));
+  log += "|scrolled";
+  ExpectLog(log);
+  ExpectOk(Send(DragFromTo{{10, 20}, {110, 220}}));
+  log += "|down 10,20 0 1|up 110,220 dragged";
+  ExpectLog(log);
+}
+
+TEST_F(InputTest, DoubleClicksAndPointsAtAnElementFarAway) {
+  Show(LoggingPage(R"html(<div style="height:3000px"></div>
+<button onmouseenter="log('over')" ondblclick="log('double')">Far</button>
+<div style="height:3000px"></div>)html"));
+  const std::string far = RefOf("button \"Far\"");
+  ExpectOk(Act(far, ElementAction::kHover));
+  ExpectLog("over");
+  ExpectOk(Act(far, ElementAction::kDoubleClick));
+  ExpectLog("over|double");
+}
+
+TEST_F(InputTest, ScrollsThroughBoxesAndFrames) {
+  server_.SetPage("/inside", R"html(<!doctype html>
+<div style="height:2000px"></div>
+<button onclick="parent.log('inside')">Deep</button>)html");
+  Show(LoggingPage(R"html(<style>html{scroll-behavior:smooth}</style>
+<div style="height:1500px"></div>
+<div style="height:300px;width:300px;overflow:auto">
+<div style="height:900px;width:900px"></div>
+<iframe src=/inside title=Frame style="margin-left:700px;height:150px"></iframe>
+</div><div style="height:3000px"></div>
+<script>onclick=()=>log('outside')</script>)html"));
+  const std::string deep = RefOf("button \"Deep\"");
+  ExpectOk(Act(deep, ElementAction::kScrollIntoView));
+  Pending<LocateResult> located;
+  manager_->LocateElement(tab_, deep, located.Function());
+  const LocateResult place = located.Get();
+  ASSERT_TRUE(place.in_view);
+  ExpectOk(Send(ClickAt{
+      {static_cast<int>(place.in_view->x + place.in_view->width / 2),
+       static_cast<int>(place.in_view->y + place.in_view->height / 2)}}));
+  ExpectLog("inside");
+}
+
+TEST_F(InputTest, ChoosesInADropDownListAndKeepsReferences) {
+  Show(LoggingPage(R"html(
+<select aria-label=Size oninput="log('input '+value)"
+  onchange="log('change '+value)"><option>S<option>M<option>L</select>
+<button onclick="log('saved')">Save</button>)html"));
+  const std::string page = ReadPage();
+  const std::string size = RefIn(page, "combobox \"Size\"");
+  const std::string save = RefIn(page, "button \"Save\"");
+  ASSERT_NE(size, "") << page;
+  const std::string options = ReadPage(size);
+  const std::string medium = RefIn(options, "option \"M\"");
+  const std::string large = RefIn(options, "option \"L\"");
+  ASSERT_NE(medium, "") << options;
+  ExpectOk(Act(medium, ElementAction::kPress));
+  ExpectLog("input M|change M");
+
+  ExpectOk(Act(size, ElementAction::kExpand));
+  EXPECT_TRUE(WaitUntil([&] {
+    return LatestPicture(tab_).picture.drop_down != nullptr;
+  })) << "the list is open";
+  EXPECT_EQ(RefIn(ReadPage(), "button \"Save\""), save);
+  ExpectOk(Act(large, ElementAction::kPress));
+  ExpectLog("input M|change M|input L|change L");
+  EXPECT_TRUE(WaitUntil([&] {
+    return LatestPicture(tab_).picture.drop_down == nullptr;
+  })) << "the list is closed again";
+  EXPECT_EQ(RefIn(ReadPage(), "combobox \"Size\""), size);
+  ExpectOk(Act(save, ElementAction::kPress));
+  ExpectLog("input M|change M|input L|change L|saved");
+}
+
+TEST_F(InputTest, ClicksOnAnOpenList) {
+  Show(LoggingPage(
+      R"html(<select aria-label=Size style="position:absolute;left:50px;
+top:50px;width:100px;height:20px" onchange="log('change '+value)">
+<option>S<option>M<option>L</select>)html"));
+  ExpectOk(Send(ClickAt{{100, 60}}));
+  FeedPicture picture;
+  ASSERT_TRUE(WaitUntil([&] {
+    picture = LatestPicture(tab_).picture;
+    return picture.drop_down != nullptr;
+  }));
+  const ViewRect& list = picture.drop_down_bounds;
+  ExpectOk(Send(ClickAt{{list.x + list.width / 2, list.y + list.height - 5}}));
+  ExpectLog("change L");
+}
+
+TEST_F(InputTest, KeepsReferencesWhenTheTabIsResized) {
+  Show(LoggingPage(R"html(<script>onresize=()=>log(innerWidth+'x'+innerHeight)
+</script><button onclick="log('saved')">Save</button>)html"));
+  const std::string save = RefOf("button \"Save\"");
+  Pending<ResizeTabResult> resized;
+  manager_->ResizeTab(tab_, {640, 480}, resized.Function());
+  EXPECT_FALSE(resized.Get().error);
+  ExpectOk(Act(save, ElementAction::kPress));
+  ExpectLog("640x480|saved");
+  EXPECT_EQ(RefOf("button \"Save\""), save);
+}
+
+TEST_F(InputTest, TwoCallersDoNotGetIntoEachOthersWay) {
+  Show(
+      LoggingPage(R"html(<textarea aria-label=Note autofocus></textarea><script>
+const note=document.querySelector('textarea');
+const show=()=>{document.title=note.value};note.oninput=show;</script>)html"));
+  ExpectOk(Act(RefOf("textbox \"Note\""), ElementAction::kFocus));
+  std::vector<Pending<InputResult>> results;
+  std::string text;
+  for (int i = 0; i < 20; ++i) {
+    results.push_back(StartSending(TypeText{"one "}, "a"));
+    results.push_back(StartSending(PressKeys{"Shift+x"}, "b"));
+    results.push_back(StartSending(PressKeys{"y"}, "a"));
+    text += "one Xy";
+  }
+  for (Pending<InputResult>& result : results) {
+    ExpectOk(result.Get());
+  }
+  ExpectLog(text);
+}
+
+TEST_F(InputTest, APageMayLeaveDuringAClick) {
+  Show(LoggingPage(R"html(<style>body{height:100vh}</style>
+<script>onmousedown=()=>{location='/page/next'};</script>)html"));
+  const InputResult result = Send(ClickAt{{10, 20}});
+  if (result.error) {
+    EXPECT_EQ(result.error, InputError::kPageChanged);
+  }
+  ExpectLog("next");
+  // Nothing is stuck.
+  ExpectOk(Send(ClickAt{{10, 20}}));
+}
+
+TEST_F(InputTest, ALinkLeadsToAPageThatTakesInputAtOnce) {
+  server_.SetPage("/second",
+                  LoggingPage(R"html(<style>body{height:100vh}</style>
+<script>onclick=()=>log('clicked')</script>)html"));
+  Show(LoggingPage("<a href=/second>Next</a>"));
+  ExpectOk(Act(RefOf("link \"Next\""), ElementAction::kPress));
+  ExpectLog("ready");
+  ASSERT_TRUE(
+      WaitUntil([&] { return ReadPage().find("Next") == std::string::npos; }));
+  ExpectOk(Send(ClickAt{{10, 20}}));
+  ExpectLog("clicked");
+}
+
+TEST_F(InputTest, APressOpensAFilePicker) {
+  const auto notices = std::make_shared<Notices>();
+  manager_->AddNoticeObserver(
+      [notices](const std::string&, const PageNotice& notice) {
+        notices->Add(notice);
+      });
+  Show(LoggingPage(R"html(<input type=file aria-label=Attach
+  onchange="log(files[0].name)">)html"));
+  ExpectOk(Act(RefOf("button \"Attach"), ElementAction::kPress));
+  EXPECT_EQ(notices->Wait("filepicker.opened").details["kind"], "file");
+  Pending<bool> answered;
+  manager_->GetFiles(session_, [done = answered.Function()](
+                                   const std::shared_ptr<SessionFiles>& files) {
+    done(files && !files->AnswerPicker(1, {{"a.txt", "", "content"}}));
+  });
+  EXPECT_TRUE(answered.Get());
+  ExpectLog("a.txt");
+}
+
+TEST_F(InputTest, ReleasesTheKeysOfACallerThatIsGone) {
+  Show(LoggingPage(R"html(<style>body{height:100vh}</style><script>
+onkeydown=event=>log('down '+event.key);onkeyup=event=>log('up '+event.key);
+onclick=event=>log('click '+event.shiftKey);</script>)html"));
+  ExpectOk(Send(PressKeys{"Shift", KeyStroke::kDown}));
+  ExpectOk(Send(ClickAt{{10, 20}}));
+  ExpectLog("down Shift|click true");
+  manager_->ReleaseInput(session_, "agent");
+  ExpectLog("down Shift|click true|up Shift");
+  ExpectOk(Send(ClickAt{{10, 20}}));
+  ExpectLog("down Shift|click true|up Shift|click false");
+}
+
+TEST_F(InputTest, ATabWithoutAPageTakesNoInput) {
+  session_ = OpenSession();
+  ASSERT_NE(session_, "");
+  tab_ = OpenTab(session_);
+  EXPECT_EQ(Send(ClickAt{{10, 20}}).error, InputError::kNoPicture);
+}
+
+}  // namespace
+}  // namespace t1000

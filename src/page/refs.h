@@ -44,15 +44,19 @@ class ElementRefs {
  private:
   using Key = std::pair<std::string, int32_t>;  // Frame and node ID.
 
-  // What can change about an element, except for its place and its contents.
+  // What a snapshot tells of an element on its own line.
   struct Look {
+    std::string role;
+    int level = 0;
     std::string name;
+    std::string placeholder;
     std::string value;
     std::vector<std::string> states;
     Checked checked = Checked::kNone;
     Restriction restriction = Restriction::kNone;
     bool invalid = false;
     bool selected = false;
+    bool scrollable = false;
     std::optional<double> number;
 
     bool operator==(const Look&) const = default;

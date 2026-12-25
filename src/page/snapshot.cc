@@ -135,7 +135,7 @@ void TidyTexts(Items& items) {
 // There is nothing to tell what it is.
 bool IsEmptyBox(const Item& item) {
   return item.role.kind == RoleKind::kStructure && item.name.empty() &&
-         item.text.empty() && item.inside.empty() &&
+         item.text.empty() && item.inside.empty() && !item.acts &&
          !item.place.node->scrollable;
 }
 
@@ -687,6 +687,12 @@ std::string DescribeHeader(const PageTree& tree, const SnapshotHeader& header) {
   return text;
 }
 
+SnapshotOptions WithoutLimit() {
+  SnapshotOptions options;
+  options.max_characters = std::numeric_limits<size_t>::max() / 2;
+  return options;
+}
+
 // The text of |query| must be squeezed.
 bool Fits(const Item& item, const ElementQuery& query) {
   if (!query.role.empty() &&
@@ -751,8 +757,7 @@ std::string DescribeElement(const PageTree& tree,
   // The whole page, for the root of the main frame.
   const Items items =
       asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
-  SnapshotOptions options;
-  options.max_characters = std::numeric_limits<size_t>::max() / 2;
+  const SnapshotOptions options = WithoutLimit();
   Writer writer(options, asked, refs);
   writer.Write(items);
   return writer.text();
@@ -770,7 +775,7 @@ std::optional<FoundElement> FindElement(const PageTree& tree,
   if (!found) {
     return std::nullopt;
   }
-  const SnapshotOptions options;
+  const SnapshotOptions options = WithoutLimit();
   Writer writer(options, {}, refs);
   writer.WriteLine(0, *found);
   return FoundElement{found->wants_ref ? refs.RefFor(found->place) : "",

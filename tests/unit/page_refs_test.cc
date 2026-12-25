@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -170,9 +171,21 @@ TEST_F(ElementRefsTest, KnowsWhetherAnElementLooksAsWhenItWasTold) {
   RefFor(2);
   EXPECT_FALSE(changed());
   PageFrame page = Page({"saved", "stop"});
-  page.nodes[1].restriction = Restriction::kDisabled;
-  Send(WholePage(4, {page}));
-  EXPECT_TRUE(changed());
+  uint64_t sequence = 4;
+  const auto change = [&](const std::function<void(PageNode&)>& action) {
+    action(page.nodes[1]);
+    Send(WholePage(sequence++, {page}));
+    const bool noticed = changed();
+    RefFor(2);
+    return noticed;
+  };
+  EXPECT_TRUE(change(
+      [](PageNode& node) { node.restriction = Restriction::kDisabled; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.placeholder = "Name"; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.scrollable = true; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.level = 2; }));
+  EXPECT_TRUE(change([](PageNode& node) { node.role = "link"; }));
+  EXPECT_FALSE(change([](PageNode&) {}));
 }
 
 }  // namespace

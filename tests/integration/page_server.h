@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <map>
 #include <mutex>
 #include <string>
@@ -15,15 +16,29 @@ namespace t1000 {
 
 // A web server on localhost for the tests:
 //   /page/NAME   a page titled NAME
+//   /color/NAME  a page titled NAME with that CSS background color
+//   /animated    a page that changes its color all the time
+//   /quarters    four areas: rgb(200,30,60) and rgb(20,160,70), and below them
+//                rgb(40,80,220) and rgb(250,210,10). Titled after the size
+//                the page sees, like "1280x800@1"
+//   /select      a select box in the middle of an rgb(200,30,60) page. Its list
+//                is rgb(20,160,70)
+//   /link        one link that fills the page
 //   /empty       no page: status 204
 //   /missing     the same with status 404
 //   /set-cookie  sets a cookie
 //   /cookie      a page titled with the cookies the browser sent, or "none"
 //   /held        does not answer until Release()
 //   /hang        a page that never finishes unloading
-// and whatever SetPage() adds.
+//   /download/SIZE/NAME  a file to download, with FileContent(SIZE)
+//   /cut-off/SIZE/NAME   the same, but the connection ends in the middle
+//   /slow/SIZE/NAME      the same, but the second half waits for Release()
+//   /upload      keeps the body of a POST request
+// What other paths show is up to the test.
 class PageServer {
  public:
+  static std::string FileContent(size_t size);
+
   PageServer();
   PageServer(const PageServer&) = delete;
   PageServer& operator=(const PageServer&) = delete;
@@ -31,7 +46,10 @@ class PageServer {
 
   std::string Url(const std::string& path) const;
 
+  // |html| is what |path| shows from now on.
   void SetPage(const std::string& path, const std::string& html);
+  // The bodies posted to /upload so far.
+  std::vector<std::string> Uploads();
 
   // False if the browser has not asked for /held in time.
   bool WaitForHeldRequest();
@@ -40,7 +58,10 @@ class PageServer {
  private:
   void Accept();
   void Serve(int connection);
+  void ServeFile(int connection, const std::string& path);
+  // What the test has set for |path|, or "".
   std::string PageAt(const std::string& path);
+  std::string Response(const std::string& path, const std::string& request);
 
   int listener_ = -1;
   int port_ = 0;
@@ -49,6 +70,7 @@ class PageServer {
   bool held_ = false;                         // Guarded by |mutex_|.
   bool released_ = false;                     // Guarded by |mutex_|.
   std::map<std::string, std::string> pages_;  // Guarded by |mutex_|.
+  std::vector<std::string> uploads_;          // Guarded by |mutex_|.
   std::vector<std::thread> connections_;  // Used by |acceptor_| until it ends.
   std::thread acceptor_;
 };

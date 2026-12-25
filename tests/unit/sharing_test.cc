@@ -353,7 +353,7 @@ TEST_F(SharingTest, SaysHowManyActionsWereTooMany) {
     Happen("later");
   }
   EXPECT_TRUE(Help().actions.empty());
-  EXPECT_EQ(Help().actions_dropped, SessionJournals::kMaxEntries + 5);
+  EXPECT_EQ(Help().actions_dropped, SessionJournals::kMaxEntries + 4);
 }
 
 TEST_F(SharingTest, GivingBackLiftsAnyBlindfoldAndTellsNothingOfIt) {
@@ -455,17 +455,6 @@ TEST_F(SharingTest, ARequestWaitsAgainWhenItsHelperIsGone) {
                                  "blindfold.off", "help.given-back"}));
 }
 
-TEST_F(SharingTest, KeepsThePeriodWhenTheSessionEnds) {
-  const uint64_t before = sharing_.Period(kSession);
-  On(kAgent);
-  const uint64_t during = sharing_.Period(kSession);
-  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
-  // What was read before the blindfold is still on its way.
-  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, before));
-  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, during));
-  EXPECT_EQ(sharing_.Period(kSession), during);
-}
-
 TEST_F(SharingTest, CountsTheBlindfoldsOfAllSessions) {
   EXPECT_FALSE(sharing_.AnyBlindfold());
   const uint64_t before = sharing_.Changes();
@@ -475,7 +464,12 @@ TEST_F(SharingTest, CountsTheBlindfoldsOfAllSessions) {
   EXPECT_FALSE(sharing_.HasBlindfold(kSession));
   EXPECT_EQ(sharing_.TurnBlindfoldOff(kAgent, "s-2"), std::nullopt);
   EXPECT_FALSE(sharing_.AnyBlindfold());
-  EXPECT_NE(sharing_.Changes(), before);
+  const uint64_t later = sharing_.Changes();
+  EXPECT_NE(later, before);
+  EXPECT_EQ(sharing_.TurnBlindfoldOn(kAgent, "s-3"), std::nullopt);
+  sharing_.EndSession("s-3", {"session.ended", "", {}, true});
+  EXPECT_FALSE(sharing_.AnyBlindfold());
+  EXPECT_NE(sharing_.Changes(), later);
 }
 
 TEST_F(SharingTest, AnythingSharedEndsWithTheSession) {
@@ -494,6 +488,33 @@ TEST_F(SharingTest, AnythingSharedEndsWithTheSession) {
   sharing_.CallerGone(kPerson);
   Happen("late");
   EXPECT_EQ(Read(kPerson), Kinds{"session.ended"});
+}
+
+TEST_F(SharingTest, TheEndOfASessionBringsNothingBackFromBeforeABlindfold) {
+  const uint64_t before = sharing_.Period(kSession);
+  On(kAgent);
+  Off(kAgent);
+  const uint64_t after = sharing_.Period(kSession);
+  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
+  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, before));
+  EXPECT_TRUE(sharing_.MayHandOver(kAgent, kSession, after));
+  EXPECT_TRUE(sharing_.MayHandOver(kPerson, kSession, before));
+}
+
+TEST_F(SharingTest, ASessionThatEndsUnderABlindfoldKeepsItsSecrets) {
+  const uint64_t before = sharing_.Period(kSession);
+  On(kAgent);
+  const uint64_t during = sharing_.Period(kSession);
+  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
+  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, before));
+  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, during));
+}
+
+TEST_F(SharingTest, ResultsOfASessionWithoutABlindfoldSurviveItsEnd) {
+  Ask();
+  const uint64_t period = sharing_.Period(kSession);
+  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
+  EXPECT_TRUE(sharing_.MayHandOver(kAgent, kSession, period));
 }
 
 }  // namespace

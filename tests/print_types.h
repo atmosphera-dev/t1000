@@ -68,6 +68,24 @@ inline void PrintTo(PageError error, std::ostream* out) {
   }
 }
 
+inline void PrintTo(ResizeTabError error, std::ostream* out) {
+  switch (error) {
+    T1000_PRINT_NAME(ResizeTabError, kUnknownTab);
+    T1000_PRINT_NAME(ResizeTabError, kNotReady);
+    T1000_PRINT_NAME(ResizeTabError, kBadSize);
+    T1000_PRINT_NAME(ResizeTabError, kSuperseded);
+    T1000_PRINT_NAME(ResizeTabError, kClosed);
+  }
+}
+
+inline void PrintTo(PictureError error, std::ostream* out) {
+  switch (error) {
+    T1000_PRINT_NAME(PictureError, kUnknownTab);
+    T1000_PRINT_NAME(PictureError, kNotReady);
+    T1000_PRINT_NAME(PictureError, kClosed);
+  }
+}
+
 inline void PrintTo(LifeState state, std::ostream* out) {
   switch (state) {
     T1000_PRINT_NAME(LifeState, kStarting);
@@ -91,6 +109,7 @@ inline void PrintTo(SessionEvent::Kind kind, std::ostream* out) {
     T1000_PRINT_NAME(SessionEvent::Kind, kTabEnded);
     T1000_PRINT_NAME(SessionEvent::Kind, kSessionEnded);
     T1000_PRINT_NAME(SessionEvent::Kind, kPageLoaded);
+    T1000_PRINT_NAME(SessionEvent::Kind, kCursorChanged);
   }
 }
 

@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/task_queue.h"
@@ -118,6 +119,37 @@ TEST(SessionJournalTest, TellsObserversOfNewEntriesInATaskOfTheirOwn) {
   EXPECT_TRUE(seen.empty()) << "whoever adds is not done yet";
   queue->RunDue();
   EXPECT_EQ(seen, (Kinds{"s-1 2 first", "s-1 3 last", "s-2 1 answer"}));
+}
+
+TEST(SessionJournalTest, TellsANewObserverOfLaterEntriesOnly) {
+  const auto queue = std::make_shared<TaskQueue>();
+  SessionJournals journals(queue);
+  Kinds first;
+  Kinds second;
+  const auto write_to = [](Kinds& seen) {
+    return [&seen](const std::string&, const JournalEntry& entry) {
+      seen.push_back(entry.event.kind);
+    };
+  };
+  journals.AddObserver(write_to(first));
+  journals.Add("s-1", {"before", "", {}});
+  journals.AddObserver(write_to(second));
+  journals.Add("s-1", {"after", "", {}});
+  queue->RunDue();
+  EXPECT_EQ(first, (Kinds{"before", "after"}));
+  EXPECT_EQ(second, Kinds{"after"});
+}
+
+TEST(SessionJournalTest, TellsNobodyAfterItWasDestroyed) {
+  const auto queue = std::make_shared<TaskQueue>();
+  std::optional<SessionJournals> journals(std::in_place, queue);
+  bool told = false;
+  journals->AddObserver(
+      [&](const std::string&, const JournalEntry&) { told = true; });
+  journals->Add("s-1", {"event", "", {}});
+  journals.reset();
+  queue->RunDue();
+  EXPECT_FALSE(told);
 }
 
 TEST(SessionJournalTest, KnowsItsNewestNumber) {

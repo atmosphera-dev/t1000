@@ -59,8 +59,11 @@ std::optional<SharingError> Sharing::Check(const Caller& caller,
 }
 
 uint64_t Sharing::Period(const std::string& handle) const {
-  const Session* const session = Find(handle);
-  return session ? session->period : 0;
+  if (const Session* const session = Find(handle)) {
+    return session->period;
+  }
+  const auto ended = ended_periods_.find(handle);
+  return ended == ended_periods_.end() ? 0 : ended->second;
 }
 
 bool Sharing::AnyBlindfold() const {
@@ -228,7 +231,7 @@ HelpInfo Sharing::Help(const Caller& caller, const std::string& handle) const {
     return entry.number > session->end_entry || entry.event.always_visible;
   });
   info.actions_dropped =
-      std::min(page.dropped, session->end_entry - session->taken_entry);
+      std::min(page.dropped, session->end_entry - 1 - session->taken_entry);
   info.actions_hidden = session->hidden;
   if (Check(caller, handle, SessionUse::kSee)) {
     info.actions_hidden |= RemoveHidden(page.entries) > 0;
@@ -272,15 +275,14 @@ uint64_t Sharing::LastEntry(const std::string& handle) const {
 }
 
 void Sharing::EndSession(const std::string& handle, JournalEvent event) {
-  const auto found = sessions_.find(handle);
-  if (found != sessions_.end()) {
-    // What is on its way still belongs to its period. If a blindfold is on, it
-    // stays on for good.
-    Session ended;
-    ended.period = found->second.period;
-    ended.blindfold_by_person = found->second.blindfold_by_person;
-    found->second = std::move(ended);
+  if (const Session* const session = Find(handle);
+      session && session->period > 0) {
+    // A blindfold ends with the session, so what it hid stays hidden.
+    const bool blindfolded = Blindfolded(*session);
+    ended_periods_[handle] = session->period + blindfolded;
+    changes_ += blindfolded;
   }
+  sessions_.erase(handle);
   journals_->End(handle, std::move(event));
 }
 

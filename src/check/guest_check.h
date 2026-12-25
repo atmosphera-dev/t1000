@@ -15,13 +15,15 @@
 namespace t1000 {
 
 // Starts one guest session, opens |options.url| in it if given, and closes it.
+// Writes |options.screenshot| if given and the page has loaded.
 // Blocks until Alloy has taken the session down, or gives up after the timeout.
 // Makes no Alloy call when |abi| does not match.
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
                                const AbiStatus& abi);
 
-// The same on any engine. Call it on the thread that runs |core|; it returns at
-// once, and |done| is called once on that thread.
+// The same on any engine, but only takes the picture. Call it on the thread
+// that runs |core|; it returns at once, and |done| is called once on that
+// thread.
 void StartGuestCheck(std::shared_ptr<TaskQueue> core,
                      Engine& engine,
                      const GuestCheckOptions& options,

@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <future>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -37,17 +38,31 @@ class QuickSession final : public EngineSession {
     Send([](auto& receiver) { receiver.OnStateChanged("ACTIVE"); });
     return true;
   }
-  bool CreateView(EngineViewId view, int, int) override {
+  bool CreateView(EngineViewId view,
+                  const ViewSize&,
+                  std::shared_ptr<EngineViewStream> stream) override {
+    streams_[view] = std::move(stream);
     Send([view](auto& receiver) { receiver.OnViewReady(view); });
     return true;
   }
   uint64_t Navigate(EngineViewId view, const std::string&) override {
     const uint64_t request = ++requests_;
+    own_thread_->Post([request, stream = streams_.at(view)] {
+      PictureInfo info;
+      info.document = request;
+      info.width = 1;
+      info.height = 1;
+      info.stride = 4;
+      stream->OnPicture(info, [](uint8_t*, size_t) { return true; });
+    });
     Send([view, request](auto& receiver) {
       receiver.OnTitleChanged(view, request, "Title");
       receiver.OnNavigationComplete(view, request, request, 200);
     });
     return request;
+  }
+  void ResizeView(EngineViewId view, const ViewSize& size) override {
+    Send([view, size](auto& receiver) { receiver.OnViewResized(view, size); });
   }
   void CloseView(EngineViewId view) override {
     Send([view](auto& receiver) { receiver.OnViewClosed(view, "closed"); });
@@ -56,7 +71,17 @@ class QuickSession final : public EngineSession {
     Send([](auto& receiver) { receiver.OnClosed("closed"); });
   }
   void Terminate() override {}
+  void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
+  uint64_t SendInput(EngineViewId,
+                     const std::string&,
+                     uint64_t,
+                     uint64_t,
+                     const Input&) override {
+    return 0;
+  }
+  void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
+  void DescribeAgain(EngineViewId) override {}
 
  private:
   void Send(std::function<void(EngineSessionEvents&)> event) {
@@ -73,6 +98,7 @@ class QuickSession final : public EngineSession {
   const std::shared_ptr<TaskQueue> own_thread_;
   const std::weak_ptr<EngineSessionEvents> events_;
   uint64_t requests_ = 0;
+  std::map<EngineViewId, std::shared_ptr<EngineViewStream>> streams_;
 };
 
 class QuickEngine final : public Engine {
@@ -134,6 +160,14 @@ TEST(SessionManagerThreadsTest, ServesSeveralCallersAtOnce) {
             manager, &SessionManager::GoToUrl, tab.tab, "http://a/");
         EXPECT_TRUE(EndedAs(page, NavigationOutcome::kLoaded));
         EXPECT_EQ(page.title, "Title");
+        PictureWish wish;
+        wish.document = page.document;
+        const auto picture = Wait<PictureResult>(
+            manager, &SessionManager::LatestPicture, tab.tab, wish);
+        EXPECT_FALSE(picture.error);
+        EXPECT_FALSE(Wait<ResizeTabResult>(manager, &SessionManager::ResizeTab,
+                                           tab.tab, ViewSize{640, 480})
+                         .error);
         manager.Touch(tab.tab);
         Wait<std::vector<SessionInfo>>(manager, &SessionManager::ListSessions);
         EXPECT_TRUE(Wait<CloseResult>(manager, &SessionManager::CloseSession,

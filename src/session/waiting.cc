@@ -274,7 +274,11 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     if (!taken) {
       return;
     }
-    core_->Post([state = shared_from_this(), wait = *std::move(taken)] {
+    core_->Post([weak = weak_from_this(), wait = *std::move(taken)] {
+      const auto state = weak.lock();
+      if (!state) {
+        return;
+      }
       WaitResult result = wait.result;
       // A blindfold may have started since.
       if (!state->MaySee(wait)) {

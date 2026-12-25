@@ -43,13 +43,18 @@ JournalEvent DescribeForJournal(const SessionEvent& event) {
 }
 
 void KeepJournals(SessionManager& manager, std::shared_ptr<Sharing> sharing) {
+  manager.StampEvents([sharing](const std::string& session) {
+    return sharing->Period(session);
+  });
   manager.AddObserver(
       [sharing = std::move(sharing)](const SessionEvent& event) {
+        if (event.kind == SessionEvent::Kind::kCursorChanged) {
+          return;  // Only viewers care, and it changes all the time.
+        }
         if (event.kind == SessionEvent::Kind::kSessionEnded) {
           sharing->EndSession(event.session, DescribeForJournal(event));
         } else {
-          sharing->Note(event.session, sharing->Period(event.session),
-                        DescribeForJournal(event));
+          sharing->Note(event.session, event.period, DescribeForJournal(event));
         }
       });
 }

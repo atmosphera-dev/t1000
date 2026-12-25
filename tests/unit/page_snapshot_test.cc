@@ -450,14 +450,17 @@ TEST_F(SnapshotTest, BoxesOneCanActOnHaveReferences) {
       "- textbox [ref=e6]: Write here\n");
 }
 
-TEST_F(SnapshotTest, AnEmptyBoxIsOnlyToldIfAClickDoesSomething) {
+TEST_F(SnapshotTest, AnEmptyBoxIsOnlyToldIfOneCanActOnIt) {
   const auto click = [](PageNode& node) { node.clickable = true; };
   EXPECT_EQ(
-      BodyOf({WithStates(New("genericContainer"), {"focusable"}),
+      BodyOf({New("genericContainer"),
+              WithStates(New("genericContainer"), {"focusable"}),
               New("genericContainer").With(click),
               New("treeItem", "Home", {New("genericContainer").With(click)})}),
       "- generic [ref=e1]\n"
-      "- treeitem \"Home\" [ref=e2]\n");
+      "- generic [ref=e2]\n"
+      "- treeitem \"Home\" [ref=e3]\n"
+      "  - generic [ref=e4]\n");
 }
 
 TEST_F(SnapshotTest, JoinsTheTextsInsideOfAControl) {
@@ -665,6 +668,15 @@ TEST_F(SnapshotTest, FindsAnElementAsItsLineTellsIt) {
   EXPECT_EQ(find("textField", "Email"), "none") << "that is Chromium's word";
   EXPECT_EQ(FindElement(tree_, {"button", ""}, refs_)->ref, "e2");
   EXPECT_EQ(FindElement(tree_, {"listitem", ""}, refs_)->ref, "");
+}
+
+TEST_F(SnapshotTest, FindsAnElementWithAVeryLongLine) {
+  Element email = New("textField", "Email");
+  email.node.placeholder = std::string(31000, 'x');
+  Load({email});
+  const auto found = FindElement(tree_, {"textbox", "Email"}, refs_);
+  ASSERT_TRUE(found);
+  EXPECT_TRUE(found->text.starts_with("- textbox \"Email\" [ref=e1]"));
 }
 
 TEST_F(SnapshotTest, FindsNothingWithoutAPage) {

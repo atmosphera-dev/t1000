@@ -24,11 +24,14 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("accept");
     return accepts;
   }
-  bool CreateView(EngineViewId view, int width, int height) override {
-    calls.push_back("create " + std::to_string(width) + "x" +
-                    std::to_string(height));
+  bool CreateView(EngineViewId view,
+                  const ViewSize& size,
+                  std::shared_ptr<EngineViewStream> stream) override {
+    calls.push_back("create " + std::to_string(size.width) + "x" +
+                    std::to_string(size.height));
     if (creates_views) {
       views.push_back(view);
+      streams.push_back(std::move(stream));
     }
     return creates_views;
   }
@@ -36,22 +39,56 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("go " + url);
     return accepts_urls ? ++requests_[view] : 0;
   }
+  void ResizeView(EngineViewId, const ViewSize& size) override {
+    calls.push_back("resize " + std::to_string(size.width) + "x" +
+                    std::to_string(size.height));
+  }
   void CloseView(EngineViewId) override { calls.push_back("close view"); }
   void Close() override { calls.push_back("close"); }
   void Terminate() override { calls.push_back("terminate"); }
+  void HandlePageRequests(std::weak_ptr<PageRequests> receiver) override {
+    page_requests_ = std::move(receiver);
+  }
+  uint64_t SendInput(EngineViewId,
+                     const std::string& source,
+                     uint64_t document,
+                     uint64_t geometry,
+                     const Input& input) override {
+    inputs.push_back({source, document, geometry, input});
+    return takes_input ? inputs.size() : 0;
+  }
+  void AnnounceClipboardChange() override {
+    calls.push_back("clipboard changed");
+  }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
+  void DescribeAgain(EngineViewId) override {
+    calls.push_back("describe again");
+  }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
+  std::shared_ptr<PageRequests> requests() const {
+    return page_requests_.lock();
+  }
 
   const EngineSessionOptions options;
   bool accepts = true;
   bool creates_views = true;
   bool accepts_urls = true;
+  bool takes_input = true;
+  struct SentInput {
+    std::string source;
+    uint64_t document = 0;
+    uint64_t geometry = 0;
+    Input input;
+  };
+  std::vector<SentInput> inputs;  // The number of the first one is 1.
   std::vector<std::string> calls;
   std::vector<EngineViewId> views;  // In the order they were created.
+  std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
 
  private:
   const std::weak_ptr<EngineSessionEvents> events_;
+  std::weak_ptr<PageRequests> page_requests_;
   std::map<EngineViewId, uint64_t> requests_;
 };
 

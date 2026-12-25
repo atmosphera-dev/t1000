@@ -1,172 +1,150 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// What AlloyEngine promises in engine/engine.h, where the session manager alone
-// would hide a mistake.
-#include "engine/alloy_engine.h"
+// Pictures of real Alloy guests, without the session manager.
+#include "engine/engine.h"
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "alloy/abi_check.h"
 #include "core/task_queue.h"
-#include "engine/engine.h"
+#include "engine/alloy_engine.h"
 #include "page_server.h"
+#include "processes.h"
+#include "session_fixture.h"
 
 namespace t1000 {
 namespace {
 
-// Only a stuck test waits this long.
-constexpr std::chrono::seconds kPatience{90};
+constexpr EngineViewId kView = 1;
 
-// Opens |views| views in a session, asks each of them to go to |url| from the
-// moment it was asked for, and closes it as soon as it has told of its page.
-// Used on the core thread only, but for WaitForEnd().
-class ImpatientCaller final
-    : public EngineSessionEvents,
-      public std::enable_shared_from_this<ImpatientCaller> {
+// Opens one page in one view and keeps all pictures of it.
+class OnePage final : public EngineSessionEvents,
+                      public EngineViewStream,
+                      public std::enable_shared_from_this<OnePage> {
  public:
-  ImpatientCaller(std::shared_ptr<TaskQueue> core,
-                  EngineViewId views,
-                  std::string url)
-      : core_(std::move(core)), views_(views), url_(std::move(url)) {}
+  explicit OnePage(std::string url) : url_(std::move(url)) {}
 
-  bool Start(Engine& engine) {
+  void Start(Engine& engine, const ViewSize& size) {
+    size_ = size;
     session_ = engine.StartSession({}, weak_from_this());
-    return !!session_;
   }
+  void Close() { session_->Close(); }
 
-  // False if it takes too long. The reason is in |end_reason|.
-  bool WaitForEnd() {
-    std::unique_lock lock(mutex_);
-    return changed_.wait_for(lock, kPatience, [this] { return ended_; });
-  }
-
-  // To read after the end:
-  std::string end_reason;
-  size_t closed = 0;
-  size_t early_requests = 0;    // Taken before the view was ready.
-  size_t events_after_end = 0;  // Of a view that had been closed.
-
- private:
   void OnPrepared(const ProtectionReached&,
                   const std::vector<std::string>&) override {
     session_->Accept();
   }
-
   void OnStateChanged(const std::string& state) override {
     if (state == kEngineStateActive) {
-      for (EngineViewId view = 1; view <= views_; ++view) {
-        session_->CreateView(view, 800, 600);
-        KeepAsking(view);
-      }
+      session_->CreateView(kView, size_, shared_from_this());
     }
   }
-
   void OnClosed(const std::string& reason) override {
-    session_ = nullptr;
     std::lock_guard lock(mutex_);
-    end_reason = reason;
-    ended_ = true;
+    close_reason_ = reason;
+    changed_.notify_all();
+  }
+  void OnViewReady(EngineViewId view) override {
+    session_->Navigate(view, url_);
+  }
+  void OnViewClosed(EngineViewId, const std::string&) override {}
+  void OnTitleChanged(EngineViewId, uint64_t, const std::string&) override {}
+  void OnNavigationComplete(EngineViewId,
+                            uint64_t,
+                            uint64_t document,
+                            int) override {
+    std::lock_guard lock(mutex_);
+    document_ = document;
     changed_.notify_all();
   }
 
-  void OnViewReady(EngineViewId view) override {
-    Note(view);
-    ready_.insert(view);
-    session_->Navigate(view, url_);
+  void OnGeometry(uint64_t generation, const ViewSize& size) override {
+    generation_ = generation;
+    configured_ = size;
+  }
+  void OnDropDown(const std::optional<ViewRect>&) override {}
+  void OnPicture(const PictureInfo& info, const PixelReader& read) override {
+    EXPECT_EQ(info.generation, generation_);
+    EXPECT_EQ(info.scale, configured_.scale);
+    std::lock_guard lock(mutex_);
+    pictures_.push_back(pool_.Copy(info, read));
+    EXPECT_TRUE(pictures_.back());
+    changed_.notify_all();
   }
 
-  void OnViewClosed(EngineViewId view, const std::string&) override {
-    closed_.insert(view);
-    if (++closed == views_) {
-      // Whatever comes too late is in the queue behind this by now.
-      core_->PostDelayed(std::chrono::milliseconds(200),
-                         [self = shared_from_this()] {
-                           if (self->session_) {
-                             self->session_->Close();
-                           }
-                         });
-    }
+  // A picture of the page once it has loaded and is no longer white, or null if
+  // the session ended.
+  std::shared_ptr<const Picture> WaitForPicture() {
+    std::unique_lock lock(mutex_);
+    std::shared_ptr<const Picture> found;
+    changed_.wait_for(lock, kPatience, [&] {
+      for (const auto& picture : pictures_) {
+        if (document_ != 0 && picture->info().document == document_ &&
+            ColorAt(*picture, 0, 0) != Color{255, 255, 255, 255}) {
+          found = picture;
+        }
+      }
+      return found || !close_reason_.empty();
+    });
+    return found;
   }
 
-  void OnTitleChanged(EngineViewId view,
-                      uint64_t,
-                      const std::string&) override {
-    Note(view);
+  std::string WaitForClose() {
+    std::unique_lock lock(mutex_);
+    changed_.wait_for(lock, kPatience, [&] { return !close_reason_.empty(); });
+    return close_reason_;
   }
 
-  void OnNavigationComplete(EngineViewId view,
-                            uint64_t,
-                            uint64_t,
-                            int) override {
-    Note(view);
-  }
-
-  void OnPageUpdate(EngineViewId view, PageUpdate update) override {
-    Note(view);
-    if (update.document != 0 && !update.frames.empty()) {
-      session_->CloseView(view);
-    }
-  }
-
-  void OnPageUpdateLost(EngineViewId view) override { Note(view); }
-
-  void Note(EngineViewId view) { events_after_end += closed_.contains(view); }
-
-  void KeepAsking(EngineViewId view) {
-    if (ready_.contains(view) || !session_) {
-      return;
-    }
-    early_requests += session_->Navigate(view, url_) != 0;
-    core_->PostDelayed(
-        std::chrono::microseconds(200),
-        [self = shared_from_this(), view] { self->KeepAsking(view); });
-  }
-
-  const std::shared_ptr<TaskQueue> core_;
-  const EngineViewId views_;
+ private:
   const std::string url_;
+  ViewSize size_;
   std::shared_ptr<EngineSession> session_;
-  std::set<EngineViewId> ready_;
-  std::set<EngineViewId> closed_;
+  uint64_t generation_ = 0;  // This and the next on the stream's thread.
+  ViewSize configured_;
   std::mutex mutex_;
   std::condition_variable changed_;
-  bool ended_ = false;
+  // Everything below is guarded by |mutex_|.
+  PicturePool pool_{"tab"};
+  uint64_t document_ = 0;
+  std::string close_reason_;
+  std::vector<std::shared_ptr<const Picture>> pictures_;
 };
 
-TEST(AlloyEngineTest,
-     AViewTakesNoRequestBeforeItIsReadyAndIsSilentAfterItsEnd) {
+TEST(AlloyEngineTest, CopiesThePicturesOfAPageAtItsSizeAndScale) {
   ASSERT_TRUE(CheckAlloyAbi().matches);
   PageServer server;
-  // A page that never stops changing, so that updates are always on their way.
-  server.SetPage("/busy", R"(<!doctype html><title>Busy</title><p>0</p>
-<script>setInterval(() => {
-  document.querySelector('p').textContent = performance.now(); }, 1);
-</script>)");
-  constexpr EngineViewId kViews = 12;
-  CoreThread core;
-  AlloyEngine engine(core.queue());
-  const auto caller = std::make_shared<ImpatientCaller>(core.queue(), kViews,
-                                                        server.Url("/busy"));
-  core.queue()->Post([&] { EXPECT_TRUE(caller->Start(engine)); });
-  const bool ended = caller->WaitForEnd();
-  core.Stop();
-  ASSERT_TRUE(ended) << caller->closed << " of " << kViews << " views closed, "
-                     << caller->early_requests << " early requests taken";
-  // See "Known problem" in docs/DEVELOPMENT.md for "failed" without any view.
-  EXPECT_EQ(caller->end_reason, "closed");
-  EXPECT_EQ(caller->closed, kViews);
-  EXPECT_EQ(caller->early_requests, 0u);
-  EXPECT_EQ(caller->events_after_end, 0u);
+  const auto page = std::make_shared<OnePage>(server.Url("/quarters"));
+  std::shared_ptr<const Picture> picture;
+  {
+    CoreThread core;
+    AlloyEngine engine(core.queue());
+    core.queue()->Post([&] { page->Start(engine, {400, 300, 2}); });
+    picture = page->WaitForPicture();
+    core.queue()->Post([&] { page->Close(); });
+    // "failed" without a picture may be the known problem in
+    // docs/DEVELOPMENT.md.
+    EXPECT_EQ(page->WaitForClose(), "closed");
+  }
+  EXPECT_TRUE(Children().empty());
+  ASSERT_TRUE(picture);
+  EXPECT_EQ(picture->tab(), "tab");
+  EXPECT_EQ(picture->info().surface, Surface::kPage);
+  ASSERT_EQ(picture->info().width, 800);
+  ASSERT_EQ(picture->info().height, 600);
+  EXPECT_EQ(picture->info().scale, 2);
+  EXPECT_GT(picture->info().sequence, 0u);
+  EXPECT_EQ(ColorAt(*picture, 200, 150), (Color{200, 30, 60, 255}));
+  EXPECT_EQ(ColorAt(*picture, 600, 150), (Color{20, 160, 70, 255}));
+  EXPECT_EQ(ColorAt(*picture, 200, 450), (Color{40, 80, 220, 255}));
+  EXPECT_EQ(ColorAt(*picture, 600, 450), (Color{250, 210, 10, 255}));
 }
 
 }  // namespace

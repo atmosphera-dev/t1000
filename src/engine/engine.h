@@ -5,17 +5,22 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "engine/input.h"
+#include "engine/page_requests.h"
 #include "engine/page_update.h"
+#include "engine/view_geometry.h"
+#include "feed/picture.h"
 
 namespace t1000 {
 
 // What the core needs from a browser engine, without any type of that engine.
 // Everything here is used on the core thread only: the core calls there, and an
-// engine posts its events there.
+// engine posts its events there. The one exception is EngineViewStream.
 
 inline constexpr std::string_view kWriteProtection = "data-writes-denied";
 inline constexpr std::string_view kNoProtection = "unavailable";
@@ -50,8 +55,30 @@ struct ProtectionReached {
   std::string limits;
 };
 
-// Chosen by the caller, unique in its session.
-using EngineViewId = uint64_t;
+// In CSS pixels from the upper left corner of the view.
+struct ViewRect {
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+};
+
+// Takes what one view shows. Called on a thread of the engine's, one call at a
+// time, in the order things happened. Other views do not wait for it, but this
+// one does.
+class EngineViewStream {
+ public:
+  virtual ~EngineViewStream() = default;
+
+  // Pictures from now on are of this generation. It changes with the size, and
+  // also when the view goes to another page, its page crashes, or a drop-down
+  // list opens, moves or closes.
+  virtual void OnGeometry(uint64_t generation, const ViewSize& size) = 0;
+  // Where the open drop-down list is, or nothing when there is none.
+  virtual void OnDropDown(const std::optional<ViewRect>& bounds) = 0;
+  // A complete picture of one surface. |read| works only during the call.
+  virtual void OnPicture(const PictureInfo& info, const PixelReader& read) = 0;
+};
 
 // The events of one session. OnClosed() is the last one, after everything the
 // session owned is gone.
@@ -66,7 +93,8 @@ class EngineSessionEvents {
   virtual void OnClosed(const std::string& reason) = 0;
 
   // Each created view gets OnViewReady(), unless it is closed before, and one
-  // OnViewClosed(), its last event.
+  // OnViewClosed(), its last event. A ready view has its size, and its stream
+  // is running.
   virtual void OnViewReady(EngineViewId view) = 0;
   virtual void OnViewClosed(EngineViewId view, const std::string& reason) = 0;
   // A loaded document's title arrives before its completion.
@@ -88,6 +116,19 @@ class EngineSessionEvents {
   // An update got lost, so the next useful one is a complete one. If nobody
   // asks for it, the engine may still send one by itself.
   virtual void OnPageUpdateLost(EngineViewId) {}
+
+  // A ready view has the size asked for last. May come more than once.
+  virtual void OnViewResized(EngineViewId, const ViewSize&) {}
+  // The mouse cursor over the view, as its CSS name or "custom".
+  virtual void OnCursorChanged(EngineViewId, const std::string&) {}
+  // For those who send input. The generation the view has now; see
+  // EngineViewStream::OnGeometry().
+  virtual void OnViewGeometry(EngineViewId, uint64_t) {}
+  // Once for each number that SendInput() returned: "accepted", or why the
+  // engine did not pass it on. Accepted does not mean that the page reacted.
+  virtual void OnInputDone(EngineViewId,
+                           uint64_t /*input*/,
+                           const std::string& /*outcome*/) {}
 };
 
 // Methods return at once; events tell what became of it. Destroying a session
@@ -99,19 +140,45 @@ class EngineSession {
   // False if the session is not waiting to be accepted, or already over.
   virtual bool Accept() = 0;
   // False if the session is not active; there are no events for |view| then.
-  virtual bool CreateView(EngineViewId view, int width, int height) = 0;
+  // PixelsOf(size) must have a value. A view without a |stream| makes no
+  // pictures, and its scale must be 1.
+  virtual bool CreateView(EngineViewId view,
+                          const ViewSize& size,
+                          std::shared_ptr<EngineViewStream> stream) = 0;
   // An ID that grows with every request in this view, or 0 if the view is not
   // ready or does not accept the URL. A new request supersedes the previous
   // one, which then completes with kNavigationAborted.
   virtual uint64_t Navigate(EngineViewId view, const std::string& url) = 0;
+  // For a ready view with a stream. PixelsOf(size) must have a value.
+  // OnViewResized() follows. If the size is changed again before that, only the
+  // last one counts. Asking for the size the view has makes a new picture.
+  virtual void ResizeView(EngineViewId view, const ViewSize& size) = 0;
   virtual void CloseView(EngineViewId view) = 0;
   // Pages may delay this.
   virtual void Close() = 0;
   // Does not wait for pages. Also valid after Close().
   virtual void Terminate() = 0;
 
+  // Who takes the requests of pages in the views created from now on. Without
+  // it, or once it is gone, the engine refuses them.
+  virtual void HandlePageRequests(std::weak_ptr<PageRequests> requests) = 0;
+  // |document| and |geometry| are what the input is meant for. If the view has
+  // others by then, the engine drops it. Returns the number of the receipt, or
+  // 0 if there will be none, because the view is not ready or the input is no
+  // good. |source| says who sends it and must not be empty.
+  virtual uint64_t SendInput(EngineViewId view,
+                             const std::string& source,
+                             uint64_t document,
+                             uint64_t geometry,
+                             const Input& input) = 0;
+  // Tells the pages of all views that the clipboard has changed.
+  virtual void AnnounceClipboardChange() = 0;
+
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
+  // Makes the engine look at the page anew, for when it has stopped telling
+  // about it. The view changes its generation, but not its size.
+  virtual void DescribeAgain(EngineViewId view) = 0;
 };
 
 class Engine {

@@ -41,7 +41,22 @@ class TestSession final : public EngineSession {
     });
     return true;
   }
-  bool CreateView(EngineViewId, int, int) override { return false; }
+  bool CreateView(EngineViewId,
+                  const ViewSize&,
+                  std::shared_ptr<EngineViewStream>) override {
+    return false;
+  }
+  void ResizeView(EngineViewId, const ViewSize&) override {}
+  void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
+  uint64_t SendInput(EngineViewId,
+                     const std::string&,
+                     uint64_t,
+                     uint64_t,
+                     const Input&) override {
+    return 0;
+  }
+  void AnnounceClipboardChange() override {}
+  void DescribeAgain(EngineViewId) override {}
   uint64_t Navigate(EngineViewId, const std::string&) override { return 0; }
   void RequestPage(EngineViewId) override {}
   void CloseView(EngineViewId) override {}

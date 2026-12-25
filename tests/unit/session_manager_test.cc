@@ -14,6 +14,7 @@
 #include "fake_clock.h"
 #include "fake_engine.h"
 #include "page_builder.h"
+#include "print_input.h"
 #include "print_types.h"
 
 namespace t1000 {
@@ -167,9 +168,54 @@ class SessionManagerTest : public testing::Test {
     return answer;
   }
 
+  Answer<PictureResult> Look(const std::string& tab,
+                             const PictureWish& wish = {}) {
+    Answer<PictureResult> answer;
+    manager_->LatestPicture(tab, wish, answer.Function());
+    Run();
+    return answer;
+  }
+
+  std::shared_ptr<TabFeed> FeedOf(const std::string& tab) {
+    Answer<std::shared_ptr<TabFeed>> answer;
+    manager_->GetFeed(tab, answer.Function());
+    Run();
+    return *answer;
+  }
+
+  // As the engine would, for the view opened last in |session|.
+  void BringPicture(size_t session, uint64_t document = 1) {
+    PictureInfo info;
+    info.document = document;
+    info.width = 1;
+    info.height = 1;
+    info.stride = 4;
+    fake(session).streams.back()->OnPicture(
+        info, [](uint8_t*, size_t) { return true; });
+    Run();
+  }
+
+  Answer<ResizeTabResult> Resize(const std::string& tab, const ViewSize& size) {
+    Answer<ResizeTabResult> answer;
+    manager_->ResizeTab(tab, size, answer.Function());
+    Run();
+    return answer;
+  }
+
+  void ReportSize(EngineViewId view, const ViewSize& size) {
+    Engine(0, [&](auto& events) { events.OnViewResized(view, size); });
+  }
+
   std::vector<SessionInfo> List() {
     Answer<std::vector<SessionInfo>> answer;
     manager_->ListSessions(answer.Function());
+    Run();
+    return *answer;
+  }
+
+  std::shared_ptr<SessionFiles> FilesOf(const std::string& session) {
+    Answer<std::shared_ptr<SessionFiles>> answer;
+    manager_->GetFiles(session, answer.Function());
     Run();
     return *answer;
   }
@@ -771,7 +817,91 @@ TEST_F(SessionManagerTest, ACompletionMayCallTheManager) {
   EXPECT_TRUE(closed);
 }
 
+// What pages ask for.
+
+TEST_F(SessionManagerTest, HasFilesForOpenSessionsOnly) {
+  const auto starting = StartSession();
+  EXPECT_FALSE(FilesOf("s-unknown"));
+  const std::string session = OpenSession();
+  const std::string other = OpenSession();
+  const auto files = FilesOf(session);
+  ASSERT_TRUE(files);
+  EXPECT_EQ(FilesOf(session), files);
+  EXPECT_NE(FilesOf(other), files);
+  files->WriteClipboard({{{"text/plain", "x"}}, ""});
+  EXPECT_TRUE(FilesOf(other)->ReadClipboard().formats.empty());
+  CloseSession(session);
+  EXPECT_FALSE(FilesOf(session));
+  EXPECT_TRUE(files->ReadClipboard().formats.empty());
+}
+
+TEST_F(SessionManagerTest, TellsWhatPagesAskFor) {
+  std::vector<std::string> notices;
+  const ObserverId observer = manager_->AddNoticeObserver(
+      [&](const std::string& session, const PageNotice& notice) {
+        notices.push_back(session + " " + notice.tab + " " + notice.kind);
+      });
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const EngineViewId view = fake(0).views.at(0);
+  const auto requests = fake(0).requests();
+  ASSERT_TRUE(requests);
+  requests->OnAnswered(view, kMenuRefused);
+  EXPECT_TRUE(notices.empty()) << "told from inside a call";
+  Run();
+  EXPECT_EQ(notices, Calls{session + " " + tab + " menu.refused"});
+  manager_->RemoveObserver(observer);
+  Run();
+  requests->OnAnswered(view, kMenuRefused);
+  Run();
+  EXPECT_EQ(notices.size(), 1u);
+}
+
+TEST_F(SessionManagerTest, TellsPagesThatTheClipboardChanged) {
+  const std::string session = OpenSession();
+  OpenSession();
+  FilesOf(session)->WriteClipboard({{{"text/plain", "x"}}, ""});
+  EXPECT_TRUE(Asked(0, "clipboard changed"));
+  EXPECT_FALSE(Asked(1, "clipboard changed"));
+}
+
+TEST_F(SessionManagerTest, LimitsTheDownloadsOfASession) {
+  SessionManagerOptions options;
+  options.download_limit = 3;
+  Create(options);
+  const std::string session = OpenSession();
+  OpenTab(session);
+  const auto requests = fake(0).requests();
+  requests->OnDownload(fake(0).views.at(0), "key", {});
+  EXPECT_TRUE(requests->OnDownloadBytes("key", 0, "abc"));
+  EXPECT_FALSE(requests->OnDownloadBytes("key", 3, "d"));
+  EXPECT_EQ(FilesOf(session)->ListDownloads().at(0).failure,
+            DownloadFailure::kTooLarge);
+}
+
+TEST_F(SessionManagerTest, APickerEndsWithItsTab) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const EngineViewId view = fake(0).views.at(0);
+  fake(0).requests()->OnFilePicker(view, 1, {}, [](const auto&) {});
+  const auto files = FilesOf(session);
+  ASSERT_EQ(files->ListPickers().size(), 1u);
+  EXPECT_EQ(files->ListPickers()[0].tab, tab);
+  CloseTab(tab);
+  EndView(0, view);
+  EXPECT_TRUE(files->ListPickers().empty());
+}
+
 // Closing for lack of use.
+
+TEST_F(SessionManagerTest, AskingForFilesIsUse) {
+  const std::string session = OpenSession();
+  Pass(hours(7));
+  FilesOf(session);
+  Pass(hours(7));
+  EXPECT_EQ(List().size(), 1u);
+  EXPECT_FALSE(Asked(0, "close"));
+}
 
 TEST_F(SessionManagerTest, ClosesASessionNobodyUsesForEightHours) {
   OpenSession();
@@ -1037,6 +1167,21 @@ TEST_F(PageReadingTest, WaitsForFramesOncePerPage) {
   EXPECT_TRUE(Shows(*Read(), "- button \"Buy\""));
 }
 
+TEST_F(PageReadingTest, NobodyWaitsLongerThanTheFirstForTheSamePage) {
+  Load(1);
+  Element host = Make(3, "iframe", "Ad");
+  host.node.child_frame = "ad";
+  Send(WholePage(1, {MakeFrame("main", Make(1, "rootWebArea", "", {host}))}));
+  const auto first = Read();
+  Pass(seconds(3));
+  const auto second = Read();
+  EXPECT_FALSE(second);
+  Pass(seconds(2));
+  EXPECT_TRUE(first);
+  ASSERT_TRUE(second);
+  EXPECT_TRUE(Shows(*second, "- iframe \"Ad\" [not loaded]"));
+}
+
 TEST_F(PageReadingTest, WaitsForAllOfALoadedPageOnce) {
   Load(1);
   PageUpdate early = Page(1, 1, "Start");
@@ -1056,6 +1201,49 @@ TEST_F(PageReadingTest, WaitsForAllOfALoadedPageOnce) {
   ASSERT_TRUE(second);
   EXPECT_TRUE(Shows(*second, "Still loading."));
   EXPECT_TRUE(Read()) << "nobody waits for the same page twice";
+}
+
+TEST_F(PageReadingTest, AsksForANewStartIfTheEngineFallsSilent) {
+  const auto asked = [&] {
+    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
+                      "describe again");
+  };
+  Load(1);
+  Pass(seconds(4));
+  EXPECT_EQ(asked(), 0) << "nobody waits";
+  const auto answer = Read();
+  Pass(seconds(1));
+  Send(WholePage(1, {}));
+  Pass(seconds(1));
+  EXPECT_EQ(asked(), 0) << "it still tells something";
+  Pass(seconds(1));
+  EXPECT_EQ(asked(), 1);
+  EXPECT_FALSE(answer);
+  Send(Page(2, 1, "Save"));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Save\""));
+  Pass(seconds(10));
+  EXPECT_EQ(asked(), 1);
+}
+
+TEST_F(PageReadingTest, AsksForANewStartForThoseWhoFollowThePageToo) {
+  Load(1);
+  manager_->FollowPage(
+      tab_, [](const PageView&) { return false; }, [](PageError) {});
+  Run();
+  Pass(seconds(2));
+  EXPECT_TRUE(Asked(0, "describe again"));
+}
+
+TEST_F(PageReadingTest, DoesNotAskForANewStartWhileAPageLoads) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  GoTo(tab_);
+  Send(WholePage(2, {}));
+  const auto answer = Read();
+  Pass(seconds(5));
+  EXPECT_TRUE(answer);
+  EXPECT_FALSE(Asked(0, "describe again"));
 }
 
 TEST_F(PageReadingTest, DoesNotWaitForAPageThatIsStillLoading) {
@@ -1294,10 +1482,13 @@ TEST_F(PageFollowingTest, AsksAgainForAPageThatGotLost) {
   for (int i = 0; i < 2; ++i) {
     Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
   }
-  const size_t calls = fake(0).calls.size();
+  const auto asked = [&] {
+    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
+                      "request page");
+  };
+  const auto before = asked();
   Pass(seconds(5));
-  EXPECT_EQ(fake(0).calls.size(), calls + 1);
-  EXPECT_TRUE(Asked(0, "request page"));
+  EXPECT_EQ(asked(), before + 1);
   EXPECT_EQ(seen_, Calls{"A"}) << "a stale page is not shown";
   Send(Page(7, 1, "B"));
   EXPECT_EQ(seen_, (Calls{"A", "B"}));
@@ -1312,6 +1503,28 @@ TEST_F(PageFollowingTest, EndsWithTheTab) {
   Follow();
   EXPECT_EQ(ended_, PageError::kClosed);
   Pass(seconds(5));  // Its timer does nothing.
+}
+
+TEST_F(PageFollowingTest, WhoStopsLeavesNoTraceForReaders) {
+  Load(1);
+  PageUpdate early = Page(1, 1, "A");
+  early.frames[0].loaded = false;
+  Send(early);
+  manager_->StopFollowing(tab_, Follow());
+  Pass(seconds(5));
+  EXPECT_FALSE(Read()) << "a reader still waits for all of the page";
+}
+
+TEST_F(PageFollowingTest, ShowsNothingAfterTheManagerWasDestroyed) {
+  Load(1);
+  Send(Page(1, 1, "A"));
+  bool called = false;
+  manager_->FollowPage(
+      tab_, [&](const PageView&) { return called = true; },
+      [&](PageError) { called = true; });
+  manager_.reset();
+  Run();
+  EXPECT_FALSE(called);
 }
 
 TEST_F(PageFollowingTest, CanBeStopped) {
@@ -1361,6 +1574,405 @@ TEST_F(SessionManagerTest, DestroyingItLetsGoOfItsSessions) {
   manager_.reset();
   EXPECT_EQ(engine_->sessions.at(0).use_count(), 1);
   Pass(hours(9));  // Its timers do nothing.
+}
+
+// Pictures.
+
+TEST_F(SessionManagerTest, GivesTheLatestPicture) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = Look(tab);
+  EXPECT_FALSE(first) << "there is none yet";
+  BringPicture(0);
+  ASSERT_TRUE(first);
+  EXPECT_FALSE(first->error);
+  EXPECT_EQ(first->picture.page->tab(), tab);
+  const auto again = Look(tab);
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->picture.page, first->picture.page);
+  const auto other = Look(tab, {.document = 2});
+  EXPECT_FALSE(other);
+  BringPicture(0, 2);
+  ASSERT_TRUE(other);
+  EXPECT_EQ(other->picture.page->info().document, 2u);
+}
+
+TEST_F(SessionManagerTest, WaitingForAPictureEndsWithTheTab) {
+  const std::string session = OpenSession();
+  const std::string first = OpenTab(session);
+  const std::string second = OpenTab(session);
+  const auto asked = Look(first);
+  const auto lost = Look(second);
+  CloseTab(first);
+  ASSERT_TRUE(asked);
+  EXPECT_EQ(asked->error, PictureError::kClosed);
+  EXPECT_FALSE(lost);
+  ChangeState(0, "FAILED");
+  ASSERT_TRUE(lost);
+  EXPECT_EQ(lost->error, PictureError::kClosed);
+}
+
+TEST_F(SessionManagerTest, HasNoPictureOfATabThatIsNotOpen) {
+  const std::string session = OpenSession();
+  EXPECT_EQ(Look("t-none")->error, PictureError::kUnknownTab);
+  StartTab(session);
+  EXPECT_EQ(Look(List().at(0).tabs.at(0).tab)->error, PictureError::kNotReady);
+  const std::string tab = OpenTab(session);
+  CloseTab(tab);
+  EXPECT_EQ(Look(tab)->error, PictureError::kClosed) << "closing";
+  EndView(0, 2);
+  EXPECT_EQ(Look(tab)->error, PictureError::kClosed) << "gone";
+}
+
+TEST_F(SessionManagerTest, LookingAtATabCountsAsUse) {
+  SessionManagerOptions options;
+  options.idle_timeout = hours(1);
+  Create(options);
+  const std::string tab = OpenTab(OpenSession());
+  Pass(std::chrono::minutes(50));
+  Look(tab);
+  Pass(std::chrono::minutes(50));
+  EXPECT_NE(fake(0).calls.back(), "close");
+  Pass(std::chrono::minutes(10));
+  EXPECT_EQ(fake(0).calls.back(), "close");
+}
+
+TEST_F(SessionManagerTest, GivesTheFeedOfAnOpenTabOnly) {
+  const std::string tab = OpenTab(OpenSession());
+  const std::shared_ptr<TabFeed> feed = FeedOf(tab);
+  ASSERT_TRUE(feed);
+  EXPECT_EQ(feed, fake(0).streams.at(0));
+  EXPECT_FALSE(FeedOf("t-none"));
+  CloseTab(tab);
+  EXPECT_FALSE(FeedOf(tab));
+  EXPECT_TRUE(feed->Take(feed->Subscribe([] {})).ended);
+}
+
+// Resizing.
+
+TEST_F(SessionManagerTest, ResizesATab) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto answer = Resize(tab, {800, 600, 2});
+  EXPECT_TRUE(Asked(0, "resize 800x600"));
+  EXPECT_FALSE(answer) << "asked is not done yet";
+  ReportSize(1, {800, 600, 2});
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+  ReportSize(1, {800, 600, 2});
+}
+
+TEST_F(SessionManagerTest, ANewerSizeSupersedesTheOneBeforeIt) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = Resize(tab, {800, 600});
+  const auto second = Resize(tab, {1024, 768});
+  const auto third = Resize(tab, {1024, 768});
+  ReportSize(1, {1024, 768});
+  EXPECT_EQ(first->error, ResizeTabError::kSuperseded);
+  EXPECT_FALSE(second->error);
+  EXPECT_FALSE(third->error);
+}
+
+TEST_F(SessionManagerTest, RefusesASizeItCannotHave) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  EXPECT_EQ(Resize(tab, {0, 600})->error, ResizeTabError::kBadSize);
+  EXPECT_EQ(Resize(tab, {4000, 4000, 2})->error, ResizeTabError::kBadSize);
+  EXPECT_EQ(StartTab(session, {4000, 4000, 2})->error, OpenTabError::kBadSize);
+  EXPECT_EQ(Resize("t-none", {800, 600})->error, ResizeTabError::kUnknownTab);
+}
+
+TEST_F(SessionManagerTest, ResizesOnlyAnOpenTab) {
+  const std::string session = OpenSession();
+  StartTab(session);
+  const std::string starting = List().at(0).tabs.at(0).tab;
+  EXPECT_EQ(Resize(starting, {800, 600})->error, ResizeTabError::kNotReady);
+  const std::string tab = OpenTab(session);
+  const auto waiting = Resize(tab, {800, 600});
+  CloseTab(tab);
+  ASSERT_TRUE(waiting);
+  EXPECT_EQ(waiting->error, ResizeTabError::kClosed);
+  EXPECT_EQ(Resize(tab, {800, 600})->error, ResizeTabError::kClosed);
+  EndView(0, 2);
+  EXPECT_EQ(Resize(tab, {800, 600})->error, ResizeTabError::kClosed);
+}
+
+TEST_F(SessionManagerTest, PassesTheCursorOn) {
+  const std::string tab = OpenTab(OpenSession());
+  Engine(0, [](auto& events) { events.OnCursorChanged(1, "pointer"); });
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kCursorChanged);
+  EXPECT_EQ(events_[0].tab, tab);
+  EXPECT_EQ(events_[0].cursor, "pointer");
+  CloseTab(tab);
+  Engine(0, [](auto& events) { events.OnCursorChanged(1, "text"); });
+  EXPECT_EQ(events_.size(), 1u);
+}
+
+// Input.
+
+class PageInputTest : public PageReadingTest {
+ protected:
+  // Loads a page as document 1 with these elements, and draws it.
+  void LoadWith(std::vector<Element> elements) {
+    Load(1);
+    Describe(1, std::move(elements));
+    BringPicture(0, 1);
+  }
+
+  // The page, as it is when the view has this geometry.
+  void Describe(uint64_t geometry,
+                std::vector<Element> elements,
+                uint64_t incarnation = 1) {
+    ChangeGeometry(geometry);
+    Element root = Make(1, "rootWebArea", "", std::move(elements));
+    root.node.bounds = PageRect{0, 0, 800, 600};
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
+    update.geometry = geometry;
+    update.frames[0].incarnation = incarnation;
+    Send(update);
+  }
+
+  void ChangeGeometry(uint64_t geometry) {
+    Engine(0, [&](auto& events) { events.OnViewGeometry(1, geometry); });
+  }
+
+  void Reply(const std::string& outcome = "accepted") {
+    Engine(0, [&](auto& events) {
+      events.OnInputDone(1, fake(0).inputs.size(), outcome);
+    });
+  }
+
+  // Accepts everything until nothing more is sent. All that was sent, without
+  // the focus for the view.
+  std::vector<std::string> AcceptAll() {
+    size_t count;
+    do {
+      count = fake(0).inputs.size();
+      Reply();
+    } while (fake(0).inputs.size() > count);
+    std::vector<std::string> sent;
+    for (const auto& input : fake(0).inputs) {
+      if (!std::holds_alternative<FocusInput>(input.input)) {
+        sent.push_back(t1000::Describe(input.input));
+      }
+    }
+    return sent;
+  }
+
+  Answer<InputResult> Act(ElementAction action, const std::string& ref = "e1") {
+    Answer<InputResult> answer;
+    manager_->ActOnElement(tab_, "agent", {ref, action, "", {}},
+                           answer.Function());
+    Run();
+    return answer;
+  }
+
+  Answer<InputResult> SendTo(const std::string& tab, const TabInput& input) {
+    Answer<InputResult> answer;
+    manager_->SendInput(tab, "agent", input, answer.Function());
+    Run();
+    return answer;
+  }
+
+  static Element Placed(Element element, const PageRect& bounds) {
+    element.node.bounds = bounds;
+    return element;
+  }
+
+  uint64_t sequence_ = 0;
+};
+
+TEST_F(PageInputTest, ClicksOnceThePageIsDrawn) {
+  Load(1);
+  ChangeGeometry(4);
+  const auto answer = SendTo(tab_, ClickAt{{5, 6}});
+  EXPECT_TRUE(fake(0).inputs.empty());
+  BringPicture(0, 1);
+  ASSERT_EQ(fake(0).inputs.size(), 1u);
+  EXPECT_EQ(fake(0).inputs[0].source, "agent");
+  EXPECT_EQ(fake(0).inputs[0].document, 1u);
+  EXPECT_EQ(fake(0).inputs[0].geometry, 4u);
+  EXPECT_EQ(AcceptAll(),
+            (Calls{"move 5,6", "down 5,6 left x1 l", "up 5,6 left x1"}));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, SaysThatThePageHasNotDrawnAnything) {
+  Load(1);
+  const auto answer = SendTo(tab_, ClickAt{{5, 6}});
+  Pass(seconds(5));
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, InputError::kNoPicture);
+}
+
+TEST_F(PageInputTest, RefusesWhatCannotBeSent) {
+  EXPECT_EQ(SendTo("t-none", ClickAt{})->error, InputError::kUnknownTab);
+  EXPECT_EQ(SendTo(tab_, PressKeys{"Entr"})->error, InputError::kBadInput);
+  StartTab(session_);
+  EXPECT_EQ(SendTo(List().at(0).tabs.at(1).tab, ClickAt{})->error,
+            InputError::kNotReady);
+  Answer<InputResult> answer;
+  manager_->ActOnElement(tab_, "agent",
+                         {"e1", ElementAction::kSetValue, "\xff", {}},
+                         answer.Function());
+  Run();
+  EXPECT_EQ(answer->error, InputError::kBadInput);
+}
+
+TEST_F(PageInputTest, ActsOnAnElementByItsReference) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+  EXPECT_EQ(fake(0).inputs.back().geometry, 1u);
+}
+
+TEST_F(PageInputTest, TellsAStaleReferenceFromAnUnknownOne) {
+  LoadWith({Make(2, "button", "Save"), Make(3, "button", "Stop")});
+  Read();
+  Describe(1, {Make(3, "button", "Stop")});
+  const auto stale = Act(ElementAction::kPress, "e1");
+  AcceptAll();
+  EXPECT_EQ(stale->error, InputError::kStaleReference);
+  const auto unknown = Act(ElementAction::kPress, "e9");
+  AcceptAll();
+  EXPECT_EQ(unknown->error, InputError::kUnknownReference);
+}
+
+TEST_F(PageInputTest, WaitsWhileThePageIsDescribedAnew) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  ChangeGeometry(2);
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_TRUE(AcceptAll().empty());
+  Send([&] {
+    PageUpdate nothing = WholePage(++sequence_, {});
+    nothing.geometry = 2;
+    return nothing;
+  }());
+  EXPECT_TRUE(AcceptAll().empty());
+  EXPECT_FALSE(answer);
+  Describe(2, {Make(2, "button", "Save")}, /*incarnation=*/5);
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  const auto& sent = fake(0).inputs.back();
+  EXPECT_EQ(sent.geometry, 2u);
+  EXPECT_EQ(std::get<ElementInput>(sent.input).frame_incarnation, 5u);
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, ChoosesInADropDownList) {
+  const auto list = [](const std::string& state) {
+    return Make(2, "comboBoxSelect", "Size",
+                {Make(3, "menuListPopup", "",
+                      {Make(4, "menuListOption", "S"),
+                       Make(5, "menuListOption", "M")})})
+        .With([&](PageNode& node) { node.states = {state, "focusable"}; });
+  };
+  LoadWith({list("collapsed")});
+  ReadPageOptions options;
+  Read();
+  options.root = "e1";
+  Read(options);
+  const auto closed = Act(ElementAction::kPress, "e3");
+  EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "default main/5"}));
+  EXPECT_FALSE(closed->error);
+  Describe(1, {list("expanded")});
+  Act(ElementAction::kPress, "e2");
+  EXPECT_EQ(AcceptAll(),
+            (Calls{"focus main/2", "default main/5", "focus main/2",
+                   "default main/4", "collapse main/2"}));
+}
+
+TEST_F(PageInputTest, SelectsAllWithTheKeyboard) {
+  LoadWith({Make(2, "textField", "Name").With([](PageNode& node) {
+    node.states = {"editable", "focusable"};
+  })});
+  Read();
+  const auto answer = Act(ElementAction::kSelectText);
+  EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "key down 17 C",
+                                "key down 65 C", "key up 65 C", "key up 17"}));
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, ScrollsToWhereItPoints) {
+  const auto page = [](int scrolled) {
+    const Element button =
+        Placed(Make(2, "button", "Save"), {0, 1900.0 - scrolled, 20, 20});
+    return Placed(Make(3, "genericContainer", "", {button}), {0, 0, 800, 600})
+        .With([scrolled](PageNode& node) {
+          node.scrollable = true;
+          node.scroll_y = ScrollRange{scrolled, 0, 2000};
+        });
+  };
+  LoadWith({page(0)});
+  Read();
+  const auto answer = Act(ElementAction::kHover, "e2");
+  const Calls scrolls(3, "scroll-down main/3");
+  EXPECT_EQ(AcceptAll(), scrolls);
+  EXPECT_FALSE(answer) << "it is not there yet";
+  Describe(1, {page(480)});
+  EXPECT_EQ(AcceptAll(), scrolls) << "it is still on its way";
+  Describe(1, {page(1440)});
+  Calls all = scrolls;
+  all.push_back("move 10,470");
+  EXPECT_EQ(AcceptAll(), all);
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+
+  const auto twice = Act(ElementAction::kDoubleClick, "e2");
+  EXPECT_EQ(AcceptAll().size(), 9u);
+  EXPECT_FALSE(twice->error);
+  EXPECT_EQ(t1000::Describe(fake(0).inputs.back().input), "up 10,470 left x2");
+}
+
+TEST_F(PageInputTest, SaysThatAnElementCannotComeIntoView) {
+  LoadWith({Placed(Make(2, "button", "Save"), {0, 900, 20, 20})});
+  Read();
+  const auto answer = Act(ElementAction::kHover);
+  AcceptAll();
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, InputError::kNotOnScreen);
+}
+
+TEST_F(PageInputTest, EndsAsThePageChanges) {
+  LoadWith({Make(2, "button", "Save")});
+  const auto answer = SendTo(tab_, ClickAt{{5, 6}});
+  Reply();
+  Load(2);
+  Reply("retired");
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, InputError::kPageChanged);
+}
+
+TEST_F(PageInputTest, ReleasesTheKeysOfACallerThatIsGone) {
+  LoadWith({});
+  SendTo(tab_, PressKeys{"Shift", KeyStroke::kDown});
+  EXPECT_EQ(AcceptAll(), Calls{"key down 16 S"});
+  manager_->ReleaseInput(session_, "somebody else");
+  Run();
+  EXPECT_EQ(AcceptAll().size(), 1u);
+  manager_->ReleaseInput(session_, "agent");
+  manager_->ReleaseInput("s-none", "agent");
+  Run();
+  EXPECT_EQ(AcceptAll(), (Calls{"key down 16 S", "key up 16"}));
+}
+
+TEST_F(PageInputTest, EndsWithTheTabAndTheSession) {
+  LoadWith({});
+  const std::string other = OpenTab(session_);
+  const auto first = SendTo(tab_, ClickAt{{5, 6}});
+  const auto second = SendTo(other, ClickAt{{5, 6}});
+  CloseTab(tab_);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->error, InputError::kClosed);
+  EXPECT_EQ(SendTo(tab_, ClickAt{})->error, InputError::kClosed);
+  EXPECT_FALSE(second);
+  CloseSession(session_);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->error, InputError::kClosed);
 }
 
 }  // namespace

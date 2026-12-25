@@ -33,20 +33,31 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/byte_store_test.cc
+  unit/compose_test.cc
   unit/config_test.cc
   unit/delivery_queue_test.cc
+  unit/downloads_test.cc
+  unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
   unit/forcible_engine_test.cc
+  unit/gestures_test.cc
   unit/help_commands_test.cc
   unit/ids_test.cc
+  unit/input_queue_test.cc
   unit/json_test.cc
+  unit/keys_test.cc
   unit/list_command_test.cc
+  unit/page_actions_test.cc
+  unit/picked_files_test.cc
   unit/page_bounds_test.cc
   unit/page_refs_test.cc
+  unit/page_scrolling_test.cc
   unit/page_snapshot_test.cc
   unit/page_text_test.cc
   unit/page_tree_test.cc
+  unit/picture_test.cc
   unit/plugin_host_test.cc
   unit/plugin_hpp_test.cc
   unit/plugin_layout.c
@@ -59,14 +70,20 @@ add_executable(t1000_core_tests
   unit/schema_test.cc
   unit/service_test.cc
   unit/session_commands_test.cc
+  unit/session_files_test.cc
   unit/session_guard_test.cc
   unit/session_journal_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
+  unit/settled_test.cc
   unit/sharing_test.cc
   unit/stop_signals_test.cc
+  unit/tab_feed_test.cc
+  unit/tab_input_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
+  unit/utf8_test.cc
+  unit/view_geometry_test.cc
   unit/wait_commands_test.cc
   unit/waiting_test.cc
 )
@@ -88,8 +105,11 @@ find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 add_executable(t1000_unit_tests
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_input_test.cc
+  unit/alloy_page_requests_test.cc
   unit/alloy_page_update_test.cc
   unit/arguments_test.cc
+  unit/cursor_name_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
@@ -97,6 +117,7 @@ add_executable(t1000_unit_tests
   unit/renderer_crash_test.cc
   unit/report_test.cc
   unit/result_test.cc
+  unit/screenshot_test.cc
   unit/serve_test.cc
 )
 target_include_directories(t1000_unit_tests PRIVATE . integration)
@@ -153,7 +174,11 @@ T1000_RUST=$<BOOL:${T1000_RUST}>"
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
+  integration/page_requests_test.cc
+  integration/engine_order_test.cc
   integration/engine_test.cc
+  integration/feed_test.cc
+  integration/input_test.cc
   integration/page_server.cc
   integration/page_test.cc
   integration/processes.cc
