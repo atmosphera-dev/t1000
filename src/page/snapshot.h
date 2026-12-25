@@ -4,6 +4,7 @@
 #define T1000_PAGE_SNAPSHOT_H_
 
 #include <cstddef>
+#include <optional>
 #include <string>
 
 #include "page/refs.h"
@@ -50,6 +51,29 @@ std::string DescribePage(const PageTree& tree,
                          const SnapshotHeader& header,
                          const SnapshotOptions& options,
                          ElementRefs& refs);
+
+// Just the element, with everything in it.
+std::string DescribeElement(const PageTree& tree,
+                            const NodePlace& element,
+                            ElementRefs& refs);
+
+struct ElementQuery {
+  // As a snapshot calls it, like "button" or, for plain text, "text". "" is
+  // any.
+  std::string role;
+  // Part of its name, its value or the text on its line, on one line itself.
+  std::string text;
+};
+
+struct FoundElement {
+  std::string ref;   // "" if a snapshot gives it none.
+  std::string text;  // Its line in a snapshot, or a whole snapshot of it.
+};
+
+// The first one in a snapshot of the page that fits.
+std::optional<FoundElement> FindElement(const PageTree& tree,
+                                        const ElementQuery& query,
+                                        ElementRefs& refs);
 
 }  // namespace t1000
 
