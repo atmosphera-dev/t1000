@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The two ends of stdio: whole lines in, whole lines out.
 
-use std::io;
+use std::{
+    io,
+    os::fd::{AsRawFd, BorrowedFd},
+};
 
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
@@ -43,9 +46,55 @@ pub async fn write_lines(
     Ok(())
 }
 
+/// Blocks until nobody can read `output` any more. A failed write shows that
+/// too, but only if there is something to write.
+pub fn wait_until_unread(output: BorrowedFd) -> io::Result<()> {
+    let mut poll = libc::pollfd {
+        fd: output.as_raw_fd(),
+        events: 0, // The end of the readers is always reported.
+        revents: 0,
+    };
+    loop {
+        // SAFETY: `poll` is one valid pollfd, and `output` stays open meanwhile.
+        if unsafe { libc::poll(&mut poll, 1, -1) } >= 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        os::{fd::AsFd, unix::net::UnixStream},
+        sync::mpsc::{RecvTimeoutError, channel},
+        thread,
+        time::Duration,
+    };
+
+    /// Clients use pipes or, like Node.js, socket pairs.
+    fn reports_when_the_last_reader_leaves<R: AsFd>(reader: R, output: impl AsFd + Send + 'static) {
+        let copy = reader.as_fd().try_clone_to_owned().unwrap();
+        let (sender, unread) = channel();
+        thread::spawn(move || sender.send(wait_until_unread(output.as_fd()).is_ok()));
+        drop(reader);
+        let early = unread.recv_timeout(Duration::from_millis(50));
+        assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        drop(copy);
+        assert_eq!(unread.recv_timeout(Duration::from_secs(60)), Ok(true));
+    }
+
+    #[test]
+    fn end_of_the_readers_is_noticed_without_writing() {
+        let (reader, writer) = io::pipe().unwrap();
+        reports_when_the_last_reader_leaves(reader, writer);
+        let (reader, writer) = UnixStream::pair().unwrap();
+        reports_when_the_last_reader_leaves(reader, writer);
+    }
 
     #[tokio::test]
     async fn lines_are_passed_on_without_blank_ones() {

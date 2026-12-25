@@ -13,7 +13,7 @@ use support::{
     service::{LARGE_RESULT_BYTES, Service, published_file},
 };
 use tempfile::TempDir;
-use tokio::{io::AsyncWriteExt, time::timeout};
+use tokio::time::timeout;
 
 const NOT_RUNNING: &str = "T1000 is not running. Start it with `t1000 serve`.";
 
@@ -380,9 +380,8 @@ async fn program_ends_when_nobody_reads_its_output() {
     let (_directory, service, mut client) = started().await;
     client.send(tool_call(1, "wait")).await;
     service.journal.wait_for("waiting").await;
-    let (mut input, mut process, _errors) = client.close_output();
-    let message = format!("{}\n", tool_call(2, "open"));
-    input.write_all(message.as_bytes()).await.unwrap();
+    // Nothing is written after this, so no failed write can tell the program.
+    let (_input, mut process, _errors) = client.close_output();
     let status = timeout(PATIENCE, process.wait()).await.unwrap().unwrap();
     assert_eq!(status.code(), Some(1));
     service.journal.wait_for("cancelled").await;

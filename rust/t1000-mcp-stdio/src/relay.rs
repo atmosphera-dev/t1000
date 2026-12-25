@@ -39,15 +39,16 @@ const LAST_RETRY: Duration = Duration::from_secs(30);
 const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 
 /// Relays until the input ends and every request is answered. Fails if the
-/// client no longer takes the output.
+/// client leaves before that, which `client_left` tells.
 pub async fn run(
     connection: Connection,
     input: impl AsyncRead + Send + Unpin + 'static,
     output: impl AsyncWrite + Send + Unpin + 'static,
+    client_left: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (output_lines, written_lines) = mpsc::channel(WAITING_LINES);
     let writer = tokio::spawn(write_lines(written_lines, output));
-    let (input_lines, mut lines) = mpsc::channel(1);
+    let (input_lines, lines) = mpsc::channel(1);
     tokio::spawn(read_lines(input, input_lines));
 
     let relay = Arc::new(Relay {
@@ -56,30 +57,22 @@ pub async fn run(
         session: Mutex::default(),
         listener: SyncMutex::default(),
     });
-    let mut running = RunningRequests::default();
-    let mut input_open = true;
-    while input_open || !running.is_empty() {
-        tokio::select! {
-            line = lines.recv(), if input_open => match line {
-                Some(line) => relay.relay_line(line, &mut running).await,
-                None => {
-                    input_open = false;
-                    running.stop_subscriptions();
-                }
-            },
-            crashed = running.next_finished(), if !running.is_empty() => {
-                if let Some(id) = crashed {
-                    let failure = Failure::no_answer("t1000-mcp-stdio failed on this request");
-                    relay.write(failure.to_line(Some(&id))).await;
-                }
-            }
-            () = relay.output.closed() => break,
-        }
-    }
-    drop(running);
+    let finished = tokio::select! {
+        () = relay.relay_lines(lines) => true,
+        () = client_left => false,
+        () = relay.output.closed() => false,
+    };
     relay.end_session().await;
     drop(relay);
-    writer.await?
+    writer.await??;
+    if finished {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "the client closed the output",
+        ))
+    }
 }
 
 struct Relay {
@@ -91,6 +84,30 @@ struct Relay {
 }
 
 impl Relay {
+    /// Relays all lines and waits for the answers. Dropping this future stops
+    /// the requests that still run.
+    async fn relay_lines(self: &Arc<Self>, mut lines: mpsc::Receiver<Vec<u8>>) {
+        let mut running = RunningRequests::default();
+        let mut input_open = true;
+        while input_open || !running.is_empty() {
+            tokio::select! {
+                line = lines.recv(), if input_open => match line {
+                    Some(line) => self.relay_line(line, &mut running).await,
+                    None => {
+                        input_open = false;
+                        running.stop_subscriptions();
+                    }
+                },
+                crashed = running.next_finished(), if !running.is_empty() => {
+                    if let Some(id) = crashed {
+                        let failure = Failure::no_answer("t1000-mcp-stdio failed on this request");
+                        self.write(failure.to_line(Some(&id))).await;
+                    }
+                }
+            }
+        }
+    }
+
     async fn relay_line(self: &Arc<Self>, line: Vec<u8>, running: &mut RunningRequests) {
         let message = match read_client_message(&line) {
             Ok(message) => message,

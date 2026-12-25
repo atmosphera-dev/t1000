@@ -13,11 +13,13 @@ mod relay;
 mod service;
 mod session;
 
-use std::process::ExitCode;
+use std::{io, os::fd::AsFd, process::ExitCode, thread};
 
 use arguments::{Action, USAGE, parse_arguments};
 use connection::Connection;
+use lines::wait_until_unread;
 use service::{ServiceSource, current_user, published_file};
+use tokio::sync::oneshot;
 
 const WRONG_ARGUMENTS: u8 = 2;
 
@@ -58,8 +60,22 @@ fn relay_stdio(source: ServiceSource) -> Result<(), Box<dyn std::error::Error>> 
         connection,
         tokio::io::stdin(),
         tokio::io::stdout(),
+        client_left(),
     ));
     // A pending read of stdin cannot be stopped and must not hold up the end.
     runtime.shutdown_background();
     Ok(result?)
+}
+
+/// Ends when the client has closed its end of stdout.
+async fn client_left() {
+    let (sender, left) = oneshot::channel();
+    // Not one of tokio's threads: it usually waits as long as the program runs.
+    thread::spawn(move || match wait_until_unread(io::stdout().as_fd()) {
+        Ok(()) => drop(sender.send(())),
+        Err(error) => eprintln!("t1000-mcp-stdio: cannot watch stdout: {error}"),
+    });
+    if left.await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
