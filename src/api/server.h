@@ -52,14 +52,13 @@ class ApiServer {
   std::optional<std::string> Start(const ApiOptions& options,
                                    const ApiEnvironment& environment);
 
-  // Sends the answers that the core has given before this, and ends all
-  // connections. Does nothing if it is not running.
+  // Takes no more messages, sends the answers of the calls that are done, and
+  // ends all connections. Does nothing if it is not running.
   void Stop();
 
  private:
   class State;
 
-  const std::shared_ptr<TaskQueue> core_;
   const std::unique_ptr<State> state_;
 };
 

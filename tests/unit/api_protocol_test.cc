@@ -68,6 +68,42 @@ TEST(ReadApiRequestTest, SaysWhatIsWrong) {
   }
 }
 
+// |depth| arrays in each other.
+std::string Nested(size_t depth) {
+  return std::string(depth, '[') + std::string(depth, ']');
+}
+
+TEST(ReadApiRequestTest, RefusesWhatIsNestedTooDeeply) {
+  const auto message = [](const std::string& value) {
+    return R"({"id": 1, "method": "m", "params": )" + value + "}";
+  };
+  // The message itself is the first level.
+  EXPECT_EQ(ReadProblem(message(Nested(kMaxApiDepth - 1))).error.code, "none");
+  const ApiMessageProblem problem = ReadProblem(message(Nested(kMaxApiDepth)));
+  EXPECT_EQ(problem.error.code, "bad-message");
+  EXPECT_NE(problem.error.message.find("128"), std::string::npos);
+}
+
+TEST(ReadApiRequestTest, CountsOnlyWhatIsReallyNested) {
+  const std::string brackets(1000, '[');
+  for (const std::string& value :
+       {'"' + brackets + '"', "\"\\\"" + brackets + '"',
+        "[\"\\\\\", \"" + brackets + "\"]",
+        "[" + std::string(1000, ' ') + "[], {}, [], {}]"}) {
+    EXPECT_EQ(
+        ReadProblem(R"({"method": "m", "params": )" + value + "}").error.code,
+        "none")
+        << value.substr(0, 10);
+  }
+  std::string row = "[]";
+  for (int i = 0; i < 1000; ++i) {
+    row += ",[]";
+  }
+  EXPECT_EQ(
+      ReadProblem(R"({"method": "m", "params": [)" + row + "]}").error.code,
+      "none");
+}
+
 TEST(ReadApiRequestTest, SaysWhichRequestHasNoMethod) {
   for (const char* text : {R"({"id": 7})", R"({"id": 7, "method": 1})"}) {
     const ApiMessageProblem problem = ReadProblem(text);

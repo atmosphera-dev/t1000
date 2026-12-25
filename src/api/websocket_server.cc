@@ -88,7 +88,7 @@ std::optional<Response> FindRefusal(const Request& request,
   return std::nullopt;
 }
 
-// Its pending operations keep it alive.
+// Kept alive by its pending operations, and by who holds its connection.
 class WebClient final : public ApiCarrier,
                         public std::enable_shared_from_this<WebClient> {
  public:
@@ -106,9 +106,7 @@ class WebClient final : public ApiCarrier,
     hello_timer_.expires_after(limits.hello);
   }
 
-  const std::shared_ptr<ApiConnection>& connection() const {
-    return connection_;
-  }
+  ApiConnection& connection() const { return *connection_; }
 
   void Start() {
     hello_timer_.async_wait([weak = weak_from_this()](const error_code& error) {
@@ -342,7 +340,7 @@ std::shared_ptr<ApiConnection> ServeWebClient(
   const auto carrier = std::make_shared<WebClient>(
       io, std::move(socket), std::move(access), limits, host);
   carrier->Start();
-  return carrier->connection();
+  return HoldWithCarrier(carrier);
 }
 
 }  // namespace t1000

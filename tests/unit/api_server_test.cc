@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,6 +43,8 @@ class ApiServerTest : public testing::Test {
  protected:
   void SetUp() override {
     environment_.runtime_directory = runtime_.path();
+    events_->AddObserver(
+        [this](const Event& event) { calls_ += event.name == "call.started"; });
     Add("test.echo", [](const CommandCall& call, CommandDone reply) {
       CommandResult result;
       result.value = {{"text", call.parameters.value("text", "")},
@@ -65,9 +68,11 @@ class ApiServerTest : public testing::Test {
     ASSERT_FALSE(registry_->Register(std::move(command)));
   }
 
-  std::unique_ptr<ApiServer> MakeServer() {
+  std::unique_ptr<ApiServer> MakeServer() { return MakeServer(registry_); }
+  std::unique_ptr<ApiServer> MakeServer(
+      std::shared_ptr<CommandRegistry> registry) {
     return std::make_unique<ApiServer>(
-        core_.queue(), registry_, events_,
+        core_.queue(), std::move(registry), events_,
         [this](const Caller& caller) { journal_.Add(caller.label + " left"); },
         [this](const std::string& line) { journal_.Add(line); });
   }
@@ -89,7 +94,9 @@ class ApiServerTest : public testing::Test {
       std::make_shared<EventBus>(core_.queue());
   const std::shared_ptr<CommandRegistry> registry_ =
       std::make_shared<CommandRegistry>(core_.queue(), events_);
-  CommandDone held_;  // Used on the core thread only.
+  // Used on the core thread only:
+  CommandDone held_;
+  int calls_ = 0;
   std::unique_ptr<ApiServer> server_ = MakeServer();
 };
 
@@ -162,6 +169,26 @@ TEST_F(ApiServerTest, GivesEachClientTheEventsItWants) {
   EXPECT_EQ(all.Read().value_or(Json())["params"]["name"], "tab.ended");
 }
 
+TEST_F(ApiServerTest, KeepsTheEventsOfTheOthersWhenOneLeaves) {
+  Start();
+  UnixTestClient first(socket());
+  UnixTestClient second(socket());
+  for (UnixTestClient* client : {&first, &second}) {
+    client->SayHello("a");
+    client->Ask(Request(1, "events.subscribe", {{"prefixes", {"tab."}}}));
+  }
+  first.Leave();
+  EXPECT_TRUE(journal_.WaitFor("a #1 left"));
+  Emit("tab.ended");
+  EXPECT_EQ(second.Read().value_or(Json())["params"]["name"], "tab.ended");
+  second.Ask(Request(2, "events.subscribe", {{"prefixes", Json::array()}}));
+  Emit("tab.ended");
+  second.Ask(Request(3, "test.echo"));  // The event is over after this.
+  second.Ask(Request(4, "events.subscribe", {{"prefixes", {"tab."}}}));
+  Emit("tab.crashed");
+  EXPECT_EQ(second.Read().value_or(Json())["params"]["name"], "tab.crashed");
+}
+
 TEST_F(ApiServerTest, TellsTheCoreWhoHasLeft) {
   Start();
   UnixTestClient client(socket());
@@ -232,6 +259,58 @@ TEST_F(ApiServerTest, SendsTheLastAnswersBeforeItStops) {
   EXPECT_EQ(stranger.Read(), std::nullopt);
   EXPECT_FALSE(std::filesystem::exists(socket()));
   server_->Stop();
+}
+
+TEST_F(ApiServerTest, SurvivesDeepNesting) {
+  Start();
+  UnixTestClient client(socket());
+  client.SayHello("a");
+  const std::string deep =
+      std::string(1'000'000, '[') + std::string(1'000'000, ']');
+  client.SendText(R"({"id": 1, "method": "test.echo", "params": )" + deep +
+                  "}");
+  EXPECT_EQ(Code(client.Read().value_or(Json())), "bad-message");
+  EXPECT_EQ(client.Ask(Request(2, "test.echo"))["result"]["caller"], "a #1");
+}
+
+TEST_F(ApiServerTest, AnswersEveryCallItHasTakenBeforeItStops) {
+  for (int round = 0; round < 20; ++round) {
+    // Calls to it fail, which is an answer too.
+    const auto registry =
+        std::make_shared<CommandRegistry>(core_.queue(), events_);
+    server_ = MakeServer(registry);
+    Start();
+    UnixTestClient client(socket());
+    client.SayHello("a");
+    client.Ask(Request(0, "a.b"));
+    const auto calls = [this] {
+      std::promise<int> count;
+      core_.queue()->Post([this, &count] { count.set_value(calls_); });
+      return count.get_future().get();
+    };
+    const int before = calls();
+    // Goes on until the connection ends.
+    std::thread sender([&client] {
+      for (int i = 0; i < 20'000; ++i) {
+        client.Send(Request(i, "a.b"));
+      }
+    });
+    int answers = 0;
+    ASSERT_TRUE(client.Read());
+    ++answers;
+    // As the service does it.
+    std::thread stopper([this, &registry] {
+      registry->RefuseNewCalls();
+      registry->EndAllCalls();
+      server_->Stop();
+    });
+    while (client.Read()) {
+      ++answers;
+    }
+    stopper.join();
+    sender.join();
+    EXPECT_EQ(answers, calls() - before) << "round " << round;
+  }
 }
 
 TEST_F(ApiServerTest, StopsAlthoughAClientDoesNotRead) {

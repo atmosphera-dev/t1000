@@ -47,7 +47,8 @@ Show the token in one of two ways:
 
 Each message is one text frame, in both directions. T1000 sends no parts of messages
 but accepts them. A client that has not said `hello` 30 seconds after it connected is cut
-off. T1000 sends a ping after about 2.5 minutes without a sign of life, and cuts the
+off, and at most 64 such clients can be there at a time: one more, and the oldest of them
+is cut off. T1000 sends a ping after about 2.5 minutes without a sign of life, and cuts the
 client off if nothing comes back for as long again. WebSocket libraries answer pings by
 themselves while you read.
 
@@ -70,6 +71,8 @@ T1000 answers with an HTTP error instead of a WebSocket if something is wrong:
 
 A message to T1000 can have up to 64 MiB (67108864 bytes), and the `hello` up to
 64 KiB (65536 bytes). Messages from T1000 have no fixed limit.
+The arrays and objects in a message to T1000 can be up to 128 levels deep in each
+other, which includes the message itself.
 
 Keep the connection open in both directions as long as you want answers. T1000 takes
 the end of either direction for the end of the client.
@@ -227,7 +230,7 @@ T1000 never waits for a client, so read even when you expect nothing.
 
 - **Events:** if more than 1000 wait for a client, the oldest go. An `events.dropped`
   comes in their place and says how many went. You get it whatever your prefixes are.
-- **Answers** are never dropped. If 64 MiB or more already wait for a client when the
+- **Answers** are never dropped while the connection lasts. If 64 MiB or more already wait for a client when the
   next message comes, T1000 closes the connection and writes the reason to its log.
 
 ## Errors
@@ -259,8 +262,9 @@ The `id` is `null` if T1000 cannot tell which request it is about.
 | `shutting-down` | T1000 is about to end | Closed soon |
 
 "Closed" means that T1000 closes the connection after this answer. It also does so
-after any other error in the first message. After all other errors the connection goes
-on.
+after any other error in the first message. It does not wait for you: if sending fails,
+read what is still there, which says why. Calls that are still running then go on, but
+their answers go nowhere. After all other errors the connection goes on.
 
 Commands have more codes. Those of the commands above:
 
@@ -276,4 +280,4 @@ Commands have more codes. Those of the commands above:
 - If a client leaves, what its calls have set in motion goes on, and the answers go
   nowhere.
 - If T1000 stops, all open calls end with `shutting-down`, and then T1000 closes the
-  connections. The sessions are gone. Connect again once T1000 runs.
+  connections. Requests it has not read by then get no answer. The sessions are gone. Connect again once T1000 runs.

@@ -41,6 +41,10 @@ class ApiHost {
 };
 
 // Carries the messages of one connection, over whatever it is.
+//
+// Between a read that ended and the next write nothing may be going on, so it
+// is not enough that operations keep a carrier alive: who holds the connection
+// from HoldWithCarrier() also holds the carrier.
 class ApiCarrier {
  public:
   virtual ~ApiCarrier() = default;
@@ -55,7 +59,7 @@ class ApiCarrier {
 };
 
 // One client of the public API: the hello, its requests, and what waits for it.
-// Belongs to its carrier.
+// Belongs to its carrier, which must be there until OnClosed().
 class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
  public:
   // |token| is what the hello must show. Empty: nothing.
@@ -86,9 +90,12 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
 
   // For the server:
 
+  bool HasSubscribed() const { return !prefixes_.empty(); }
   bool Wants(std::string_view event) const;
   // |message| is an event it wants.
   void SendEvent(ApiMessage message);
+  // Takes no more messages. Answers still go out.
+  void StopReading() { takes_messages_ = false; }
   // Ends the connection after what is waiting.
   void Finish();
   void Cut();
@@ -115,11 +122,19 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
   std::string token_;
   Outbox outbox_;
   State state_ = State::kGreeting;
+  bool takes_messages_ = true;
   bool sending_ = false;
   bool greeted_ = false;
   Caller caller_;  // Set by the hello.
   std::vector<std::string> prefixes_;
 };
+
+// The connection as something that keeps |carrier| alive.
+template <typename Carrier>
+std::shared_ptr<ApiConnection> HoldWithCarrier(
+    const std::shared_ptr<Carrier>& carrier) {
+  return {carrier, &carrier->connection()};
+}
 
 }  // namespace t1000
 

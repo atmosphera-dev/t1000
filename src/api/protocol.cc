@@ -31,6 +31,28 @@ bool IsListOf(const Json& json, bool (Json::*is_kind)() const noexcept) {
          });
 }
 
+// Whether values in |text|, which should be JSON, are more than |limit| deep in
+// each other. Looks at the text, because a parsed value is too late.
+bool IsNestedDeeperThan(std::string_view text, size_t limit) {
+  size_t depth = 0;
+  bool in_string = false;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char character = text[i];
+    if (character == '"') {
+      in_string = !in_string;
+    } else if (in_string) {
+      i += character == '\\';  // What follows does not end the string.
+    } else if (character == '[' || character == '{') {
+      if (++depth > limit) {
+        return true;
+      }
+    } else if ((character == ']' || character == '}') && depth > 0) {
+      --depth;
+    }
+  }
+  return false;
+}
+
 // The problem with what a client says about its versions, or nothing.
 std::optional<CommandError> FindVersionProblem(const Json& versions) {
   if (!IsListOf(versions, &Json::is_number_integer)) {
@@ -53,6 +75,11 @@ std::optional<CommandError> FindVersionProblem(const Json& versions) {
 
 std::variant<ApiRequest, ApiMessageProblem> ReadApiRequest(
     std::string_view text) {
+  if (IsNestedDeeperThan(text, kMaxApiDepth)) {
+    return BadMessage({}, "The message has values that are more than " +
+                              std::to_string(kMaxApiDepth) +
+                              " levels deep in each other.");
+  }
   auto json = ParseJson(text);
   if (!json) {
     return ApiMessageProblem{

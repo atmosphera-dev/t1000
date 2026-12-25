@@ -22,10 +22,12 @@ bool IsAboutTheClient(int error) {
 
 Listener::Listener(boost::asio::io_context& io,
                    UniqueFd socket,
-                   OnClient on_client)
+                   OnClient on_client,
+                   MakePlace make_place)
     : socket_(io, socket.Release()),
       pause_(io),
-      on_client_(std::move(on_client)) {
+      on_client_(std::move(on_client)),
+      make_place_(std::move(make_place)) {
   Wait();
 }
 
@@ -56,8 +58,11 @@ void Listener::Accept() {
     // Only one at a time, so that many of them do not hold up everything else.
     return Wait();
   }
-  // Usually too many open files. The client still waits, so without a pause
-  // this would spin.
+  // Usually too many open files. The client still waits.
+  if (make_place_()) {
+    return Wait();
+  }
+  // Without a pause this would spin.
   pause_.expires_after(std::chrono::milliseconds(100));
   pause_.async_wait([this](const error_code& stopped) {
     if (!stopped && socket_.is_open()) {

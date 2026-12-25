@@ -32,7 +32,7 @@ bool IsUser(int client, uid_t user) {
          peer.uid == user;
 }
 
-// Its pending operations keep it alive.
+// Kept alive by its pending operations, and by who holds its connection.
 class UnixClient final : public ApiCarrier,
                          public std::enable_shared_from_this<UnixClient> {
  public:
@@ -40,9 +40,7 @@ class UnixClient final : public ApiCarrier,
       : socket_(io, Protocol(), client.Release()),
         connection_(std::make_shared<ApiConnection>(host, *this)) {}
 
-  const std::shared_ptr<ApiConnection>& connection() const {
-    return connection_;
-  }
+  ApiConnection& connection() const { return *connection_; }
 
   void Read() {
     socket_.async_read_some(
@@ -142,10 +140,10 @@ std::shared_ptr<ApiConnection> ServeUnixClient(boost::asio::io_context& io,
     carrier->Read();
   } else {
     host.Log("refused a client of another user");
-    carrier->connection()->Refuse(
+    carrier->connection().Refuse(
         {"wrong-user", "Only the user who runs T1000 can connect to it.", {}});
   }
-  return carrier->connection();
+  return HoldWithCarrier(carrier);
 }
 
 }  // namespace t1000

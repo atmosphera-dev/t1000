@@ -26,6 +26,7 @@
 #include "commands/registry.h"
 #include "core/task_queue.h"
 #include "journal.h"
+#include "one_more_file.h"
 #include "temporary_directory.h"
 
 namespace t1000 {
@@ -203,6 +204,50 @@ TEST_F(ApiWebSocketTest, CutsOffWhoDoesNotSayHello) {
   EXPECT_EQ(silent.close_code(), std::nullopt);
   EXPECT_EQ(Code(polite.Ask({{"id", 1}, {"method", "a.b"}})),
             "unknown-command");
+}
+
+TEST_F(ApiWebSocketTest, StrangersDoNotKeepOthersOut) {
+  environment_.hello_limit = std::chrono::hours(1);
+  Start();
+  WebTestClient known(url_, {{"Authorization", Bearer()}});
+  EXPECT_EQ(Label(known.Ask(Hello())), "web #1");
+  std::vector<UniqueFd> strangers;
+  for (int i = 0; i < 200; ++i) {
+    strangers.push_back(ConnectTo(url_));
+  }
+  WebTestClient web(url_);
+  EXPECT_EQ(Label(web.Ask(Hello(token_))), "web #2");
+  UnixTestClient local(runtime_.path() / "t1000/api.sock");
+  EXPECT_EQ(local.SayHello("local"), "local #3");
+  // With |web| there were 201, and the newest 64 could stay.
+  for (int i = 0; i < 200; ++i) {
+    char byte;
+    if (i < 201 - 64) {
+      EXPECT_EQ(recv(strangers[i].get(), &byte, 1, 0), 0) << i;
+    } else {
+      EXPECT_EQ(recv(strangers[i].get(), &byte, 1, MSG_DONTWAIT), -1) << i;
+      EXPECT_EQ(errno, EAGAIN) << i;
+    }
+  }
+  EXPECT_EQ(Code(known.Ask({{"id", 1}, {"method", "a.b"}})), "unknown-command");
+}
+
+TEST_F(ApiWebSocketTest, StrangersGoFirstIfThereAreTooManyFiles) {
+  environment_.hello_limit = std::chrono::hours(1);
+  Start();
+  std::vector<UniqueFd> strangers;
+  for (int i = 0; i < 3; ++i) {
+    strangers.push_back(ConnectTo(url_));
+  }
+  WebTestClient known(url_, {{"Authorization", Bearer()}});
+  EXPECT_EQ(Label(known.Ask(Hello())), "web #1");
+  const OneMoreFile limit;
+  UnixTestClient local(runtime_.path() / "t1000/api.sock");
+  EXPECT_EQ(local.SayHello("local"), "local #2");
+  char byte;
+  EXPECT_EQ(recv(strangers[0].get(), &byte, 1, 0), 0);
+  EXPECT_EQ(recv(strangers[2].get(), &byte, 1, MSG_DONTWAIT), -1);
+  EXPECT_EQ(Code(known.Ask({{"id", 1}, {"method", "a.b"}})), "unknown-command");
 }
 
 TEST_F(ApiWebSocketTest, HearsWhenAClientLeaves) {

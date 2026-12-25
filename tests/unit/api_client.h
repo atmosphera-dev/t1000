@@ -56,8 +56,8 @@ class UnixTestClient {
       bytes.remove_prefix(sent);
     }
   }
-  void Send(const Json& message) {
-    const std::string text = ToText(message);
+  void Send(const Json& message) { SendText(ToText(message)); }
+  void SendText(const std::string& text) {
     const auto header = FrameHeader(text.size());
     SendBytes(std::string(header.begin(), header.end()) + text);
   }

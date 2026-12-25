@@ -29,7 +29,8 @@ ApiConnection::ApiConnection(ApiHost& host,
       outbox_(limits) {}
 
 bool ApiConnection::Reads() const {
-  return state_ == State::kGreeting || state_ == State::kOpen;
+  return takes_messages_ &&
+         (state_ == State::kGreeting || state_ == State::kOpen);
 }
 
 size_t ApiConnection::MaxMessage() const {
@@ -88,7 +89,7 @@ void ApiConnection::SendEvent(ApiMessage message) {
 }
 
 void ApiConnection::Finish() {
-  if (Reads()) {
+  if (state_ == State::kGreeting || state_ == State::kOpen) {
     state_ = State::kFinishing;
     SendNext();
   }

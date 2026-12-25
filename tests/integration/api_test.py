@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import unittest
@@ -99,6 +101,32 @@ class ApiTest(serve_test.ServiceTestCase):
         self.assertEqual(event["name"], "session.ended")
         self.assertEqual(event["data"]["session"], session)
         self.assertEqual(event["data"]["reason"], "closed")
+        self.assert_stops(service)
+
+    def test_the_example_hears_why_it_was_refused(self):
+        path = str(self.home / "refusing.sock")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listening:
+            listening.bind(path)
+            listening.listen()
+            carrier = LocalSocket(path)
+            self.addCleanup(carrier.close)
+            refusal = json.dumps({"id": None, "error": {
+                "code": -32000, "message": "No.", "data": {"code": "wrong-user"}}}).encode()
+            connection, _ = listening.accept()
+            connection.sendall(struct.pack(">I", len(refusal)) + refusal)
+            connection.close()  # Before the client has said anything.
+        self.assert_fails("wrong-user", Client, carrier)
+
+    def test_the_example_keeps_an_answer_that_comes_before_an_event(self):
+        service = self.serve_api()
+        client = self.connect()
+        client.call("events.subscribe", prefixes=["caller."])
+        client.start("session.list")
+        other = self.connect("other")
+        # The answer has come by now, and has to be read before the event.
+        other.close()
+        self.assertEqual(client.next_event()["data"]["label"], other.hello["caller"])
+        self.assertEqual(client.finish(), {"sessions": []})
         self.assert_stops(service)
 
     def test_the_document_names_every_command(self):

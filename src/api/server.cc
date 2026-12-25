@@ -33,10 +33,14 @@ constexpr char kApi[] = "api";
 // then, so only a client that does not read needs this.
 constexpr std::chrono::seconds kLeaveLimit(2);
 
+// How many clients of the WebSocket may be there at a time without having said
+// hello. They may be anybody, and each takes a file descriptor.
+constexpr size_t kMaxStrangers = 64;
+
 // Outlives the server, because the core may still have something for it.
 struct Loop {
   boost::asio::io_context io{1};
-  // Before that, no event needs to come here.
+  // Without any, no event needs to come here.
   std::atomic<bool> has_subscribers = false;
 };
 
@@ -91,21 +95,15 @@ class ApiServer::State final : private ApiHost {
   // Ends the thread once everything is sent. From any thread.
   void BeginStop() {
     PostTo(loop_, [this] {
-      stopping_ = true;
       for (const auto& listener : listeners_) {
         listener->Close();
       }
-      const auto connections = connections_;
-      for (const auto& connection : connections) {
-        connection->Finish();
+      for (const auto& connection : connections_) {
+        connection->StopReading();
       }
-      leave_timer_.expires_after(kLeaveLimit);
-      leave_timer_.async_wait([this](const boost::system::error_code& error) {
-        if (!error) {
-          CutAll();
-        }
-      });
-      EndIfDone();
+      // Through the core, behind the last calls, so that their answers are here
+      // before the end.
+      core_->Post([this] { PostTo(loop_, [this] { FinishAll(); }); });
     });
   }
 
@@ -151,6 +149,10 @@ class ApiServer::State final : private ApiHost {
     Listen(std::move(tcp.socket), [this, access, limits](UniqueFd client) {
       connections_.push_back(
           ServeWebClient(loop_->io, std::move(client), access, limits, *this));
+      strangers_.push_back(connections_.back());
+      while (CountStrangers() > kMaxStrangers) {
+        CutOldestStranger();
+      }
     });
     Log("programs can connect to " + tcp.url + ", with the token in " +
         place_->access_file().string());
@@ -159,7 +161,25 @@ class ApiServer::State final : private ApiHost {
 
   void Listen(UniqueFd socket, Listener::OnClient on_client) {
     listeners_.push_back(std::make_unique<Listener>(
-        loop_->io, std::move(socket), std::move(on_client)));
+        loop_->io, std::move(socket), std::move(on_client),
+        [this] { return CutOldestStranger(); }));
+  }
+
+  size_t CountStrangers() {
+    std::erase_if(strangers_, [](const auto& connection) {
+      return connection->HasSaidHello();
+    });
+    return strangers_.size();
+  }
+
+  // False if there is none.
+  bool CutOldestStranger() {
+    if (CountStrangers() == 0) {
+      return false;
+    }
+    strangers_.front()->Cut();
+    strangers_.erase(strangers_.begin());
+    return true;
   }
 
   void Run() {
@@ -188,6 +208,21 @@ class ApiServer::State final : private ApiHost {
         connection->SendEvent(message);
       }
     }
+  }
+
+  void FinishAll() {
+    stopping_ = true;
+    const auto connections = connections_;
+    for (const auto& connection : connections) {
+      connection->Finish();
+    }
+    leave_timer_.expires_after(kLeaveLimit);
+    leave_timer_.async_wait([this](const boost::system::error_code& error) {
+      if (!error) {
+        CutAll();
+      }
+    });
+    EndIfDone();
   }
 
   void CutAll() {
@@ -220,12 +255,19 @@ class ApiServer::State final : private ApiHost {
                     });
   }
 
-  void OnSubscribed() override { loop_->has_subscribers = true; }
+  void OnSubscribed() override {
+    loop_->has_subscribers =
+        std::any_of(connections_.begin(), connections_.end(),
+                    [](const auto& other) { return other->HasSubscribed(); });
+  }
 
   void OnGone(const ApiConnection& connection, const Caller* caller) override {
-    std::erase_if(connections_, [&connection](const auto& other) {
-      return other.get() == &connection;
-    });
+    for (auto* const list : {&connections_, &strangers_}) {
+      std::erase_if(*list, [&connection](const auto& other) {
+        return other.get() == &connection;
+      });
+    }
+    OnSubscribed();
     if (caller) {
       core_->Post([tell = caller_gone_, gone = *caller] { tell(gone); });
     }
@@ -247,7 +289,10 @@ class ApiServer::State final : private ApiHost {
   // Used on |thread_| only, once it runs:
   std::vector<std::unique_ptr<Listener>> listeners_;
   boost::asio::steady_timer leave_timer_{loop_->io};
+  // Each until it is closed. They hold the carriers too.
   std::vector<std::shared_ptr<ApiConnection>> connections_;
+  // Those on the WebSocket that have not said hello, the oldest first.
+  std::vector<std::shared_ptr<ApiConnection>> strangers_;
   uint64_t last_number_ = 0;
   bool stopping_ = false;
 };
@@ -257,8 +302,7 @@ ApiServer::ApiServer(std::shared_ptr<TaskQueue> core,
                      std::shared_ptr<EventBus> events,
                      std::function<void(const Caller&)> caller_gone,
                      std::function<void(const std::string&)> log)
-    : core_(std::move(core)),
-      state_(std::make_unique<State>(core_,
+    : state_(std::make_unique<State>(std::move(core),
                                      std::move(registry),
                                      std::move(events),
                                      std::move(caller_gone),
@@ -275,8 +319,7 @@ std::optional<std::string> ApiServer::Start(const ApiOptions& options,
 
 void ApiServer::Stop() {
   if (state_->running()) {
-    // Through the core, so that the answers it has given are there before.
-    core_->Post([state = state_.get()] { state->BeginStop(); });
+    state_->BeginStop();
     state_->Join();
   }
 }

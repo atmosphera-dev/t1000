@@ -33,7 +33,10 @@ class LocalSocket:
 
     def send(self, text):
         data = text.encode()
-        self.socket.sendall(struct.pack(">I", len(data)) + data)
+        try:
+            self.socket.sendall(struct.pack(">I", len(data)) + data)
+        except BrokenPipeError:
+            pass  # T1000 has closed the connection. Receiving tells why.
 
     def receive(self):
         (size,) = struct.unpack(">I", self.read(4))
@@ -56,6 +59,7 @@ class Client:
     def __init__(self, carrier, name="example", kind="agent", **hello):
         self.carrier = carrier
         self.last_id = 0
+        self.answers = []
         self.events = []
         self.hello = self.call("hello", versions=[0], name=name, kind=kind, **hello)
 
@@ -71,22 +75,26 @@ class Client:
 
     def finish(self):
         """The result of the call that was started."""
-        while True:
-            message = json.loads(self.carrier.receive())
-            if message.get("method") == "event":
-                self.events.append(message["params"])
-            elif "error" in message:
-                raise T1000Error(message["error"])
-            elif message.get("id") == self.last_id:
-                return message["result"]
+        while not self.answers:
+            self.receive()
+        answer = self.answers.pop(0)
+        if "error" in answer:
+            raise T1000Error(answer["error"])
+        return answer["result"]
 
     def next_event(self):
         """The oldest event that was not looked at yet; waits for one if needed."""
         while not self.events:
-            message = json.loads(self.carrier.receive())
-            if message.get("method") == "event":
-                self.events.append(message["params"])
+            self.receive()
         return self.events.pop(0)
+
+    def receive(self):
+        """Waits for the next message, and keeps it."""
+        message = json.loads(self.carrier.receive())
+        if message.get("method") == "event":
+            self.events.append(message["params"])
+        elif "id" in message:
+            self.answers.append(message)
 
     def close(self):
         self.carrier.close()

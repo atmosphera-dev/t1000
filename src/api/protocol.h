@@ -25,6 +25,10 @@ inline constexpr size_t kMaxApiMessage = size_t{64} << 20;
 // Before the hello, when T1000 does not know yet who is there.
 inline constexpr size_t kMaxApiHello = size_t{64} << 10;
 
+// How deep the values of a message may be in each other. Reading, copying and
+// writing a value takes stack for each level.
+inline constexpr size_t kMaxApiDepth = 128;
+
 struct ApiRequest {
   Json id;  // Null if the client wants no answer.
   std::string method;
