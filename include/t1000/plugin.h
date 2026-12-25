@@ -226,6 +226,10 @@ typedef struct t1000_host_api {
    *   tab.ended       {session, tab, reason, engine_reason}: a tab is gone,
    *                   and its session goes on.
    *   tab.crashed     {session, tab}: the page crashed. The tab is still there.
+   *   page.loaded     {session, tab, status}: a page has loaded, with its HTTP
+   *                   status, or 0 if it has none.
+   *   page.failed     {session, tab, status}: a page did not load. The status
+   *                   is the browser's error, a negative number.
    *   call.started    {call, plugin, caller, command, parameters}: somebody
    *                   called a command, through the plugin with this ID. The
    *                   caller is {label, kind}, with the kind "agent" or

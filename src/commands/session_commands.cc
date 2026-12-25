@@ -379,6 +379,10 @@ Event DescribeSessionEvent(const SessionEvent& event) {
   if (event.kind == SessionEvent::Kind::kTabCrashed) {
     return {"tab.crashed", std::move(data)};
   }
+  if (event.kind == SessionEvent::Kind::kPageLoaded) {
+    data["status"] = event.status;
+    return {event.status < 0 ? "page.failed" : "page.loaded", std::move(data)};
+  }
   data["reason"] = ReasonName(event.reason);
   data["engine_reason"] = event.engine_reason;
   return {event.kind == SessionEvent::Kind::kTabEnded ? "tab.ended"

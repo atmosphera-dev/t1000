@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "engine/engine.h"
+#include "page/refs.h"
 #include "page/snapshot.h"
+#include "page/tree.h"
 
 namespace t1000 {
 
@@ -121,6 +123,8 @@ enum class PageError {
 struct ReadPageResult {
   std::optional<PageError> error;
   std::string text;  // See page/snapshot.h.
+  // Grows with every change of the tab's page. 0 if there is no page yet.
+  uint64_t page_state = 0;
 };
 
 struct LocateResult {
@@ -131,6 +135,24 @@ struct LocateResult {
   std::optional<PageRect> bounds;
   std::optional<PageRect> in_view;
 };
+
+// Following a page.
+
+// Valid for the length of a call.
+struct PageView {
+  const PageTree& tree;  // Not stale, and has a root.
+  ElementRefs& refs;     // To tell somebody about elements.
+  // What a reference stands for now.
+  std::function<RefResult(const std::string& ref)> resolve;
+  // All of the page is here, as far as the engine tells. Otherwise something
+  // may be missing that is on the page.
+  bool known = false;
+  bool loading = false;
+};
+
+using PageFollowerId = uint64_t;
+// Returns true when it has seen enough.
+using PageFollower = std::function<bool(const PageView&)>;
 
 // Closing a tab or a session.
 
@@ -178,11 +200,16 @@ struct SessionEvent {
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
+    // A load has ended, asked for or started by the page itself. Not told if it
+    // was aborted, for example by a download, or crashed.
+    kPageLoaded,
   };
   Kind kind = Kind::kSessionEnded;
   std::string session;
   std::string tab;  // Empty for kSessionEnded.
-  // Not used for kTabCrashed:
+  // For kPageLoaded, as in NavigationResult: a negative one is an error.
+  int status = 0;
+  // For kTabEnded and kSessionEnded:
   EndReason reason = EndReason::kClosed;
   std::string engine_reason;
 };

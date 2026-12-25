@@ -159,5 +159,21 @@ TEST_F(ElementRefsTest, TellsFramesApart) {
   EXPECT_EQ(Resolve(outside), "outer");
 }
 
+TEST_F(ElementRefsTest, KnowsWhetherAnElementLooksAsWhenItWasTold) {
+  const std::string ref = RefFor(2);
+  const auto changed = [&] { return refs_.Resolve(tree_, ref).changed; };
+  EXPECT_FALSE(changed());
+  Send(WholePage(2, {DescribedAnew(Page({"save", "stop"}))}));
+  EXPECT_FALSE(changed()) << "another one did";
+  Send(WholePage(3, {Page({"saved", "stop"})}));
+  EXPECT_TRUE(changed());
+  RefFor(2);
+  EXPECT_FALSE(changed());
+  PageFrame page = Page({"saved", "stop"});
+  page.nodes[1].restriction = Restriction::kDisabled;
+  Send(WholePage(4, {page}));
+  EXPECT_TRUE(changed());
+}
+
 }  // namespace
 }  // namespace t1000

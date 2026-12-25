@@ -62,6 +62,16 @@ class SessionManager {
                      const std::string& ref,
                      std::function<void(const LocateResult&)> done);
 
+  // Shows |follower| the page as it is now and after every change, until it
+  // returns true, on the core thread. It must not block, but may call the
+  // manager. If there is no such tab or it ends, |ended| is called instead, for
+  // the last time.
+  PageFollowerId FollowPage(const std::string& tab,
+                            PageFollower follower,
+                            std::function<void(PageError)> ended);
+  // Changes before this call reaches the core thread may still be shown.
+  void StopFollowing(const std::string& tab, PageFollowerId follower);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to
