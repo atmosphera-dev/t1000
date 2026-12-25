@@ -80,7 +80,7 @@ git config core.hooksPath .githooks
 
 It checks the staged files with `clang-format` and `reuse lint` in a rootless
 Podman container built from `tools/hooks/Containerfile`. The first run needs the
-network to build the image.
+network to build the image. CI runs the same hook.
 
 Every source file starts with SPDX copyright and license lines, like the
 existing ones. Format with clang-format 19, the version in the container:
