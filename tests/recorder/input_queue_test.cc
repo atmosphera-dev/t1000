@@ -59,9 +59,33 @@ TEST(RecorderInputQueueTest, KeepsTheNewestPictureOfATick) {
   EXPECT_FALSE(queue.Add(PictureAt(210), kNow).replaced);
   queue.Add(SoundAt(220, 10), kNow);
   EXPECT_EQ(queue.Add(PictureAt(250), kNow).replaced->time_us, 210'000);
-  EXPECT_EQ(queue.Add(PictureAt(299), kNow).replaced->time_us, 250'000);
+  EXPECT_EQ(queue.Add(PictureAt(280), kNow).replaced->time_us, 250'000);
   EXPECT_FALSE(queue.Add(PictureAt(300), kNow).replaced);
-  EXPECT_EQ(TakeAll(queue), "p299 s220 p300 ");
+  EXPECT_EQ(TakeAll(queue), "p280 s220 p300 ");
+}
+
+TEST(RecorderInputQueueTest, KeepsAllPicturesThatComeAtItsRate) {
+  InputQueue queue(30, 1000);
+  for (int64_t i = 0; i < 300; ++i) {
+    Input input = PictureAt(0);
+    // Up to 5 ms early or late.
+    input.time_us = 7'000'000 + i * 1'000'000 / 30 + (i * 37 % 11 - 5) * 1000;
+    EXPECT_FALSE(queue.Add(std::move(input), kNow).replaced) << i;
+  }
+}
+
+TEST(RecorderInputQueueTest, KeepsNoMoreThanItsRate) {
+  for (const int rate : {31, 50, 60, 144, 1000}) {
+    InputQueue queue(30, 1000);
+    int kept = 0;
+    for (int64_t i = 0; i < 10 * rate; ++i) {
+      Input input = PictureAt(0);
+      input.time_us = i * 1'000'000 / rate;
+      kept += queue.Add(std::move(input), kNow).replaced ? 0 : 1;
+    }
+    EXPECT_GE(kept, 290) << rate;
+    EXPECT_LE(kept, 301) << rate;
+  }
 }
 
 TEST(RecorderInputQueueTest, KeepsPicturesOnBothSidesOfAPause) {

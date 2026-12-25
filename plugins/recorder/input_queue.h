@@ -55,13 +55,19 @@ class InputQueue {
     TimePoint came;
   };
 
-  int64_t TickOf(int64_t time_us) const;
+  // Whether a picture for this time starts a new tick, which then is the
+  // current one. Ticks are never closer together than the rate allows, but a
+  // picture may be a quarter of a tick early: a page that draws at the same
+  // rate as this records would otherwise lose pictures, as its times are not
+  // that exact.
+  bool StartsTick(int64_t time_us);
   // The newest input that is not sound, or null.
   Waiting* FindNewest();
   std::optional<Input> DropOldest(Input::Kind kind);
 
-  const int max_rate_;
+  const int64_t tick_us_;  // 0 to keep all.
   const size_t max_pictures_;
+  std::optional<int64_t> current_tick_us_;
   std::deque<Waiting> inputs_;
   size_t pictures_ = 0;
   size_t others_ = 0;  // Neither picture nor sound.

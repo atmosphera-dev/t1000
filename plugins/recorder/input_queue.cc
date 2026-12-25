@@ -17,7 +17,8 @@ size_t CountSamples(const Sound& sound) {
 }  // namespace
 
 InputQueue::InputQueue(int max_rate, size_t max_pictures)
-    : max_rate_(max_rate), max_pictures_(max_pictures) {}
+    : tick_us_(max_rate > 0 ? 1'000'000 / max_rate : 0),
+      max_pictures_(max_pictures) {}
 
 InputQueue::Added InputQueue::Add(Input input, TimePoint now) {
   Added added;
@@ -28,9 +29,8 @@ InputQueue::Added InputQueue::Add(Input input, TimePoint now) {
     }
   } else if (input.kind == Input::Kind::kPicture) {
     Waiting* const newest = FindNewest();
-    if (max_rate_ > 0 && newest &&
-        newest->input.kind == Input::Kind::kPicture &&
-        TickOf(newest->input.time_us) == TickOf(input.time_us)) {
+    if (!StartsTick(input.time_us) && newest &&
+        newest->input.kind == Input::Kind::kPicture) {
       added.replaced = std::exchange(newest->input, std::move(input));
       return added;
     }
@@ -47,11 +47,11 @@ InputQueue::Added InputQueue::Add(Input input, TimePoint now) {
 
 InputQueue::TimePoint InputQueue::ReadyAt() const {
   const Waiting& first = inputs_.front();
-  if (first.input.kind != Input::Kind::kPicture || max_rate_ <= 0 ||
+  if (first.input.kind != Input::Kind::kPicture || tick_us_ == 0 ||
       pictures_ > 1 || others_ > 0) {
     return first.came;
   }
-  return first.came + std::chrono::microseconds(1'000'000 / max_rate_);
+  return first.came + std::chrono::microseconds(tick_us_);
 }
 
 Input InputQueue::Take() {
@@ -67,9 +67,19 @@ Input InputQueue::Take() {
   return input;
 }
 
-int64_t InputQueue::TickOf(int64_t time_us) const {
-  return time_us / 1'000'000 * max_rate_ +
-         time_us % 1'000'000 * max_rate_ / 1'000'000;
+bool InputQueue::StartsTick(int64_t time_us) {
+  if (tick_us_ == 0) {
+    return true;
+  }
+  if (!current_tick_us_ || time_us >= *current_tick_us_ + 2 * tick_us_) {
+    current_tick_us_ = time_us;
+    return true;
+  }
+  if (time_us < *current_tick_us_ + tick_us_ - tick_us_ / 4) {
+    return false;
+  }
+  *current_tick_us_ += tick_us_;
+  return true;
 }
 
 InputQueue::Waiting* InputQueue::FindNewest() {

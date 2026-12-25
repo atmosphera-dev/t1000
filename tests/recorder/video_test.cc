@@ -230,8 +230,9 @@ TEST_F(RecorderVideoTest, TakesTheNewestPictureOfEachTick) {
   EXPECT_EQ(status.dropped_pictures, 0U);
   const ReadVideo read = Read();
   ASSERT_EQ(read.pictures.size(), 30U);
-  // The first tick ends at 33 ms, the last picture is the last that came.
-  ExpectColor(read.pictures[0], 3 * 0x020202);
+  // The second tick starts with the picture at 30 ms, and the last picture is
+  // the last that came.
+  ExpectColor(read.pictures[0], 2 * 0x020202);
   ExpectColor(read.pictures[29], 99 * 0x020202);
 }
 
