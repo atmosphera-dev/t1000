@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_API_INPUT_H_
+#define T1000_API_INPUT_H_
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <variant>
+
+#include "api/packet.h"
+#include "api/pictures.h"
+#include "commands/command.h"
+#include "commands/json.h"
+#include "commands/session_services.h"
+#include "core/task_queue.h"
+#include "input/tab_input.h"
+#include "session/caller.h"
+
+namespace t1000 {
+
+// A person's input to a tab, as docs/PUBLIC-API.md describes it.
+
+struct PasteText {
+  std::string text;
+};
+// A turn of the wheel, in CSS pixels. Many of them are small.
+struct ScrollBy {
+  ViewPoint point;
+  double right = 0;
+  double down = 0;
+};
+// Held on some keyboards for more characters, which then come as they are.
+struct AltGraph {
+  bool down = true;
+};
+// A key that nobody can press, so there is nothing to do.
+struct NoInput {};
+using LiveAction =
+    std::variant<TabInput, PasteText, ScrollBy, AltGraph, NoInput>;
+
+// The size of a picture that was sent, by its number, or nothing.
+using FindPicture = std::function<std::optional<PictureSize>(uint64_t number)>;
+
+// Reads the parameters of an "input." method.
+std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
+                                                     const Json& parameters,
+                                                     const FindPicture& find);
+
+// Puts the single steps of a person together to what an agent can use: a click,
+// a drag, a text.
+class InputNotes {
+ public:
+  // |kind| is an event like "input.click".
+  using Write = std::function<void(uint64_t period,
+                                   const std::string& kind,
+                                   std::map<std::string, std::string> details)>;
+
+  explicit InputNotes(Write write) : write_(std::move(write)) {}
+
+  // Something has got through that was sent in |period| (see Sharing).
+  void Add(uint64_t period, const LiveAction& action);
+  // Writes what may still go on.
+  void Flush();
+
+ private:
+  void AddPointer(const HoldButton& button);
+  void AddWheel(const TurnWheel& wheel);
+  void AddKey(const KeyEvent& key);
+  void AddText(const std::string& text);
+  // Goes on with |kind|, or starts it.
+  void Begin(const std::string& kind);
+  std::string Held() const;
+
+  const Write write_;
+  uint64_t period_ = 0;
+  std::string kind_;  // "" if there is nothing to write.
+  std::map<std::string, std::string> details_;
+  int right_ = 0;  // Of a wheel.
+  int down_ = 0;
+  int times_ = 0;  // Of a key.
+  std::set<std::string> held_;
+  std::map<MouseButton, ViewPoint> pressed_;
+};
+
+// The input of one client to one session, in the order it came. One thing is
+// under way at a time; moves and turns of the wheel that wait become one.
+// Commands of the client can wait in the same line. Used on the core thread
+// only.
+class LiveInput : public std::enable_shared_from_this<LiveInput> {
+ public:
+  LiveInput(const SessionServices& services,
+            const Caller& caller,
+            const std::string& session,
+            std::function<void(ApiMessage)> send);
+  LiveInput(const LiveInput&) = delete;
+  LiveInput& operator=(const LiveInput&) = delete;
+
+  // |done| is empty if the client wants no answer.
+  void Add(uint64_t subscription,
+           const std::string& tab,
+           LiveAction action,
+           CommandDone done);
+  // Calls |task| when everything before it is over.
+  void AddTask(std::function<void()> task);
+  bool IsIdle() const { return !busy_ && waiting_.empty(); }
+
+  void FlushNotes();
+  // Lets go of what is held, when everything before it is over.
+  void LetGoInOrder();
+  // Runs all tasks that wait, now. For the end.
+  void RunTasks();
+
+ private:
+  struct Item {
+    uint64_t subscription = 0;
+    std::string tab;
+    LiveAction action;
+    CommandDone done;
+    std::function<void()> task;  // Instead of all the others.
+    int messages = 1;
+  };
+
+  void Advance();
+  void Start(Item item);
+  void Send(const Item& item, std::function<void(const InputResult&)> done);
+  void Done(const Item& item, uint64_t period, const InputResult& result);
+  void Fail(const Item& item, const CommandResult& problem, bool drops_others);
+  // Knows about keys that only the ones held before give their meaning.
+  LiveAction Resolve(LiveAction action);
+  void LetGo();
+
+  const SessionServices services_;
+  const Caller caller_;
+  const std::string session_;
+  const std::function<void(ApiMessage)> send_;
+  std::deque<Item> waiting_;
+  bool busy_ = false;
+  bool advancing_ = false;
+  // What the client holds: keys by their native code, and buttons.
+  std::map<int, KeyInput> held_keys_;
+  std::set<MouseButton> held_buttons_;
+  bool alt_graph_ = false;
+  // What a wheel has turned besides whole pixels.
+  double rest_right_ = 0;
+  double rest_down_ = 0;
+  InputNotes notes_;
+  std::string noted_tab_;  // What |notes_| are about.
+  uint64_t notes_added_ = 0;
+};
+
+}  // namespace t1000
+
+#endif  // T1000_API_INPUT_H_

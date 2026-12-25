@@ -158,7 +158,7 @@ CommandResult DescribeApiHello(const std::string& t1000_version,
   result.value = {{"version", kApiVersion},
                   {"unstable", true},
                   {"t1000", t1000_version},
-                  {"features", {"commands", "events", "pictures"}},
+                  {"features", {"commands", "events", "pictures", "input"}},
                   {"caller", label}};
   return result;
 }

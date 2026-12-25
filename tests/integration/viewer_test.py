@@ -9,6 +9,22 @@ import unittest
 import api_test
 from check_test import COLOR
 
+# A button that colors the page, and a field that colors it when the right text is in.
+FORM = """<!doctype html><title>form</title><style>
+html { background: rgb(1, 2, 3) }
+button, input { position: absolute; left: 200px; width: 400px; height: 40px }
+button { top: 100px } input { top: 200px }
+</style><button>Press</button><input><script>
+const color = value => document.documentElement.style.background = value;
+document.querySelector("button").onclick = event => color(event.detail == 2 ? "yellow" : "blue");
+document.querySelector("input").oninput = event => {
+  if (event.target.value == "H\u00e9llo W\u00f6rld") color("lime");
+};
+document.querySelector("input").onkeydown = event => {
+  if (event.key == "Enter") color("red");
+};
+</script>"""
+
 
 def color_at(about, pixels, x, y):
     """Red, green and blue of a pixel of a "bgra" picture."""
@@ -103,6 +119,114 @@ class WatchTest(ViewerTestCase):
                 about = message["params"]
                 pixels = agent.carrier.take_picture(about)
                 self.assertNotEqual(color_at(about, pixels, 640, 400), COLOR)
+        self.assert_stops(service)
+
+
+class Person:
+    """The smallest viewer: shows one tab, and passes on what a person does there."""
+
+    def __init__(self, test, client, tab, **wishes):
+        self.test = test
+        self.client = client
+        self.subscription = test.watch(client, tab, **wishes)
+        self.about, _ = client.next_picture()
+
+    def pointer(self, action, x, y, **more):
+        """At a place of the page, given as it is without any scaling."""
+        scale = self.about["width"] / self.about["page_width"]
+        self.client.notify("input.pointer", subscription=self.subscription, action=action,
+                           picture=self.about["picture"], x=x * scale, y=y * scale, **more)
+
+    def click(self, x, y, **more):
+        for action in ("move", "down", "up"):
+            self.pointer(action, x, y, **more)
+
+    def key(self, key, code):
+        for action in ("down", "up"):
+            self.client.notify("input.key", subscription=self.subscription, action=action,
+                               key=key, code=code)
+
+    def text(self, method, text):
+        self.client.notify(f"input.{method}", subscription=self.subscription, text=text)
+
+    def wait_for(self, color):
+        self.about = self.test.picture_with(self.client, 20, 20, color)
+
+
+class HelpTest(ViewerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.pages["/form"] = FORM
+
+    def test_a_person_helps(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        agent.call("help.ask", session=session, reason="Greet the world.")
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        viewer.call("help.take", session=session)
+        person.click(400, 120)
+        person.wait_for((0, 0, 255))
+        person.click(400, 220)
+        person.key("H", "KeyH")
+        person.key("\u00e9", "Digit2")
+        person.key("l", "KeyL")
+        person.key("l", "KeyL")
+        person.text("text", "o ")
+        person.text("paste", "W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        person.key("Enter", "Enter")
+        # Right behind the last key: it has to arrive before the session is given back.
+        viewer.call("help.give-back", session=session)
+        person.wait_for((255, 0, 0))
+
+        help_given = agent.call("help.status", session=session)
+        self.assertEqual(help_given["state"], "given-back")
+        done = [(action["event"], action.get("text") or action.get("keys"))
+                for action in help_given["actions"] if action["event"].startswith("input.")]
+        self.assertEqual(done, [("input.click", None), ("input.click", None),
+                                ("input.type", "H\u00e9llo "), ("input.paste", "W\u00f6rld"),
+                                ("input.press", "Enter")])
+        self.assert_stops(service)
+
+    def test_a_person_types_under_a_blindfold(self):
+        service = self.serve_web()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        agent.call("events.subscribe", prefixes=[""])
+        agent.call("help.ask", session=session, reason="Log in.")
+        viewer = self.connect_web()
+        watcher = self.connect("watcher", "person")
+        self.watch(watcher, tab)
+        person = Person(self, viewer, tab, max_width=640)
+        self.assertEqual(person.about["width"], 640)
+        viewer.call("help.take", session=session)
+        viewer.call("blindfold.on", session=session)
+        person.click(400, 220)
+        person.text("text", "H\u00e9llo W\u00f6rld")
+        self.picture_with(watcher, 20, 20, (0, 255, 0))
+        viewer.call("help.give-back", session=session)
+        self.assertTrue(agent.call("help.status", session=session)["note"].endswith(
+            "A blindfold hides some or all of what the person did."))
+        self.assertNotIn("llo", str(agent.events))
+        self.assert_stops(service)
+
+    def test_what_is_held_goes_up_when_the_viewer_leaves(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        self.server.pages["/button"] = FORM.replace("</script>", """
+            document.onmousedown = () => color("blue");
+            document.onmouseup = () => color("lime");
+            </script>""")
+        _, tab = self.show(agent, "/button")
+        self.watch(agent, tab)
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        person.pointer("down", 700, 500)
+        self.picture_with(agent, 20, 20, (0, 0, 255))
+        viewer.close()
+        self.picture_with(agent, 20, 20, (0, 255, 0))
         self.assert_stops(service)
 
 

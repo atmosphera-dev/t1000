@@ -38,6 +38,7 @@ add_library(t1000_core STATIC
   src/api/access.cc
   src/api/connection.cc
   src/api/frames.cc
+  src/api/input.cc
   src/api/listener.cc
   src/api/live.cc
   src/api/outbox.cc
@@ -84,6 +85,7 @@ add_library(t1000_core STATIC
   src/input/input_queue.cc
   src/input/keys.cc
   src/input/tab_input.cc
+  src/input/web_key.cc
   src/page/actions.cc
   src/page/bounds.cc
   src/page/refs.cc

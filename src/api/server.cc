@@ -105,7 +105,13 @@ class ApiServer::State final : private ApiHost {
       }
       // Through the core, behind the last calls, so that their answers are here
       // before the end.
-      core_->Post([this] { PostTo(loop_, [this] { FinishAll(); }); });
+      core_->Post([this] {
+        if (live_) {
+          live_->StopWaiting();
+        }
+        // Calling a command takes another step there.
+        core_->Post([this] { PostTo(loop_, [this] { FinishAll(); }); });
+      });
     });
   }
 
@@ -261,8 +267,18 @@ class ApiServer::State final : private ApiHost {
             const std::string& command,
             Json parameters,
             CommandDone done) override {
-    registry_->Call(kApi, caller, command, std::move(parameters),
-                    Bring(std::move(done)));
+    core_->Post([registry = registry_, live = live_, caller, command,
+                 parameters = std::move(parameters),
+                 answer = Bring(std::move(done))] {
+      const auto call = [registry, caller, command, parameters, answer] {
+        registry->Call(kApi, caller, command, parameters, answer);
+      };
+      if (live) {
+        live->CallInOrder(caller, parameters, call);
+      } else {
+        call();
+      }
+    });
   }
 
   void CallLive(ApiConnection& connection,

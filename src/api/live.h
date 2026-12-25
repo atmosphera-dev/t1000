@@ -12,7 +12,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "api/input.h"
 #include "api/packet.h"
 #include "api/pictures.h"
 #include "commands/command.h"
@@ -31,9 +33,9 @@ struct LiveClient {
   std::function<void(ApiMessage)> send;
 };
 
-// What clients do with tabs besides calling commands: they watch them. These
-// are no commands, because hundreds of them come in a second, and nobody wants
-// to hear of each.
+// What clients do with tabs besides calling commands: they watch them, and pass
+// on a person's input. These are no commands, because hundreds of them come in
+// a second, and nobody wants to hear of each.
 //
 // Used on the core thread only, but for IsMethod().
 class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
@@ -54,6 +56,14 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
               const Json& parameters,
               CommandDone done);
 
+  // Runs |call|, which calls a command with |parameters|, when all input that
+  // the client has sent before to the same session is over.
+  void CallInOrder(const Caller& caller,
+                   const Json& parameters,
+                   std::function<void()> call);
+  // Runs all calls that wait, now, and lets none wait from now on. For the end.
+  void StopWaiting();
+
   // The client has left.
   void Forget(const Caller& caller);
 
@@ -65,12 +75,15 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
     std::string session;
     std::shared_ptr<PictureStream> stream;
     std::shared_ptr<void> watch;  // Keeps the session from ending unused.
+    // Each with the number of the first picture that had it.
+    std::vector<std::pair<uint64_t, PictureSize>> sizes;
   };
   struct Client {
     LiveClient self;
     std::map<uint64_t, Subscription> subscriptions;
     // The pictures it has not given back: subscription and number.
     std::set<std::pair<uint64_t, uint64_t>> lent;
+    std::map<std::string, std::shared_ptr<LiveInput>> inputs;  // By session.
   };
 
   Client* Find(const std::string& label);
@@ -93,12 +106,21 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
   CommandResult HandlePictures(Client& client,
                                const std::string& method,
                                const Json& parameters);
+  void HandleInput(Client& client,
+                   const std::string& method,
+                   const Json& parameters,
+                   CommandDone done);
+  void EndSubscription(Client& client, uint64_t id);
+  // The session that the parameters of a command name, or "".
+  std::string SessionIn(const Json& parameters) const;
   void ContinueAll();
+  void FlushNotes();
 
   const SessionServices services_;
   const std::shared_ptr<TaskQueue> background_;
   std::map<std::string, Client> clients_;  // By label, which no two share.
   uint64_t last_subscription_ = 0;
+  bool stopping_ = false;
 };
 
 }  // namespace t1000

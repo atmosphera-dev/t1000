@@ -1,7 +1,7 @@
 # T1000's public API
 
-Any program can use a running T1000: open sessions, go to pages, hear what happens and
-watch. This document is all you need to write a client.
+Any program can use a running T1000: open sessions, go to pages, hear what happens, watch,
+and pass on what a person does. This document is all you need to write a client.
 [examples/t1000_client.py](examples/t1000_client.py) is a small one in Python that
 needs nothing else.
 
@@ -92,7 +92,7 @@ does the same.
 | Field | Meaning |
 |---|---|
 | `id` | A string or an integer of your choice. The answer has the same one |
-| `method` | `hello`, `events.subscribe`, a method of "Live pictures", or the name of a command |
+| `method` | `hello`, `events.subscribe`, a method of "Live pictures" or "A person's input", or the name of a command |
 | `params` | An object. Can be left out if it is empty |
 
 T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
@@ -122,7 +122,8 @@ one, wait for its answer.
  "params": {"name": "tab.crashed", "data": {"session": "s-1", "tab": "t-1"}}}
 ```
 
-Besides `event`, T1000 sends messages about live pictures, which are described there. Ignore others.
+Besides `event`, T1000 sends messages about live pictures and input, which are described
+there. Ignore others.
 
 ## Say hello
 
@@ -142,7 +143,7 @@ The first message must be this request:
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "result": {"version": 0, "unstable": true,
- "t1000": "0.1.0", "features": ["commands", "events", "pictures"],
+ "t1000": "0.1.0", "features": ["commands", "events", "pictures", "input"],
  "caller": "my-viewer #3"}}
 ```
 
@@ -151,7 +152,7 @@ The first message must be this request:
 | `version` | The version to speak from now on: the newest that both know |
 | `unstable` | `true` if this version may still change |
 | `t1000` | The version of T1000 |
-| `features` | What this T1000 offers. `commands`, `events` and `pictures` are described here. Ignore names you do not know |
+| `features` | What this T1000 offers. `commands`, `events`, `pictures` and `input` are described here. Ignore names you do not know |
 | `caller` | The name of this connection inside T1000. No other connection has the same |
 
 If anything is wrong with the first message, T1000 answers with an error and closes
@@ -262,7 +263,7 @@ connection gets no events.
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
-| `input.*` | `session`, `tab`, `by`, `by_kind`, and the parameters of what a person did with `page.act` and the like |
+| `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
@@ -388,6 +389,63 @@ While a session has a blindfold, people go on seeing. For agents, `pictures.subs
 
 A session does not end for lack of use while somebody watches one of its tabs.
 
+## A person's input
+
+These messages pass on what a person does with a mouse and a keyboard. They are meant for
+the tab the person is looking at, so all of them have its `subscription`. Leave out the
+`id`: a moving mouse then costs one short message for each step, and nothing comes back.
+
+| Method | Parameters besides `subscription` |
+|---|---|
+| `input.pointer` | `action` (`move`, `down` or `up`), `picture`, `x`, `y`, `button`? (`left`, `middle` or `right`), `clicks`? |
+| `input.wheel` | `picture`, `x`, `y`, `right`?, `down`? |
+| `input.key` | `action` (`down` or `up`), `key`, `code` |
+| `input.text` | `text` |
+| `input.paste` | `text` |
+
+- **Positions** are in pixels of the picture that the person saw, from its upper left corner,
+  and `picture` is its number. T1000 finds the place on the page, whatever size the picture
+  had. Fractions are fine. `right` and `down` say how far the wheel moves the page, in the
+  same pixels; less than 0 is left and up.
+- **Clicks:** send `down` and `up`. `clicks` is 2 for the second click of a double-click and 3
+  for the third of three, for `down` and for `up`. Without it: 1.
+- **Keys** have the names that browsers use: `key` and `code` of a `KeyboardEvent`, so a web
+  page can pass on what it gets. Send `down` again while a key repeats. The `key` counts for
+  what is typed, so every keyboard layout works; `code` says which key it was.
+  Keys that T1000 does not know are ignored.
+- **Text** goes in where the cursor is, at once and in any script. Use it for what an input
+  method or a phone's keyboard has composed, and leave out keys with the names `Process`,
+  `Dead` and `Unidentified`.
+- **Paste** puts the text into the clipboard of the session and presses Control+v there. Do not
+  send the keys of the person's own Control+v as well.
+
+Everything arrives in the order in which it was sent, also with commands like `help.give-back`
+in between, and nothing of an agent gets into the middle of it. If the page is slow, moves and
+turns of the wheel that still wait are put together. Clicks, keys and text never are.
+
+What is held when the client leaves or the subscription ends is let go of; input that was sent
+before `pictures.unsubscribe` still arrives. If your window loses
+the keyboard, send `up` for the keys that are down.
+
+If something could not be passed on, this comes, because there is no answer that could say so:
+
+```json
+{"jsonrpc": "2.0", "method": "input.failed",
+ "params": {"subscription": 1, "code": "no-answer", "message": "The page is too busy to take input. ...",
+            "lost": 4}}
+```
+
+A message with wrong parameters is not told about in this way. While you write a client,
+send an `id`: then you get an answer, once the browser has taken the input.
+
+What still waited is then dropped too, and held keys and buttons are let go of: `lost` is how
+many messages that were. The codes are those of `page.click` below, and `helping` for an
+agent while a person helps.
+
+The agent can see what a person did, unless there is a blindfold: as the events
+`input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
+letters come together as one text, and the steps of a moving mouse are left out.
+
 [examples/t1000_client.py](examples/t1000_client.py) can take pictures on the Unix socket.
 
 ## Read all the time
@@ -443,7 +501,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
-| `pictures.*` | `no-format`, `unknown-subscription` |
+| `pictures.*`, `input.*` | `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |

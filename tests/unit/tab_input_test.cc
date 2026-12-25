@@ -56,6 +56,19 @@ TEST(TabInputTest, MakesTheOtherGestures) {
             (Texts{"move 1,2", "down 1,2 middle x1"}));
   EXPECT_EQ(Made(HoldButton{{1, 2}, MouseButton::kMiddle, false}),
             (Texts{"move 1,2", "up 1,2 middle x1"}));
+  EXPECT_EQ(Made(HoldButton{{1, 2}, MouseButton::kLeft, true, 2}),
+            (Texts{"move 1,2", "down 1,2 left x2"}));
+}
+
+TEST(TabInputTest, PassesAStrokeOfAKeyOn) {
+  KeyEvent event;
+  event.key.windows_code = 65;
+  event.key.character = 'a';
+  EXPECT_EQ(Made(event), Texts{"key down 65"});
+  event.types = true;
+  EXPECT_EQ(Made(event), (Texts{"key down 65", "char 97"}));
+  event.down = false;
+  EXPECT_EQ(Made(event), Texts{"key up 65"});
 }
 
 TEST(TabInputTest, TakesKeysItKnows) {

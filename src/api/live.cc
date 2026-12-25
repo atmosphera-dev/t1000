@@ -21,6 +21,12 @@ constexpr char kNext[] = "pictures.next";
 constexpr char kRelease[] = "pictures.release";
 constexpr char kUnsubscribe[] = "pictures.unsubscribe";
 
+bool IsInput(std::string_view method) {
+  return method == "input.pointer" || method == "input.wheel" ||
+         method == "input.key" || method == "input.text" ||
+         method == "input.paste";
+}
+
 // Counts as somebody who watches the session.
 class Watch {
  public:
@@ -90,6 +96,9 @@ std::shared_ptr<LiveTabs> LiveTabs::Create(
     const auto still = weak.lock();
     if (still && event.name == "blindfold.off") {
       still->ContinueAll();
+    } else if (still && event.name == "call.started") {
+      // It may be about what a person has just done, or start a blindfold.
+      still->FlushNotes();
     }
   });
   return live;
@@ -101,26 +110,63 @@ LiveTabs::LiveTabs(SessionServices services,
 
 bool LiveTabs::IsMethod(std::string_view method) {
   return method == kSubscribe || method == kNext || method == kRelease ||
-         method == kUnsubscribe;
+         method == kUnsubscribe || IsInput(method);
 }
 
 void LiveTabs::Handle(const LiveClient& client,
                       const std::string& method,
                       const Json& parameters,
                       CommandDone done) {
+  Client* const known = Find(client.caller.label);
+  if (known && IsInput(method)) {
+    // This one needs to know whether there will be an answer.
+    return HandleInput(*known, method, parameters, std::move(done));
+  }
   if (!done) {
     done = [](const CommandResult&) {};
   }
   if (method == kSubscribe) {
-    return Subscribe(client, parameters, std::move(done));
+    Subscribe(client, parameters, std::move(done));
+  } else if (known) {
+    done(HandlePictures(*known, method, parameters));
+  } else {
+    done(UnknownSubscription());
   }
-  Client* const known = Find(client.caller.label);
-  done(known ? HandlePictures(*known, method, parameters)
-             : UnknownSubscription());
+}
+
+void LiveTabs::CallInOrder(const Caller& caller,
+                           const Json& parameters,
+                           std::function<void()> call) {
+  const Client* const client = Find(caller.label);
+  if (client && !stopping_) {
+    const auto input = client->inputs.find(SessionIn(parameters));
+    if (input != client->inputs.end()) {
+      return input->second->AddTask(std::move(call));
+    }
+  }
+  call();
+}
+
+void LiveTabs::StopWaiting() {
+  stopping_ = true;
+  for (const auto& [label, client] : clients_) {
+    for (const auto& [session, input] : client.inputs) {
+      input->RunTasks();
+    }
+  }
 }
 
 void LiveTabs::Forget(const Caller& caller) {
-  clients_.erase(caller.label);
+  const auto found = clients_.find(caller.label);
+  if (found == clients_.end()) {
+    return;
+  }
+  const Client client = std::move(found->second);
+  clients_.erase(found);
+  for (const auto& [session, input] : client.inputs) {
+    input->FlushNotes();
+    input->RunTasks();  // Calls go on without their client.
+  }
 }
 
 LiveTabs::Client* LiveTabs::Find(const std::string& label) {
@@ -183,8 +229,11 @@ void LiveTabs::Watch(const LiveClient& client,
   const auto stream = std::make_shared<PictureStream>(
       services_.core, background_, feed, options, client.local, id,
       HostFor(client, session, id));
-  known->subscriptions[id] = {options.tab, session, stream,
-                              t1000::Watch::Start(services_.manager, session)};
+  Subscription& subscription = known->subscriptions[id];
+  subscription.tab = options.tab;
+  subscription.session = session;
+  subscription.stream = stream;
+  subscription.watch = t1000::Watch::Start(services_.manager, session);
   done(Succeeded(
       {{"subscription", id}, {"format", PictureFormatName(options.format)}}));
   stream->Start();
@@ -210,15 +259,22 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
     return holder && holder->lent.size() < kMaxLent;
   };
   host.sent = [this, label, id, local = client.local](uint64_t number,
-                                                      const PictureSize&) {
+                                                      const PictureSize& size) {
     Client* const holder = Find(label);
-    if (holder && local) {
+    if (!holder) {
+      return;
+    }
+    if (local) {
       holder->lent.emplace(id, number);
+    }
+    auto& sizes = holder->subscriptions.at(id).sizes;
+    if (sizes.empty() || sizes.back().second != size) {
+      sizes.emplace_back(number, size);
     }
   };
   host.ended = [this, label, id] {
     if (Client* const holder = Find(label)) {
-      holder->subscriptions.erase(id);
+      EndSubscription(*holder, id);
     }
   };
   return host;
@@ -244,9 +300,78 @@ CommandResult LiveTabs::HandlePictures(Client& client,
     const std::shared_ptr<PictureStream> stream = found->second.stream;
     stream->AskForNext();
   } else {
-    client.subscriptions.erase(found);
+    EndSubscription(client, id);
   }
   return Succeeded(Json::object());
+}
+
+void LiveTabs::HandleInput(Client& client,
+                           const std::string& method,
+                           const Json& parameters,
+                           CommandDone done) {
+  const auto refuse = [&done](const CommandResult& result) {
+    if (done) {
+      done(result);
+    }
+  };
+  const uint64_t id = NumberIn(parameters, "subscription");
+  const auto found = client.subscriptions.find(id);
+  if (found == client.subscriptions.end()) {
+    return refuse(UnknownSubscription());
+  }
+  const Subscription& subscription = found->second;
+  auto read =
+      ReadLiveInput(method, parameters, [&subscription](uint64_t number) {
+        std::optional<PictureSize> size;
+        for (const auto& [first, known] : subscription.sizes) {
+          if (first <= number) {
+            size = known;
+          }
+        }
+        return size;
+      });
+  if (const auto* const error = std::get_if<CommandError>(&read)) {
+    return refuse(FailedWith(*error));
+  }
+  auto& input = client.inputs[subscription.session];
+  if (!input) {
+    input = std::make_shared<LiveInput>(services_, client.self.caller,
+                                        subscription.session, client.self.send);
+  }
+  input->Add(id, subscription.tab, std::get<LiveAction>(std::move(read)),
+             std::move(done));
+}
+
+void LiveTabs::EndSubscription(Client& client, uint64_t id) {
+  const auto found = client.subscriptions.find(id);
+  if (found == client.subscriptions.end()) {
+    return;
+  }
+  const auto input = client.inputs.find(found->second.session);
+  client.subscriptions.erase(found);
+  if (input != client.inputs.end()) {
+    input->second->LetGoInOrder();
+  }
+}
+
+std::string LiveTabs::SessionIn(const Json& parameters) const {
+  if (parameters.is_object()) {
+    for (const char* name : {"tab", "popup", "session"}) {
+      const auto found = parameters.find(name);
+      if (found != parameters.end() && found->is_string()) {
+        return services_.manager->SessionOf(*found);
+      }
+    }
+  }
+  return "";
+}
+
+void LiveTabs::FlushNotes() {
+  for (const auto& [label, client] : clients_) {
+    for (const auto& [session, input] : client.inputs) {
+      input->FlushNotes();
+    }
+  }
 }
 
 void LiveTabs::ContinueAll() {

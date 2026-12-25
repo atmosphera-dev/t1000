@@ -52,6 +52,15 @@ struct HoldButton {
   ViewPoint point;
   MouseButton button = MouseButton::kLeft;
   bool down = true;
+  int clicks = 1;  // 2 for the second click of a double-click.
+};
+
+// One stroke of a key of a person's keyboard.
+struct KeyEvent {
+  KeyInput key;
+  std::string name;  // As browsers call it.
+  bool down = true;
+  bool types = false;  // Its character goes into the page.
 };
 
 // Puts text in where the cursor is, in any script.
@@ -65,6 +74,7 @@ using TabInput = std::variant<ClickAt,
                               TurnWheel,
                               PressKeys,
                               HoldButton,
+                              KeyEvent,
                               TypeText>;
 
 // The most text that goes in at once, in bytes.

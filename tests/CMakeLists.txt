@@ -37,6 +37,7 @@ add_executable(t1000_core_tests
   unit/api_client_test.cc
   unit/api_connection_test.cc
   unit/api_frames_test.cc
+  unit/api_input_test.cc
   unit/api_listener_test.cc
   unit/api_live_test.cc
   unit/api_outbox_test.cc
@@ -104,6 +105,7 @@ add_executable(t1000_core_tests
   unit/view_geometry_test.cc
   unit/wait_commands_test.cc
   unit/waiting_test.cc
+  unit/web_key_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
 target_link_libraries(t1000_core_tests PRIVATE
