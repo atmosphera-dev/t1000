@@ -1,0 +1,229 @@
+# T1000's public API
+
+Any program can use a running T1000: open sessions, go to pages, and hear what
+happens. This document is all you need to write a client.
+
+**Protocol version 0 is unstable.** It may change with every release of T1000. The
+`hello` below tells a client whether it and T1000 understand each other.
+
+## Connect
+
+`t1000 serve` listens on the Unix stream socket `$XDG_RUNTIME_DIR/t1000/api.sock`
+(`/run/user/UID/t1000/api.sock` if the variable is not set). There is no token: the
+socket is open to programs of the same user and to nobody else.
+
+Each message, in both directions, is one JSON object in UTF-8 with its length in
+front: 4 bytes, an unsigned number, most significant byte first. It counts the bytes
+of the JSON text only.
+
+```
+00 00 00 08  {"id":1}
+```
+
+A message to T1000 can have up to 64 MiB (67108864 bytes), and the `hello` up to
+64 KiB (65536 bytes). Messages from T1000 have no fixed limit.
+
+Keep the connection open in both directions as long as you want answers. T1000 takes
+the end of either direction for the end of the client.
+
+## Messages
+
+The messages have the shape of JSON-RPC 2.0. Ignore fields you do not know; T1000
+does the same.
+
+**Request**, from the client:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "method": "tab.goto",
+ "params": {"tab": "t-1", "url": "https://example.com/"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A string or an integer of your choice. The answer has the same one |
+| `method` | `hello`, `events.subscribe`, or the name of a command |
+| `params` | An object. Can be left out if it is empty |
+
+T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
+other, but gets no answer, not even an error. An `id` of `null` is not allowed. There
+are no batches.
+
+**Answer**, from T1000, with either `result` or `error`:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "result": {"status": 200, "title": "Example Domain"}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 7, "error": {"code": -32000,
+ "message": "There is no such tab. Use session.list to see the tabs, or open one with tab.open.",
+ "data": {"code": "unknown-tab"}}}
+```
+
+`result` is always an object. Requests start in the order you send them and run at the
+same time, so answers come in any order. If the next request needs the result of
+one, wait for its answer.
+
+**Event**, from T1000, without an `id`:
+
+```json
+{"jsonrpc": "2.0", "method": "event",
+ "params": {"name": "tab.crashed", "data": {"session": "s-1", "tab": "t-1"}}}
+```
+
+`event` is the only `method` T1000 sends. Ignore others.
+
+## Say hello
+
+The first message must be this request:
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "hello",
+ "params": {"versions": [0], "name": "my-viewer", "kind": "person"}}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `versions` | The protocol versions the client speaks, as integers |
+| `name` | What to call the client. Any text that is not empty |
+| `kind` | `agent` for a program that works by itself, `person` for one that a person uses |
+
+```json
+{"jsonrpc": "2.0", "id": 1, "result": {"version": 0, "unstable": true,
+ "t1000": "0.1.0", "features": ["commands", "events"], "caller": "my-viewer #3"}}
+```
+
+| Result | Meaning |
+|---|---|
+| `version` | The version to speak from now on: the newest that both know |
+| `unstable` | `true` if this version may still change |
+| `t1000` | The version of T1000 |
+| `features` | What this T1000 offers. `commands` and `events` are described here. Ignore names you do not know |
+| `caller` | The name of this connection inside T1000. No other connection has the same |
+
+If anything is wrong with the first message, T1000 answers with an error and closes
+the connection. Requests may follow the `hello` without waiting for its answer. A
+second `hello` is an error and changes nothing.
+
+## Commands
+
+Every command of T1000 and its plugins is a method, with its own parameters.
+`command.list` describes all there are:
+
+```json
+{"commands": [{"name": "tab.close",
+  "description": "Closes a tab and returns once it is gone. ...",
+  "schema": {"type": "object", "properties": {"tab": {"type": "string"}},
+             "required": ["tab"], "additionalProperties": false},
+  "audience": "agent"}]}
+```
+
+`schema` is the JSON Schema of `params`. `audience` says who the command is meant for:
+`agent` (agents, and people as well), `person` (people only) or `internal` (programs).
+It is a hint, and T1000 does not refuse calls by it.
+
+These belong to T1000 itself. A `?` marks a parameter that can be left out.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds` |
+| `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
+| `tab.open` | `session`, `width`?, `height`? | `tab` |
+| `tab.goto` | `tab`, `url` | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded |
+| `tab.close` | `tab` | `forced` |
+| `command.list` | | `commands` |
+
+`session` and `tab` are handles: texts without further meaning. They are the same for
+all clients, and stay valid when the client that opened them leaves. `tabs` is a list
+of `tab`, `state` and `title`. A `state` is `starting`, `open` or `closing`.
+`protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
+`limits`, which describe how the session is locked in.
+
+All programs of a user see and use the same sessions. Close those you open: they do
+not end with your connection.
+
+## Events
+
+```json
+{"jsonrpc": "2.0", "id": 2, "method": "events.subscribe",
+ "params": {"prefixes": ["session.", "tab."]}}
+```
+
+From then on the connection gets every event whose name starts with one of the
+prefixes. `""` stands for all events. Each `events.subscribe` replaces the one before,
+so an empty list ends the events. The result is `{}`. Without `events.subscribe` a
+connection gets no events.
+
+| Event | `data` |
+|---|---|
+| `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
+| `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
+| `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
+| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
+| `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`) |
+| `caller.gone` | `label`, `kind`. A connection to this API has ended |
+| `events.dropped` | `count`. See "Read all the time" |
+
+Plugins can add events, which start with the plugin's name. The `call.` events tell of
+all calls, whoever makes them. For calls through this API, `plugin` is `api`, and
+`label` is the `caller` of the `hello`.
+
+Events and answers come in the order in which T1000 learned of them. The
+`call.finished` of a call comes before its answer.
+
+## Read all the time
+
+T1000 never waits for a client, so read even when you expect nothing.
+
+- **Events:** if more than 1000 wait for a client, the oldest go. An `events.dropped`
+  comes in their place and says how many went. You get it whatever your prefixes are.
+- **Answers** are never dropped. If 64 MiB or more already wait for a client when the
+  next message comes, T1000 closes the connection and writes the reason to its log.
+
+## Errors
+
+| Field of `error` | Meaning |
+|---|---|
+| `message` | What is wrong and what to do about it, for a person or an agent |
+| `data.code` | A short word that does not change. Programs should look at this |
+| `data.details` | More about it, if there is more |
+| `code` | A number, as JSON-RPC asks for it |
+
+| `code` | `data.code` | Meaning |
+|---|---|---|
+| -32700 | `not-json` | The message is not one JSON value in UTF-8 |
+| -32600 | `bad-message` | It is JSON, but not a request as described here |
+| -32601 | `unknown-command` | There is no such method |
+| -32602 | `bad-parameters` | `details.field` names the parameter, if it is one |
+| -32000 | Any other | See below |
+
+The `id` is `null` if T1000 cannot tell which request it is about.
+
+| `data.code` | Meaning | Afterwards |
+|---|---|---|
+| `hello-first` | The first message is not a `hello` | Closed |
+| `unsupported-version` | T1000 speaks none of the client's versions. `details.versions` has its own | Closed |
+| `wrong-user` | The client belongs to another user | Closed |
+| `too-long` | The message is longer than allowed | Closed |
+| `shutting-down` | T1000 is about to end | Closed soon |
+
+"Closed" means that T1000 closes the connection after this answer. It also does so
+after any other error in the first message. After all other errors the connection goes
+on.
+
+Commands have more codes. Those of the commands above:
+
+| Command | Codes |
+|---|---|
+| All with `session` or `tab` | `unknown-session`, `unknown-tab`, `not-ready`, `closed` |
+| `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
+| `tab.open` | `tab-failed` |
+| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `url-rejected` |
+
+## The end
+
+- If a client leaves, what its calls have set in motion goes on, and the answers go
+  nowhere.
+- If T1000 stops, all open calls end with `shutting-down`, and then T1000 closes the
+  connections. The sessions are gone. Connect again once T1000 runs.

@@ -28,6 +28,9 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/api/frames.cc
+  src/api/outbox.cc
+  src/api/protocol.cc
   src/commands/event_bus.cc
   src/commands/json.cc
   src/commands/list_command.cc
