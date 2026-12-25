@@ -148,8 +148,8 @@ std::optional<std::string> FindItemProblem(const Json& schema,
   for (size_t i = 0; i < items.size(); ++i) {
     if (const auto problem = FindParameterProblem(schema, items[i])) {
       return "is wrong in item " + std::to_string(i + 1) + ": " +
-             (problem->field.empty() ? "It must be an object."
-                                     : problem->message);
+             (items[i].is_object() ? problem->message
+                                   : "It must be an object.");
     }
   }
   return std::nullopt;

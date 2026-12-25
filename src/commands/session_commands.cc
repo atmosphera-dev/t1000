@@ -131,11 +131,13 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call, CommandDone reply) {
     services.manager->ListSessions(
-        [services, caller = call.caller,
-         reply = std::move(reply)](const std::vector<SessionInfo>& sessions) {
+        [services, caller = call.caller, reply = std::move(reply),
+         // Before the look at the sessions, so that it is not older than this.
+         changes = services.sharing->Changes()](
+            const std::vector<SessionInfo>& sessions) {
           CommandResult result =
               DescribeSessions(sessions, *services.sharing, caller);
-          result.period = services.sharing->Changes();
+          result.period = changes;
           reply(result);
         });
   };
@@ -147,7 +149,8 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   command.name = "session.close";
   command.description =
       "Closes a session with all of its tabs, and returns once it is gone. "
-      "Closing it again is not an error.";
+      "Closing it again is not an error. If a person is helping there, this "
+      "ends their help, and what they did on the page is lost.";
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -192,7 +195,8 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error.";
+      "error. If a person is helping there, this ends their help, and what "
+      "they did on the page is lost.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -231,21 +235,27 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
       result.tells = FirstOf(EventOf(outcome), tab, before);
       reply(result);
     };
+    if (call.caller.kind == CallerKind::kAgent) {
+      services.manager->AgentActed(tab);
+    }
     services.manager->GoToUrl(
         tab, call.parameters["url"],
         [services, tab, read, answer](const NavigationResult& navigation) {
           if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
             return answer(DescribeNavigation(navigation), navigation.outcome);
           }
-          ReadSettledPage(services, tab,
-                          [navigation, answer](const ReadPageResult& page) {
-                            CommandResult result = DescribePage(page);
-                            if (!result.error) {
-                              // The text starts with the title.
-                              result.value["status"] = navigation.status;
-                            }
-                            answer(std::move(result), navigation.outcome);
-                          });
+          ReadSettledPage(
+              services, tab, [navigation, answer](const ReadPageResult& page) {
+                CommandResult result = DescribePage(page);
+                if (!result.error) {
+                  // The text starts with the title.
+                  result.value["status"] = navigation.status;
+                }
+                // An error says nothing about the load.
+                answer(std::move(result), result.error
+                                              ? NavigationOutcome::kAborted
+                                              : navigation.outcome);
+              });
         });
   };
   return command;
@@ -381,6 +391,7 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                                const Sharing& sharing,
                                const Caller& caller) {
   Json list = Json::array();
+  bool has_private = false;
   for (const SessionInfo& session : sessions) {
     const bool may_see =
         !sharing.Check(caller, session.session, SessionUse::kSee);
@@ -388,10 +399,13 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
     for (const TabInfo& tab : session.tabs) {
       Json described = {{"tab", tab.tab}, {"state", StateName(tab.state)}};
       if (may_see) {
-        described["title"] = tab.title;
-        if (!tab.url.empty()) {
+        const bool is_person = caller.kind == CallerKind::kPerson;
+        described["title"] =
+            is_person || !tab.title_is_private ? tab.title : "";
+        if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
           described["url"] = tab.url;
         }
+        has_private |= tab.title_is_private || tab.url_is_private;
       }
       tabs.push_back(std::move(described));
     }
@@ -413,7 +427,9 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
     }
     list.push_back(std::move(shown));
   }
-  return Succeeded({{"sessions", std::move(list)}});
+  CommandResult result = Succeeded({{"sessions", std::move(list)}});
+  result.is_private = has_private;
+  return result;
 }
 
 Event DescribeJournalEntry(const std::string& session,

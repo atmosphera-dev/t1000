@@ -32,8 +32,9 @@ CommandDefinition FilesCommand(
     const SessionServices& services,
     Json properties,
     Json required,
-    std::function<CommandResult(SessionFiles&, const Json& parameters)>
-        action) {
+    std::function<CommandResult(SessionFiles&,
+                                const Caller&,
+                                const Json& parameters)> action) {
   CommandDefinition command;
   command.name = name;
   command.description = description;
@@ -44,9 +45,10 @@ CommandDefinition FilesCommand(
   command.handler = [manager = services.manager, action = std::move(action)](
                         const CommandCall& call, const CommandDone& reply) {
     manager->GetFiles(
-        call.session, [action, reply, parameters = call.parameters](
-                          const std::shared_ptr<SessionFiles>& files) {
-          reply(files ? action(*files, parameters) : SessionNotOpen());
+        call.session,
+        [action, reply, caller = call.caller, parameters = call.parameters](
+            const std::shared_ptr<SessionFiles>& files) {
+          reply(files ? action(*files, caller, parameters) : SessionNotOpen());
         });
   };
   return command;
@@ -91,6 +93,22 @@ Json PickerProperty() {
   return NumberProperty("Its number, from the event filepicker.opened.");
 }
 
+CommandResult DescribeReadError(const DownloadChunk& chunk) {
+  switch (*chunk.error) {
+    case ReadDownloadError::kUnknownDownload:
+      return UnknownDownload();
+    case ReadDownloadError::kNotComplete:
+      return Failed("not-complete",
+                    "The download is still running, or has failed. See which "
+                    "with download.list.");
+    case ReadDownloadError::kBadOffset:
+      return Failed("bad-parameters",
+                    "The file has only " + std::to_string(chunk.file_size) +
+                        " bytes, so there is nothing at this offset.");
+  }
+  std::abort();
+}
+
 CommandDefinition ListDownloadsCommand(const SessionServices& services) {
   return FilesCommand(
       "download.list",
@@ -98,8 +116,8 @@ CommandDefinition ListDownloadsCommand(const SessionServices& services) {
       "downloading. To wait for one, wait with until \"event\" and event "
       "\"download.ended\". Get its contents with download.read.",
       PageUse::kSee, services, Json::object(), Json::array(),
-      [](SessionFiles& files, const Json&) {
-        return DescribeDownloads(files.ListDownloads());
+      [](SessionFiles& files, const Caller& caller, const Json&) {
+        return DescribeDownloads(files.ListDownloads(caller));
       });
 }
 
@@ -114,10 +132,11 @@ CommandDefinition ReadDownloadCommand(const SessionServices& services) {
        {"offset", NumberProperty("Where to start, in bytes. Without it: 0.")},
        {"size", NumberProperty("How many bytes at most. Without it: " +
                                std::to_string(kStandardChunk) + ".")}},
-      {"download"}, [](SessionFiles& files, const Json& parameters) {
+      {"download"},
+      [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         const uint64_t offset = parameters.value("offset", uint64_t{0});
         return DescribeChunk(
-            files.ReadDownload(parameters["download"], offset,
+            files.ReadDownload(caller, parameters["download"], offset,
                                parameters.value("size", kStandardChunk)),
             offset);
       });
@@ -129,8 +148,8 @@ CommandDefinition RemoveDownloadCommand(const SessionServices& services) {
       "Removes a download and frees its room; one that is running is "
       "cancelled. Only needed when a session downloads a lot.",
       PageUse::kAct, services, {{"download", DownloadProperty()}}, {"download"},
-      [](SessionFiles& files, const Json& parameters) {
-        return files.RemoveDownload(parameters["download"])
+      [](SessionFiles& files, const Caller& caller, const Json& parameters) {
+        return files.RemoveDownload(caller, parameters["download"])
                    ? Succeeded(Json::object())
                    : UnknownDownload();
       });
@@ -187,17 +206,23 @@ CommandDefinition AnswerPickerCommand(const SessionServices& services) {
        {"files", ListProperty("The files. A picker of the kind \"file\" takes "
                               "one.",
                               file)}},
-      {"picker", "files"}, [](SessionFiles& files, const Json& parameters) {
+      {"picker", "files"},
+      [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         GivenFiles given = ReadFiles(parameters["files"]);
         if (!given.problem.empty()) {
           return AlwaysVisible(Failed("bad-parameters", given.problem));
         }
-        const auto error =
-            files.AnswerPicker(parameters["picker"], std::move(given.files));
-        return error ? DescribePickerError(*error)
-                     : Succeeded({{"next",
-                                   "Read the page to see that it took the "
-                                   "files."}});
+        const bool is_private = files.IsPrivatePicker(parameters["picker"]);
+        const auto error = files.AnswerPicker(caller, parameters["picker"],
+                                              std::move(given.files));
+        CommandResult result =
+            error ? DescribePickerError(*error)
+                  : Succeeded({{"next",
+                                "Read the page to see that it took the "
+                                "files."}});
+        // The error tells what the page wanted.
+        result.is_private = is_private && caller.kind == CallerKind::kPerson;
+        return result;
       });
 }
 
@@ -207,22 +232,23 @@ CommandDefinition RefusePickerCommand(const SessionServices& services) {
       "Closes a file picker without giving any file, as a person would with "
       "Cancel.",
       PageUse::kAct, services, {{"picker", PickerProperty()}}, {"picker"},
-      [](SessionFiles& files, const Json& parameters) {
-        return files.RefusePicker(parameters["picker"])
+      [](SessionFiles& files, const Caller& caller, const Json& parameters) {
+        return files.RefusePicker(caller, parameters["picker"])
                    ? Succeeded(Json::object())
                    : DescribePickerError(PickerError::kUnknownPicker);
       });
 }
 
 CommandDefinition ReadClipboardCommand(const SessionServices& services) {
-  return FilesCommand("clipboard.read",
-                      "Returns what was copied in this session, for example by "
-                      "a page's \"Copy\" "
-                      "button. Every session has a clipboard of its own.",
-                      PageUse::kSee, services, Json::object(), Json::array(),
-                      [](SessionFiles& files, const Json&) {
-                        return DescribeClipboard(files.ReadClipboard());
-                      });
+  return FilesCommand(
+      "clipboard.read",
+      "Returns what was copied in this session, for example by "
+      "a page's \"Copy\" "
+      "button. Every session has a clipboard of its own.",
+      PageUse::kSee, services, Json::object(), Json::array(),
+      [](SessionFiles& files, const Caller& caller, const Json&) {
+        return DescribeClipboard(files.ReadClipboard(caller));
+      });
 }
 
 CommandDefinition WriteClipboardCommand(const SessionServices& services) {
@@ -234,14 +260,15 @@ CommandDefinition WriteClipboardCommand(const SessionServices& services) {
       {{"text", TextProperty("The text.")},
        {"html", TextProperty("The same with its format, for pages that take "
                              "that.")}},
-      {"text"}, [](SessionFiles& files, const Json& parameters) {
+      {"text"},
+      [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         ClipboardContents contents;
         contents.formats["text/plain"] = parameters["text"];
         if (parameters.contains("html")) {
           contents.formats["text/html"] = parameters["html"];
         }
         // The names of the formats are right, so there is only one error.
-        return files.WriteClipboard(std::move(contents))
+        return files.WriteClipboard(caller, std::move(contents))
                    ? Failed("too-large",
                             "The clipboard holds at most " +
                                 std::to_string(kClipboardLimit >> 20) +
@@ -264,7 +291,9 @@ std::optional<size_t> FindTextSize(std::string_view bytes) {
 
 CommandResult DescribeDownloads(const std::vector<DownloadInfo>& downloads) {
   Json list = Json::array();
+  bool has_private = false;
   for (const DownloadInfo& download : downloads) {
+    has_private |= IsPrivate(download.periods);
     Json described = {
         {"download", download.id},     {"tab", download.tab},
         {"name", download.offer.name}, {"type", download.offer.type},
@@ -275,26 +304,20 @@ CommandResult DescribeDownloads(const std::vector<DownloadInfo>& downloads) {
     }
     list.push_back(std::move(described));
   }
-  return Succeeded({{"downloads", std::move(list)}});
+  CommandResult result = Succeeded({{"downloads", std::move(list)}});
+  result.is_private = has_private;
+  return result;
 }
 
 CommandResult DescribeChunk(const DownloadChunk& chunk, uint64_t offset) {
-  if (chunk.error) {
-    switch (*chunk.error) {
-      case ReadDownloadError::kUnknownDownload:
-        return UnknownDownload();
-      case ReadDownloadError::kNotComplete:
-        return Failed("not-complete",
-                      "The download is still running, or has failed. See which "
-                      "with download.list.");
-      case ReadDownloadError::kBadOffset:
-        return Failed("bad-parameters",
-                      "The file has only " + std::to_string(chunk.file_size) +
-                          " bytes, so there is nothing at this offset.");
-    }
-  }
   CommandResult result =
-      Succeeded({{"offset", offset}, {"file_size", chunk.file_size}});
+      chunk.error
+          ? DescribeReadError(chunk)
+          : Succeeded({{"offset", offset}, {"file_size", chunk.file_size}});
+  result.is_private = chunk.is_private;
+  if (result.error) {
+    return result;
+  }
   uint64_t end = offset + chunk.bytes.size();
   const auto text_size = FindTextSize(chunk.bytes);
   // Only a character that goes on in the next part may be cut. A part so small
@@ -343,10 +366,14 @@ CommandResult DescribePickerError(PickerError error) {
   std::abort();
 }
 
-CommandResult DescribeClipboard(const ClipboardContents& contents) {
+CommandResult DescribeClipboard(const ClipboardView& clipboard) {
+  if (!clipboard.contents) {
+    return Succeeded({{"empty", true}});  // For this caller.
+  }
   CommandResult result = Succeeded(Json::object());
+  result.is_private = clipboard.is_private;
   Json formats = Json::array();
-  for (const auto& [format, content] : contents.formats) {
+  for (const auto& [format, content] : clipboard.contents->formats) {
     formats.push_back(format);
     if (format == "text/plain") {
       result.value["text"] = content;

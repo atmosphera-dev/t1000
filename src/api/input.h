@@ -95,7 +95,9 @@ class InputNotes {
 
 // The input of one client to one session, in the order it came. One thing is
 // under way at a time; moves and turns of the wheel that wait become one.
-// Commands of the client can wait in the same line. Used on the core thread
+// Commands of the client can wait in the same line. They and another paste also
+// wait until the page has got the text of a paste, which it reads only after
+// it has got the keys: both can change the clipboard. Used on the core thread
 // only.
 class LiveInput : public std::enable_shared_from_this<LiveInput> {
  public:
@@ -116,6 +118,8 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   bool IsIdle() const { return !busy_ && waiting_.empty(); }
 
   void FlushNotes();
+  // The page in |tab| has read what is in the clipboard.
+  void ClipboardRead(const std::string& tab);
   // Lets go of what is held, when everything before it is over.
   void LetGoInOrder();
   // Runs all tasks that wait, now. For the end.
@@ -132,6 +136,11 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   };
 
   void Advance();
+  // Whether |item| has to wait until the page has the text of a paste.
+  static bool WaitsForClipboard(const Item& item);
+  // Nobody needs the text of paste number |paste| any more.
+  void EndPaste(uint64_t paste);
+  void EndPasteIn(TaskQueue::Duration time);  // The one under way.
   void Start(Item item);
   void Send(const Item& item, std::function<void(const InputResult&)> done);
   void Done(const Item& item, uint64_t period, const InputResult& result);
@@ -148,6 +157,8 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   const std::function<void(ApiMessage)> send_;
   std::deque<Item> waiting_;
   bool busy_ = false;
+  std::string pasting_in_;  // The tab that may not have the text yet, or "".
+  uint64_t pastes_ = 0;
   bool advancing_ = false;
   // What the client holds: keys by their native code, and buttons. Until their
   // release has got through.

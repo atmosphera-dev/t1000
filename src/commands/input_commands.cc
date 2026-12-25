@@ -368,6 +368,13 @@ CommandResult DescribeInput(const InputResult& result) {
                     "whether this arrived, before you try again.");
     case InputError::kCallerGone:
       return Failed("cancelled", "The caller went away.");
+    case InputError::kExcluded:
+      return AlwaysVisible(Failed(
+          "helping",
+          "A person has begun to help here, so this was stopped. Some of it "
+          "may have reached the page. Wait until they give the session back: "
+          "wait with until \"help-ended\". Then read the page before you go "
+          "on."));
   }
   std::abort();
 }

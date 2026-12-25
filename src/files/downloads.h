@@ -4,14 +4,17 @@
 #define T1000_FILES_DOWNLOADS_H_
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/page_requests.h"
 #include "files/byte_store.h"
+#include "session/periods.h"
 
 namespace t1000 {
 
@@ -27,6 +30,7 @@ struct DownloadInfo {
   DownloadState state = DownloadState::kRunning;
   std::optional<DownloadFailure> failure;
   uint64_t size = 0;  // What has arrived. A failed download keeps nothing.
+  Periods periods;    // From its start to its end, or until now.
 };
 
 enum class ReadDownloadError {
@@ -39,13 +43,16 @@ struct DownloadChunk {
   std::optional<ReadDownloadError> error;
   std::string bytes;
   uint64_t file_size = 0;
+  bool is_private = false;  // See IsPrivate().
 };
 
 // The downloads of one session, in memory. Engines name them by a key.
 class Downloads {
  public:
-  // All of them together never hold more than |limit| bytes.
-  explicit Downloads(uint64_t limit) : limit_(limit) {}
+  // All of them together never hold more than |limit| bytes. |period| tells the
+  // one the session is in.
+  Downloads(uint64_t limit, std::function<uint64_t()> period)
+      : limit_(limit), period_(std::move(period)) {}
   Downloads(const Downloads&) = delete;
   Downloads& operator=(const Downloads&) = delete;
 
@@ -63,6 +70,8 @@ class Downloads {
 
   // Null if there is none.
   const DownloadInfo* Find(const std::string& key) const;
+  // Nothing if there is none.
+  std::optional<Periods> PeriodsOf(DownloadId id) const;
   // Whatever is there, also while the download is running.
   std::string Peek(const std::string& key,
                    uint64_t offset,
@@ -86,11 +95,13 @@ class Downloads {
     ByteStore content;
   };
 
+  Periods PeriodsOf(const DownloadInfo& info) const;
   Download* FindRunning(const std::string& key);
   bool MakeRoom(Download& download, uint64_t size);
   void EndAsFailed(Download& download, DownloadFailure failure);
 
   const uint64_t limit_;
+  const std::function<uint64_t()> period_;
   uint64_t used_ = 0;
   DownloadId last_id_ = 0;
   std::map<DownloadId, Download> downloads_;

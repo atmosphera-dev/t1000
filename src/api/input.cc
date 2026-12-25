@@ -20,6 +20,11 @@ namespace {
 // After this long without another step, a text or a scroll is written down.
 constexpr std::chrono::seconds kQuiet(1);
 constexpr size_t kMaxNoteText = 1000;
+// A page that has not read the text of a paste by then does not want it.
+constexpr std::chrono::seconds kPasteLimit(2);
+// The browser drops a paste if the clipboard changes shortly after the page has
+// read it, and does not tell when it is done. That takes it about 10 ms.
+constexpr std::chrono::milliseconds kPasteSettles(250);
 // How far the pointer may slip during a click, in CSS pixels.
 constexpr int kMaxSlip = 3;
 // More than any page has, and still far from the limits of an int.
@@ -434,6 +439,12 @@ void LiveInput::FlushNotes() {
   notes_.Flush();
 }
 
+void LiveInput::ClipboardRead(const std::string& tab) {
+  if (tab == pasting_in_) {
+    EndPasteIn(kPasteSettles);
+  }
+}
+
 void LiveInput::LetGoInOrder() {
   AddTask([this] { LetGo(); });
 }
@@ -451,7 +462,8 @@ void LiveInput::Advance() {
     return;  // Further up. A long line must not become a deep stack.
   }
   advancing_ = true;
-  while (!busy_ && !waiting_.empty()) {
+  while (!busy_ && !waiting_.empty() &&
+         (pasting_in_.empty() || !WaitsForClipboard(waiting_.front()))) {
     Item item = std::move(waiting_.front());
     waiting_.pop_front();
     if (item.task) {
@@ -461,6 +473,25 @@ void LiveInput::Advance() {
     }
   }
   advancing_ = false;
+}
+
+bool LiveInput::WaitsForClipboard(const Item& item) {
+  return item.task || std::holds_alternative<PasteText>(item.action);
+}
+
+void LiveInput::EndPasteIn(TaskQueue::Duration time) {
+  services_.core->PostDelayed(time, [weak = weak_from_this(), paste = pastes_] {
+    if (const auto input = weak.lock()) {
+      input->EndPaste(paste);
+    }
+  });
+}
+
+void LiveInput::EndPaste(uint64_t paste) {
+  if (paste == pastes_ && !pasting_in_.empty()) {
+    pasting_in_.clear();
+    Advance();
+  }
 }
 
 void LiveInput::Start(Item item) {
@@ -530,16 +561,18 @@ void LiveInput::Send(const Item& item,
     return services_.manager->SendInput(
         item.tab, name, std::get<TabInput>(item.action), std::move(done));
   }
+  ++pastes_;
+  pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
   services_.manager->GetFiles(
-      session_,
-      [manager = services_.manager, tab = item.tab, text = paste->text, name,
-       done = std::move(done)](const std::shared_ptr<SessionFiles>& files) {
+      session_, [manager = services_.manager, caller = caller_, tab = item.tab,
+                 text = paste->text, name, done = std::move(done)](
+                    const std::shared_ptr<SessionFiles>& files) {
         if (!files) {
           return done({InputError::kClosed, ""});
         }
         ClipboardContents contents;
         contents.formats["text/plain"] = text;
-        files->WriteClipboard(std::move(contents));
+        files->WriteClipboard(caller, std::move(contents));
         manager->SendInput(tab, name, PressKeys{"Control+v"}, done);
       });
 }
@@ -548,6 +581,12 @@ void LiveInput::Done(const Item& item,
                      uint64_t period,
                      const InputResult& result) {
   busy_ = false;
+  if (std::holds_alternative<PasteText>(item.action)) {
+    if (result.error) {
+      pasting_in_.clear();
+    }
+    EndPasteIn(kPasteLimit);
+  }
   if (!result.error) {
     if (IsRelease(item.action)) {
       Released(item.action);

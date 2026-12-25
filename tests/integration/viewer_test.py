@@ -222,6 +222,73 @@ class HelpTest(ViewerTestCase):
         self.assertNotIn("llo", str(agent.events))
         self.assert_stops(service)
 
+    def test_people_get_what_a_blindfold_hides(self):
+        self.server.pages["/bank"] = FORM.replace("</button>", """</button>
+            <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
+               href="data:text/plain,4711" download="statement.txt">Statement</a>""")
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        agent.call("events.subscribe", prefixes=[""])
+        viewer = self.connect("viewer", "person")
+        viewer.call("events.subscribe", prefixes=["tab.", "input.", "clipboard.", "download."])
+        person = Person(self, viewer, tab)
+
+        viewer.call("blindfold.on", session=session)
+        address = self.server.url("/bank")
+        viewer.call("tab.goto", tab=tab, url=address)
+        person.wait_for((1, 2, 3))
+        person.click(400, 220)
+        person.text("paste", "H\u00e9llo W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        self.assertEqual(viewer.call("clipboard.read", session=session)["text"],
+                         "H\u00e9llo W\u00f6rld")
+        person.click(220, 315)
+        heard = {}
+        while "download.ended" not in heard:
+            event = viewer.next_event()
+            heard[event["name"]] = event["data"]
+        self.assertEqual(heard["tab.address"]["url"], address)
+        self.assertEqual(heard["download.ended"]["name"], "statement.txt")
+        viewer.call("blindfold.off", session=session)
+
+        # People find all of it afterwards but the clipboard, and agents nothing.
+        (download,) = viewer.call("download.list", session=session)["downloads"]
+        self.assertEqual(viewer.call("download.read", session=session,
+                                     download=download["download"])["text"], "4711")
+        self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], address)
+        self.assertEqual(viewer.call("clipboard.read", session=session), {"empty": True})
+        found = [agent.call("session.list"), agent.call("download.list", session=session),
+                 agent.call("clipboard.read", session=session),
+                 agent.call("events.read", session=session), agent.events]
+        for secret in ("/bank", "statement", "4711", "llo W"):
+            self.assertNotIn(secret, str(found))
+        # The connection of the person goes on as before.
+        viewer.events.clear()
+        person.click(400, 220)
+        while viewer.next_event()["name"] != "input.click":
+            pass
+        self.assert_stops(service)
+
+    def test_a_private_paste_arrives_before_the_session_is_given_back(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/form")
+        for _ in range(5):
+            agent.call("tab.goto", tab=tab, url=self.server.url("/form"))
+            agent.call("help.ask", session=session, reason="Log in.")
+            viewer = self.connect("viewer", "person")
+            person = Person(self, viewer, tab)
+            viewer.call("help.take", session=session)
+            viewer.call("blindfold.on", session=session)
+            person.click(400, 220)
+            person.text("paste", "H\u00e9llo W\u00f6rld")
+            # This empties the clipboard.
+            viewer.call("help.give-back", session=session)
+            person.wait_for((0, 255, 0))
+            viewer.close()
+        self.assert_stops(service)
+
     def test_what_is_held_goes_up_when_the_viewer_leaves(self):
         service = self.serve_api()
         agent = self.connect("agent")

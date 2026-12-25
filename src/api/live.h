@@ -120,6 +120,8 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
   // A picture that counted has not been sent.
   void ContinueAllSoon();
   void FlushNotes();
+  // A page has read what is in the clipboard of its session.
+  void ClipboardRead(const std::string& session, const std::string& tab);
 
   const SessionServices services_;
   const std::shared_ptr<TaskQueue> background_;

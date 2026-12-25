@@ -33,6 +33,7 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/after_blindfold_test.cc
   unit/api_access_test.cc
   unit/api_client_test.cc
   unit/api_connection_test.cc
@@ -73,6 +74,7 @@ add_executable(t1000_core_tests
   unit/page_snapshot_test.cc
   unit/page_text_test.cc
   unit/page_tree_test.cc
+  unit/periods_test.cc
   unit/picked_files_test.cc
   unit/picture_test.cc
   unit/plugin_host_test.cc
@@ -116,6 +118,10 @@ add_dependencies(t1000_core_tests
 target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
+
+if(T1000_RECORDER)
+  add_subdirectory(recorder)
+endif()
 
 if(T1000_SANITIZE)
   return()

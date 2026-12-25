@@ -218,7 +218,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
 of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
-or that a popup was opened with. Where links have led since then, T1000 cannot tell yet. A `state` is `starting`, `open` or `closing`.
+or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
+For an agent, an address from under a blindfold is left out, also when that is over. A
+`state` is `starting`, `open` or `closing`.
 `protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
 `limits`, which describe how the session is locked in.
 
@@ -282,6 +284,20 @@ all calls, whoever makes them. For calls through this API, `plugin` is `api`, an
 Most events also have a `number`, which counts the events of their session. While a
 session has a blindfold, only clients of the kind `person` get the events about its
 pages; these have no `number`. Agents get what is left.
+
+What a session keeps from under a blindfold stays hidden from agents when that is over:
+addresses, downloads, file pickers and popups. An event about a call by a person who gets
+such a thing has `hidden` instead of the result for them. The clipboard is emptied when the
+blindfold ends, if its content was copied under it. A person who still needs the text
+copies it again.
+
+While the blindfold is on, a page gets such content only for a person: the last input of
+its tab must be a person's, and no agent may have acted on the tab since the copy. To all
+other pages the clipboard is empty. A person who wants to paste there copies it again. An
+agent can still paste what it has written itself with `clipboard.write`.
+
+T1000 believes a client that says it is a person. So do not give the API's token, or
+the account that T1000 runs as, to an agent that must not see what a blindfold hides.
 
 For an agent, the result of a call with a `session`, `tab` or `popup` can also have
 `events`, a list of what happened in the session since its last call, each with `event`
@@ -427,6 +443,8 @@ the tab the person is looking at, so all of them have its `subscription`. Leave 
 Everything arrives in the order in which it was sent, also with commands like `help.give-back`
 in between, and nothing of an agent gets into the middle of it. If the page is slow, moves and
 turns of the wheel that still wait are put together. Clicks, keys and text never are.
+After an `input.paste`, such a command and another paste wait until the page has the text,
+a quarter of a second as a rule, and 2 seconds if the page does not want it.
 
 What is held when the client leaves or the subscription ends is let go of; input that was sent
 before `pictures.unsubscribe` still arrives. If your window loses

@@ -203,10 +203,14 @@ struct CloseResult {
 struct TabInfo {
   std::string tab;
   LifeState state = LifeState::kStarting;
-  std::string title;
+  std::string title;  // The last one, also while the page has none.
+  // It is that of a page before, which was there under a blindfold. Not for
+  // agents, see IsPrivate().
+  bool title_is_private = false;
   // What somebody last asked for with GoToUrl(), or what a popup was opened
   // with. The page may have gone elsewhere since.
   std::string url;
+  bool url_is_private = false;  // That was under a blindfold.
 };
 
 struct SessionInfo {

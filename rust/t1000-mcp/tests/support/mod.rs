@@ -273,6 +273,12 @@ impl Client {
         self.result("person_call", call).await
     }
 
+    /// The same for a command that returns a text.
+    pub async fn text_as_person(&self, command: &str, parameters: Value) -> String {
+        let call = serde_json::json!({"command": command, "parameters": parameters.to_string()});
+        self.page("person_call", call).await
+    }
+
     /// All events plugins have heard, as text.
     pub async fn heard(&self) -> String {
         self.result("person_heard", serde_json::json!({}))

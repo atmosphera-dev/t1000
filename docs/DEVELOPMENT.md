@@ -3,12 +3,15 @@
 ## Requirements
 
 Linux x64, CMake 3.25, Ninja, a C++20 compiler, Python 3.12, `zstd`, Boost 1.83,
-GoogleTest, libpng, libjpeg-turbo, nlohmann-json and the system libraries
-Alloy's `libcef.so` links to. On Debian 13 or Ubuntu 24.04:
+GoogleTest, libpng, libjpeg-turbo, nlohmann-json, FFmpeg 6 or newer with libvpx and
+libopus, and the system libraries Alloy's `libcef.so` links to. On Debian 13 or Ubuntu
+24.04:
 
 ```sh
 sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
-  libturbojpeg0-dev libwebp-dev ninja-build nlohmann-json3-dev python3 zstd \
+  libturbojpeg0-dev libwebp-dev ninja-build nlohmann-json3-dev pkg-config \
+  python3 zstd \
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
   libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
   libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 \
@@ -41,6 +44,9 @@ The build also runs Cargo for the workspace in `rust/`. For that, install
 Without Rust, pass `-DT1000_RUST=OFF`; that T1000 has no MCP server. The one from
 `rust/t1000-mcp` goes to `build/dist/lib/plugins/`, where `t1000 serve` finds it.
 
+The recorder in `plugins/recorder/` uses the FFmpeg libraries of your system. Without
+them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record.
+
 ## Test
 
 ```sh
@@ -51,8 +57,8 @@ ctest --test-dir build --output-on-failure -L integration
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
 
-Most of T1000 is in the library `t1000_core`, which does not use Alloy, so its
-tests also run under the thread sanitizer. This build contains nothing else and
+Most of T1000 is in the libraries `t1000_core` and `t1000_recorder`, which do not use
+Alloy, so their tests also run under the thread sanitizer. This build contains nothing else and
 needs no Alloy SDK:
 
 ```sh

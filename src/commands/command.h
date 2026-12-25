@@ -33,6 +33,9 @@ struct CommandResult {
   bool always_visible = false;
   // The period (see Sharing) it is from. Nothing: the one the call started in.
   std::optional<uint64_t> period;
+  // It has something from under a blindfold in it, for a person (see
+  // IsPrivate()). So events about the call do not show it to others.
+  bool is_private = false;
   // Whether it tells of an event already. May be empty: it tells of none.
   std::function<bool(const JournalEntry&)> tells;
 };

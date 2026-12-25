@@ -20,7 +20,7 @@ CommandResult DescribeDownloads(const std::vector<DownloadInfo>& downloads);
 // |chunk| starts at |offset|. Its text, or base64 if it is not text.
 CommandResult DescribeChunk(const DownloadChunk& chunk, uint64_t offset);
 CommandResult DescribePickerError(PickerError error);
-CommandResult DescribeClipboard(const ClipboardContents& contents);
+CommandResult DescribeClipboard(const ClipboardView& clipboard);
 
 // How many of the first bytes of |bytes| are whole characters of a text in
 // UTF-8. Nothing if it is not one. Only the last character may be cut.

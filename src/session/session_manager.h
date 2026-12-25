@@ -64,11 +64,19 @@ class SessionManager {
                const std::string& url,
                std::function<void(const NavigationResult&)> done);
 
+  // An agent is about to do something other than input that the tab's page can
+  // answer by reading the clipboard, see SessionFiles. Input counts by itself.
+  void AgentActed(const std::string& tab);
+
   // The downloads, file pickers and clipboard of an open session, or null. Use
   // them on the core thread only. They may be kept, but are empty once the
   // session is closing.
   void GetFiles(const std::string& session,
                 std::function<void(const std::shared_ptr<SessionFiles>&)> done);
+
+  // To be called when a blindfold of the session has ended: empties its
+  // clipboard if that was copied under it.
+  void EmptyPrivateClipboard(const std::string& session);
 
   // The page as text, with references to its elements. Waits a moment for a
   // page that has just loaded or changed its size, or that nobody asked for,
@@ -81,6 +89,10 @@ class SessionManager {
   void LocateElement(const std::string& tab,
                      const std::string& ref,
                      std::function<void(const LocateResult&)> done);
+
+  // Whether the tab's page is here and not on its way to another one. |done| is
+  // called in the same task, so that nothing can happen in between.
+  void HasLoadedPage(const std::string& tab, std::function<void(bool)> done);
 
   // Shows |follower| the page as it is now and after every change, until it
   // returns true, on the core thread. There is nothing to show while the tab
@@ -121,6 +133,10 @@ class SessionManager {
   // The caller has gone away: lets go of the keys and buttons it holds, and
   // drops what it sent and has not begun.
   void ReleaseInput(const std::string& session, const std::string& caller);
+  // Keeps the input of some callers from all pages of the session, see
+  // InputQueue::Exclude().
+  void ExcludeInput(const std::string& session,
+                    std::function<bool(const std::string& caller)> excluded);
 
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,

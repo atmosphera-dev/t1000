@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <memory>
 #include <string>
 
 #include "commands/base64.h"
@@ -32,6 +33,15 @@ class PageCommandsTest : public SessionCommandTest {
     return more;
   }
 
+  // Turns true when the page has settled.
+  std::shared_ptr<bool> Settle() {
+    const auto settled = std::make_shared<bool>(false);
+    WhenPageSettled(core_, services.manager, tab_, {},
+                    [settled] { *settled = true; });
+    Run();
+    return settled;
+  }
+
   static std::string TextOf(const CallAnswer& answer) {
     return answer.code() == "" ? answer.value()["text"].get<std::string>()
                                : answer.code();
@@ -51,8 +61,9 @@ TEST_F(PageCommandsTest, ReadsThePage) {
   const std::string one = TextOf(Ask("page.read", InTab({{"ref", "e1"}})));
   EXPECT_NE(one.find("Offers"), std::string::npos) << one;
   EXPECT_EQ(one.find("Buy"), std::string::npos) << one;
-  const std::string start =
-      TextOf(Ask("page.read", InTab({{"characters", 1}})));
+  const CallAnswer cut = Ask("page.read", InTab({{"characters", 1}}));
+  ASSERT_EQ(cut.code(), "");
+  const std::string start = TextOf(cut);
   EXPECT_EQ(start.find("Buy"), std::string::npos) << start;
 }
 
@@ -85,14 +96,41 @@ TEST_F(PageCommandsTest, DoesNotTakeThePageBeforeForASettledOne) {
   // of it is there yet.
   Engine().OnTitleChanged(1, document_ + 1, "Bank");
   Run();
-  bool settled = false;
-  WhenPageSettled(core_, services.manager, tab_, {}, [&] { settled = true; });
-  Run();
+  const auto settled = Settle();
   Pass(seconds(1));
-  EXPECT_FALSE(settled);
+  EXPECT_FALSE(*settled);
   Load("Bank");
   Pass(milliseconds(300));
-  EXPECT_TRUE(settled);
+  EXPECT_TRUE(*settled);
+}
+
+TEST_F(PageCommandsTest, IsNotSettledWhenANavigationStartsInTheQuietTime) {
+  const auto settled = Settle();
+  Pass(milliseconds(200));
+  Ask("tab.goto", InTab({{"url", "http://b/"}}));
+  Pass(seconds(1));
+  EXPECT_FALSE(*settled);
+  Load("Bank");
+  Pass(milliseconds(200));
+  // Now the page goes on by itself.
+  Engine().OnTitleChanged(1, document_ + 1, "Account");
+  Pass(seconds(1));
+  EXPECT_FALSE(*settled);
+  Load("Account");
+  Pass(milliseconds(299));
+  EXPECT_FALSE(*settled);
+  Pass(milliseconds(1));
+  EXPECT_TRUE(*settled);
+}
+
+TEST_F(PageCommandsTest, TakesAPageThatGoesOnLoadingAtTheLimit) {
+  const auto settled = Settle();
+  Pass(milliseconds(200));
+  Ask("tab.goto", InTab({{"url", "http://b/"}}));
+  Pass(milliseconds(4799));
+  EXPECT_FALSE(*settled);
+  Pass(milliseconds(1));
+  EXPECT_TRUE(*settled);
 }
 
 TEST_F(PageCommandsTest, ReadsAPageThatNeverSettlesAfterAWhile) {

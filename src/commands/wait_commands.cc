@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/wait_commands.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -99,8 +102,10 @@ WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
   options.after = given.contains("after")
                       ? given["after"].get<uint64_t>()
                       : told.LastAction(call.caller, call.session);
-  options.time_limit =
-      std::chrono::seconds(given.value("seconds", kStandardSeconds));
+  // More than anybody waits, and still a time that can be counted.
+  constexpr uint64_t kMostSeconds = std::numeric_limits<int32_t>::max();
+  options.time_limit = std::chrono::seconds(std::min(
+      given.value("seconds", uint64_t{kStandardSeconds}), kMostSeconds));
   return options;
 }
 
@@ -116,8 +121,9 @@ CommandDefinition WaitCommand(const SessionServices& services) {
       "this role and text is there. \"gone\": it is not there. \"changed\": "
       "the "
       "element ref looks different, or is gone. \"event\": this event has come "
-      "since your last action. \"help-ended\": the person gave the session "
-      "back.");
+      "since your last action. \"help-ended\": the request for help is over; "
+      "the state in the answer says whether the person gave the session back "
+      "(\"given-back\") or an agent withdrew the request (\"withdrawn\").");
   until["enum"] = ConditionNames();
   command.schema = ObjectSchema(
       {{"until", std::move(until)},

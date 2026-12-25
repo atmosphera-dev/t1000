@@ -12,7 +12,8 @@ build/dist/lib/t1000 serve
 ```
 
 Then add `t1000-mcp-stdio`, which finds the running T1000 by itself, also after a
-restart. The build puts it into `build/rust/release/`.
+restart. The build puts it into `build/rust/release/`, a Debug build into
+`build/rust/debug/`.
 
 | Client | How |
 |---|---|
@@ -87,8 +88,15 @@ list of what they did, so a person can also show an agent how something is done.
 **The agent sees everything a person types, also passwords**, unless a blindfold is
 on. An agent turns it on with `blindfold_on` before it asks for something private;
 a person can turn it on at any time. While it is on, no agent gets anything of the
-pages, and nothing of that time is told later. It ends when the person gives the
-session back, or with `blindfold_off`. One that a person turned on can only be
-turned off by a person.
+pages, and nothing of that time is told later. Files that were downloading while it was
+on stay hidden from agents.
+
+Text that was copied while it is on can only be pasted by a person: a page does not get
+it if an agent has used its tab since. When the blindfold ends, that text is gone from
+the clipboard. A person who still needs it copies it again. What a page shows at that
+moment, agents can see.
+
+The blindfold ends when the person gives the session back, or with `blindfold_off`. One
+that a person turned on can only be turned off by a person.
 
 A person needs a program that shows them the session. T1000 has none yet.

@@ -390,6 +390,57 @@ TEST_F(LiveInputTest, PastesThroughTheClipboard) {
   EXPECT_EQ(Noted(), Lines{R"(input.paste {"text":"secret plan"})"});
 }
 
+TEST_F(LiveInputTest, KeepsThePastedTextUntilThePageHasIt) {
+  const auto clipboard = [this] {
+    return CallAs(kPerson, "clipboard.read", {{"session", session_}}).value();
+  };
+  bool called = false;
+  const auto take = [this, &called] {
+    engine->sessions.at(0)->requests()->OnClipboardRead(
+        1, ClipboardBuffer::kCopyPaste, "text/plain");
+    Run();
+    Pass(milliseconds(249));
+    EXPECT_FALSE(called) << "the browser may still look at it";
+    Pass(milliseconds(1));
+  };
+  Blindfold(true, kPerson);
+  Send("input.paste", {{"text", "first"}});
+  Type("x", "KeyX");
+  Send("input.paste", {{"text", "second"}});
+  live_->CallInOrder(kPerson, {{"session", session_}}, [&] {
+    called = true;
+    // Empties the clipboard.
+    CallAs(kPerson, "blindfold.off", {{"session", session_}});
+  });
+  AcceptInput();
+  EXPECT_EQ(Sent().size(), 7u) << "keys need no clipboard";
+  EXPECT_EQ(clipboard()["text"], "first");
+  take();
+  AcceptInput();
+  EXPECT_EQ(clipboard()["text"], "second");
+  EXPECT_FALSE(called);
+  take();
+  EXPECT_TRUE(called);
+}
+
+TEST_F(LiveInputTest, GoesOnIfThePageDoesNotTakeAPaste) {
+  bool called = false;
+  Send("input.paste", {{"text", "p"}});
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [&called] { called = true; });
+  AcceptInput();
+  EXPECT_FALSE(called);
+  Pass(seconds(2));
+  EXPECT_TRUE(called);
+  // Nor if it has never got the keys.
+  called = false;
+  Send("input.paste", {{"text", "p"}});
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [&called] { called = true; });
+  Pass(seconds(30));
+  EXPECT_TRUE(called);
+}
+
 TEST_F(LiveInputTest, AnswersIfAsked) {
   const CallAnswer answer =
       Do(ann_, "input.text", {{"subscription", id_}, {"text", "x"}});

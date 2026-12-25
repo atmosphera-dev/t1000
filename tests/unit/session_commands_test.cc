@@ -347,6 +347,44 @@ TEST_F(ViewerNewsTest, KnowsTheAddressOfAPopup) {
   EXPECT_EQ(List()["tabs"][1]["url"], "http://pay/");
 }
 
+TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true, kPerson);
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://bank/"}});
+  Load("Bank");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  ASSERT_EQ(people_heard_.back().name, "popup.offered");
+  const std::string popup = people_heard_.back().data["popup"];
+  Blindfold(false, kPerson);
+  emitted_.clear();
+  people_heard_.clear();
+  // The person accepts it when agents may see again.
+  CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{"tab.opened"});
+  EXPECT_EQ(News(people_heard_), (std::vector<std::string>{
+                                     "tab.opened", "tab.address http://pay/"}));
+  const Json for_agents = List(kAgent)["tabs"];
+  EXPECT_EQ(for_agents.size(), 2u);
+  for (const Json& tab : for_agents) {
+    EXPECT_FALSE(tab.contains("url")) << tab;
+  }
+  emitted_.clear();
+  const Json tabs = List(kPerson)["tabs"];
+  EXPECT_EQ(tabs[0]["url"], "http://bank/");
+  EXPECT_EQ(tabs[1]["url"], "http://pay/");
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("http://"), std::string::npos)
+        << event.name << " " << event.data;
+  }
+  // The next one is for all again.
+  GoTo("Shop");
+  EXPECT_EQ(List(kAgent)["tabs"][0]["url"], "http://a/");
+}
+
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   OpenTab();
   EXPECT_FALSE(List().contains("help"));

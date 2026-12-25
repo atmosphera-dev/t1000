@@ -92,6 +92,14 @@ std::shared_ptr<LiveTabs> LiveTabs::Create(
     std::shared_ptr<TaskQueue> background) {
   const std::shared_ptr<LiveTabs> live(
       new LiveTabs(std::move(services), std::move(background)));
+  live->services_.manager->AddNoticeObserver(
+      [weak = std::weak_ptr(live)](const std::string& session,
+                                   const PageNotice& notice) {
+        const auto still = weak.lock();
+        if (still && notice.kind == "clipboard.read") {
+          still->ClipboardRead(session, notice.tab);
+        }
+      });
   // Agents may see again when a blindfold ends.
   events.AddObserver([weak = std::weak_ptr(live)](const Event& event) {
     const auto still = weak.lock();
@@ -387,6 +395,20 @@ bool LiveTabs::HasRoom(const Client& client) {
       client.subscriptions.begin(), client.subscriptions.end(),
       [](const auto& entry) { return entry.second.stream->IsMaking(); });
   return client.lent.size() + being_made < kMaxLent;
+}
+
+void LiveTabs::ClipboardRead(const std::string& session,
+                             const std::string& tab) {
+  std::vector<std::shared_ptr<LiveInput>> inputs;
+  for (const auto& [label, client] : clients_) {
+    const auto found = client.inputs.find(session);
+    if (found != client.inputs.end()) {
+      inputs.push_back(found->second);
+    }
+  }
+  for (const auto& input : inputs) {
+    input->ClipboardRead(tab);
+  }
 }
 
 void LiveTabs::ContinueAllSoon() {
