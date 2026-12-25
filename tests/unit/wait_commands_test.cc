@@ -144,7 +144,7 @@ TEST_F(WaitCommandsTest, ReadsEventsAgain) {
   const Json list = Ask("events.read", {{"session", session_}}).value()["list"];
   ASSERT_EQ(list.size(), 1u);
   EXPECT_EQ(list[0]["event"], "page.loaded");
-  EXPECT_EQ(list[0]["status"], "200");
+  EXPECT_EQ(list[0]["status"], 200);
   Happen("a.b");
   const CallAnswer later =
       Ask("events.read", {{"session", session_}, {"after", 1}});

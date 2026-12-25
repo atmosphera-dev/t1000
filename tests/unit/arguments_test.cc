@@ -63,12 +63,12 @@ TEST(ParseArgumentsTest, RejectsWrongCommandLines) {
       {"check", "--url", ""},
       {"check", "--timeout"},
       {"check", "--timeout", "0"},
+      {"check", "--screenshot", "a.png"},
+      {"check", "--url", "http://a/", "--screenshot"},
       {"serve", "my.json"},
       {"serve", "--config"},
       {"serve", "--config", ""},
       {"serve", "--json"},
-      {"check", "--screenshot", "a.png"},
-      {"check", "--url", "http://a/", "--screenshot"},
   };
   for (const auto& words : wrong) {
     const ParsedArguments parsed = ParseArguments(words);

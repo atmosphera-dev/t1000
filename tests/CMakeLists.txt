@@ -83,6 +83,7 @@ add_executable(t1000_core_tests
   unit/settled_test.cc
   unit/sharing_test.cc
   unit/stop_signals_test.cc
+  unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/task_queue_test.cc
@@ -179,13 +180,14 @@ T1000_RUST=$<BOOL:${T1000_RUST}>"
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
-  integration/page_requests_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
   integration/input_test.cc
+  integration/page_requests_test.cc
   integration/page_server.cc
   integration/page_test.cc
+  integration/popup_test.cc
   integration/processes.cc
   integration/session_test.cc
   integration/waiting_test.cc

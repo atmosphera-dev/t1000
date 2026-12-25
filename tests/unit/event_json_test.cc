@@ -18,11 +18,14 @@ JournalPage Events(uint64_t first, size_t count) {
 }
 
 TEST(EventJsonTest, HasTheDetailsAndTheTab) {
-  EXPECT_EQ(EventJson({7, {"page.loaded", "t-1", {{"status", "404"}}}}),
+  EXPECT_EQ(EventJson({7, {"page.failed", "t-1", {{"error", "-102"}}}}),
             Json({{"number", 7},
-                  {"event", "page.loaded"},
+                  {"event", "page.failed"},
                   {"tab", "t-1"},
-                  {"status", "404"}}));
+                  {"error", -102}}));
+  // Text that only looks like a number stays text.
+  EXPECT_EQ(EventJson({1, {"input.type", "", {{"text", "12"}}}})["text"], "12");
+  EXPECT_EQ(EventJson({1, {"a.b", "", {{"size", "big"}}}})["size"], "big");
   EXPECT_EQ(EventJson({8, {"help.asked", "", {}}}),
             Json({{"number", 8}, {"event", "help.asked"}}));
 }

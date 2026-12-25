@@ -46,6 +46,14 @@ class TestSession final : public EngineSession {
                   std::shared_ptr<EngineViewStream>) override {
     return false;
   }
+  bool AcceptPopup(EnginePopupId,
+                   EngineViewId,
+                   const ViewSize&,
+                   std::shared_ptr<EngineViewStream>) override {
+    return false;
+  }
+  void RefusePopup(EnginePopupId) override {}
+  uint64_t Navigate(EngineViewId, const std::string&) override { return 0; }
   void ResizeView(EngineViewId, const ViewSize&) override {}
   void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
   uint64_t SendInput(EngineViewId,
@@ -56,9 +64,8 @@ class TestSession final : public EngineSession {
     return 0;
   }
   void AnnounceClipboardChange() override {}
-  void DescribeAgain(EngineViewId) override {}
-  uint64_t Navigate(EngineViewId, const std::string&) override { return 0; }
   void RequestPage(EngineViewId) override {}
+  void DescribeAgain(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
   void Close() override {
     journal_.Add("close");

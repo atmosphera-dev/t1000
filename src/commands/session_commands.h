@@ -27,6 +27,12 @@ void RegisterSessionCommands(CommandRegistry& registry,
 void ForwardJournals(SessionJournals& journals,
                      std::shared_ptr<EventBus> events);
 
+// Emits "tab.cursor", which is no matter for the journals, but not while a
+// blindfold is on.
+void ForwardCursors(SessionManager& manager,
+                    std::shared_ptr<Sharing> sharing,
+                    std::shared_ptr<EventBus> events);
+
 // What the commands and events say for each thing the manager may tell:
 CommandResult DescribeOpenedSession(const OpenSessionResult& opened);
 CommandResult DescribeOpenedTab(const OpenTabResult& opened);

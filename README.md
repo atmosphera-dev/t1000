@@ -90,7 +90,7 @@ start as a program and which finds the running T1000 by itself:
 {"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}
 ```
 
-The build puts it into `build/rust/release/`.
+The build puts it into `build/rust/release/`, or `build/rust/debug/` for a Debug build.
 [docs/AGENTS-GUIDE.md](docs/AGENTS-GUIDE.md) says how to set up the common clients
 and what the tools do; [docs/MCP-STDIO.md](docs/MCP-STDIO.md) is about the program.
 

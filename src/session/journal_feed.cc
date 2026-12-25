@@ -34,6 +34,14 @@ JournalEvent DescribeForJournal(const SessionEvent& event) {
                ? JournalEvent{"page.failed", event.tab, {{"error", status}}}
                : JournalEvent{"page.loaded", event.tab, {{"status", status}}};
   }
+  if (event.kind == SessionEvent::Kind::kPopupOffered) {
+    return {"popup.offered",
+            event.tab,
+            {{"popup", event.popup}, {"url", event.url}}};
+  }
+  if (event.kind == SessionEvent::Kind::kPopupEnded) {
+    return {"popup.ended", event.tab, {{"popup", event.popup}}};
+  }
   return {event.kind == SessionEvent::Kind::kTabEnded ? "tab.ended"
                                                       : "session.ended",
           event.tab,

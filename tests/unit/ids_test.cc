@@ -19,8 +19,10 @@ TEST(FormatHandleTest, WritesEveryByteInHexadecimal) {
 TEST(NewHandleTest, SaysWhatItIsForAndHas128Bits) {
   EXPECT_TRUE(NewSessionHandle().starts_with("s-"));
   EXPECT_TRUE(NewTabHandle().starts_with("t-"));
+  EXPECT_TRUE(NewPopupHandle().starts_with("p-"));
   EXPECT_EQ(NewSessionHandle().size(), 2u + 32u);
   EXPECT_EQ(NewTabHandle().size(), 2u + 32u);
+  EXPECT_EQ(NewPopupHandle().size(), 2u + 32u);
 }
 
 TEST(NewHandleTest, NeverRepeats) {

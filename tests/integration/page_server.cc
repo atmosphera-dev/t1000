@@ -84,17 +84,6 @@ std::string ColorPage(const std::string& color) {
 }
 
 // Its title says what it sees of its viewport.
-std::string QuartersPage() {
-  return "<!doctype html><title>quarters</title><style>"
-         "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
-         "<script>(onresize=()=>{document.title=`${innerWidth}x${innerHeight}"
-         "@${devicePixelRatio}`})()</script>"
-         "<div style='background:rgb(200,30,60)'></div>"
-         "<div style='background:rgb(20,160,70)'></div>"
-         "<div style='background:rgb(40,80,220)'></div>"
-         "<div style='background:rgb(250,210,10)'></div>";
-}
-
 // The list opens below or above the select box, in one color except for the
 // option under the mouse.
 std::string SelectPage() {
@@ -106,6 +95,31 @@ std::string SelectPage() {
          "rgb(200,30,60)}select{position:fixed;inset:45vh 25vw;width:50vw}"
          "option{background:rgb(20,160,70)}</style><select>" +
          options + "</select>";
+}
+
+std::string OpenerPage() {
+  return Page("opener",
+              "let child;onclick=()=>{child=open('/child')};setInterval(()=>{"
+              "if(child&&child.closed)document.title='child closed'},20)");
+}
+
+std::string ChildPage() {
+  return Page(
+             "child",
+             "document.title='child of '+(opener?opener.document.title:'none');"
+             "if(opener)opener.document.title='has child'") +
+         "<style>body{background:blue}</style>";
+}
+
+std::string QuartersPage() {
+  return "<!doctype html><title>quarters</title><style>"
+         "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
+         "<script>(onresize=()=>{document.title=`${innerWidth}x${innerHeight}"
+         "@${devicePixelRatio}`})()</script>"
+         "<div style='background:rgb(200,30,60)'></div>"
+         "<div style='background:rgb(20,160,70)'></div>"
+         "<div style='background:rgb(40,80,220)'></div>"
+         "<div style='background:rgb(250,210,10)'></div>";
 }
 
 void SendAll(int connection, const std::string& text) {
@@ -206,6 +220,17 @@ std::string PageServer::Response(const std::string& path,
     status = "204 No Content";
   } else if (path == "/select") {
     body = SelectPage();
+  } else if (path == "/opener") {
+    body = OpenerPage();
+  } else if (path == "/writer") {
+    body = Page("writer",
+                "onclick=()=>{const page=open('').document;page.write('<title>"
+                "written</title><style>body{background:blue}</style>');page"
+                ".close()}");
+  } else if (path == "/blank-opener") {
+    body = Page("blank-opener", "onclick=()=>open('')");
+  } else if (path == "/child") {
+    body = ChildPage();
   } else if (path == "/link") {
     body = Page("link") + "<a href=/page/next style='position:fixed;inset:0'>";
   } else if (path == "/held") {

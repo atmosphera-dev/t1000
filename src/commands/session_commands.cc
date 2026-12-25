@@ -264,6 +264,8 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
   switch (error) {
     case OpenTabError::kUnknownSession:
       return UnknownSession();
+    case OpenTabError::kUnknownPopup:
+      return Failed("unknown-popup", "There is no such popup.");
     case OpenTabError::kNotReady:
       return Failed("not-ready",
                     "The session is still starting. Wait until session.open "
@@ -399,6 +401,22 @@ void ForwardJournals(SessionJournals& journals,
   journals.AddObserver([events = std::move(events)](const std::string& session,
                                                     const JournalEntry& entry) {
     events->Emit(DescribeJournalEntry(session, entry));
+  });
+}
+
+void ForwardCursors(SessionManager& manager,
+                    std::shared_ptr<Sharing> sharing,
+                    std::shared_ptr<EventBus> events) {
+  manager.AddObserver([sharing = std::move(sharing),
+                       events = std::move(events)](const SessionEvent& event) {
+    if (event.kind == SessionEvent::Kind::kCursorChanged &&
+        !sharing->HasBlindfold(event.session) &&
+        sharing->Period(event.session) == event.period) {
+      events->Emit({"tab.cursor",
+                    {{"session", event.session},
+                     {"tab", event.tab},
+                     {"cursor", event.cursor}}});
+    }
   });
 }
 

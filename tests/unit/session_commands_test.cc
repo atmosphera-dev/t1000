@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "session/journal_feed.h"
 #include "session_command_test.h"
 
 namespace t1000 {
@@ -169,6 +170,7 @@ TEST(DescribeOpenedSessionTest, GivesTheReasonOfTheEngine) {
 TEST(DescribeOpenedTabTest, HasACodeForEveryError) {
   const std::vector<std::pair<OpenTabError, std::string>> codes = {
       {OpenTabError::kUnknownSession, "unknown-session"},
+      {OpenTabError::kUnknownPopup, "unknown-popup"},
       {OpenTabError::kNotReady, "not-ready"},
       {OpenTabError::kBadSize, "bad-parameters"},
       {OpenTabError::kFailed, "tab-failed"},
@@ -212,6 +214,65 @@ TEST(DescribeJournalEntryTest, HasTheSessionAndTheDetails) {
                               {"tab", "t-1"},
                               {"number", 3},
                               {"reason", "closed"}}));
+}
+
+TEST(DescribeJournalEntryTest, SaysHowALoadEnded) {
+  SessionEvent event;
+  event.kind = SessionEvent::Kind::kPageLoaded;
+  event.tab = "t-1";
+  event.status = 404;
+  const Event loaded =
+      DescribeJournalEntry("s-1", {1, DescribeForJournal(event)});
+  EXPECT_EQ(loaded.name, "page.loaded");
+  EXPECT_EQ(loaded.data["status"], 404);
+  event.status = -102;
+  const Event failed =
+      DescribeJournalEntry("s-1", {2, DescribeForJournal(event)});
+  EXPECT_EQ(failed.name, "page.failed");
+  EXPECT_EQ(failed.data["error"], -102);
+}
+
+TEST(DescribeJournalEntryTest, TellsOfPopups) {
+  SessionEvent event;
+  event.tab = "t-1";
+  event.popup = "p-1";
+  event.url = "http://a/";
+  event.kind = SessionEvent::Kind::kPopupOffered;
+  const Event offered =
+      DescribeJournalEntry("s-1", {1, DescribeForJournal(event)});
+  EXPECT_EQ(offered.name, "popup.offered");
+  EXPECT_EQ(offered.data, Json({{"session", "s-1"},
+                                {"tab", "t-1"},
+                                {"number", 1},
+                                {"popup", "p-1"},
+                                {"url", "http://a/"}}));
+  event.kind = SessionEvent::Kind::kPopupEnded;
+  const Event ended =
+      DescribeJournalEntry("s-1", {2, DescribeForJournal(event)});
+  EXPECT_EQ(ended.name, "popup.ended");
+  EXPECT_EQ(ended.data["popup"], "p-1");
+}
+
+TEST_F(SessionCommandsTest, TellsOfTheCursorButNotUnderABlindfold) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  Engine(0).OnCursorChanged(1, "pointer");
+  Run();
+  EXPECT_EQ(emitted_.back().name, "tab.cursor");
+  EXPECT_EQ(emitted_.back().data,
+            Json({{"session", session}, {"tab", tab}, {"cursor", "pointer"}}));
+  emitted_.clear();
+  // One that is on its way when the blindfold starts, and one under it that is
+  // on its way when it ends.
+  Engine(0).OnCursorChanged(1, "text");
+  services.sharing->TurnBlindfoldOn(kAgent, session);
+  Run();
+  Engine(0).OnCursorChanged(1, "help");
+  services.sharing->TurnBlindfoldOff(kAgent, session);
+  Run();
+  for (const Event& event : emitted_) {
+    EXPECT_NE(event.name, "tab.cursor");
+  }
 }
 
 TEST(DescribeSessionsTest, NamesEveryState) {

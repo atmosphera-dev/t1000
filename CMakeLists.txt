@@ -52,6 +52,7 @@ add_library(t1000_core STATIC
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
   src/feed/crop.cc

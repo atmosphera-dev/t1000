@@ -4,10 +4,19 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
+#include <set>
 #include <string>
 
 namespace t1000 {
 namespace {
+
+// The details that are numbers. The journal keeps all of them as text.
+bool IsNumber(const std::string& name) {
+  static const std::set<std::string> kNumbers = {"download", "error", "files",
+                                                 "picker",   "size",  "status"};
+  return kNumbers.contains(name);
+}
 
 bool HasDetail(const JournalEvent& event,
                const char* name,
@@ -21,7 +30,8 @@ bool HasDetail(const JournalEvent& event,
 Json EventJson(const JournalEntry& entry) {
   Json json = Json::object();
   for (const auto& [name, value] : entry.event.details) {
-    json[name] = value;
+    const auto number = IsNumber(name) ? ParseJson(value) : std::nullopt;
+    json[name] = number ? *number : Json(value);
   }
   json["number"] = entry.number;
   json["event"] = entry.event.kind;

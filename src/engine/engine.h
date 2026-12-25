@@ -55,6 +55,10 @@ struct ProtectionReached {
   std::string limits;
 };
 
+// A window that a page opened and that waits for a decision. Chosen by the
+// engine, unique in its session, and unrelated to view IDs.
+using EnginePopupId = uint64_t;
+
 // In CSS pixels from the upper left corner of the view.
 struct ViewRect {
   int x = 0;
@@ -119,6 +123,14 @@ class EngineSessionEvents {
 
   // A ready view has the size asked for last. May come more than once.
   virtual void OnViewResized(EngineViewId, const ViewSize&) {}
+  // The page in |opener| opened a window. It waits for AcceptPopup() or
+  // RefusePopup(), and its page may already run.
+  virtual void OnPopupOffered(EngineViewId /*opener*/,
+                              EnginePopupId,
+                              const std::string& /*url*/) {}
+  // The popup went away before it was decided about: it closed itself, or the
+  // page that opened it is gone.
+  virtual void OnPopupEnded(EnginePopupId) {}
   // The mouse cursor over the view, as its CSS name or "custom".
   virtual void OnCursorChanged(EngineViewId, const std::string&) {}
   // For those who send input. The generation the view has now; see
@@ -153,6 +165,14 @@ class EngineSession {
   // OnViewResized() follows. If the size is changed again before that, only the
   // last one counts. Asking for the size the view has makes a new picture.
   virtual void ResizeView(EngineViewId view, const ViewSize& size) = 0;
+  // Makes the popup a view, like CreateView(). It keeps its page and its
+  // opener. It is ready only when the address it was opened with has
+  // answered. False if the popup is gone.
+  virtual bool AcceptPopup(EnginePopupId popup,
+                           EngineViewId view,
+                           const ViewSize& size,
+                           std::shared_ptr<EngineViewStream> stream) = 0;
+  virtual void RefusePopup(EnginePopupId popup) = 0;
   virtual void CloseView(EngineViewId view) = 0;
   // Pages may delay this.
   virtual void Close() = 0;
@@ -177,7 +197,8 @@ class EngineSession {
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
   // Makes the engine look at the page anew, for when it has stopped telling
-  // about it. The view changes its generation, but not its size.
+  // about it, or has never begun, so that the view does not become ready. The
+  // view changes its generation, but not its size.
   virtual void DescribeAgain(EngineViewId view) = 0;
 };
 

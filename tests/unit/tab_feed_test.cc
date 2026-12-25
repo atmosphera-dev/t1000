@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -16,7 +17,11 @@ namespace {
 
 class TabFeedTest : public testing::Test {
  protected:
-  void Bring(uint64_t sequence, Surface surface = Surface::kPage) {
+  // |meanwhile| happens while the picture is copied.
+  void Bring(
+      uint64_t sequence,
+      Surface surface = Surface::kPage,
+      const std::function<void()>& meanwhile = [] {}) {
     PictureInfo info;
     info.surface = surface;
     info.document = document_;
@@ -25,8 +30,9 @@ class TabFeedTest : public testing::Test {
     info.width = 2;
     info.height = 2;
     info.stride = 8;
-    feed_.OnPicture(info, [](uint8_t* pixels, size_t size) {
+    feed_.OnPicture(info, [&meanwhile](uint8_t* pixels, size_t size) {
       std::fill_n(pixels, size, uint8_t{1});
+      meanwhile();
       return true;
     });
   }
@@ -56,11 +62,12 @@ class TabFeedTest : public testing::Test {
   }
 
   FeedPicture Now() {
-    FeedPicture now;
-    feed_.WhenPicture({}, [&now](std::optional<FeedPicture> picture) {
-      now = picture.value_or(FeedPicture());
+    // Shared, because the feed keeps the function if there is no picture yet.
+    auto now = std::make_shared<FeedPicture>();
+    feed_.WhenPicture({}, [now](std::optional<FeedPicture> picture) {
+      *now = picture.value_or(FeedPicture());
     });
-    return now;
+    return *now;
   }
 
   TabFeed feed_{"t-1"};
@@ -141,6 +148,18 @@ TEST_F(TabFeedTest, IgnoresPicturesOfAnOldGeneration) {
   generation_ = 1;
   Bring(2);
   EXPECT_EQ(Latest(), 1u);
+}
+
+TEST_F(TabFeedTest, AnOlderPictureThatTakesLongerDoesNotReplaceANewerOne) {
+  const SubscriberId subscriber = Subscribe();
+  Bring(10, Surface::kPage, [this] { Bring(11); });
+  EXPECT_EQ(Latest(), 11u);
+  const auto news = feed_.Take(subscriber);
+  EXPECT_EQ(news.picture->page->info().sequence, 11u);
+  EXPECT_EQ(news.dropped, 0u) << "it was never there to be missed";
+  feed_.OnDropDown(ViewRect{0, 0, 2, 2});
+  Bring(10, Surface::kDropDown, [this] { Bring(11, Surface::kDropDown); });
+  EXPECT_EQ(Now().drop_down->info().sequence, 11u);
 }
 
 TEST_F(TabFeedTest, APictureIsStaleUntilTheNextOneOfTheNewGeneration) {

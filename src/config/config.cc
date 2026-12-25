@@ -98,7 +98,7 @@ McpConfig ReadMcp(const Json& json, const std::filesystem::path& directory) {
   if (json.contains("token_file")) {
     RequireText(json["token_file"], "mcp.token_file");
     mcp.settings["token_file"] =
-        (directory / json["token_file"].get<std::string>()).lexically_normal();
+        directory / json["token_file"].get<std::string>();
   }
   for (const char* list : {"hosts", "origins"}) {
     if (json.contains(list)) {

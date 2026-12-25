@@ -51,6 +51,14 @@ class SessionManager {
                  const ViewSize& size,
                  std::function<void(const ResizeTabResult&)> done);
 
+  // Makes a tab of a popup, with the page it already has. Its page still knows
+  // the one that opened it. Completes when the popup's address has answered.
+  void AcceptPopup(const std::string& popup,
+                   const TabOptions& options,
+                   std::function<void(const OpenTabResult&)> done);
+  void RefusePopup(const std::string& popup,
+                   std::function<void(const CloseResult&)> done);
+
   // Completes once the page has loaded or failed.
   void GoToUrl(const std::string& tab,
                const std::string& url,
@@ -63,8 +71,8 @@ class SessionManager {
                 std::function<void(const std::shared_ptr<SessionFiles>&)> done);
 
   // The page as text, with references to its elements. Waits a moment for a
-  // page that has just loaded or changed its size, but not for one that is
-  // still loading.
+  // page that has just loaded or changed its size, or that nobody asked for,
+  // like a popup's, but not for one that GoToUrl() is still loading.
   void ReadPage(const std::string& tab,
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
@@ -75,9 +83,10 @@ class SessionManager {
                      std::function<void(const LocateResult&)> done);
 
   // Shows |follower| the page as it is now and after every change, until it
-  // returns true, on the core thread. It must not block, but may call the
-  // manager. If there is no such tab or it ends, |ended| is called instead, for
-  // the last time. Neither is called once the manager is destroyed.
+  // returns true, on the core thread. There is nothing to show while the tab
+  // has no page. It must not block, but may call or destroy the manager. If
+  // there is no such tab or it ends, |ended| is called instead, for the last
+  // time. Neither is called once the manager is destroyed.
   PageFollowerId FollowPage(const std::string& tab,
                             PageFollower follower,
                             std::function<void(PageError)> ended);
@@ -122,8 +131,8 @@ class SessionManager {
   void CloseSession(const std::string& session,
                     std::function<void(const CloseResult&)> done);
 
-  // The session of a session or tab, also of one that has ended. "" if there
-  // never was such a thing. On the core thread only.
+  // The session of a session, tab or popup, also of one that has ended. "" if
+  // there never was such a thing. On the core thread only.
   std::string SessionOf(const std::string& handle) const;
 
   // Counts as use of the session, like the calls above. |handle| is a session

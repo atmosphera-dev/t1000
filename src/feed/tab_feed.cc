@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "feed/tab_feed.h"
 
+#include <tuple>
+
 namespace t1000 {
 namespace {
+
+bool IsOlder(const PictureInfo& a, const PictureInfo& b) {
+  return std::tie(a.generation, a.sequence) <
+         std::tie(b.generation, b.sequence);
+}
 
 bool Fulfills(const FeedPicture& picture, const PictureWish& wish) {
   return (wish.document == 0 ||
@@ -130,8 +137,13 @@ void TabFeed::OnPicture(const PictureInfo& info, const PixelReader& read) {
 }
 
 // Null if nobody needs the picture: the tab has ended, the view has changed
-// since, or it is of a list that has closed or whose page we have not seen.
+// since, there is a newer one, or it is of a list that has closed or whose page
+// we have not seen.
 std::shared_ptr<PicturePool> TabFeed::PoolFor(const PictureInfo& info) const {
+  const auto& kept = info.surface == Surface::kPage ? page_ : drop_down_;
+  if (kept && IsOlder(info, kept->info())) {
+    return nullptr;
+  }
   if (info.generation < generation_ ||
       (info.surface == Surface::kDropDown && !(page_ && drop_down_bounds_))) {
     return nullptr;

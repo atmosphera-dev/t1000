@@ -381,9 +381,8 @@ async fn an_agent_downloads_and_uploads() {
     press(&page, "Your photo").await;
     let opened = json!({"tab": tab, "until": "event", "event": "filepicker.opened"});
     let opened = agent.result("wait", opened).await;
-    let picker: u64 = opened["picker"].as_str().unwrap().parse().unwrap();
     let photo = json!([{"name": "photo.txt", "base64": "Y2hlZXNl"}]);
-    let answer = json!({"session": session, "picker": picker, "files": photo});
+    let answer = json!({"session": session, "picker": opened["picker"], "files": photo});
     agent.result("files_answer", answer).await;
     let got = json!({"tab": tab, "until": "element", "text": "Got photo.txt with cheese"});
     agent.page("wait", got).await;

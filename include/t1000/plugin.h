@@ -226,14 +226,19 @@ typedef struct t1000_host_api {
    *   tab.ended       {session, tab, reason, engine_reason}: a tab is gone,
    *                   and its session goes on.
    *   tab.crashed     {session, tab}: the page crashed. The tab is still there.
-   *   page.loaded     {session, tab, status}: a page has loaded, with its HTTP
-   *                   status, or "0" if it has none.
-   *   page.failed     {session, tab, error}: a page did not load. The error is
-   *                   Chromium's, a negative number as text.
+   *   page.loaded     {session, tab, status}: a page has loaded, also one that
+   *                   nobody asked for. The status is that of HTTP, or 0.
+   *   page.failed     {session, tab, error}: a page could not be loaded. The
+   *                   error is the browser's, a negative number.
    *   help.*          {session, by, by_kind}: "asked" (with a reason), "taken",
    *                   "left", "given-back" or "withdrawn". by_kind is "agent"
    *                   or "person".
    *   blindfold.*     {session, by, by_kind}: "on" or "off".
+   *   tab.cursor      {session, tab, cursor}: the mouse cursor over the tab
+   *                   changed. It is a CSS name like "pointer", or "custom".
+   *   popup.offered   {session, tab, popup, url}: the page in that tab opened a
+   *                   window, which waits to be accepted or refused.
+   *   popup.ended     {session, tab, popup}: it is gone before anybody decided.
    *   call.started    {call, plugin, caller, command, parameters}: somebody
    *                   called a command, through the plugin with this ID. The
    *                   caller is {label, kind}, with the kind "agent" or
