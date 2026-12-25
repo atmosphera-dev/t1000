@@ -105,8 +105,8 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-Command OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
-  Command command;
+CommandDefinition OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
+  CommandDefinition command;
   command.name = "session.open";
   command.description =
       "Opens a browser session, which shares nothing with other sessions. "
@@ -140,8 +140,8 @@ Command OpenSessionCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-Command ListSessionsCommand(std::shared_ptr<SessionManager> manager) {
-  Command command;
+CommandDefinition ListSessionsCommand(std::shared_ptr<SessionManager> manager) {
+  CommandDefinition command;
   command.name = "session.list";
   command.description =
       "Lists the sessions and their tabs, in the order they were opened.";
@@ -152,8 +152,8 @@ Command ListSessionsCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-Command CloseSessionCommand(std::shared_ptr<SessionManager> manager) {
-  Command command;
+CommandDefinition CloseSessionCommand(std::shared_ptr<SessionManager> manager) {
+  CommandDefinition command;
   command.name = "session.close";
   command.description =
       "Closes a session with all of its tabs, and returns once it is gone. "
@@ -166,9 +166,9 @@ Command CloseSessionCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-Command OpenTabCommand(std::shared_ptr<SessionManager> manager) {
+CommandDefinition OpenTabCommand(std::shared_ptr<SessionManager> manager) {
   const TabOptions standard;
-  Command command;
+  CommandDefinition command;
   command.name = "tab.open";
   command.description =
       "Opens an empty tab in a session and returns its handle. Go to a page "
@@ -187,8 +187,8 @@ Command OpenTabCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-Command CloseTabCommand(std::shared_ptr<SessionManager> manager) {
-  Command command;
+CommandDefinition CloseTabCommand(std::shared_ptr<SessionManager> manager) {
+  CommandDefinition command;
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
@@ -201,8 +201,8 @@ Command CloseTabCommand(std::shared_ptr<SessionManager> manager) {
   return command;
 }
 
-Command GoToUrlCommand(std::shared_ptr<SessionManager> manager) {
-  Command command;
+CommandDefinition GoToUrlCommand(std::shared_ptr<SessionManager> manager) {
+  CommandDefinition command;
   command.name = "tab.goto";
   command.description =
       "Goes to a URL and returns once the page has loaded or failed. The "
@@ -380,7 +380,7 @@ Event DescribeSessionEvent(const SessionEvent& event) {
 
 void RegisterSessionCommands(CommandRegistry& registry,
                              std::shared_ptr<SessionManager> manager) {
-  for (Command (*const create)(std::shared_ptr<SessionManager>) :
+  for (CommandDefinition (*const create)(std::shared_ptr<SessionManager>) :
        {OpenSessionCommand, ListSessionsCommand, CloseSessionCommand,
         OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
     if (registry.Register(create(manager))) {

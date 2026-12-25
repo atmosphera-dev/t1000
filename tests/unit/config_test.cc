@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "config/config.h"
+
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace t1000 {
+namespace {
+
+using std::chrono::minutes;
+
+TEST(ParseConfigTest, HasDefaults) {
+  const ConfigResult result = ParseConfig("{}", "/etc");
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.config.idle_timeout, minutes(480));
+  EXPECT_EQ(result.config.max_sessions, 0u);
+  EXPECT_TRUE(result.config.plugins.empty());
+}
+
+TEST(ParseConfigTest, ReadsEveryKey) {
+  const ConfigResult result = ParseConfig(R"({
+    // One line.
+    "sessions": {"idle_timeout_minutes": 0, "max": 3},
+    /* Several
+       lines. */
+    "plugins": [
+      {"path": "/opt/a.so"},
+      {"path": "../b.so", "config": {"x": [1]}}
+    ]
+  })",
+                                          "/etc/t1000");
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.config.idle_timeout, minutes(0));
+  EXPECT_EQ(result.config.max_sessions, 3u);
+  ASSERT_EQ(result.config.plugins.size(), 2u);
+  EXPECT_EQ(result.config.plugins[0].path, "/opt/a.so");
+  EXPECT_EQ(result.config.plugins[0].config, Json::object());
+  EXPECT_EQ(result.config.plugins[1].path, "/etc/b.so");
+  EXPECT_EQ(result.config.plugins[1].config, Json({{"x", {1}}}));
+}
+
+TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
+  const std::vector<std::pair<const char*, const char*>> wrong = {
+      {"[]", "the configuration must be an object"},
+      {R"({"session": {}})", "unknown key \"session\""},
+      {R"({"sessions": 1})", "sessions must be an object"},
+      {R"({"sessions": {"min": 1}})", "unknown key \"sessions.min\""},
+      {R"({"sessions": {"max": -1}})", "sessions.max must be a whole number"},
+      {R"({"sessions": {"max": 1.5}})", "sessions.max must be a whole number"},
+      {R"({"sessions": {"max": null}})", "sessions.max must be a whole number"},
+      {R"({"sessions": {"idle_timeout_minutes": "8"}})",
+       "sessions.idle_timeout_minutes must be a whole number from 0 to "
+       "52560000"},
+      {R"({"sessions": {"idle_timeout_minutes": 52560001}})",
+       "sessions.idle_timeout_minutes must be"},
+      {R"({"plugins": {}})", "plugins must be a list"},
+      {R"({"plugins": ["a.so"]})", "plugins[0] must be an object"},
+      {R"({"plugins": [{"path": "a"}, {}]})", "plugins[1].path must be"},
+      {R"({"plugins": [{"path": ""}]})", "plugins[0].path must be"},
+      {R"({"plugins": [{"path": "a", "id": 1}]})",
+       "unknown key \"plugins[0].id\""},
+      {R"({"plugins": [{"path": "a", "config": 1}]})",
+       "plugins[0].config must be an object"},
+      {"{\n\"plugins\": [,]}", "line 2"},
+  };
+  for (const auto& [text, error] : wrong) {
+    const std::string actual = ParseConfig(text, "/etc").error;
+    EXPECT_NE(actual.find(error), std::string::npos) << text << ": " << actual;
+  }
+}
+
+class ReadConfigTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    directory_ = std::filesystem::path(testing::TempDir()) /
+                 ("t1000-config-" + std::to_string(getpid()));
+    std::filesystem::create_directories(directory_);
+  }
+  void TearDown() override { std::filesystem::remove_all(directory_); }
+
+  std::filesystem::path Write(const std::string& text) {
+    const std::filesystem::path file = directory_ / "config.json";
+    std::ofstream(file) << text;
+    return file;
+  }
+
+  std::filesystem::path directory_;
+};
+
+TEST_F(ReadConfigTest, PluginPathsStartAtTheFile) {
+  const ConfigResult result =
+      ReadConfig(Write(R"({"plugins": [{"path": "a.so"}]})"));
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.config.plugins.at(0).path, directory_ / "a.so");
+}
+
+TEST_F(ReadConfigTest, ErrorsNameTheFile) {
+  const std::filesystem::path file = Write("{\"a\": 1}");
+  EXPECT_EQ(ReadConfig(file).error, file.string() + ": unknown key \"a\"");
+  for (const std::filesystem::path& unreadable :
+       {directory_ / "missing.json", directory_, Write("")}) {
+    EXPECT_NE(
+        ReadConfig(unreadable).error.find("cannot read " + unreadable.string()),
+        std::string::npos)
+        << unreadable;
+  }
+}
+
+TEST(DefaultConfigFileTest, FollowsTheVariables) {
+  EXPECT_EQ(DefaultConfigFile("/xdg", "/home/a"), "/xdg/t1000/config.json");
+  for (const char* unusable : {(const char*)nullptr, "", "relative"}) {
+    EXPECT_EQ(DefaultConfigFile(unusable, "/home/a"),
+              "/home/a/.config/t1000/config.json");
+    EXPECT_EQ(DefaultConfigFile(unusable, unusable), std::nullopt);
+  }
+}
+
+}  // namespace
+}  // namespace t1000

@@ -83,7 +83,7 @@ class CommandRegistry::State final
 
   // From any thread:
 
-  std::optional<RegisterError> Register(Command command) {
+  std::optional<RegisterError> Register(CommandDefinition command) {
     if (!IsCommandName(command.name)) {
       return RegisterError{
           RegisterProblem::kBadName,
@@ -94,7 +94,7 @@ class CommandRegistry::State final
       return RegisterError{RegisterProblem::kBadSchema, *problem};
     }
     std::string name = command.name;
-    auto added = std::make_shared<const Command>(std::move(command));
+    auto added = std::make_shared<const CommandDefinition>(std::move(command));
     std::lock_guard lock(mutex_);
     if (!commands_.emplace(std::move(name), std::move(added)).second) {
       return RegisterError{RegisterProblem::kExists,
@@ -168,7 +168,7 @@ class CommandRegistry::State final
   }
 
  private:
-  std::shared_ptr<const Command> Find(const std::string& name) {
+  std::shared_ptr<const CommandDefinition> Find(const std::string& name) {
     std::lock_guard lock(mutex_);
     const auto found = commands_.find(name);
     return found == commands_.end() ? nullptr : found->second;
@@ -189,7 +189,7 @@ class CommandRegistry::State final
   const std::shared_ptr<EventBus> events_;
   std::mutex mutex_;
   // Guarded by |mutex_|.
-  std::map<std::string, std::shared_ptr<const Command>> commands_;
+  std::map<std::string, std::shared_ptr<const CommandDefinition>> commands_;
   // Used on the core thread only:
   std::map<uint64_t, OpenCall> open_;
   uint64_t last_id_ = 0;
@@ -203,7 +203,8 @@ CommandRegistry::CommandRegistry(std::shared_ptr<TaskQueue> core,
 
 CommandRegistry::~CommandRegistry() = default;
 
-std::optional<RegisterError> CommandRegistry::Register(Command command) {
+std::optional<RegisterError> CommandRegistry::Register(
+    CommandDefinition command) {
   return state_->Register(std::move(command));
 }
 

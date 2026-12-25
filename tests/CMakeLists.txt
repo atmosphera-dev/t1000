@@ -24,8 +24,10 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/config_test.cc
   unit/delivery_queue_test.cc
   unit/event_bus_test.cc
+  unit/forcible_engine_test.cc
   unit/ids_test.cc
   unit/json_test.cc
   unit/plugin_host_test.cc
@@ -37,9 +39,11 @@ add_executable(t1000_core_tests
   unit/registry_test.cc
   unit/registry_threads_test.cc
   unit/schema_test.cc
+  unit/service_test.cc
   unit/session_commands_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
+  unit/stop_signals_test.cc
   unit/task_queue_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
@@ -67,6 +71,7 @@ add_executable(t1000_unit_tests
   unit/processes_test.cc
   unit/report_test.cc
   unit/result_test.cc
+  unit/serve_test.cc
 )
 target_include_directories(t1000_unit_tests PRIVATE integration)
 target_link_libraries(t1000_unit_tests PRIVATE t1000_app GTest::gtest_main)
@@ -93,6 +98,16 @@ add_test(NAME integration.check
 set_tests_properties(integration.check PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
+
+add_test(NAME integration.serve
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/serve_test.py" -v)
+set_tests_properties(integration.serve PROPERTIES
+  LABELS integration
+  ENVIRONMENT
+    "T1000=$<TARGET_FILE:t1000>;T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>"
   RUN_SERIAL ON
   TIMEOUT 900)
 

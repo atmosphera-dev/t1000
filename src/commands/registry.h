@@ -50,7 +50,7 @@ using CommandDone = std::function<void(const CommandResult&)>;
 using CommandHandler =
     std::function<void(const CommandCall& call, CommandDone reply)>;
 
-struct Command {
+struct CommandDefinition {
   std::string name;  // Words joined by ".", at least two: "session.open".
   std::string description;
   Json schema;  // Of the form in schema.h.
@@ -80,7 +80,7 @@ class CommandRegistry {
   ~CommandRegistry();
 
   // Nothing if it worked. Calls can use the command from then on.
-  std::optional<RegisterError> Register(Command command);
+  std::optional<RegisterError> Register(CommandDefinition command);
 
   // |done| is called once, on the core thread and never from inside this call.
   // It must not block. |caller| names who calls.

@@ -31,11 +31,15 @@ add_library(t1000_core STATIC
   src/commands/registry.cc
   src/commands/schema.cc
   src/commands/session_commands.cc
+  src/config/config.cc
   src/core/task_queue.cc
   src/plugins/delivery_queue.cc
   src/plugins/host.cc
   src/plugins/loader.cc
   src/plugins/plugin.cc
+  src/serve/forcible_engine.cc
+  src/serve/service.cc
+  src/serve/stop_signals.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
@@ -67,6 +71,7 @@ add_library(t1000_app STATIC
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
   src/engine/landlock.cc
+  src/serve/serve.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
