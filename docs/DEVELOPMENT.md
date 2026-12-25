@@ -2,12 +2,12 @@
 
 ## Requirements
 
-Linux x64, CMake 3.25, Ninja, a C++20 compiler, Python 3.12, `zstd`, GoogleTest,
-nlohmann-json, FFmpeg 6 or newer with libvpx and libopus, and the system libraries
-Alloy's `libcef.so` links to. On Debian 13 or Ubuntu 24.04:
+Linux x64, CMake 3.25, Ninja, a C++20 compiler, Python 3.12, `zstd`, Boost 1.83,
+GoogleTest, nlohmann-json, FFmpeg 6 or newer with libvpx and libopus, and the system
+libraries Alloy's `libcef.so` links to. On Debian 13 or Ubuntu 24.04:
 
 ```sh
-sudo apt-get install cmake g++ libgtest-dev ninja-build nlohmann-json3-dev \
+sudo apt-get install cmake g++ libboost-dev libgtest-dev ninja-build nlohmann-json3-dev \
   pkg-config python3 zstd \
   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \

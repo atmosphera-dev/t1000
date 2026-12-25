@@ -59,7 +59,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            apparmor cmake fonts-dejavu-core g++ libgtest-dev ninja-build \
+            apparmor cmake fonts-dejavu-core g++ libboost-dev libgtest-dev ninja-build \
             nlohmann-json3-dev pkg-config python3 zstd \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev \
             libswscale-dev \

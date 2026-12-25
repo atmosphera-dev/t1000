@@ -34,6 +34,9 @@ CommandResult Failed(std::string code, std::string message, Json details = {});
 // {"code", "message"} and, if there are any, "details".
 Json ErrorJson(const CommandError& error);
 
+// "caller.gone" {label, kind}: nothing more will come from this caller.
+Event DescribeGoneCaller(const Caller& caller);
+
 // Lower-case words of letters, digits and "-", starting with a letter.
 bool IsWord(std::string_view text);
 

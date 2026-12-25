@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "api/options.h"
 #include "plugins/host.h"
 
 namespace t1000 {
@@ -25,6 +26,7 @@ struct Config {
   std::chrono::minutes idle_timeout{480};  // Zero: never.
   uint64_t max_sessions = 0;               // Zero: no limit.
   McpConfig mcp;
+  ApiOptions api;
   std::vector<PluginFile> plugins;
 };
 
