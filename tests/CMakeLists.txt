@@ -4,7 +4,13 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_executable(t1000_core_tests
+  unit/event_bus_test.cc
   unit/ids_test.cc
+  unit/json_test.cc
+  unit/registry_test.cc
+  unit/registry_threads_test.cc
+  unit/schema_test.cc
+  unit/session_commands_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/task_queue_test.cc

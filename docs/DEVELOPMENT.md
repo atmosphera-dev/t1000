@@ -2,12 +2,13 @@
 
 ## Requirements
 
-Linux x64, CMake 3.25, Ninja, a C++20 compiler, Python 3.12, `zstd`, GoogleTest
-and the system libraries Alloy's `libcef.so` links to. On Debian 13 or Ubuntu
-24.04:
+Linux x64, CMake 3.25, Ninja, a C++20 compiler, Python 3.12, `zstd`, GoogleTest,
+nlohmann-json and the system libraries Alloy's `libcef.so` links to. On Debian
+13 or Ubuntu 24.04:
 
 ```sh
-sudo apt-get install cmake g++ libgtest-dev ninja-build python3 zstd \
+sudo apt-get install cmake g++ libgtest-dev ninja-build nlohmann-json3-dev \
+  python3 zstd \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
   libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
   libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 \
@@ -45,9 +46,9 @@ ctest --test-dir build --output-on-failure -L integration
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
 
-The core in `src/core/` and `src/session/` does not use Alloy, so its tests also
-run under the thread sanitizer. This build contains nothing else and needs no
-Alloy SDK:
+The core in `src/core/`, `src/session/` and `src/commands/` does not use Alloy,
+so its tests also run under the thread sanitizer. This build contains nothing
+else and needs no Alloy SDK:
 
 ```sh
 cmake -S . -B build-tsan -G Ninja -DT1000_SANITIZE=thread

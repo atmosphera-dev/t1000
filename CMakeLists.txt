@@ -14,6 +14,7 @@ set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
 find_package(Threads REQUIRED)
+find_package(nlohmann_json 3.11 REQUIRED)
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
@@ -21,12 +22,18 @@ endfunction()
 
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/commands/event_bus.cc
+  src/commands/json.cc
+  src/commands/registry.cc
+  src/commands/schema.cc
+  src/commands/session_commands.cc
   src/core/task_queue.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
 target_include_directories(t1000_core PUBLIC src)
-target_link_libraries(t1000_core PUBLIC Threads::Threads)
+target_link_libraries(t1000_core PUBLIC
+  nlohmann_json::nlohmann_json Threads::Threads)
 t1000_enable_warnings(t1000_core)
 
 include(CTest)
