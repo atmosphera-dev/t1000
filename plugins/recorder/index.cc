@@ -10,7 +10,7 @@ namespace t1000::recorder {
 namespace {
 
 constexpr int kFormat = 1;
-constexpr char kFileName[] = "/recording.json";
+constexpr char kFileName[] = "recording.json";
 
 Json ToJson(const VideoFile& file) {
   Json json = {{"name", file.name},
@@ -78,8 +78,15 @@ std::optional<RecordingIndex> ToIndex(const Json& json) {
     index.has_steps = json.at("steps");
     index.has_video = json.at("video");
     index.has_sound = json.at("sound");
+    // Any other value could be gone through as well.
+    if (!json.at("files").is_array()) {
+      return std::nullopt;
+    }
     for (const Json& file : json.at("files")) {
       index.files.push_back(ToFile(file));
+      if (!IsFileName(index.files.back().name)) {
+        return std::nullopt;
+      }
     }
     index.dropped_pictures = json.at("dropped_pictures");
     index.dropped_sounds = json.at("dropped_sounds");
@@ -92,7 +99,7 @@ std::optional<RecordingIndex> ToIndex(const Json& json) {
 
 std::optional<std::string> WriteIndex(const std::string& folder,
                                       const RecordingIndex& index) {
-  const std::string path = folder + kFileName;
+  const std::string path = folder + "/" + kFileName;
   if (!ReplaceFile(path, ToText(ToJson(index)) + "\n")) {
     return DescribeErrno("write", path);
   }
@@ -100,7 +107,7 @@ std::optional<std::string> WriteIndex(const std::string& folder,
 }
 
 std::optional<RecordingIndex> ReadIndex(const std::string& folder) {
-  const auto text = ReadFile(folder + kFileName);
+  const auto text = ReadFile(folder, kFileName);
   return text ? ToIndex(Json::parse(*text, nullptr, false)) : std::nullopt;
 }
 

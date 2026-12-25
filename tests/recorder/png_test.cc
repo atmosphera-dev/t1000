@@ -6,7 +6,9 @@
 
 #include <cstdint>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "read_video.h"
 #include "samples.h"
@@ -51,6 +53,14 @@ TEST(RecorderPngTest, HashesOnlyThePixels) {
   // The same picture, once with bytes between its rows.
   EXPECT_EQ(HashPixels(Paint(0x123456, 10, 10)),
             HashPixels(PaintAtTheEnd(0x123456, 10, 10)));
+  // The fourth byte of a pixel is not part of the picture.
+  const auto pixels = std::make_shared<std::vector<uint8_t>>(
+      std::vector<uint8_t>{1, 2, 3, 0, 4, 5, 6, 7});
+  const std::shared_ptr<const uint8_t> two(pixels, pixels->data());
+  const auto others = std::make_shared<std::vector<uint8_t>>(
+      std::vector<uint8_t>{1, 2, 3, 9, 4, 5, 6, 8});
+  const std::shared_ptr<const uint8_t> same(others, others->data());
+  EXPECT_EQ(HashPixels({two, 2, 1, 8}), HashPixels({same, 2, 1, 8}));
   EXPECT_NE(HashPixels(Paint(0x123456, 10, 10)),
             HashPixels(Paint(0x123457, 10, 10)));
   EXPECT_NE(HashPixels(Paint(0x123456, 10, 10)),

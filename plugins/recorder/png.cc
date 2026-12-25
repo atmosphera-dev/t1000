@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 
@@ -14,13 +15,16 @@ extern "C" {
 #include <libavutil/sha.h>
 }
 
+#include "allocated.h"
+
 namespace t1000::recorder {
 namespace {
 
 std::string HashParts(
     const std::function<void(const std::function<void(std::string_view)>&)>&
         give_parts) {
-  const std::unique_ptr<AVSHA, decltype(&av_free)> sha(av_sha_alloc(), av_free);
+  const std::unique_ptr<AVSHA, decltype(&av_free)> sha(
+      Allocated(av_sha_alloc()), av_free);
   av_sha_init(sha.get(), 256);
   give_parts([&sha](std::string_view part) {
     av_sha_update(sha.get(), reinterpret_cast<const uint8_t*>(part.data()),
@@ -61,9 +65,9 @@ std::optional<std::string> EncodePng(const Picture& picture) {
   if (!codec || !IsUsable(picture)) {
     return std::nullopt;
   }
-  AVCodecContext* encoder = avcodec_alloc_context3(codec);
-  AVFrame* frame = av_frame_alloc();
-  AVPacket* packet = av_packet_alloc();
+  AVCodecContext* encoder = Allocated(avcodec_alloc_context3(codec));
+  AVFrame* frame = Allocated(av_frame_alloc());
+  AVPacket* packet = Allocated(av_packet_alloc());
   frame->width = encoder->width = picture.width;
   frame->height = encoder->height = picture.height;
   encoder->pix_fmt = AV_PIX_FMT_RGB24;
@@ -94,9 +98,13 @@ std::string HashPixels(const Picture& picture) {
   return HashParts([&picture](const auto& add) {
     add(std::to_string(picture.width) + "x" + std::to_string(picture.height) +
         ":");
+    std::string row(static_cast<size_t>(picture.width) * 4, '\0');
     for (int y = 0; y < picture.height; ++y) {
-      add({reinterpret_cast<const char*>(RowOf(picture, y)),
-           static_cast<size_t>(picture.width) * 4});
+      std::memcpy(row.data(), RowOf(picture, y), row.size());
+      for (size_t unused = 3; unused < row.size(); unused += 4) {
+        row[unused] = 0;
+      }
+      add(row);
     }
   });
 }

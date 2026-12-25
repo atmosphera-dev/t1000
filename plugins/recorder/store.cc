@@ -51,11 +51,23 @@ bool IsMarked(const std::string& folder) {
 
 // Creates the folder, and those it is in, for this user only.
 bool MakeFolders(const fs::path& path) {
-  if (path.empty() || fs::is_directory(path)) {
+  std::error_code not_seen;
+  if (path.empty() || fs::is_directory(path, not_seen)) {
     return true;
   }
   return MakeFolders(path.parent_path()) &&
          (mkdir(path.c_str(), 0700) == 0 || errno == EEXIST);
+}
+
+// The names in a folder; those until |error|, if there was one.
+std::vector<std::string> ListNames(const std::string& folder,
+                                   std::error_code& error) {
+  std::vector<std::string> names;
+  for (fs::directory_iterator item(folder, error), end; !error && item != end;
+       item.increment(error)) {
+    names.push_back(item->path().filename());
+  }
+  return names;
 }
 
 std::string Format(const std::tm& time, const char* format) {
@@ -208,17 +220,13 @@ void Recording::Saw(int64_t time_us) {
 }
 
 void Recording::OnVideo(const VideoStatus& status) {
-  bool is_new = false;
   {
     std::lock_guard lock(mutex_);
     index_.files = status.files;
     index_.dropped_pictures = status.dropped_pictures;
     index_.dropped_sounds = status.dropped_sounds;
-    is_new = status.problem &&
-             std::find(index_.problems.begin(), index_.problems.end(),
-                       *status.problem) == index_.problems.end();
   }
-  if (is_new) {
+  if (status.problem) {
     AddProblem(*status.problem);
   }
   if (status.finished) {
@@ -243,7 +251,11 @@ void Recording::OnHistory(const HistoryStatus& status) {
 void Recording::AddProblem(const std::string& problem) {
   {
     std::lock_guard lock(mutex_);
-    index_.problems.push_back(problem);
+    std::vector<std::string>& known = index_.problems;
+    if (std::find(known.begin(), known.end(), problem) != known.end()) {
+      return;
+    }
+    known.push_back(problem);
   }
   if (on_problem_) {
     on_problem_(problem);
@@ -263,10 +275,15 @@ void Recording::OnWriterDone() {
 }
 
 void Recording::SaveIndex() {
-  std::lock_guard saving(saving_);
-  // If this fails, the disk is full, and the writers say so too. The old index
-  // is still there then.
-  WriteIndex(folder_, index());
+  std::optional<std::string> problem;
+  {
+    std::lock_guard saving(saving_);
+    problem = WriteIndex(folder_, index());
+  }
+  if (problem) {
+    // The old index is still there. This gets into the next one.
+    AddProblem(*problem);
+  }
 }
 
 Store::Started Store::Start(const RecordingOptions& options) const {
@@ -323,8 +340,7 @@ Store::Started Store::Start(const RecordingOptions& options) const {
 std::vector<Store::Entry> Store::List() const {
   std::vector<Entry> entries;
   std::error_code ignored;
-  for (const auto& item : fs::directory_iterator(folder_, ignored)) {
-    const std::string id = item.path().filename();
+  for (const std::string& id : ListNames(folder_, ignored)) {
     const auto folder = Find(id);
     if (!folder) {
       continue;
@@ -360,9 +376,9 @@ std::optional<std::string> Store::Delete(const std::string& id) const {
   }
   // The index goes last: without it, nobody would find the rest again.
   std::error_code error;
-  for (const auto& item : fs::directory_iterator(*folder, error)) {
-    if (!error && item.path().filename() != kIndex + 1) {
-      fs::remove_all(item.path(), error);
+  for (const std::string& name : ListNames(*folder, error)) {
+    if (!error && name != kIndex + 1) {
+      fs::remove_all(*folder + "/" + name, error);
     }
   }
   if (!error) {
@@ -375,8 +391,7 @@ std::optional<std::string> Store::Delete(const std::string& id) const {
 }
 
 std::optional<std::string> Store::Find(const std::string& id) const {
-  if (id.empty() || id.front() == '.' || id.find('/') != std::string::npos ||
-      id.find('\0') != std::string::npos) {
+  if (!IsFileName(id) || id.front() == '.') {
     return std::nullopt;
   }
   const std::string folder = folder_ + "/" + id;

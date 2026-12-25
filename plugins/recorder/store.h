@@ -74,6 +74,7 @@ class Recording {
   void Saw(int64_t time_us);
   void OnVideo(const VideoStatus& status);
   void OnHistory(const HistoryStatus& status);
+  // Tells about it, unless it is known.
   void AddProblem(const std::string& problem);
   // When one of the writers has finished.
   void OnWriterDone();

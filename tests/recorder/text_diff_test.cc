@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,24 @@ std::string Diff(const std::string& before, const std::string& after) {
     text += line;
   }
   return text;
+}
+
+// All that can be left of |text| without the letters of |part|, which are in it
+// in this order.
+std::set<std::string> RemoveInOrder(const std::string& text,
+                                    const std::string& part) {
+  std::set<std::string> left;
+  for (unsigned removed = 0; removed < 1U << text.size(); ++removed) {
+    std::string out;
+    std::string rest;
+    for (size_t i = 0; i < text.size(); ++i) {
+      (removed >> i & 1 ? out : rest) += text[i];
+    }
+    if (out == part) {
+      left.insert(rest);
+    }
+  }
+  return left;
 }
 
 TEST(RecorderTextDiffTest, FindsWhatWentAndCame) {
@@ -69,20 +88,13 @@ TEST(RecorderTextDiffTest, TurnsOneTextIntoTheOther) {
     for (size_t j = 0; j + 1 < diff.size(); j += 2) {
       (diff[j] == '-' ? gone : came) += diff[j + 1];
     }
-    // What stays is the same on both sides.
-    std::string stays_before = before;
-    std::string stays_after = after;
-    for (const char letter : gone) {
-      ASSERT_NE(stays_before.find(letter), std::string::npos);
-      stays_before.erase(stays_before.find(letter), 1);
-    }
-    for (const char letter : came) {
-      ASSERT_NE(stays_after.find(letter), std::string::npos);
-      stays_after.erase(stays_after.find(letter), 1);
-    }
-    std::sort(stays_before.begin(), stays_before.end());
-    std::sort(stays_after.begin(), stays_after.end());
-    ASSERT_EQ(stays_before, stays_after) << before << " " << after;
+    // What stays can be the same on both sides, in the same order.
+    const std::set<std::string> left = RemoveInOrder(before, gone);
+    const std::set<std::string> right = RemoveInOrder(after, came);
+    ASSERT_TRUE(std::any_of(
+        left.begin(), left.end(),
+        [&right](const std::string& text) { return right.contains(text); }))
+        << before << " " << after << " " << diff;
   }
 }
 

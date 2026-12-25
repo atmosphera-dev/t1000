@@ -24,8 +24,12 @@ InputQueue::Added InputQueue::Add(Input input, TimePoint now) {
   Added added;
   if (input.kind == Input::Kind::kSound) {
     samples_ += CountSamples(input.sound);
-    if (samples_ > kMaxSamples) {
-      added.dropped = DropOldest(Input::Kind::kSound);
+    while (samples_ > kMaxSamples) {
+      auto oldest = DropOldest(Input::Kind::kSound);
+      if (!oldest) {
+        break;
+      }
+      added.dropped.push_back(std::move(*oldest));
     }
   } else if (input.kind == Input::Kind::kPicture) {
     Waiting* const newest = FindNewest();
@@ -35,7 +39,9 @@ InputQueue::Added InputQueue::Add(Input input, TimePoint now) {
       return added;
     }
     if (pictures_ >= max_pictures_) {
-      added.dropped = DropOldest(Input::Kind::kPicture);
+      if (auto oldest = DropOldest(Input::Kind::kPicture)) {
+        added.dropped.push_back(std::move(*oldest));
+      }
     }
     ++pictures_;
   } else {

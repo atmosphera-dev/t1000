@@ -51,7 +51,7 @@ class RecorderHistoryTest : public testing::Test {
     return *HistoryReader::Open(folder_.path());
   }
 
-  std::string ReadAll() { return *ReadFile(folder_ / "steps.jsonl"); }
+  std::string ReadAll() { return *ReadFile(folder_.path(), "steps.jsonl"); }
 
   void Append(const std::string& text) {
     std::ofstream(folder_ / "steps.jsonl", std::ios::app) << text;
@@ -291,6 +291,7 @@ TEST_F(RecorderHistoryTest, KeepsNothingFromAPause) {
   step.end_us = 130;
   EXPECT_EQ(history_->AddStep(step), 0U);
   history_->AddEvent(150, "secret", {});
+  history_->AddGap(150, "secret");
   history_->Resume(200);
   // Late, or not over before the end of the pause.
   history_->AddEvent(199, "secret", {});
@@ -359,6 +360,48 @@ TEST_F(RecorderHistoryTest, ReadsNoPictureOutsideItsFolder) {
   const HistoryReader read = Read();
   EXPECT_TRUE(read.ReadPicture(1, When::kAfter));
   EXPECT_FALSE(read.ReadPicture(2, When::kAfter));
+}
+
+TEST_F(RecorderHistoryTest, FollowsNoLinks) {
+  // As if somebody gave the user a recording to look at.
+  Start();
+  Step step = MakeStep(1, "a");
+  step.after = Paint(1);
+  step.result = std::string(100'000, 'x');
+  history_->AddStep(step);
+  history_.reset();
+  const TemporaryFolder outside;
+  const std::string hash = Hash(*EncodePng(step.after));
+  const auto replace = [&](const std::string& name, const std::string& target) {
+    std::filesystem::rename(folder_ / name, outside / target);
+    std::filesystem::create_symlink(outside / target, folder_ / name);
+  };
+  replace("results/1.json", "result");
+  EXPECT_EQ((*Read().ReadStep(1))["result_lost"], true);
+  replace("pictures/" + hash + ".png", "picture");
+  EXPECT_FALSE(Read().ReadPicture(1, When::kAfter));
+  // The directory it is in, too.
+  std::filesystem::remove(folder_ / ("pictures/" + hash + ".png"));
+  std::filesystem::rename(outside / "picture",
+                          folder_ / ("pictures/" + hash + ".png"));
+  EXPECT_TRUE(Read().ReadPicture(1, When::kAfter));
+  replace("pictures", "pictures");
+  EXPECT_FALSE(Read().ReadPicture(1, When::kAfter));
+  replace("steps.jsonl", "steps");
+  EXPECT_TRUE(Read().FindSteps({}).empty());
+  replace("recording.json", "index");
+  EXPECT_FALSE(HistoryReader::Open(folder_.path()));
+}
+
+TEST_F(RecorderHistoryTest, NamesNoVideoOutsideItsFolder) {
+  RecordingIndex index;
+  index.files = {{"video-1.webm", 10, 10, 1000, 2000}};
+  WriteIndex(folder_.path(), index);
+  Append(
+      "{\"kind\":\"step\",\"number\":1,\"start_us\":1500,"
+      "\"video\":{\"file\":\"../x\",\"at_us\":1}}\n");
+  EXPECT_EQ((*Read().ReadStep(1))["video"],
+            (Json{{"file", "video-1.webm"}, {"at_us", 500}}));
 }
 
 TEST_F(RecorderHistoryTest, ReadsNothingWithoutAnIndex) {

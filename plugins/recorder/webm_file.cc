@@ -21,6 +21,8 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include "allocated.h"
+
 namespace t1000::recorder {
 namespace {
 
@@ -220,7 +222,7 @@ WebmFile::Problem WebmFile::OpenPictures(int width,
   if (!codec) {
     return "This system's FFmpeg cannot write VP9: it has no libvpx-vp9.";
   }
-  pictures_.reset(avcodec_alloc_context3(codec));
+  pictures_.reset(Allocated(avcodec_alloc_context3(codec)));
   AVCodecContext& encoder = *pictures_;
   encoder.width = width;
   encoder.height = height;
@@ -258,7 +260,7 @@ WebmFile::Problem WebmFile::OpenPictures(int width,
                            1, sws_getCoefficients(SWS_CS_ITU709), 0, 0, 1 << 16,
                            1 << 16);
 
-  copy_.reset(av_frame_alloc());
+  copy_.reset(Allocated(av_frame_alloc()));
   copy_->width = width;
   copy_->height = height;
   copy_->format = AV_PIX_FMT_BGR0;
@@ -267,7 +269,7 @@ WebmFile::Problem WebmFile::OpenPictures(int width,
     return problem;
   }
 
-  picture_.reset(av_frame_alloc());
+  picture_.reset(Allocated(av_frame_alloc()));
   picture_->width = width;
   picture_->height = height;
   picture_->format = encoder.pix_fmt;
@@ -283,7 +285,7 @@ WebmFile::Problem WebmFile::OpenSound() {
   if (!codec) {
     return "This system's FFmpeg cannot write Opus: it has no libopus.";
   }
-  sound_.reset(avcodec_alloc_context3(codec));
+  sound_.reset(Allocated(avcodec_alloc_context3(codec)));
   sound_->sample_rate = kSoundRate;
   sound_->sample_fmt = AV_SAMPLE_FMT_FLT;
   sound_->time_base = kSamples;
@@ -304,7 +306,7 @@ WebmFile::Problem WebmFile::OpenFile() {
     if (!encoder) {
       continue;
     }
-    *stream = avformat_new_stream(file_.get(), nullptr);
+    *stream = Allocated(avformat_new_stream(file_.get(), nullptr));
     (*stream)->time_base = kMilliseconds;
     if (auto problem =
             Check(avcodec_parameters_from_context((*stream)->codecpar, encoder),
@@ -317,9 +319,9 @@ WebmFile::Problem WebmFile::OpenFile() {
   if (!fd_) {
     return DescribeErrno("create", path_);
   }
-  file_->pb =
-      avio_alloc_context(static_cast<uint8_t*>(av_malloc(kFileBuffer)),
-                         kFileBuffer, 1, &fd_, nullptr, WriteFile, SeekFile);
+  auto* const buffer = static_cast<uint8_t*>(Allocated(av_malloc(kFileBuffer)));
+  file_->pb = Allocated(avio_alloc_context(buffer, kFileBuffer, 1, &fd_,
+                                           nullptr, WriteFile, SeekFile));
   // A cluster goes to the file once it is complete, not when a buffer is full.
   file_->flags |= AVFMT_FLAG_FLUSH_PACKETS;
   // Times are right as they are.
@@ -349,7 +351,7 @@ WebmFile::Problem WebmFile::EncodePicture(int64_t time_us) {
 WebmFile::Problem WebmFile::EncodeSound(
     const std::vector<SoundCutter::Piece>& pieces) {
   for (const SoundCutter::Piece& piece : pieces) {
-    const Owned<AVFrame> frame(av_frame_alloc());
+    const Owned<AVFrame> frame(Allocated(av_frame_alloc()));
     frame->nb_samples = kSoundPiece;
     frame->format = sound_->sample_fmt;
     frame->sample_rate = kSoundRate;
@@ -375,7 +377,7 @@ WebmFile::Problem WebmFile::Encode(AVCodecContext& encoder,
     return problem;
   }
   while (true) {
-    Owned<AVPacket> packet(av_packet_alloc());
+    Owned<AVPacket> packet(Allocated(av_packet_alloc()));
     const int result = avcodec_receive_packet(&encoder, packet.get());
     if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) {
       return WritePackets(false);

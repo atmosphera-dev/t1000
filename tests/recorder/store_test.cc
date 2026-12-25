@@ -295,6 +295,39 @@ TEST_F(RecorderStoreTest, ReportsAProblemAndGoesOn) {
   EXPECT_TRUE(store_.Read(recording->id())->ReadStep(1));
 }
 
+TEST_F(RecorderStoreTest, SaysThatItCannotStartInALockedFolder) {
+  std::filesystem::create_directory(folder_ / "locked");
+  std::filesystem::permissions(folder_ / "locked",
+                               std::filesystem::perms::none);
+  const Store store(folder_ / "locked/t1000/recordings");
+  std::string problem;
+  EXPECT_NO_THROW(problem = store.Start(OnlySteps()).problem);
+  EXPECT_NO_THROW(EXPECT_TRUE(store.List().empty()));
+  std::filesystem::permissions(folder_ / "locked",
+                               std::filesystem::perms::owner_all);
+  EXPECT_EQ(problem,
+            "Cannot create " + store.folder() + ": Permission denied.");
+}
+
+TEST_F(RecorderStoreTest, SaysThatItCannotWriteTheIndex) {
+  std::vector<std::string> told;
+  RecordingOptions options = Everything();
+  options.on_problem = [&told](const std::string& text) {
+    told.push_back(text);
+  };
+  options.on_finished = [&told] { told.emplace_back("finished"); };
+  auto recording = Start(options);
+  const std::string id = recording->id();
+  const std::string index = store_.folder() + "/" + id + "/recording.json";
+  // In the way of the new index.
+  std::filesystem::create_directory(index + ".new");
+  recording->AddPicture(kStart, Paint(1));
+  recording.reset();
+  EXPECT_EQ(told, (std::vector<std::string>{
+                      "Cannot write " + index + ": File exists.", "finished"}));
+  EXPECT_EQ(store_.List()[0].state, Store::State::kInterrupted);
+}
+
 TEST_F(RecorderStoreTest, SaysWhatTheHistoryLacks) {
   auto recording = Start(OnlySteps());
   const std::string id = recording->id();

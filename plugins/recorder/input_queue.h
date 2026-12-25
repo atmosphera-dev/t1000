@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <vector>
 
 #include "picture.h"
 #include "sound.h"
@@ -36,7 +37,7 @@ class InputQueue {
 
   struct Added {
     std::optional<Input> replaced;  // By a newer one of the same tick.
-    std::optional<Input> dropped;   // Too much was waiting.
+    std::vector<Input> dropped;     // Too much was waiting.
   };
   Added Add(Input input, TimePoint now);
 

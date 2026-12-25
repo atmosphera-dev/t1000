@@ -3,12 +3,10 @@
 #include "history.h"
 
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
-#include <fstream>
 #include <utility>
 
 #include "png.h"
@@ -18,7 +16,7 @@
 namespace t1000::recorder {
 namespace {
 
-constexpr char kSteps[] = "/steps.jsonl";
+constexpr char kSteps[] = "steps.jsonl";
 constexpr size_t kMaxResultInLine = 64 * 1024;
 constexpr int64_t kNotOver = std::numeric_limits<int64_t>::max();
 
@@ -154,7 +152,9 @@ void HistoryWriter::AddEvent(int64_t time_us,
 
 void HistoryWriter::AddGap(int64_t time_us, const std::string& what) {
   std::lock_guard lock(mutex_);
-  AddLine({{"kind", "gap"}, {"time_us", time_us}, {"what", what}});
+  if (!IsInBreak(time_us)) {
+    AddLine({{"kind", "gap"}, {"time_us", time_us}, {"what", what}});
+  }
 }
 
 void HistoryWriter::Pause(int64_t time_us) {
@@ -290,7 +290,7 @@ bool HistoryWriter::WritePart(const std::string& directory,
 }
 
 bool HistoryWriter::WriteLine(const Json& line) {
-  const std::string path = folder_ + kSteps;
+  const std::string path = folder_ + "/" + kSteps;
   std::string text;
   if (gap_lines_ > 0) {
     text = ToText({{"kind", "gap"},
@@ -300,20 +300,16 @@ bool HistoryWriter::WriteLine(const Json& line) {
   }
   text += ToText(line) + "\n";
   if (!file_) {
-    file_ = CreatePrivateFile(path);
+    if (OwnedFd file = CreatePrivateFile(path)) {
+      file_.emplace(std::move(file));
+    }
   }
-  if (file_ && WriteAll(file_.get(), text)) {
-    size_ += static_cast<int64_t>(text.size());
+  if (file_ && file_->Append(text)) {
     gap_lines_ = 0;
     return true;
   }
   Report(DescribeErrno("write", path));
   ++gap_lines_;
-  // Takes back what was written of the line.
-  if (file_ && (ftruncate(file_.get(), size_) != 0 ||
-                lseek(file_.get(), size_, SEEK_SET) != size_)) {
-    Report(DescribeErrno("repair", path));
-  }
   return false;
 }
 
@@ -349,17 +345,14 @@ std::optional<HistoryReader> HistoryReader::Open(const std::string& folder) {
 }
 
 HistoryReader::HistoryReader(std::string folder, RecordingIndex index)
-    : folder_(std::move(folder)), index_(std::move(index)) {}
+    : folder_(std::move(folder)),
+      index_(std::move(index)),
+      file_(OpenInside(folder_, kSteps)) {}
 
 void HistoryReader::ReadLines() {
-  std::ifstream file(folder_ + kSteps, std::ios::binary);
-  std::string text;
-  int64_t start = 0;
-  // A last line without an end is still being written, or never will be.
-  while (std::getline(file, text) && !file.eof()) {
-    AddLine(start, text);
-    start += static_cast<int64_t>(text.size()) + 1;
-  }
+  recorder::ReadLines(
+      file_.get(),
+      [this](int64_t start, const std::string& line) { AddLine(start, line); });
 }
 
 void HistoryReader::AddLine(int64_t start, const std::string& text) {
@@ -391,15 +384,13 @@ void HistoryReader::AddLine(int64_t start, const std::string& text) {
 }
 
 Json HistoryReader::ReadLine(const Line& line) const {
-  std::ifstream file(folder_ + kSteps, std::ios::binary);
-  std::string text(line.size, '\0');
-  file.seekg(line.start);
-  file.read(text.data(), static_cast<std::streamsize>(text.size()));
+  const std::string text = ReadAt(file_.get(), line.start, line.size);
   Json json = Json::parse(text, nullptr, false);
   if (!json.is_object()) {
     return Json::object();  // Somebody changed the file.
   }
-  if (line.is_step && !json.contains("video")) {
+  if (line.is_step && !IsFileName(GetText(Get(json, "video"), "file"))) {
+    json.erase("video");
     const Json& start = Get(json, "start_us");
     const auto position = start.is_number_integer()
                               ? FindInVideo(index_.files, start.get<int64_t>())
@@ -415,7 +406,7 @@ Json HistoryReader::ReadWithResult(const Line& line) const {
   Json json = ReadLine(line);
   if (Get(json, "result_in_file") == true) {
     json.erase("result_in_file");
-    const auto text = ReadFile(folder_ + "/results/" + ResultName(line.step));
+    const auto text = ReadFile(folder_, "results/" + ResultName(line.step));
     Json result = text ? Json::parse(*text, nullptr, false) : Json();
     if (!text || result.is_discarded()) {
       json["result_lost"] = true;
@@ -476,7 +467,7 @@ std::optional<std::string> HistoryReader::ReadPicture(uint64_t number,
   if (!IsHash(name)) {
     return std::nullopt;
   }
-  return ReadFile(folder_ + "/pictures/" + name.get<std::string>() + ".png");
+  return ReadFile(folder_, "pictures/" + name.get<std::string>() + ".png");
 }
 
 std::optional<Json> HistoryReader::Compare(uint64_t first,

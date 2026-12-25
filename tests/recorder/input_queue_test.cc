@@ -126,20 +126,33 @@ TEST(RecorderInputQueueTest, DropsTheOldestPicture) {
   InputQueue queue(10, 2);
   queue.Add(At(Input::Kind::kPause, 0), kNow);
   queue.Add(PictureAt(100), kNow);
-  EXPECT_FALSE(queue.Add(PictureAt(200), kNow).dropped);
-  EXPECT_EQ(queue.Add(PictureAt(300), kNow).dropped->time_us, 100'000);
-  EXPECT_EQ(queue.Add(PictureAt(400), kNow).dropped->time_us, 200'000);
+  EXPECT_TRUE(queue.Add(PictureAt(200), kNow).dropped.empty());
+  EXPECT_EQ(queue.Add(PictureAt(300), kNow).dropped.at(0).time_us, 100'000);
+  EXPECT_EQ(queue.Add(PictureAt(400), kNow).dropped.at(0).time_us, 200'000);
   EXPECT_EQ(TakeAll(queue), "P0 p300 p400 ");
 }
 
 TEST(RecorderInputQueueTest, KeepsTenSecondsOfSound) {
   InputQueue queue(10, 2);
   for (int second = 0; second < 10; ++second) {
-    EXPECT_FALSE(queue.Add(SoundAt(second * 1000, kSoundRate), kNow).dropped);
+    EXPECT_TRUE(
+        queue.Add(SoundAt(second * 1000, kSoundRate), kNow).dropped.empty());
   }
-  EXPECT_EQ(queue.Add(SoundAt(10'000, kSoundRate), kNow).dropped->time_us, 0);
+  EXPECT_EQ(queue.Add(SoundAt(10'000, kSoundRate), kNow).dropped.at(0).time_us,
+            0);
   EXPECT_EQ(queue.Take().time_us, 1'000'000);
-  EXPECT_FALSE(queue.Add(SoundAt(11'000, kSoundRate), kNow).dropped);
+  EXPECT_TRUE(queue.Add(SoundAt(11'000, kSoundRate), kNow).dropped.empty());
+}
+
+TEST(RecorderInputQueueTest, KeepsTenSecondsAlsoIfSoundsGetLonger) {
+  InputQueue queue(10, 2);
+  for (int i = 0; i < 100; ++i) {
+    queue.Add(SoundAt(i, kSoundRate / 10), kNow);
+  }
+  for (int i = 0; i < 20; ++i) {
+    queue.Add(SoundAt(100 + i, 2 * kSoundRate), kNow);
+  }
+  EXPECT_EQ(TakeAll(queue), "s115 s116 s117 s118 s119 ");
 }
 
 }  // namespace

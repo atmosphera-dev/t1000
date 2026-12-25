@@ -141,9 +141,8 @@ class HistoryWriter {
   HistoryStatus status_;
 
   // For the writer's thread only.
-  OwnedFd file_;
-  int64_t size_ = 0;        // Of the file, up to the last whole line.
-  uint64_t gap_lines_ = 0;  // Lost since then.
+  std::optional<AppendedFile> file_;
+  uint64_t gap_lines_ = 0;  // Lost since the last line in the file.
   std::map<std::string, std::string> pictures_;  // Pixels to file, by hash.
 
   std::thread thread_;
@@ -203,6 +202,7 @@ class HistoryReader {
 
   std::string folder_;
   RecordingIndex index_;
+  OwnedFd file_;  // With the steps, if there are any.
   std::vector<Line> lines_;
   std::map<uint64_t, size_t> steps_;  // To their place in |lines_|.
   uint64_t last_step_ = 0;

@@ -79,6 +79,20 @@ TEST(RecorderIndexTest, RefusesWhatIsNoIndex) {
   json = ToJson(MakeIndex());
   json["files"][0]["width"] = "wide";
   EXPECT_FALSE(ToIndex(json));
+  for (const Json& files : {Json(), Json::object(), Json(1)}) {
+    json["files"] = files;
+    EXPECT_FALSE(ToIndex(json)) << files;
+  }
+  json["files"] = Json::array();
+  EXPECT_TRUE(ToIndex(json));
+}
+
+TEST(RecorderIndexTest, RefusesVideosOutsideTheFolder) {
+  for (const char* name : {"", ".", "..", "../x", "/etc/passwd", "a/b"}) {
+    Json json = ToJson(MakeIndex());
+    json["files"][0]["name"] = name;
+    EXPECT_FALSE(ToIndex(json)) << name;
+  }
 }
 
 TEST(RecorderIndexTest, SaysWhyItCannotWrite) {

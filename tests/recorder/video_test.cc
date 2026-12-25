@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -322,6 +323,29 @@ TEST_F(RecorderVideoTest, PutsLateSoundBesideItsPictures) {
   for (size_t i = 1; i < packets.size(); ++i) {
     // Times in the file are rounded to milliseconds.
     ASSERT_GE(packets[i], packets[i - 1] - 1) << i;
+  }
+}
+
+TEST_F(RecorderVideoTest, KeepsTheEndOfTheSound) {
+  // Whole pieces for the encoder, and some that are not.
+  for (const int samples : {960, 1920, 961, 1500, 1919}) {
+    const TemporaryFolder folder;
+    VideoOptions options = EncodeAll();
+    options.webm.sound = true;
+    video_ = std::make_unique<VideoWriter>(folder.path(), options);
+    video_->AddPicture(kStart, Paint(0));
+    video_->AddSound(kStart, Beep(samples));
+    End(kStart + kSecond);
+    const ReadVideo read = ReadVideoFile(folder / "video-1.webm");
+    double last_ms = 0;
+    for (const ReadSound& sound : read.sounds) {
+      for (size_t i = 0; i < sound.left.size(); ++i) {
+        if (std::abs(sound.left[i]) > 0.25) {
+          last_ms = static_cast<double>(sound.ms) + static_cast<double>(i) / 48;
+        }
+      }
+    }
+    EXPECT_NEAR(last_ms, samples / 48.0, 1.5) << samples;
   }
 }
 

@@ -117,10 +117,9 @@ void VideoWriter::Add(Input input) {
     ending_ = true;
   }
   added = inputs_.Add(std::move(input), Clock::now());
-  if (added.dropped) {
-    ++(kind == Input::Kind::kPicture ? status_.dropped_pictures
-                                     : status_.dropped_sounds);
-  }
+  (kind == Input::Kind::kPicture ? status_.dropped_pictures
+                                 : status_.dropped_sounds) +=
+      added.dropped.size();
   changed_.notify_all();
 }
 

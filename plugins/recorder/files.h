@@ -3,6 +3,9 @@
 #ifndef T1000_RECORDER_FILES_H_
 #define T1000_RECORDER_FILES_H_
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,8 +47,43 @@ bool WriteAll(int fd, std::string_view bytes);
 // then.
 bool ReplaceFile(const std::string& path, std::string_view bytes);
 
-// Nothing, with errno set, if it cannot be read.
-std::optional<std::string> ReadFile(const std::string& path);
+// A file that only grows, by whole pieces of text.
+class AppendedFile {
+ public:
+  // For an empty file.
+  explicit AppendedFile(OwnedFd file) : file_(std::move(file)) {}
+
+  // False, with errno set, if that did not work. The file then ends where it
+  // did before; if that cannot be done at once, the next call does it first.
+  bool Append(std::string_view text);
+
+ private:
+  OwnedFd file_;
+  int64_t size_ = 0;
+  bool torn_ = false;  // There is part of a text after |size_|.
+};
+
+// Whether |name| is that of a file, and not a path to another folder.
+bool IsFileName(std::string_view name);
+
+// Opens a file in |folder| for reading. Nothing, with errno set, if there is
+// none, or if a link is on the way to it or it is something else, such as a
+// pipe: so whoever made the folder cannot make this read other files, or wait.
+// |folder| itself may be a link.
+OwnedFd OpenInside(const std::string& folder, const std::string& name);
+
+// The content of such a file.
+std::optional<std::string> ReadFile(const std::string& folder,
+                                    const std::string& name);
+
+// Calls |use_line| with every line and where it starts. Leaves out a last one
+// that has no end.
+void ReadLines(int fd,
+               const std::function<void(int64_t start,
+                                        const std::string& line)>& use_line);
+
+// Up to |size| bytes from |start| on; less if there are no more.
+std::string ReadAt(int fd, int64_t start, size_t size);
 
 }  // namespace t1000::recorder
 
