@@ -27,6 +27,10 @@ const FILES: &str = "<!doctype html><title>Files</title><h1>Files</h1>
 <script>file.onchange=async()=>{const one=file.files[0];
 got.textContent='Got '+one.name+' with '+await one.text()}</script>";
 
+const PRIVATE: &str = "<!doctype html><title>Yours</title>
+<button onclick=\"box.select();document.execCommand('copy')\">Copy it</button>
+<a href=/private.csv>Statement</a><textarea id=box>";
+
 const OPENER: &str = "<!doctype html><title>Opener</title>
 <button onclick=\"window.open('/welcome?you')\">Open</button>";
 
@@ -45,6 +49,12 @@ pub fn answer(path: &str) -> (&'static str, String) {
         "/shop" => SHOP.to_owned(),
         "/files" => FILES.to_owned(),
         "/opener" => OPENER.to_owned(),
+        "/private" => format!("{PRIVATE}{SECRET}</textarea>"),
+        "/private.csv" => {
+            let headers = "Content-Type: text/csv\r\n\
+                           Content-Disposition: attachment; filename=statement.csv\r\n";
+            return (headers, SECRET.to_owned());
+        }
         "/ticker" => TICKER.to_owned(),
         "/report.csv" => {
             let headers = "Content-Type: text/csv\r\n\

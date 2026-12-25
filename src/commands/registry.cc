@@ -201,8 +201,11 @@ class CommandRegistry::State final
          {"duration_ms", std::chrono::duration_cast<std::chrono::milliseconds>(
                              core_->Now() - call.started)
                              .count()}}};
-    Tell(event, call.guard->MayBeTold(), result.error ? "error" : "result",
-         result.error ? ErrorJson(*result.error) : result.value);
+    const bool may_be_told = call.guard->MayBeTold() && !answer.is_private;
+    // People hear what it was. The caller may get less.
+    const CommandResult& told = may_be_told ? result : answer;
+    Tell(event, may_be_told, told.error ? "error" : "result",
+         told.error ? ErrorJson(*told.error) : told.value);
     call.guard->AddEvents(result);
     call.done(result);
   }

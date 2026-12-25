@@ -20,6 +20,8 @@
 namespace t1000 {
 namespace {
 
+const Caller kPerson{"Ann", CallerKind::kPerson};
+
 using std::chrono::hours;
 using std::chrono::seconds;
 using Calls = std::vector<std::string>;
@@ -864,10 +866,10 @@ TEST_F(SessionManagerTest, HasFilesForOpenSessionsOnly) {
   EXPECT_EQ(FilesOf(session), files);
   EXPECT_NE(FilesOf(other), files);
   files->WriteClipboard({{{"text/plain", "x"}}, ""});
-  EXPECT_TRUE(FilesOf(other)->ReadClipboard().formats.empty());
+  EXPECT_TRUE(FilesOf(other)->ReadClipboard(kPerson).contents->formats.empty());
   CloseSession(session);
   EXPECT_FALSE(FilesOf(session));
-  EXPECT_TRUE(files->ReadClipboard().formats.empty());
+  EXPECT_TRUE(files->ReadClipboard(kPerson).contents->formats.empty());
 }
 
 TEST_F(SessionManagerTest, TellsWhatPagesAskFor) {
@@ -910,7 +912,7 @@ TEST_F(SessionManagerTest, LimitsTheDownloadsOfASession) {
   requests->OnDownload(fake(0).views.at(0), "key", {});
   EXPECT_TRUE(requests->OnDownloadBytes("key", 0, "abc"));
   EXPECT_FALSE(requests->OnDownloadBytes("key", 3, "d"));
-  EXPECT_EQ(FilesOf(session)->ListDownloads().at(0).failure,
+  EXPECT_EQ(FilesOf(session)->ListDownloads(kPerson).at(0).failure,
             DownloadFailure::kTooLarge);
 }
 
@@ -920,11 +922,11 @@ TEST_F(SessionManagerTest, APickerEndsWithItsTab) {
   const EngineViewId view = fake(0).views.at(0);
   fake(0).requests()->OnFilePicker(view, 1, {}, [](const auto&) {});
   const auto files = FilesOf(session);
-  ASSERT_EQ(files->ListPickers().size(), 1u);
-  EXPECT_EQ(files->ListPickers()[0].tab, tab);
+  ASSERT_EQ(files->ListPickers(kPerson).size(), 1u);
+  EXPECT_EQ(files->ListPickers(kPerson)[0].tab, tab);
   CloseTab(tab);
   EndView(0, view);
-  EXPECT_TRUE(files->ListPickers().empty());
+  EXPECT_TRUE(files->ListPickers(kPerson).empty());
 }
 
 // Closing for lack of use.

@@ -129,7 +129,7 @@ TEST_F(FileCommandsTest, ReadsAndWritesTheClipboard) {
             Json({{"text", "a"}, {"html", "<b>a</b>"}}));
   ClipboardContents picture;
   picture.formats["image/png"] = "x";
-  EXPECT_EQ(DescribeClipboard(picture).value,
+  EXPECT_EQ(DescribeClipboard({&picture, false}).value,
             Json({{"formats", {"image/png"}}}));
 }
 

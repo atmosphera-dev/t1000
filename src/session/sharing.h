@@ -13,6 +13,7 @@
 
 #include "session/caller.h"
 #include "session/journal.h"
+#include "session/periods.h"
 
 namespace t1000 {
 
@@ -123,7 +124,7 @@ class Sharing {
 
  private:
   struct Session {
-    uint64_t period = 0;  // Odd while there is a blindfold.
+    uint64_t period = 0;  // See session/periods.h.
     bool blindfold_by_person = false;
 
     HelpState help = HelpState::kNone;

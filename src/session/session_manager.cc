@@ -57,6 +57,7 @@ struct Tab {
   std::map<uint64_t, NavigationDone> requests;  // Those not completed yet.
   uint64_t latest_request = 0;
   uint64_t title_document = 0;
+  uint64_t title_period = 0;  // In which the engine told it.
   std::string title;
   std::vector<CloseDone> closers;
   PageTree page;
@@ -80,6 +81,7 @@ struct Tab {
 struct Popup {
   std::string handle;
   EngineViewId opener = 0;
+  uint64_t period = 0;  // In which the page opened it.
 };
 
 struct Session {
@@ -601,9 +603,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     void OnTitleChanged(EngineViewId view,
                         uint64_t document,
                         const std::string& title) override {
-      ForTab(view, [&](State&, Session& session, Tab& tab) {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
         tab.title_document = document;
         tab.title = title;
+        tab.title_period = state.PeriodOf(session.handle);
         session.input->Changed(view);
       });
     }
@@ -687,6 +690,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   std::shared_ptr<SessionFiles> MakeFiles(const std::string& handle) {
     SessionFiles::Callbacks callbacks;
+    callbacks.period = [weak = weak_from_this(), handle] {
+      const auto state = weak.lock();
+      return state ? state->PeriodOf(handle) : 0;
+    };
     callbacks.notice = [weak = weak_from_this(), handle](PageNotice notice) {
       if (const auto state = weak.lock()) {
         state->AnnounceNotice(handle, std::move(notice));
@@ -1014,6 +1021,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Popup& popup = session.popups[id];
     popup.handle = NewPopupHandle();
     popup.opener = tab.view;
+    popup.period = PeriodOf(session.handle);
     popups_[popup.handle] = {session.handle, id};
     SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
     event.tab = tab.handle;
@@ -1194,6 +1202,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     return tab.page.document() < LatestPage(tab);
   }
 
+  // Whether the title is that of the page we would tell about, not of one
+  // before.
+  static bool HasTitle(const Tab& tab) {
+    return tab.title_document ==
+           std::max(tab.page.document(), tab.loaded_document);
+  }
+
   // The root of the page, or nothing if only a page before it is here.
   static NodePlace RootNow(const Tab& tab) {
     return IsPageBefore(tab) ? NodePlace() : tab.page.Root();
@@ -1313,8 +1328,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     static const PageTree kNothing;
     const PageTree& page = IsPageBefore(tab) ? kNothing : tab.page;
     SnapshotHeader header;
-    if (tab.title_document ==
-        std::max(tab.page.document(), tab.loaded_document)) {
+    if (HasTitle(tab)) {
       header.title = tab.title;
     }
     header.tab = tab.handle;
@@ -1429,7 +1443,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       SessionEvent event = EventOf(SessionEvent::Kind::kPopupEnded, session);
       event.tab = session.tabs.at(found->second.opener).handle;
       event.popup = found->second.handle;
-      Announce(std::move(event));
+      const uint64_t opened = found->second.period;
+      event.period = PeriodToTell({opened, opened}, PeriodOf(session.handle));
+      Post(std::move(event));
     }
     ForgetPopup(session, id);
   }
@@ -1538,10 +1554,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Report(done, std::move(result));
   }
 
+  uint64_t PeriodOf(const std::string& session) const {
+    return period_ ? period_(session) : 0;
+  }
+
   void Announce(SessionEvent event) {
-    if (period_) {
-      event.period = period_(event.session);
-    }
+    event.period = PeriodOf(event.session);
+    Post(std::move(event));
+  }
+
+  void Post(SessionEvent event) {
     core_->Post([weak = weak_from_this(), event = std::move(event)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->observers_) {
@@ -1554,9 +1576,6 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   void AnnounceNotice(const std::string& session, PageNotice notice) {
-    if (period_) {
-      notice.period = period_(session);
-    }
     core_->Post([weak = weak_from_this(), session, notice = std::move(notice)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->notice_observers_) {
@@ -1607,7 +1626,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     info.state = session.state;
     info.protection = session.protection;
     for (const auto& [view, tab] : session.tabs) {
-      info.tabs.push_back({tab.handle, tab.state, tab.title});
+      info.tabs.push_back({tab.handle, tab.state, tab.title,
+                           !HasTitle(tab) && IsBlindfolded(tab.title_period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

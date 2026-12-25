@@ -19,6 +19,8 @@
 namespace t1000 {
 namespace {
 
+const Caller kPerson{"Ann", CallerKind::kPerson};
+
 // A page whose title is what |body| logs, with "|" between.
 std::string LoggingPage(const std::string& body) {
   return "<!doctype html><title>ready</title><style>body{margin:0}</style>"
@@ -418,7 +420,7 @@ TEST_F(InputTest, APressOpensAFilePicker) {
   Pending<bool> answered;
   manager_->GetFiles(session_, [done = answered.Function()](
                                    const std::shared_ptr<SessionFiles>& files) {
-    done(files && !files->AnswerPicker(1, {{"a.txt", "", "content"}}));
+    done(files && !files->AnswerPicker(kPerson, 1, {{"a.txt", "", "content"}}));
   });
   EXPECT_TRUE(answered.Get());
   ExpectLog("a.txt");

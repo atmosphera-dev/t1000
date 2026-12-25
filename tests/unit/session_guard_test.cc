@@ -439,6 +439,32 @@ TEST_F(SessionGuardRulesTest, SomeCallersGetNoEvents) {
   EXPECT_EQ(EventsWith(Call("wait", tab, "recorder")), Names{});
 }
 
+TEST_F(SessionGuardRulesTest, NewsThatAPluginPassesOnAreNotLost) {
+  CommandDefinition command;
+  command.name = "pass.on";
+  command.description = "Calls download.read for the caller.";
+  command.schema = *ParseJson(R"({"type":"object","properties":{
+      "tab":{"type":"string"},"works":{"type":"boolean"}},
+      "additionalProperties":false})");
+  command.handler = [this](const CommandCall& call, const CommandDone& reply) {
+    const bool works = call.parameters["works"];
+    registry_->Call(
+        "pass", call.caller, works ? "download.list" : "download.read",
+        works ? Json{{"session", session_}}
+              : Json{{"session", session_}, {"download", 9}},
+        [this, reply](const CommandResult& result) {
+          services.sharing->Note(session_, 0, {"second.event", tab_, {}});
+          reply(result);
+        });
+  };
+  ASSERT_FALSE(registry_->Register(command));
+  for (const bool works : {false, true}) {
+    Happen("first.event");
+    EXPECT_EQ(EventsWith(Ask("pass.on", {{"tab", tab_}, {"works", works}})),
+              (Names{"first.event", "second.event"}));
+  }
+}
+
 TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
   // Somebody else has loaded a page before.
   CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});

@@ -33,6 +33,7 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/after_blindfold_test.cc
   unit/api_access_test.cc
   unit/api_client_test.cc
   unit/api_connection_test.cc
@@ -70,6 +71,7 @@ add_executable(t1000_core_tests
   unit/page_snapshot_test.cc
   unit/page_text_test.cc
   unit/page_tree_test.cc
+  unit/periods_test.cc
   unit/picked_files_test.cc
   unit/picture_test.cc
   unit/plugin_host_test.cc

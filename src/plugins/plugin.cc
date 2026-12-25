@@ -66,17 +66,22 @@ std::string Quote(std::string_view text) {
 // Fills |error| from a JSON object as described at T1000_ERROR.
 bool ReadError(const Json& json, CommandError& error) {
   for (const auto& [key, value] : json.items()) {
-    if (key != "code" && key != "message" && key != "details") {
+    if (key != "code" && key != "message" && key != "details" &&
+        key != "events") {
       return false;
     }
   }
   const Json code = json.value("code", Json());
   const Json message = json.value("message", Json());
+  // They are in an error that the plugin got from a call and passes on.
+  const Json events = json.value("events", Json());
   if (!code.is_string() || !IsWord(code.get<std::string>()) ||
-      !message.is_string() || message == "") {
+      !message.is_string() || message == "" ||
+      !(events.is_null() || events.is_array())) {
     return false;
   }
   error = {code, message, json.value("details", Json())};
+  error.events = events;
   return true;
 }
 

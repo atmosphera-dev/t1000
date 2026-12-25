@@ -84,47 +84,78 @@ bool IsFormatName(const std::string& name) {
 
 SessionFiles::SessionFiles(uint64_t download_limit, Callbacks callbacks)
     : callbacks_(std::move(callbacks)),
-      downloads_(download_limit),
+      downloads_(download_limit, callbacks_.period),
       clipboard_{{ClipboardBuffer::kCopyPaste, {}},
                  {ClipboardBuffer::kSelection, {}}} {}
 
-bool SessionFiles::RemoveDownload(DownloadId download) {
+std::vector<DownloadInfo> SessionFiles::ListDownloads(
+    const Caller& caller) const {
+  std::vector<DownloadInfo> list = downloads_.List();
+  std::erase_if(list, [&caller](const DownloadInfo& info) {
+    return !MayFind(caller, info.periods);
+  });
+  return list;
+}
+
+DownloadChunk SessionFiles::ReadDownload(const Caller& caller,
+                                         DownloadId download,
+                                         uint64_t offset,
+                                         uint64_t size) const {
+  if (!Finds(caller, download)) {
+    return {.error = ReadDownloadError::kUnknownDownload, .bytes = ""};
+  }
+  return downloads_.Read(download, offset, size);
+}
+
+bool SessionFiles::RemoveDownload(const Caller& caller, DownloadId download) {
+  if (!Finds(caller, download)) {
+    return false;
+  }
   if (const auto running = downloads_.Cancel(download)) {
     TellDownloadEnded(*running);
   }
   return downloads_.Remove(download);
 }
 
-std::vector<PickerInfo> SessionFiles::ListPickers() const {
+std::vector<PickerInfo> SessionFiles::ListPickers(const Caller& caller) const {
   std::vector<PickerInfo> list;
   for (const auto& [id, picker] : pickers_) {
-    list.push_back(picker.info);
+    if (MayFind(caller, picker.info.periods)) {
+      list.push_back(picker.info);
+    }
   }
   return list;
 }
 
 std::optional<PickerError> SessionFiles::AnswerPicker(
+    const Caller& caller,
     PickerId picker,
     std::vector<UploadFile> files) {
-  const auto found = pickers_.find(picker);
-  if (found == pickers_.end()) {
+  const Picker* const found = FindPicker(caller, picker);
+  if (!found) {
     return PickerError::kUnknownPicker;
   }
   Details details = DescribeFiles(files);
   const PickedFilesResult picked =
-      MakePickedFiles(found->second.info.offer.kind, std::move(files));
+      MakePickedFiles(found->info.offer.kind, std::move(files));
   if (!picked.error) {
     TakePicker(picker, "answered", std::move(details)).answer(picked.files);
   }
   return picked.error;
 }
 
-bool SessionFiles::RefusePicker(PickerId picker) {
-  if (!pickers_.contains(picker)) {
+bool SessionFiles::RefusePicker(const Caller& caller, PickerId picker) {
+  if (!FindPicker(caller, picker)) {
     return false;
   }
   TakePicker(picker, "refused").answer(std::nullopt);
   return true;
+}
+
+ClipboardView SessionFiles::ReadClipboard(const Caller& caller) const {
+  const Buffer& buffer = clipboard_.at(ClipboardBuffer::kCopyPaste);
+  return {MayFind(caller, buffer.periods) ? &buffer.contents : nullptr,
+          IsPrivate(buffer.periods)};
 }
 
 std::optional<ClipboardError> SessionFiles::WriteClipboard(
@@ -138,7 +169,8 @@ std::optional<ClipboardError> SessionFiles::WriteClipboard(
     return ClipboardError::kTooLarge;
   }
   if (!ended_) {
-    SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents));
+    const uint64_t now = callbacks_.period();
+    SetClipboard(ClipboardBuffer::kCopyPaste, std::move(contents), {now, now});
   }
   return std::nullopt;
 }
@@ -168,6 +200,7 @@ void SessionFiles::End() {
   pickers_.clear();
   for (auto& [name, buffer] : clipboard_) {
     buffer.contents = {};
+    buffer.periods = {};
     ++buffer.version;
   }
 }
@@ -237,7 +270,8 @@ void SessionFiles::OnFilePicker(EngineViewId view,
     return answer(std::nullopt);
   }
   Picker& picker = pickers_[++last_picker_];
-  picker.info = {last_picker_, TabOf(view), offer};
+  const uint64_t now = callbacks_.period();
+  picker.info = {last_picker_, TabOf(view), offer, {now, now}};
   picker.view = view;
   picker.request = request;
   picker.answer = std::move(answer);
@@ -270,6 +304,9 @@ bool SessionFiles::OnClipboardOffer(EngineViewId view,
     }
     return false;
   }
+  if (arrivals_++ == 0) {
+    arriving_since_ = callbacks_.period();
+  }
   arriving_ += offer.size;
   return true;
 }
@@ -277,28 +314,29 @@ bool SessionFiles::OnClipboardOffer(EngineViewId view,
 void SessionFiles::OnClipboardWrite(EngineViewId view,
                                     const ClipboardOffer& offer,
                                     ClipboardContents contents) {
-  arriving_ -= offer.size;
+  const Periods periods = EndArrival(offer);
   if (ended_) {
     return;
   }
   if (offer.buffer == ClipboardBuffer::kCopyPaste) {
-    Tell("clipboard.written", TabOf(view), DescribeOffer(offer));
+    Tell("clipboard.written", TabOf(view), DescribeOffer(offer), periods);
   }
-  SetClipboard(offer.buffer, std::move(contents));
+  SetClipboard(offer.buffer, std::move(contents), periods);
 }
 
 void SessionFiles::OnClipboardLost(const ClipboardOffer& offer) {
-  arriving_ -= offer.size;
+  EndArrival(offer);
 }
 
 void SessionFiles::OnClipboardRead(EngineViewId view,
                                    ClipboardBuffer buffer,
                                    const std::string& format) {
-  const ClipboardContents& contents = Clipboard(buffer);
-  const auto found = contents.formats.find(format);
-  if (found != contents.formats.end()) {
+  const Buffer& source = clipboard_.at(buffer);
+  const auto found = source.contents.formats.find(format);
+  if (found != source.contents.formats.end()) {
     Tell("clipboard.read", TabOf(view),
-         {{"format", format}, {"size", std::to_string(found->second.size())}});
+         {{"format", format}, {"size", std::to_string(found->second.size())}},
+         source.periods);
   }
 }
 
@@ -324,7 +362,29 @@ std::string SessionFiles::TabOf(EngineViewId view) const {
 void SessionFiles::Tell(std::string_view kind,
                         const std::string& tab,
                         Details details) {
-  callbacks_.notice({std::string(kind), tab, std::move(details)});
+  callbacks_.notice(
+      {std::string(kind), tab, std::move(details), callbacks_.period()});
+}
+
+void SessionFiles::Tell(std::string_view kind,
+                        const std::string& tab,
+                        Details details,
+                        const Periods& periods) {
+  callbacks_.notice({std::string(kind), tab, std::move(details),
+                     PeriodToTell(periods, callbacks_.period())});
+}
+
+bool SessionFiles::Finds(const Caller& caller, DownloadId download) const {
+  const auto periods = downloads_.PeriodsOf(download);
+  return periods && MayFind(caller, *periods);
+}
+
+const SessionFiles::Picker* SessionFiles::FindPicker(const Caller& caller,
+                                                     PickerId picker) const {
+  const auto found = pickers_.find(picker);
+  return found != pickers_.end() && MayFind(caller, found->second.info.periods)
+             ? &found->second
+             : nullptr;
 }
 
 bool SessionFiles::AfterStep(const std::string& download, bool worked) {
@@ -341,7 +401,7 @@ void SessionFiles::TellDownloadEnded(const DownloadInfo& info) {
   if (info.failure) {
     details["reason"] = FailureName(*info.failure);
   }
-  Tell("download.ended", info.tab, std::move(details));
+  Tell("download.ended", info.tab, std::move(details), info.periods);
 }
 
 SessionFiles::Picker SessionFiles::TakePicker(PickerId id,
@@ -352,16 +412,25 @@ SessionFiles::Picker SessionFiles::TakePicker(PickerId id,
   pickers_.erase(found);
   details["picker"] = std::to_string(id);
   details["state"] = state;
-  Tell("filepicker.ended", picker.info.tab, std::move(details));
+  Tell("filepicker.ended", picker.info.tab, std::move(details),
+       picker.info.periods);
   return picker;
 }
 
 void SessionFiles::SetClipboard(ClipboardBuffer name,
-                                ClipboardContents contents) {
+                                ClipboardContents contents,
+                                const Periods& periods) {
   Buffer& buffer = clipboard_.at(name);
   buffer.contents = std::move(contents);
+  buffer.periods = periods;
   ++buffer.version;
   callbacks_.clipboard_changed();
+}
+
+Periods SessionFiles::EndArrival(const ClipboardOffer& offer) {
+  arriving_ -= offer.size;
+  --arrivals_;
+  return {arriving_since_, callbacks_.period()};
 }
 
 }  // namespace t1000

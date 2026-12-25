@@ -202,7 +202,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `download.remove` | `session`, `download` | |
 | `files.answer` | `session`, `picker`, `files`: a list of `name`, `text` or `base64`, `type`? | `next` |
 | `files.refuse` | `session`, `picker` | |
-| `clipboard.read` | `session` | `text`, `html`, or `empty` |
+| `clipboard.read` | `session` | `text`, `html`, or `empty`; for an agent only `private` and `note` if it was copied under a blindfold |
 | `clipboard.write` | `session`, `text`, `html`? | |
 | `help.ask` | `session`, `reason` | As `help.status`. For agents |
 | `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |
@@ -275,6 +275,13 @@ all calls, whoever makes them. For calls through this API, `plugin` is `api`, an
 Most events also have a `number`, which counts the events of their session. While a
 session has a blindfold, only clients of the kind `person` get the events about its
 pages; these have no `number`. Agents get what is left.
+
+What a session keeps from under a blindfold stays hidden from agents when that is over:
+downloads, what was copied, file pickers and popups. An event about a call by a person
+who gets such a thing has `hidden` instead of the result for them.
+
+T1000 believes a client that says it is a person. So do not give the API's token, or
+the account that T1000 runs as, to an agent that must not see what a blindfold hides.
 
 For an agent, the result of a call with a `session`, `tab` or `popup` can also have
 `events`, a list of what happened in the session since its last call, each with `event`

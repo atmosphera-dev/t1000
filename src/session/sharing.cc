@@ -294,7 +294,7 @@ void Sharing::EndSession(const std::string& handle, JournalEvent event) {
 }
 
 bool Sharing::Blindfolded(const Session& session) {
-  return session.period % 2 == 1;
+  return IsBlindfolded(session.period);
 }
 
 bool Sharing::HelpIsOpen(const Session& session) {
@@ -327,9 +327,8 @@ void Sharing::EndHelp(const std::string& handle,
                       JournalEvent event) {
   session.help = state;
   // There was a blindfold in the meantime, or all the time.
-  session.hidden =
-      session.taken_period && (*session.taken_period % 2 == 1 ||
-                               *session.taken_period != session.period);
+  session.hidden = session.taken_period &&
+                   IsPrivate({*session.taken_period, session.period});
   journals_->Add(handle, std::move(event));
   session.end_entry = journals_->Last(handle);
 }
