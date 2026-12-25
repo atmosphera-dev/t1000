@@ -502,6 +502,38 @@ TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
   EXPECT_EQ(moved.value()["events"][0]["status"], 404);
 }
 
+TEST_F(SessionGuardRulesTest, ALoadJustBeforeANavigationIsNews) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  // The load ends when the call has come and the page has not been left yet.
+  // Its event is written down only after the call has begun.
+  CallAnswer answer;
+  registry_->Call("mcp", kAgent, "tab.goto",
+                  {{"tab", tab_}, {"url", "http://c/"}}, answer.Function());
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 404);
+  Run();
+  Load("Mine");
+  ASSERT_EQ(answer.value()["status"], 200);
+  ASSERT_EQ(EventsWith(answer), Names{"page.loaded"});
+  EXPECT_EQ(answer.value()["events"][0]["status"], 404);
+}
+
+TEST_F(SessionGuardRulesTest, ALateAnswerDoesNotBringBackWhoHasLeft) {
+  CallAnswer late;
+  registry_->Call(
+      "mcp", kAgent, "wait",
+      {{"session", session_}, {"until", "event"}, {"event", "second.event"}},
+      late.Function());
+  Run();
+  Happen("first.event");
+  LetGoOf(services, kAgent);
+  Happen("second.event");
+  ASSERT_TRUE(late);
+  EXPECT_EQ(EventsWith(late), Names{});
+  Happen("third.event");
+  // It would be told of the third one if it were still known.
+  EXPECT_EQ(EventsWith(Ask("help.status", {{"session", session_}})), Names{});
+}
+
 TEST_F(SessionGuardRulesTest, ClosingIsNoNewsForWhoCloses) {
   const CallAnswer tab = Ask("tab.close", {{"tab", tab_}});
   Engine().OnViewClosed(1, "closed");

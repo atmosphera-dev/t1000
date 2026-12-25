@@ -25,6 +25,8 @@ struct JournalEvent {
   // A blindfold hides an event from agents, because it may tell about the page
   // or about a person's input. True for one that says nothing of the kind.
   bool always_visible = false;
+  // Which load it tells of, or 0. Not told, see NavigationResult.
+  uint64_t load = 0;
 };
 
 struct JournalEntry {

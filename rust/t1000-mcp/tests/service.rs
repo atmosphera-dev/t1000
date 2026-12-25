@@ -445,6 +445,10 @@ async fn a_blindfold_hides_what_the_person_does() {
     assert!(!heard.contains(SECRET), "{heard}");
     assert!(!heard.contains("account"), "{heard}");
     assert!(heard.contains("help.given-back"), "{heard}");
+    // The plugin does not hear its own answers, which hold all the others.
+    let again = agent.heard().await;
+    assert!(!again.contains("\"command\":\"person.heard\""), "{again}");
+    assert!(!again.contains("\"result\":{\"heard\""), "{again}");
     t1000.stop().await;
     let log = home.log();
     assert!(log.contains("agents can connect"), "{log}");

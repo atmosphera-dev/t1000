@@ -997,9 +997,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       session.input->Changed(tab.view);
       WatchForSilence(session, tab);
     }
+    const bool is_told =
+        status != kNavigationAborted && tab.state == LifeState::kOpen;
+    const uint64_t load = is_told ? NewId() : 0;
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
+      result.load = load;
       result.outcome = ChooseOutcome(status, request < tab.latest_request);
       result.status = status;
       result.document = document;
@@ -1009,7 +1013,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       Report(found->second, std::move(result));
       tab.requests.erase(found);
     }
-    if (status != kNavigationAborted && tab.state == LifeState::kOpen) {
+    if (is_told) {
       SessionEvent event;
       event.kind = status == kNavigationCrashed
                        ? SessionEvent::Kind::kTabCrashed
@@ -1017,6 +1021,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       event.session = session.handle;
       event.tab = tab.handle;
       event.status = status;
+      event.load = load;
       Announce(std::move(event));
     }
     if (status != kNavigationCrashed) {
