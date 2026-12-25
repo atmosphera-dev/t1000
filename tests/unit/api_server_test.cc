@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -202,6 +203,26 @@ TEST_F(ApiServerTest, TellsTheCoreWhoHasLeft) {
     journal_.Add("answered nobody");
   });
   EXPECT_TRUE(journal_.WaitFor("answered nobody"));
+}
+
+TEST_F(ApiServerTest, StartsTheCallsOfAClientBeforeItHasLeft) {
+  Start();
+  UnixTestClient client(socket());
+  client.SayHello("a");
+  // The core is busy until the server has seen both the call and the end.
+  std::promise<void> go_on;
+  core_.queue()->Post([&go_on] { go_on.get_future().wait(); });
+  client.Send(Request(1, "test.hold"));
+  client.Leave();
+  UnixTestClient other(socket());
+  other.SayHello("b");
+  other.Ask(Request(1, "hello"));  // The server answers this without the core.
+  go_on.set_value();
+  EXPECT_TRUE(journal_.WaitFor("a #1 left"));
+  EXPECT_TRUE(journal_.WaitFor("held"));
+  const std::vector<std::string> lines = journal_.Lines();
+  EXPECT_LT(std::find(lines.begin(), lines.end(), "held"),
+            std::find(lines.begin(), lines.end(), "a #1 left"));
 }
 
 TEST_F(ApiServerTest, RefusesMessagesThatAreTooLong) {

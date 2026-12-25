@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "api/live.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <variant>
 #include <vector>
@@ -256,7 +257,7 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
   };
   host.has_room = [this, label] {
     const Client* const holder = Find(label);
-    return holder && holder->lent.size() < kMaxLent;
+    return holder && HasRoom(*holder);
   };
   host.sent = [this, label, id, local = client.local](uint64_t number,
                                                       const PictureSize& size) {
@@ -272,6 +273,7 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
       sizes.emplace_back(number, size);
     }
   };
+  host.dropped = [this] { ContinueAllSoon(); };
   host.ended = [this, label, id] {
     if (Client* const holder = Find(label)) {
       EndSubscription(*holder, id);
@@ -348,6 +350,9 @@ void LiveTabs::EndSubscription(Client& client, uint64_t id) {
     return;
   }
   const auto input = client.inputs.find(found->second.session);
+  if (found->second.stream->IsMaking()) {
+    ContinueAllSoon();
+  }
   client.subscriptions.erase(found);
   if (input != client.inputs.end()) {
     input->second->LetGoInOrder();
@@ -372,6 +377,25 @@ void LiveTabs::FlushNotes() {
       input->FlushNotes();
     }
   }
+}
+
+bool LiveTabs::HasRoom(const Client& client) {
+  if (!client.self.local) {
+    return true;  // Nothing is lent.
+  }
+  const size_t being_made = std::count_if(
+      client.subscriptions.begin(), client.subscriptions.end(),
+      [](const auto& entry) { return entry.second.stream->IsMaking(); });
+  return client.lent.size() + being_made < kMaxLent;
+}
+
+void LiveTabs::ContinueAllSoon() {
+  // Not now, as this may come from one of the streams.
+  services_.core->Post([weak = weak_from_this()] {
+    if (const auto live = weak.lock()) {
+      live->ContinueAll();
+    }
+  });
 }
 
 void LiveTabs::ContinueAll() {

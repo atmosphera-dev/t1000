@@ -48,10 +48,12 @@ constexpr CharacterPlace kCharacterPlaces[] = {
 
 // What the key at |code| types on a US keyboard, or 0.
 char UsCharacter(std::string_view code) {
-  if (code.size() == 4 && code.starts_with("Key")) {
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(code[3])));
+  if (code.size() == 4 && code.starts_with("Key") && code[3] >= 'A' &&
+      code[3] <= 'Z') {
+    return static_cast<char>(code[3] - 'A' + 'a');
   }
-  if (code.size() == 6 && code.starts_with("Digit")) {
+  if (code.size() == 6 && code.starts_with("Digit") && code[5] >= '0' &&
+      code[5] <= '9') {
     return code[5];
   }
   const auto* const found =

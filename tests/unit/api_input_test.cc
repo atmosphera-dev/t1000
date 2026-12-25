@@ -87,27 +87,28 @@ TEST(ReadLiveInputTest, IgnoresKeysThatItDoesNotKnow) {
 class InputNotesTest : public testing::Test {
  protected:
   void Press(int x, int y, int to_x, int to_y, int clicks = 1) {
-    notes_.Add(1,
+    notes_.Add(1, "t1",
                TabInput(HoldButton{{x, y}, MouseButton::kLeft, true, clicks}));
-    notes_.Add(1, TabInput(PointAt{{to_x, to_y}}));
-    notes_.Add(1, TabInput(HoldButton{
-                      {to_x, to_y}, MouseButton::kLeft, false, clicks}));
+    notes_.Add(1, "t1", TabInput(PointAt{{to_x, to_y}}));
+    notes_.Add(
+        1, "t1",
+        TabInput(HoldButton{{to_x, to_y}, MouseButton::kLeft, false, clicks}));
   }
   void Key(const std::string& name, bool types = false, uint64_t period = 1) {
     KeyEvent key;
     key.name = name;
     key.types = types;
     key.key.character = types ? 'x' : 0;
-    notes_.Add(period, TabInput(key));
+    notes_.Add(period, "t1", TabInput(key));
     key.down = false;
-    notes_.Add(period, TabInput(key));
+    notes_.Add(period, "t1", TabInput(key));
   }
   void Hold(bool down) {
     KeyEvent key;
     key.key.windows_code = 17;
     key.name = "Control";
     key.down = down;
-    notes_.Add(1, TabInput(key));
+    notes_.Add(1, "t1", TabInput(key));
   }
   Lines Written() {
     notes_.Flush();
@@ -116,9 +117,13 @@ class InputNotesTest : public testing::Test {
 
   Lines written_;
   InputNotes notes_{[this](uint64_t period,
+                           const std::string& tab,
                            const std::string& kind,
                            std::map<std::string, std::string> details) {
     std::string line = std::to_string(period) + " " + kind;
+    if (tab != "t1") {
+      line += " in " + tab;
+    }
     for (const auto& [name, value] : details) {
       line += " " + name + "=" + value;
     }
@@ -139,7 +144,7 @@ TEST_F(InputNotesTest, PutsLettersTogether) {
   for (const char* letter : {"h", "i", " ", "\u00e9"}) {
     Key(letter, true);
   }
-  notes_.Add(1, TabInput(TypeText{"\u4f60"}));
+  notes_.Add(1, "t1", TabInput(TypeText{"\u4f60"}));
   Key("Enter");
   Key("Backspace");
   Key("Backspace");
@@ -162,18 +167,39 @@ TEST_F(InputNotesTest, NamesWhatIsHeld) {
 }
 
 TEST_F(InputNotesTest, AddsUpAScroll) {
-  notes_.Add(1, TabInput(TurnWheel{{1, 1}, 0, 100, ""}));
-  notes_.Add(1, TabInput(PointAt{{2, 2}}));
-  notes_.Add(1, TabInput(TurnWheel{{2, 2}, 5, -30, ""}));
-  notes_.Add(1, PasteText{"p"});
+  notes_.Add(1, "t1", TabInput(TurnWheel{{1, 1}, 0, 100, ""}));
+  notes_.Add(1, "t1", TabInput(PointAt{{2, 2}}));
+  notes_.Add(1, "t1", TabInput(TurnWheel{{2, 2}, 5, -30, ""}));
+  notes_.Add(1, "t1", PasteText{"p"});
   EXPECT_EQ(Written(),
             (Lines{"1 input.scroll down=70 right=5", "1 input.paste text=p"}));
+}
+
+TEST_F(InputNotesTest, AddsUpFarScrolls) {
+  for (int i = 0; i < 3000; ++i) {
+    notes_.Add(1, "t1", TabInput(TurnWheel{{1, 1}, 0, 1'000'000, ""}));
+  }
+  EXPECT_EQ(Written(), Lines{"1 input.scroll down=3000000000 right=0"});
 }
 
 TEST_F(InputNotesTest, NeverMixesPeriods) {
   Key("a", true, 1);
   Key("b", true, 2);
   EXPECT_EQ(Written(), (Lines{"1 input.type text=a", "2 input.type text=b"}));
+}
+
+TEST_F(InputNotesTest, NeverMixesTabs) {
+  notes_.Add(1, "t1", TabInput(TypeText{"a"}));
+  notes_.Add(1, "t2", TabInput(TypeText{"b"}));
+  EXPECT_EQ(Written(),
+            (Lines{"1 input.type text=a", "1 input.type in t2 text=b"}));
+}
+
+TEST_F(InputNotesTest, ForgetsWhatIsHeld) {
+  Hold(true);
+  notes_.LetGo();
+  Press(1, 2, 1, 2);
+  EXPECT_EQ(Written(), Lines{"1 input.click x=1 y=2"});
 }
 
 // With the queue of the session behind it.
@@ -286,6 +312,43 @@ TEST_F(LiveInputTest, AddsUpTheWheelWithItsFractions) {
   EXPECT_EQ(Noted(), Lines{R"(input.scroll {"down":"6","right":"0"})"});
 }
 
+TEST_F(LiveInputTest, AWheelThatWaitsDoesNotTurnTooFar) {
+  Pointer("move", 1);  // On its way, so the rest waits.
+  for (int i = 0; i < 3000; ++i) {
+    Send("input.wheel",
+         {{"picture", 1}, {"x", 1}, {"y", 0}, {"right", 1e6}, {"down", -1e6}},
+         false);
+  }
+  Run();
+  EXPECT_EQ(Sent(),
+            (Lines{"move 1,0", "move 1,0", "wheel 1,0 by 1000000,-1000000"}));
+}
+
+TEST_F(LiveInputTest, NamesTheTabOfEachText) {
+  Type("a", "KeyA");
+  AcceptInput();
+  const std::string first = tab_;
+  const CallAnswer opened = Ask("tab.open", {{"session", session_}});
+  Engine().OnViewReady(2);
+  Engine().OnViewGeometry(2, 1);
+  Engine().OnNavigationComplete(2, 1, document_, 200);
+  Run();
+  tab_ = opened.value()["tab"];
+  Draw(1280, 800, 1, 1);
+  id_ = Watch(ann_);
+  Type("b", "KeyB");
+  AcceptInput(2);
+  Pass(seconds(1));
+  Lines texts;
+  for (const Event& event : emitted_) {
+    if (event.name == "input.type") {
+      texts.push_back(std::string(event.data["tab"] == first ? "1" : "2") +
+                      " " + event.data["text"].get<std::string>());
+    }
+  }
+  EXPECT_EQ(texts, (Lines{"1 a", "2 b"}));
+}
+
 TEST_F(LiveInputTest, CommandKeysTypeNothing) {
   Key("down", "Control", "ControlLeft");
   Type("a", "KeyA");
@@ -358,6 +421,32 @@ TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
   EXPECT_FALSE(failures_[0]["message"].empty());
   // The key may have arrived all the same, so it goes up like the button.
   EXPECT_EQ(Sent(), (Lines{"key down 65 l", "key up 65 l", "up 1,0 left x1"}));
+}
+
+TEST_F(LiveInputTest, LetsGoOfAKeyWhoseReleaseWasLost) {
+  Key("down", "Control", "ControlLeft");
+  EXPECT_EQ(Sent(), Lines{"key down 17 C"});
+  Key("up", "Control", "ControlLeft");  // Nobody accepts it.
+  Pass(seconds(30));
+  EXPECT_EQ(Sent(), (Lines{"key up 17", "key up 17"}));
+  Type("a", "KeyA");
+  EXPECT_EQ(Sent(), (Lines{"key down 65", "char 97", "key up 65"}));
+  EXPECT_EQ(Noted(), Lines{R"(input.type {"text":"a"})"});
+}
+
+TEST_F(LiveInputTest, LetsGoOfAKeyWhoseReleaseMetAnotherPage) {
+  Key("down", "Control", "ControlLeft");
+  Sent();
+  Key("up", "Control", "ControlLeft");
+  Engine().OnInputDone(1, ++accepted_, "retired");
+  Load("Another page");
+  Draw(1280, 800);
+  Sent();
+  Pointer("down", 1);
+  Pointer("up", 1);
+  EXPECT_EQ(Sent(), (Lines{"move 1,0", "down 1,0 left x1 l", "move 1,0 l",
+                           "up 1,0 left x1"}));
+  EXPECT_EQ(Noted(), Lines{R"(input.click {"x":"1","y":"0"})"});
 }
 
 TEST_F(LiveInputTest, ACommandWaitsForTheInputBeforeIt) {

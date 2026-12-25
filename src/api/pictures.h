@@ -77,6 +77,8 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
     // The client has a picture less to look at, or it has one more.
     std::function<bool()> has_room;
     std::function<void(uint64_t number, const PictureSize& size)> sent;
+    // The picture that was being made is not sent.
+    std::function<void()> dropped;
     // The tab is gone. May destroy the stream.
     std::function<void()> ended;
   };
@@ -97,6 +99,8 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
   void AskForNext();
   // Something that the host tells may have changed.
   void Continue();
+  // Whether a picture is on its way that may be sent.
+  bool IsMaking() const { return making_; }
 
  private:
   // From now on the newest picture there is counts as new again.

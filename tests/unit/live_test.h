@@ -73,8 +73,12 @@ class LiveTest : public SessionCommandTest {
 
   std::map<std::string, Lines> said_;
   std::vector<Json> failures_;
-  const std::shared_ptr<LiveTabs> live_ =
-      LiveTabs::Create(services, *events_, core_);
+  // Pictures are made on |background| from now on. For the start of a test.
+  void MakePicturesOn(std::shared_ptr<TaskQueue> background) {
+    live_ = LiveTabs::Create(services, *events_, std::move(background));
+  }
+
+  std::shared_ptr<LiveTabs> live_ = LiveTabs::Create(services, *events_, core_);
 };
 
 }  // namespace t1000

@@ -321,12 +321,15 @@ class ApiServer::State final : private ApiHost {
     }
     OnSubscribed();
     if (caller) {
-      core_->Post([live = live_, tell = caller_gone_, gone = *caller] {
-        if (live) {
-          live->Forget(gone);
-        }
-        tell(gone);
-      });
+      core_->Post(
+          [core = core_, live = live_, tell = caller_gone_, gone = *caller] {
+            if (live) {
+              live->Forget(gone);
+            }
+            // Behind the calls that the client has made last, which the
+            // registry has just put into the queue.
+            core->Post([tell, gone] { tell(gone); });
+          });
     }
     EndIfDone();
   }

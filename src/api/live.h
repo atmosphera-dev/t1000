@@ -113,7 +113,12 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
   void EndSubscription(Client& client, uint64_t id);
   // The session that the parameters of a command name, or "".
   std::string SessionIn(const Json& parameters) const;
+  // Whether the client may get another picture in shared memory. Those that are
+  // being made count, or several subscriptions would go beyond the limit.
+  static bool HasRoom(const Client& client);
   void ContinueAll();
+  // A picture that counted has not been sent.
+  void ContinueAllSoon();
   void FlushNotes();
 
   const SessionServices services_;

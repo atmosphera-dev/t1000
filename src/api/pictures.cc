@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <string_view>
@@ -22,6 +23,8 @@ namespace t1000 {
 namespace {
 
 constexpr int kMaxRate = 60;
+// Until another try if a picture could not be made.
+constexpr std::chrono::seconds kRetryPause(1);
 
 CommandError BadParameter(const std::string& field, std::string message) {
   return {"bad-parameters", std::move(message), {{"field", field}}};
@@ -351,7 +354,13 @@ void PictureStream::Made(const MadePicture& made, uint64_t period) {
   if (host_.period() != period) {
     // It may show what the client must not see.
     Follow();
-  } else if (made.message) {
+    host_.dropped();
+  } else if (!made.message) {
+    // There was no memory or no file for it, which may be better soon.
+    Follow();
+    not_before_ = core_->Now() + kRetryPause;
+    host_.dropped();
+  } else {
     ++last_number_;
     --asked_;
     if (last_size_ != made.size) {

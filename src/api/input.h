@@ -59,13 +59,16 @@ class InputNotes {
  public:
   // |kind| is an event like "input.click".
   using Write = std::function<void(uint64_t period,
+                                   const std::string& tab,
                                    const std::string& kind,
                                    std::map<std::string, std::string> details)>;
 
   explicit InputNotes(Write write) : write_(std::move(write)) {}
 
-  // Something has got through that was sent in |period| (see Sharing).
-  void Add(uint64_t period, const LiveAction& action);
+  // Something has got through to |tab| that was sent in |period| (see Sharing).
+  void Add(uint64_t period, const std::string& tab, const LiveAction& action);
+  // Nothing is held any more, although nobody has let go of it.
+  void LetGo();
   // Writes what may still go on.
   void Flush();
 
@@ -80,10 +83,11 @@ class InputNotes {
 
   const Write write_;
   uint64_t period_ = 0;
+  std::string tab_;
   std::string kind_;  // "" if there is nothing to write.
   std::map<std::string, std::string> details_;
-  int right_ = 0;  // Of a wheel.
-  int down_ = 0;
+  int64_t right_ = 0;  // Of a wheel.
+  int64_t down_ = 0;
   int times_ = 0;  // Of a key.
   std::set<std::string> held_;
   std::map<MouseButton, ViewPoint> pressed_;
@@ -134,6 +138,8 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   void Fail(const Item& item, const CommandResult& problem, bool drops_others);
   // Knows about keys that only the ones held before give their meaning.
   LiveAction Resolve(LiveAction action);
+  // A key or a button is up again.
+  void Released(const LiveAction& action);
   void LetGo();
 
   const SessionServices services_;
@@ -143,7 +149,8 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   std::deque<Item> waiting_;
   bool busy_ = false;
   bool advancing_ = false;
-  // What the client holds: keys by their native code, and buttons.
+  // What the client holds: keys by their native code, and buttons. Until their
+  // release has got through.
   std::map<int, KeyInput> held_keys_;
   std::set<MouseButton> held_buttons_;
   bool alt_graph_ = false;
@@ -151,7 +158,6 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   double rest_right_ = 0;
   double rest_down_ = 0;
   InputNotes notes_;
-  std::string noted_tab_;  // What |notes_| are about.
   uint64_t notes_added_ = 0;
 };
 

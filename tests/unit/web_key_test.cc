@@ -50,6 +50,7 @@ INSTANTIATE_TEST_SUITE_P(
                     Case{"Shift", "ShiftRight", 16, 62, 0, 0},
                     Case{"Control", "ControlRight", 17, 105, 0, 0},
                     Case{"7", "Numpad7", 103, 79, '7', '7'},
+                    Case{"+", "NumpadAdd", 107, 86, '+', '+'},
                     Case{"Home", "Numpad7", 36, 79, 0, 0},
                     // A French keyboard: "a" is where a US one has "q", and
                     // Digit2 types an accent.
@@ -67,6 +68,15 @@ TEST(KeyFromWebTest, IgnoresWhatIsNoKey) {
   for (const char* key : {"", "Dead", "Process", "Unidentified", "AltGraph",
                           "Control+a", "\U0001f600", "\n"}) {
     EXPECT_FALSE(KeyFromWeb(key, "KeyA")) << key;
+  }
+}
+
+TEST(KeyFromWebTest, IgnoresACodeThatNoKeyHas) {
+  const auto key = KeyFromWeb("a", "");
+  for (const char* code : {"Key\t", "Key1", "Key\xe4", "Digit\n", "DigitA"}) {
+    const auto same = KeyFromWeb("a", code);
+    ASSERT_TRUE(same) << code;
+    EXPECT_EQ(same->native_code, key->native_code) << code;
   }
 }
 

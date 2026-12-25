@@ -25,6 +25,10 @@ constexpr int kMaxSlip = 3;
 // More than any page has, and still far from the limits of an int.
 constexpr double kMaxDistance = 1e6;
 
+double LimitDistance(double distance) {
+  return std::clamp(distance, -kMaxDistance, kMaxDistance);
+}
+
 CommandError BadParameter(const std::string& field, std::string message) {
   return {"bad-parameters", std::move(message), {{"field", field}}};
 }
@@ -141,7 +145,7 @@ Read ReadWheel(const Json& parameters, const FindPicture& find) {
   }
   const Place& place = std::get<Place>(read);
   const auto distance = [&place](double pixels) {
-    return std::clamp(pixels * place.scale, -kMaxDistance, kMaxDistance);
+    return LimitDistance(pixels * place.scale);
   };
   return ScrollBy{place.point, distance(*right), distance(*down)};
 }
@@ -192,6 +196,12 @@ const Input* As(const LiveAction& action) {
   return input ? std::get_if<Input>(input) : nullptr;
 }
 
+bool IsRelease(const LiveAction& action) {
+  const auto* const key = As<KeyEvent>(action);
+  const auto* const button = As<HoldButton>(action);
+  return (key && !key->down) || (button && !button->down);
+}
+
 constexpr uint32_t kCommandKeys = kControlHeld | kAltHeld | kMetaHeld;
 
 bool HoldsCommandKey(const std::map<int, KeyInput>& held) {
@@ -229,10 +239,13 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
   return ReadText(parameters, method == "input.paste");
 }
 
-void InputNotes::Add(uint64_t period, const LiveAction& action) {
-  if (period != period_) {
+void InputNotes::Add(uint64_t period,
+                     const std::string& tab,
+                     const LiveAction& action) {
+  if (period != period_ || tab != tab_) {
     Flush();
     period_ = period;
+    tab_ = tab;
   }
   if (const auto* const button = As<HoldButton>(action)) {
     AddPointer(*button);
@@ -257,9 +270,16 @@ void InputNotes::Flush() {
     details_["times"] = std::to_string(times_);
   }
   if (!kind_.empty()) {
-    write_(period_, std::exchange(kind_, ""), std::exchange(details_, {}));
+    write_(period_, tab_, std::exchange(kind_, ""),
+           std::exchange(details_, {}));
   }
-  right_ = down_ = times_ = 0;
+  right_ = down_ = 0;
+  times_ = 0;
+}
+
+void InputNotes::LetGo() {
+  held_.clear();
+  pressed_.clear();
 }
 
 void InputNotes::AddPointer(const HoldButton& button) {
@@ -359,12 +379,13 @@ LiveInput::LiveInput(const SessionServices& services,
       session_(session),
       send_(std::move(send)),
       notes_([this](uint64_t period,
+                    const std::string& tab,
                     const std::string& kind,
                     std::map<std::string, std::string> details) {
         details["by"] = caller_.label;
         details["by_kind"] = "person";
         services_.sharing->Note(session_, period,
-                                {kind, noted_tab_, std::move(details)});
+                                {kind, tab, std::move(details)});
       }) {}
 
 void LiveInput::Add(uint64_t subscription,
@@ -385,8 +406,9 @@ void LiveInput::Add(uint64_t subscription,
       }
       if (wheel && earlier_wheel) {
         earlier_wheel->point = wheel->point;
-        earlier_wheel->right += wheel->right;
-        earlier_wheel->down += wheel->down;
+        earlier_wheel->right =
+            LimitDistance(earlier_wheel->right + wheel->right);
+        earlier_wheel->down = LimitDistance(earlier_wheel->down + wheel->down);
         ++last.messages;
         return;
       }
@@ -480,12 +502,9 @@ LiveAction LiveInput::Resolve(LiveAction action) {
     return wheel.right == 0 && wheel.down == 0 ? LiveAction(NoInput())
                                                : LiveAction(TabInput(wheel));
   }
-  if (const auto* const button = As<HoldButton>(action)) {
-    if (button->down) {
-      held_buttons_.insert(button->button);
-    } else {
-      held_buttons_.erase(button->button);
-    }
+  if (const auto* const button = As<HoldButton>(action);
+      button && button->down) {
+    held_buttons_.insert(button->button);
   }
   auto* const key = As<KeyEvent>(action);
   if (!key) {
@@ -498,8 +517,6 @@ LiveAction LiveInput::Resolve(LiveAction action) {
   }
   if (key->down) {
     held_keys_[key->key.native_code] = key->key;
-  } else {
-    held_keys_.erase(key->key.native_code);
   }
   key->types = key->key.character != 0 && !HoldsCommandKey(held_keys_);
   return action;
@@ -532,9 +549,11 @@ void LiveInput::Done(const Item& item,
                      const InputResult& result) {
   busy_ = false;
   if (!result.error) {
+    if (IsRelease(item.action)) {
+      Released(item.action);
+    }
     if (caller_.kind == CallerKind::kPerson) {
-      noted_tab_ = item.tab;
-      notes_.Add(period, item.action);
+      notes_.Add(period, item.tab, item.action);
       const uint64_t added = ++notes_added_;
       services_.core->PostDelayed(kQuiet, [weak = weak_from_this(), added] {
         const auto input = weak.lock();
@@ -573,6 +592,8 @@ void LiveInput::Fail(const Item& item,
     }
     std::erase_if(waiting_, [](const Item& other) { return !other.task; });
     LetGo();
+  } else if (IsRelease(item.action)) {
+    LetGo();  // Or it would stay down, and nobody would let go of it again.
   } else if (is_move) {
     return;  // The next one is as good.
   }
@@ -584,12 +605,21 @@ void LiveInput::Fail(const Item& item,
   }
 }
 
+void LiveInput::Released(const LiveAction& action) {
+  if (const auto* const key = As<KeyEvent>(action)) {
+    held_keys_.erase(key->key.native_code);
+  } else if (const auto* const button = As<HoldButton>(action)) {
+    held_buttons_.erase(button->button);
+  }
+}
+
 void LiveInput::LetGo() {
   if (!held_keys_.empty() || !held_buttons_.empty()) {
     held_keys_.clear();
     held_buttons_.clear();
     services_.manager->ReleaseInput(session_, InputCaller(caller_));
   }
+  notes_.LetGo();
   alt_graph_ = false;
 }
 

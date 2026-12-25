@@ -107,6 +107,55 @@ TEST_F(LiveTabsTest, DoesNotLendOnTheWebSocket) {
   EXPECT_EQ(Said(kPerson).size(), 5u);
 }
 
+// Pictures take a while to be made.
+class SlowPicturesTest : public LiveTest {
+ protected:
+  void SetUp() override {
+    MakePicturesOn(slow_);
+    OpenTab();
+    GoTo("A page");
+    Draw(1280, 800);
+  }
+  void WatchFourTimes(const LiveClient& client) {
+    for (int i = 0; i < 4; ++i) {
+      Watch(client);
+    }
+  }
+  // All that are being made now are ready.
+  void Finish() {
+    slow_->RunDue();
+    Run();
+  }
+
+  const std::shared_ptr<TaskQueue> slow_ = std::make_shared<TaskQueue>();
+};
+
+TEST_F(SlowPicturesTest, LendsAtMostThreeToAllSubscriptions) {
+  const LiveClient ann = Client(kPerson);
+  WatchFourTimes(ann);
+  Finish();
+  Finish();
+  EXPECT_EQ(Said(kPerson).size(), 3u);
+  Do(ann, "pictures.release", {{"subscription", 1}, {"picture", 1}});
+  Finish();
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+}
+
+TEST_F(SlowPicturesTest, ASubscriptionThatEndsLeavesItsRoomToTheOthers) {
+  const LiveClient ann = Client(kPerson);
+  WatchFourTimes(ann);
+  Do(ann, "pictures.unsubscribe", {{"subscription", 2}});
+  Finish();
+  Finish();
+  EXPECT_EQ(Said(kPerson).size(), 3u);
+}
+
+TEST_F(SlowPicturesTest, OnlyFilesAreCounted) {
+  WatchFourTimes(Client(kPerson, false));
+  Finish();
+  EXPECT_EQ(Said(kPerson).size(), 4u);
+}
+
 TEST_F(LiveTabsTest, OnlyPeopleSeeUnderABlindfold) {
   OpenTab();
   GoTo("A page");

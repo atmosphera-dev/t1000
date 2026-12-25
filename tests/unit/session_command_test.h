@@ -137,7 +137,7 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   }
 
   // The tab shows a gray picture of its page, of this many pixels.
-  void Draw(int width, int height, double scale = 1) {
+  void Draw(int width, int height, double scale = 1, size_t stream = 0) {
     PictureInfo info;
     info.document = document_;
     info.sequence = ++pictures_;
@@ -145,7 +145,7 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     info.height = height;
     info.stride = static_cast<size_t>(width) * 4;
     info.scale = scale;
-    engine->sessions.at(0)->streams.at(0)->OnPicture(
+    engine->sessions.at(0)->streams.at(stream)->OnPicture(
         info, [](uint8_t* pixels, size_t size) {
           std::fill_n(pixels, size, uint8_t{0x80});
           return true;
@@ -154,10 +154,10 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   }
 
   // The engine accepts all input until no more comes.
-  void AcceptInput() {
+  void AcceptInput(EngineViewId view = 1) {
     auto& inputs = engine->sessions.at(0)->inputs;
     while (accepted_ < inputs.size()) {
-      Engine().OnInputDone(1, ++accepted_, "accepted");
+      Engine().OnInputDone(view, ++accepted_, "accepted");
       Run();
     }
   }

@@ -4,6 +4,7 @@
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -182,11 +183,12 @@ class PictureStreamTest : public testing::Test {
     host.period = [this] { return period_; };
     host.has_room = [this] { return has_room_; };
     host.sent = [this](uint64_t number, const PictureSize&) { sent_ = number; };
+    host.dropped = [this] { ++dropped_; };
     host.ended = [this] { stream_.reset(); };
     PictureOptions options;
     options.rate = rate;
     stream_ = std::make_shared<PictureStream>(queue_, queue_, feed_, options,
-                                              false, 1, host);
+                                              local_, 1, host);
     stream_->Start();
     queue_->RunDue();
   }
@@ -213,9 +215,11 @@ class PictureStreamTest : public testing::Test {
   const std::shared_ptr<TabFeed> feed_ = std::make_shared<TabFeed>("t");
   std::optional<uint64_t> period_ = 0;
   bool has_room_ = true;
+  bool local_ = false;
   std::shared_ptr<PictureStream> stream_;
   uint64_t sequence_ = 0;
   uint64_t sent_ = 0;
+  int dropped_ = 0;
   std::vector<std::string> got_;
 };
 
@@ -323,6 +327,7 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   host.period = [this] { return period_; };
   host.has_room = [] { return true; };
   host.sent = [](uint64_t, const PictureSize&) {};
+  host.dropped = [this] { ++dropped_; };
   stream_ = std::make_shared<PictureStream>(queue_, slow, feed_,
                                             PictureOptions(), false, 1, host);
   stream_->Start();
@@ -331,6 +336,7 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   slow->RunDue();
   queue_->RunDue();
   EXPECT_EQ(Got(), Lines{});
+  EXPECT_EQ(dropped_, 1);
   // Over again. The page is still the same, so its picture may be seen now.
   period_ = 2;
   Pass(milliseconds(100));
@@ -338,6 +344,37 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   slow->RunDue();
   queue_->RunDue();
   EXPECT_EQ(Got(), (Lines{"sent", "sent"}));
+}
+
+// Nobody can open a file as long as this lives.
+class NoMoreFiles {
+ public:
+  NoMoreFiles() {
+    getrlimit(RLIMIT_NOFILE, &before_);
+    const rlimit none{0, before_.rlim_max};
+    setrlimit(RLIMIT_NOFILE, &none);
+  }
+  NoMoreFiles(const NoMoreFiles&) = delete;
+  NoMoreFiles& operator=(const NoMoreFiles&) = delete;
+  ~NoMoreFiles() { setrlimit(RLIMIT_NOFILE, &before_); }
+
+ private:
+  rlimit before_;
+};
+
+TEST_F(PictureStreamTest, TriesAgainLaterIfAPictureCannotBeMade) {
+  Draw(20);
+  local_ = true;
+  {
+    const NoMoreFiles none;
+    Start();
+    Pass(std::chrono::seconds(3));
+  }
+  EXPECT_EQ(Got(), Lines{});
+  EXPECT_EQ(dropped_, 2) << "with a pause between them";
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 20", "picture 20"}));
+  EXPECT_EQ(sent_, 1u);
 }
 
 TEST_F(PictureStreamTest, SaysAtOnceThatTheTabIsGone) {
