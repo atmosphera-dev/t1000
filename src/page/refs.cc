@@ -45,8 +45,9 @@ bool ElementRefs::StillThere(const PageTree& tree, Element& element) {
 }
 
 ElementRefs::Look ElementRefs::LookOf(const PageNode& node) {
-  return {node.name,        node.value,   node.states,   node.checked,
-          node.restriction, node.invalid, node.selected, node.number};
+  return {node.role,    node.level,    node.name,       node.placeholder,
+          node.value,   node.states,   node.checked,    node.restriction,
+          node.invalid, node.selected, node.scrollable, node.number};
 }
 
 void ElementRefs::Follow(const PageTree& tree) {

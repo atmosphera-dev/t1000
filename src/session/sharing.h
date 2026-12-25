@@ -45,7 +45,8 @@ struct HelpInfo {
   std::string helper;  // Who has it, or had it at the end.
   // Once it is over: what happened from the time it was first taken.
   std::vector<JournalEntry> actions;
-  uint64_t actions_dropped = 0;  // More than the journal keeps.
+  // How many entries of that time the journal no longer has.
+  uint64_t actions_dropped = 0;
   // A blindfold hides some of it, or may do so.
   bool actions_hidden = false;
 };
@@ -69,7 +70,7 @@ class Sharing {
   // the page comes into being or is asked for, and pass it on with that.
   uint64_t Period(const std::string& session) const;
   // Whether |caller| may see now what belongs to |period|. For agents, not if
-  // there has been a blindfold since.
+  // there has been a blindfold since, also after the end of the session.
   bool MayHandOver(const Caller& caller,
                    const std::string& session,
                    uint64_t period) const;
@@ -144,6 +145,8 @@ class Sharing {
 
   const std::shared_ptr<SessionJournals> journals_;
   std::map<std::string, Session> sessions_;
+  // The last period of each ended session that had a blindfold.
+  std::map<std::string, uint64_t> ended_periods_;
 };
 
 }  // namespace t1000

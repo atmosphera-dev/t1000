@@ -56,6 +56,9 @@ class WaitingPageTest : public testing::Test {
   }
 
   void TearDown() override {
+    if (!core_) {
+      return;  // The wrong Alloy.
+    }
     Get<bool>([&](auto done) { manager_->Shutdown([done] { done(true); }); });
     OnCore([&] { waits_.reset(); });
     core_->Stop();

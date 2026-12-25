@@ -260,7 +260,11 @@ class Waits::State final : public std::enable_shared_from_this<State> {
       manager_->StopFollowing(found->second.options.tab,
                               *found->second.follower);
     }
-    core_->Post([state = shared_from_this(), wait = std::move(found->second)] {
+    core_->Post([weak = weak_from_this(), wait = std::move(found->second)] {
+      const auto state = weak.lock();
+      if (!state) {
+        return;
+      }
       WaitResult result = wait.result;
       // A blindfold may have started since.
       if (!state->MaySee(wait)) {

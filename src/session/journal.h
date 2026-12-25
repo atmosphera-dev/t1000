@@ -55,7 +55,8 @@ class SessionJournals {
   explicit SessionJournals(std::shared_ptr<TaskQueue> core);
 
   // It is told of every later entry in a task of its own, in the order of the
-  // entries. It must not block, and may use the journals.
+  // entries, as long as the journals exist. It must not block, and may use the
+  // journals.
   void AddObserver(JournalObserver observer);
 
   // Does nothing if the session has ended.

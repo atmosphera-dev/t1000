@@ -123,7 +123,8 @@ enum class PageError {
 struct ReadPageResult {
   std::optional<PageError> error;
   std::string text;  // See page/snapshot.h.
-  // Grows with every change of the tab's page. 0 if there is no page yet.
+  // Grows with every change of the tab's page. 0 while there is no page, also
+  // between one page and the next.
   uint64_t page_state = 0;
 };
 
@@ -207,6 +208,8 @@ struct SessionEvent {
   Kind kind = Kind::kSessionEnded;
   std::string session;
   std::string tab;  // Empty for kSessionEnded.
+  // In which it happened, see SessionManager::StampEvents().
+  uint64_t period = 0;
   // For kPageLoaded, as in NavigationResult: a negative one is an error.
   int status = 0;
   // For kTabEnded and kSessionEnded:

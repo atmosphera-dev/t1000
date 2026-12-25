@@ -59,8 +59,11 @@ std::optional<SharingError> Sharing::Check(const Caller& caller,
 }
 
 uint64_t Sharing::Period(const std::string& handle) const {
-  const Session* const session = Find(handle);
-  return session ? session->period : 0;
+  if (const Session* const session = Find(handle)) {
+    return session->period;
+  }
+  const auto ended = ended_periods_.find(handle);
+  return ended == ended_periods_.end() ? 0 : ended->second;
 }
 
 bool Sharing::MayHandOver(const Caller& caller,
@@ -216,7 +219,7 @@ HelpInfo Sharing::Help(const Caller& caller, const std::string& handle) const {
     return entry.number > session->end_entry || entry.event.always_visible;
   });
   info.actions_dropped =
-      std::min(page.dropped, session->end_entry - session->taken_entry);
+      std::min(page.dropped, session->end_entry - 1 - session->taken_entry);
   info.actions_hidden = session->hidden;
   if (Check(caller, handle, SessionUse::kSee)) {
     info.actions_hidden |= RemoveHidden(page.entries) > 0;
@@ -256,6 +259,12 @@ JournalPage Sharing::ReadJournal(const Caller& caller,
 }
 
 void Sharing::EndSession(const std::string& handle, JournalEvent event) {
+  if (const Session* const session = Find(handle);
+      session && session->period > 0) {
+    // A blindfold ends with the session, so what it hid stays hidden.
+    ended_periods_[handle] =
+        Blindfolded(*session) ? session->period + 1 : session->period;
+  }
   sessions_.erase(handle);
   journals_->End(handle, std::move(event));
 }

@@ -1298,6 +1298,28 @@ TEST_F(PageFollowingTest, EndsWithTheTab) {
   Pass(seconds(5));  // Its timer does nothing.
 }
 
+TEST_F(PageFollowingTest, WhoStopsLeavesNoTraceForReaders) {
+  Load(1);
+  PageUpdate early = Page(1, 1, "A");
+  early.frames[0].loaded = false;
+  Send(early);
+  manager_->StopFollowing(tab_, Follow());
+  Pass(seconds(5));
+  EXPECT_FALSE(Read()) << "a reader still waits for all of the page";
+}
+
+TEST_F(PageFollowingTest, ShowsNothingAfterTheManagerWasDestroyed) {
+  Load(1);
+  Send(Page(1, 1, "A"));
+  bool called = false;
+  manager_->FollowPage(
+      tab_, [&](const PageView&) { return called = true; },
+      [&](PageError) { called = true; });
+  manager_.reset();
+  Run();
+  EXPECT_FALSE(called);
+}
+
 TEST_F(PageFollowingTest, CanBeStopped) {
   Load(1);
   Send(Page(1, 1, "A"));

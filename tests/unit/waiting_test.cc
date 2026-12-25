@@ -565,5 +565,35 @@ TEST_F(WaitingTest, MayBeDestroyedWhileSomebodyWaits) {
   EXPECT_FALSE(*event);
 }
 
+TEST_F(WaitingTest, DeliversNothingAfterItWasDestroyed) {
+  WaitOptions options;
+  options.what = WaitFor::kHelpEnded;
+  options.session = session_;
+  bool called = false;
+  // Its answer is posted at once.
+  waits_->Start(kAgent, options, [&](const WaitResult&) { called = true; });
+  waits_.reset();
+  Run();
+  EXPECT_FALSE(called);
+}
+
+TEST_F(WaitingTest, TheJournalDoesNotTellOfALoadUnderABlindfoldThatHasEnded) {
+  sharing_->TurnBlindfoldOn(kAgent, session_);
+  Engine([&](auto& events) {
+    events.OnNavigationComplete(1, 0, 2, 200);
+    // Before the observers of the session manager are told.
+    sharing_->TurnBlindfoldOff(kAgent, session_);
+  });
+  Engine([](auto& events) { events.OnNavigationComplete(1, 0, 3, 404); });
+  std::vector<std::string> loads;
+  for (const JournalEntry& entry : journals_->Read(session_, 0).entries) {
+    if (entry.event.kind == "page.loaded") {
+      loads.push_back(entry.event.details.at("status"));
+    }
+  }
+  EXPECT_EQ(loads, (std::vector<std::string>{"200", "404"}))
+      << "the first page and the last one";
+}
+
 }  // namespace
 }  // namespace t1000

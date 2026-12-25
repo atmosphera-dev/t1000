@@ -74,10 +74,16 @@ void SessionJournals::Append(const std::string& session,
   if (observers_->empty()) {
     return;
   }
-  core_->Post([observers = observers_, session,
+  core_->Post([weak = std::weak_ptr(observers_), count = observers_->size(),
+               session,
                entry = JournalEntry{journal.last, journal.events.back()}] {
-    // By index, because an observer may add another.
-    for (size_t i = 0; i < observers->size(); ++i) {
+    // Only those that were there. One of them may add another, or destroy the
+    // journals.
+    for (size_t i = 0; i < count; ++i) {
+      const auto observers = weak.lock();
+      if (!observers) {
+        return;
+      }
       const JournalObserver observer = (*observers)[i];
       observer(session, entry);
     }

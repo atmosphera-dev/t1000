@@ -353,7 +353,7 @@ TEST_F(SharingTest, SaysHowManyActionsWereTooMany) {
     Happen("later");
   }
   EXPECT_TRUE(Help().actions.empty());
-  EXPECT_EQ(Help().actions_dropped, SessionJournals::kMaxEntries + 5);
+  EXPECT_EQ(Help().actions_dropped, SessionJournals::kMaxEntries + 4);
 }
 
 TEST_F(SharingTest, GivingBackLiftsAnyBlindfoldAndTellsNothingOfIt) {
@@ -471,6 +471,33 @@ TEST_F(SharingTest, AnythingSharedEndsWithTheSession) {
   sharing_.CallerGone(kPerson);
   Happen("late");
   EXPECT_EQ(Read(kPerson), Kinds{"session.ended"});
+}
+
+TEST_F(SharingTest, TheEndOfASessionBringsNothingBackFromBeforeABlindfold) {
+  const uint64_t before = sharing_.Period(kSession);
+  On(kAgent);
+  Off(kAgent);
+  const uint64_t after = sharing_.Period(kSession);
+  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
+  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, before));
+  EXPECT_TRUE(sharing_.MayHandOver(kAgent, kSession, after));
+  EXPECT_TRUE(sharing_.MayHandOver(kPerson, kSession, before));
+}
+
+TEST_F(SharingTest, ASessionThatEndsUnderABlindfoldKeepsItsSecrets) {
+  const uint64_t before = sharing_.Period(kSession);
+  On(kAgent);
+  const uint64_t during = sharing_.Period(kSession);
+  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
+  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, before));
+  EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, during));
+}
+
+TEST_F(SharingTest, ResultsOfASessionWithoutABlindfoldSurviveItsEnd) {
+  Ask();
+  const uint64_t period = sharing_.Period(kSession);
+  sharing_.EndSession(kSession, {"session.ended", "", {}, true});
+  EXPECT_TRUE(sharing_.MayHandOver(kAgent, kSession, period));
 }
 
 }  // namespace

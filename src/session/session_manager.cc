@@ -282,6 +282,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void StopFollowing(const std::string& handle, PageFollowerId id) {
     if (Tab* const tab = FindTab(handle).second) {
       tab->followers.erase(id);
+      if (tab->followers.empty()) {
+        StopTimer(tab->follow_timer);
+      }
     }
   }
 
@@ -348,6 +351,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   void RemoveObserver(ObserverId id) { observers_.erase(id); }
+
+  void StampEvents(std::function<uint64_t(const std::string&)> period) {
+    period_ = std::move(period);
+  }
 
   void Shutdown(std::function<void()> done) {
     shutting_down_ = true;
@@ -926,6 +933,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   void Announce(SessionEvent event) {
+    if (period_) {
+      event.period = period_(event.session);
+    }
     core_->Post([weak = weak_from_this(), event = std::move(event)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->observers_) {
@@ -985,6 +995,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Handles that existed, to tell them from unknown ones.
   std::set<std::string> ended_;
   std::map<ObserverId, SessionObserver> observers_;
+  std::function<uint64_t(const std::string&)> period_;  // Or empty.
   bool shutting_down_ = false;
   std::vector<std::function<void()>> shutdowns_;
 };
@@ -1048,9 +1059,11 @@ PageFollowerId SessionManager::FollowPage(
     PageFollower follower,
     std::function<void(PageError)> ended) {
   const PageFollowerId id = state_->NewId();
-  core_->Post([state = state_, id, tab, follower = std::move(follower),
-               ended = std::move(ended)] {
-    state->FollowPage(id, tab, follower, ended);
+  core_->Post([weak = std::weak_ptr(state_), id, tab,
+               follower = std::move(follower), ended = std::move(ended)] {
+    if (const auto state = weak.lock()) {
+      state->FollowPage(id, tab, follower, ended);
+    }
   });
   return id;
 }
@@ -1099,6 +1112,13 @@ ObserverId SessionManager::AddObserver(SessionObserver observer) {
 
 void SessionManager::RemoveObserver(ObserverId observer) {
   core_->Post([state = state_, observer] { state->RemoveObserver(observer); });
+}
+
+void SessionManager::StampEvents(
+    std::function<uint64_t(const std::string&)> period) {
+  core_->Post([state = state_, period = std::move(period)] {
+    state->StampEvents(period);
+  });
 }
 
 void SessionManager::Shutdown(std::function<void()> done) {

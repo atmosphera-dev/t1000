@@ -667,6 +667,15 @@ TEST_F(SnapshotTest, FindsAnElementAsItsLineTellsIt) {
   EXPECT_EQ(FindElement(tree_, {"listitem", ""}, refs_)->ref, "");
 }
 
+TEST_F(SnapshotTest, FindsAnElementWithAVeryLongLine) {
+  Element email = New("textField", "Email");
+  email.node.placeholder = std::string(31000, 'x');
+  Load({email});
+  const auto found = FindElement(tree_, {"textbox", "Email"}, refs_);
+  ASSERT_TRUE(found);
+  EXPECT_TRUE(found->text.starts_with("- textbox \"Email\" [ref=e1]"));
+}
+
 TEST_F(SnapshotTest, FindsNothingWithoutAPage) {
   EXPECT_FALSE(FindElement(tree_, {"", ""}, refs_));
 }

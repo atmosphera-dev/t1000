@@ -65,7 +65,7 @@ class SessionManager {
   // Shows |follower| the page as it is now and after every change, until it
   // returns true, on the core thread. It must not block, but may call the
   // manager. If there is no such tab or it ends, |ended| is called instead, for
-  // the last time.
+  // the last time. Neither is called once the manager is destroyed.
   PageFollowerId FollowPage(const std::string& tab,
                             PageFollower follower,
                             std::function<void(PageError)> ended);
@@ -96,6 +96,11 @@ class SessionManager {
   // RemoveObserver() reaches the core thread.
   ObserverId AddObserver(SessionObserver observer);
   void RemoveObserver(ObserverId observer);
+
+  // Observers are told of an event some time after it has happened. |period| is
+  // asked for SessionEvent::period right then, on the core thread, with the
+  // session. It must not block or call the manager.
+  void StampEvents(std::function<uint64_t(const std::string&)> period);
 
   // Closes all sessions and opens no more. Completes when the engine has let go
   // of all of them.
