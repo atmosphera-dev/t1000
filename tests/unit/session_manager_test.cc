@@ -1489,6 +1489,19 @@ TEST_F(SessionManagerTest, LookingAtATabCountsAsUse) {
   EXPECT_EQ(fake(0).calls.back(), "close");
 }
 
+TEST_F(SessionManagerTest, AskingForAFeedCountsAsUse) {
+  SessionManagerOptions options;
+  options.idle_timeout = hours(1);
+  Create(options);
+  const std::string tab = OpenTab(OpenSession());
+  Pass(std::chrono::minutes(50));
+  EXPECT_TRUE(FeedOf(tab));
+  Pass(std::chrono::minutes(50));
+  EXPECT_NE(fake(0).calls.back(), "close");
+  Pass(std::chrono::minutes(10));
+  EXPECT_EQ(fake(0).calls.back(), "close");
+}
+
 TEST_F(SessionManagerTest, GivesTheFeedOfAnOpenTabOnly) {
   const std::string tab = OpenTab(OpenSession());
   const std::shared_ptr<TabFeed> feed = FeedOf(tab);

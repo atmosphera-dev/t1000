@@ -413,9 +413,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   void GetFeed(const std::string& handle, const FeedDone& done) {
-    Tab* const tab = FindTab(handle).second;
-    const bool open = tab && tab->state == LifeState::kOpen;
-    Report(done, open ? tab->feed : nullptr);
+    const auto [session, tab] = FindTab(handle);
+    if (!tab || tab->state != LifeState::kOpen) {
+      return Report(done, std::shared_ptr<TabFeed>());
+    }
+    session->last_use = core_->Now();
+    Report(done, tab->feed);
   }
 
   void CloseTab(const std::string& handle, CloseDone done) {

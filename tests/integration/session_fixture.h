@@ -85,14 +85,15 @@ class Follower {
   // The first picture that is new and |right|. An empty one, and a failed test,
   // if there is none in time or the tab ends.
   FeedPicture WaitFor(const std::function<bool(const FeedPicture&)>& right) {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
     while (true) {
       const TabFeed::News news = Take();
       if (news.picture && right(*news.picture)) {
         return *news.picture;
       }
       std::unique_lock lock(mutex_);
-      if (news.ended ||
-          !changed_.wait_for(lock, kPatience, [this] { return news_; })) {
+      if (news.ended || std::chrono::steady_clock::now() > deadline ||
+          !changed_.wait_until(lock, deadline, [this] { return news_; })) {
         ADD_FAILURE() << "no such picture";
         return FeedPicture();
       }
