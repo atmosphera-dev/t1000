@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "fake_clock.h"
@@ -22,6 +23,15 @@ class TaskQueueTest : public testing::Test {
  protected:
   TaskQueue::Task Log(const std::string& text) {
     return [this, text] { log_ += text; };
+  }
+
+  // A task that does nothing, but owns something that posts to the queue when
+  // it goes, as a session or a manager may do.
+  TaskQueue::Task PostsWhenDestroyed() {
+    std::shared_ptr<void> owned(nullptr, [this](void*) {
+      log_ += queue_.Post([] {}) ? "posted " : "refused ";
+    });
+    return [owned = std::move(owned)] {};
   }
 
   FakeClock clock_;
@@ -95,15 +105,39 @@ TEST_F(TaskQueueTest, CannotCancelATaskThatRan) {
   EXPECT_FALSE(queue_.Cancel(*id));
 }
 
+// The tests below hang if the queue destroys a task while it holds its lock.
+
 TEST_F(TaskQueueTest, ACancelledTaskMayUseTheQueueWhenDestroyed) {
-  std::shared_ptr<void> posts_when_gone(
-      nullptr, [this](void*) { queue_.Post(Log("gone")); });
-  const auto id =
-      queue_.PostDelayed(seconds(1), [held = std::move(posts_when_gone)] {});
+  const auto id = queue_.PostDelayed(seconds(1), PostsWhenDestroyed());
   ASSERT_TRUE(id);
   EXPECT_TRUE(queue_.Cancel(*id));
   queue_.RunDue();
-  EXPECT_EQ(log_, "gone");
+  EXPECT_EQ(log_, "posted ");
+}
+
+TEST_F(TaskQueueTest, ARefusedTaskMayUseTheQueueWhenDestroyed) {
+  queue_.Stop();
+  EXPECT_FALSE(queue_.Post(PostsWhenDestroyed()));
+  EXPECT_EQ(log_, "refused ");
+}
+
+TEST_F(TaskQueueTest, ARefusedDelayedTaskMayUseTheQueueWhenDestroyed) {
+  queue_.Stop();
+  EXPECT_FALSE(queue_.PostDelayed(seconds(1), PostsWhenDestroyed()));
+  EXPECT_EQ(log_, "refused ");
+}
+
+TEST_F(TaskQueueTest, ATaskThatRanMayUseTheQueueWhenDestroyed) {
+  queue_.Post(PostsWhenDestroyed());
+  queue_.RunDue();
+  EXPECT_EQ(log_, "posted ");
+}
+
+TEST_F(TaskQueueTest, ADroppedTaskMayUseTheQueueWhenDestroyed) {
+  queue_.PostDelayed(seconds(1), PostsWhenDestroyed());
+  queue_.Stop();
+  queue_.Run();
+  EXPECT_EQ(log_, "refused ");
 }
 
 TEST_F(TaskQueueTest, FinishesWhatIsDueAndDropsTheRestWhenStopped) {
