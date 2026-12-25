@@ -149,6 +149,22 @@ TEST_F(PageScrollingTest, GoesOnFromWhereThePageHasSettled) {
   EXPECT_TRUE(std::holds_alternative<NothingToDo>(ask())) << "it is in view";
 }
 
+TEST_F(PageScrollingTest, SendsNoMoreMovesOnceItIsThere) {
+  const auto load = [&](int scrolled) {
+    Load(Box(1, {0, 0, 800, 600}, {}, {scrolled, 0, 5000},
+             {At({0, 5300.0 - scrolled, 20, 20})}));
+  };
+  const auto step = ScrollIntoView();
+  const auto ask = [&] { return step(tree_, tree_.Find("main", 9)); };
+  load(0);
+  EXPECT_TRUE(std::holds_alternative<SendIt>(ask()));
+  load(5000);
+  const StepResult result = ask();
+  ASSERT_TRUE(std::holds_alternative<AskAgain>(result)) << "10 were planned";
+  std::get<AskAgain>(result).quiet();
+  EXPECT_TRUE(std::holds_alternative<NothingToDo>(ask()));
+}
+
 TEST_F(PageScrollingTest, GivesUpOnAPageThatAlwaysGoesBack) {
   Load(Box(1, {0, 0, 800, 600}, {}, {0, 0, 5000}, {At({0, 700, 20, 20})}));
   const auto step = ScrollIntoView();

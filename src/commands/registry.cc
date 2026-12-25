@@ -168,9 +168,14 @@ class CommandRegistry::State final
     if (const auto refusal = guard.Refuse(command->page_use)) {
       return Finish(call.id, *refusal);
     }
-    call.at_end = [this, id = call.id](std::function<void()> action) {
-      const auto found = open_.find(id);
-      if (found != open_.end()) {
+    call.at_end = [weak = weak_from_this(),
+                   id = call.id](std::function<void()> action) {
+      const auto state = weak.lock();
+      if (!state) {
+        return;
+      }
+      const auto found = state->open_.find(id);
+      if (found != state->open_.end()) {
         found->second.at_end = std::move(action);
       }
     };

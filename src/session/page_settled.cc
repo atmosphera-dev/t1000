@@ -27,7 +27,8 @@ class Settling final : public std::enable_shared_from_this<Settling> {
     // The timers and the follower keep this alive until it is finished.
     limit_ = core_->PostDelayed(
         options_.limit, [self = shared_from_this()] { self->Finish(); });
-    RestartQuiet();
+    // The quiet time starts when the page is shown. Until then it may be about
+    // to go away.
     follower_ = manager_->FollowPage(
         tab_,
         [self = shared_from_this()](const PageView& page) {

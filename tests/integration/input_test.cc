@@ -203,6 +203,24 @@ note.oninput=()=>log(JSON.stringify(note.value));</script>)html"));
             "\\nB\"|Control ctrl|Delete|\"\"");
 }
 
+TEST_F(InputTest, HoldsKeysAsAPersonDoes) {
+  Show(LoggingPage(R"html(<input aria-label=Name autofocus oninput="log(value)"
+onkeydown="if(event.ctrlKey&&key(event)=='a')log('all')">
+<script>const key=event=>event.key.toLowerCase();</script>)html"));
+  ExpectOk(Act(RefOf("textbox \"Name\""), ElementAction::kFocus));
+  ExpectOk(Send(PressKeys{"Shift", KeyStroke::kDown}));
+  ExpectOk(Send(PressKeys{"a"}));
+  ExpectOk(Send(PressKeys{"1"}));
+  ExpectOk(Send(PressKeys{"Shift", KeyStroke::kUp}));
+  ExpectOk(Send(PressKeys{"b"}));
+  ExpectLog("A|A!|A!b");
+  ExpectOk(Send(PressKeys{"Control", KeyStroke::kDown}));
+  ExpectOk(Send(PressKeys{"a"}));
+  ExpectOk(Send(PressKeys{"Control", KeyStroke::kUp}));
+  ExpectOk(Send(PressKeys{"c"}));
+  ExpectLog("A|A!|A!b|all|c");
+}
+
 TEST_F(InputTest, PointsClicksDragsAndTurnsTheWheel) {
   Show(LoggingPage(R"html(<div style="height:3000px"></div><script>
 let moves=0;const at=event=>event.clientX+','+event.clientY;

@@ -94,31 +94,41 @@ CommandDefinition ScreenshotCommand(const SessionServices& services) {
     // A new tab shows nothing, and a crashed one nothing new.
     const auto limit = services.core->PostDelayed(
         kPictureLimit, [reply] { reply(NoPicture()); });
-    call.at_end([core = services.core, limit] {
+    const auto done = std::make_shared<
+        std::function<void(const std::optional<FeedPicture>&)>>();
+    // The feed may keep its part of this until there is a picture.
+    call.at_end([core = services.core, limit, done] {
       if (limit) {
         core->Cancel(*limit);
       }
+      *done = nullptr;
     });
+    *done = [=](const std::optional<FeedPicture>& picture) {
+      if (!picture) {
+        return reply(DescribePageError(PageError::kClosed));
+      }
+      const auto make = [=, picture = *picture](auto part) {
+        ScreenshotOptions chosen = options;
+        chosen.part = part;
+        services.background->Post(
+            [=] { reply(DescribeScreenshot(picture, chosen)); });
+      };
+      if (ref.empty()) {
+        return make(std::nullopt);
+      }
+      // Only now: until the page has settled, the element may move.
+      WithArea(services, tab, ref, reply, make);
+    };
     services.manager->GetFeed(tab, [=](std::shared_ptr<TabFeed> feed) {
       if (!feed) {
         return reply(TabNotOpen());
       }
-      WhenSettled(services.core, std::move(feed), {}, [=](auto picture) {
-        if (!picture) {
-          return reply(DescribePageError(PageError::kClosed));
-        }
-        const auto make = [=, picture = *picture](auto part) {
-          ScreenshotOptions chosen = options;
-          chosen.part = part;
-          services.background->Post(
-              [=] { reply(DescribeScreenshot(picture, chosen)); });
-        };
-        if (ref.empty()) {
-          return make(std::nullopt);
-        }
-        // Only now: until the page has settled, the element may move.
-        WithArea(services, tab, ref, reply, make);
-      });
+      WhenSettled(services.core, std::move(feed), {},
+                  [done](std::optional<FeedPicture> picture) {
+                    if (const auto take = *done) {
+                      take(picture);
+                    }
+                  });
     });
   };
   return command;

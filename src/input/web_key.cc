@@ -118,6 +118,7 @@ std::optional<KeyInput> KeyFromWeb(std::string_view key,
       input->windows_code = place->windows_code;
     }
   }
+  input->as_typed = true;
   if (character != 0) {
     input->character = character;
     input->plain_character = us != 0 && character < 0x80 ? us : character;

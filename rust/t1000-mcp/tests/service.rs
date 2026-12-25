@@ -232,6 +232,24 @@ async fn a_blindfold_hides_what_the_person_does() {
     }
     let looks_count = looks.len();
     assert_eq!(told[3].is_error, Some(true));
+    for (result, (tool, _)) in told.iter().zip(&looks) {
+        // Nothing can be read out of a picture here, so there must be none.
+        assert!(
+            result.content.iter().all(|part| part.as_text().is_some()),
+            "{tool}: {result:?}"
+        );
+        if [
+            "page_read",
+            "page_screenshot",
+            "clipboard_read",
+            "download_list",
+        ]
+        .contains(tool)
+        {
+            let text = &result.content[0].as_text().unwrap().text;
+            assert!(text.ends_with("(error: blindfolded)"), "{tool}: {text}");
+        }
+    }
     let home_page = json!({"tab": tab, "url": pages.url("/")});
     agent.as_person("tab.goto", home_page).await;
     agent.as_person("help.give-back", in_session.clone()).await;

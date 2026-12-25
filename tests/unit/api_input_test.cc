@@ -294,6 +294,21 @@ TEST_F(LiveInputTest, CommandKeysTypeNothing) {
   EXPECT_EQ(Noted(), Lines{R"(input.press {"keys":"Control+a"})"});
 }
 
+TEST_F(LiveInputTest, TypesWhatThePersonsKeyboardSays) {
+  // A French keyboard, where digits need Shift and "a" is at the place of "q".
+  Type("a", "KeyQ");
+  Key("down", "Shift", "ShiftLeft");
+  Type("1", "Digit1");
+  Key("up", "Shift", "ShiftLeft");
+  Lines typed;
+  for (const std::string& line : Sent()) {
+    if (line.starts_with("char ")) {
+      typed.push_back(line);
+    }
+  }
+  EXPECT_EQ(typed, (Lines{"char 97", "char 49 S"}));
+}
+
 TEST_F(LiveInputTest, TakesWhatALayoutMakesWithAltGraph) {
   Key("down", "Control", "ControlLeft");  // Windows sends this with it.
   Key("down", "AltGraph", "AltRight");
@@ -341,10 +356,8 @@ TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
   EXPECT_EQ(failures_[0]["lost"], 4);
   EXPECT_EQ(failures_[0]["subscription"], id_);
   EXPECT_FALSE(failures_[0]["message"].empty());
-  // The button is up again.
-  const auto* const last = std::get_if<PointerInput>(&Inputs().back().input);
-  ASSERT_TRUE(last);
-  EXPECT_EQ(last->kind, PointerInput::Kind::kUp);
+  // The key may have arrived all the same, so it goes up like the button.
+  EXPECT_EQ(Sent(), (Lines{"key down 65 l", "key up 65 l", "up 1,0 left x1"}));
 }
 
 TEST_F(LiveInputTest, ACommandWaitsForTheInputBeforeIt) {

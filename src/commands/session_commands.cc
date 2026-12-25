@@ -54,10 +54,33 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-// Whether the result of a navigation says all that this event does.
-bool IsEndOfLoad(const std::string& kind) {
-  return kind == "page.loaded" || kind == "page.failed" ||
-         kind == "tab.crashed";
+// The event that tells the same as this result of a navigation, or "".
+std::string EventOf(NavigationOutcome outcome) {
+  switch (outcome) {
+    case NavigationOutcome::kLoaded:
+      return "page.loaded";
+    case NavigationOutcome::kNetworkError:
+      return "page.failed";
+    case NavigationOutcome::kCrashed:
+      return "tab.crashed";
+    default:
+      return "";
+  }
+}
+
+// Fits the first |kind| of event in |tab| after the number |after|, and no
+// other one: the page may go on to the next by itself.
+std::function<bool(const JournalEntry&)> FirstOf(const std::string& kind,
+                                                 const std::string& tab,
+                                                 uint64_t after) {
+  return [=, seen = false](const JournalEntry& entry) mutable {
+    if (seen || entry.number <= after || entry.event.kind != kind ||
+        entry.event.tab != tab) {
+      return false;
+    }
+    seen = true;
+    return true;
+  };
 }
 
 CommandDefinition OpenSessionCommand(const SessionServices& services) {
@@ -202,28 +225,27 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
   command.handler = [services](const CommandCall& call, CommandDone reply) {
     const std::string tab = call.parameters["tab"];
     const bool read = call.parameters.value("read", false);
-    const auto answer = [tab, reply = std::move(reply)](CommandResult result) {
-      result.tells = [tab](const JournalEntry& entry) {
-        return entry.event.tab == tab && IsEndOfLoad(entry.event.kind);
-      };
+    const uint64_t before = services.sharing->LastEntry(call.session);
+    const auto answer = [tab, before, reply = std::move(reply)](
+                            CommandResult result, NavigationOutcome outcome) {
+      result.tells = FirstOf(EventOf(outcome), tab, before);
       reply(result);
     };
     services.manager->GoToUrl(
         tab, call.parameters["url"],
         [services, tab, read, answer](const NavigationResult& navigation) {
           if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
-            return answer(DescribeNavigation(navigation));
+            return answer(DescribeNavigation(navigation), navigation.outcome);
           }
-          ReadSettledPage(
-              services, tab,
-              [status = navigation.status, answer](const ReadPageResult& page) {
-                CommandResult result = DescribePage(page);
-                if (!result.error) {
-                  // The text starts with the title.
-                  result.value["status"] = status;
-                }
-                answer(std::move(result));
-              });
+          ReadSettledPage(services, tab,
+                          [navigation, answer](const ReadPageResult& page) {
+                            CommandResult result = DescribePage(page);
+                            if (!result.error) {
+                              // The text starts with the title.
+                              result.value["status"] = navigation.status;
+                            }
+                            answer(std::move(result), navigation.outcome);
+                          });
         });
   };
   return command;

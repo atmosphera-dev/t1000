@@ -419,6 +419,64 @@ TEST_F(InputQueueTest, AStepMayWaitForThePage) {
   ExpectError(late, InputError::kNotOnScreen);
 }
 
+TEST_F(InputQueueTest, WhatIsHeldByItselfCountsForTheNextKeys) {
+  Press("Shift", KeyStroke::kDown);
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"focus", "key down 16 S", "key down 65 S",
+                           "char 65 S", "key up 65 S"}));
+  Press("a", KeyStroke::kPress, "b");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key down 65", "char 97", "key up 65"}))
+      << "somebody else holds nothing";
+  Press("Shift", KeyStroke::kUp);
+  Press("Control", KeyStroke::kDown);
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key up 16", "key down 17 C", "key down 65 C",
+                           "key up 65 C"}))
+      << "a command has no character";
+}
+
+TEST_F(InputQueueTest, AKeyThatNeedsShiftLeavesItAsItWas) {
+  Press("Shift", KeyStroke::kDown);
+  Press("A");
+  Press("b");
+  Press("Shift", KeyStroke::kUp);
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"focus", "key down 16 S", "key down 65 S",
+                           "char 65 S", "key up 65 S", "key down 66 S",
+                           "char 66 S", "key up 66 S", "key up 16"}));
+}
+
+TEST_F(InputQueueTest, ReleasesWhatWasNeverConfirmed) {
+  const Answer lost = Press("Shift", KeyStroke::kDown);
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent(), (Texts{"focus", "key down 16 S"}));
+  const uint64_t late = world_->last;
+  Pass(seconds(5));
+  ExpectError(lost, InputError::kNoAnswer);
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  input_->Receipt(kView, late, "accepted");
+  Reply();
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key down 65", "char 97", "key up 65"}));
+}
+
+TEST_F(InputQueueTest, TriesAReleaseAgainThatWasNeverConfirmed) {
+  const Answer click = Click();
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  Sent();
+  Pass(seconds(5));
+  ExpectError(click, InputError::kNoAnswer);
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
+}
+
 TEST_F(InputQueueTest, AStepMayBeAskedAgainAfterAPause) {
   bool restart = true;
   bool quiet = false;

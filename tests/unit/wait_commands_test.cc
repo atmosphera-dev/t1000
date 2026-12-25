@@ -156,6 +156,9 @@ TEST_F(WaitCommandsTest, ReadsEventsAgain) {
   const Json many = Ask("events.read", {{"session", session_}}).value();
   EXPECT_EQ(many["list"].size(), 200u);
   EXPECT_EQ(many["more_after"], 200);
+  // What did not fit into the list comes along as news.
+  ASSERT_EQ(many["events"].size(), 2u);
+  EXPECT_EQ(many["events"][0]["number"], 201);
 }
 
 }  // namespace

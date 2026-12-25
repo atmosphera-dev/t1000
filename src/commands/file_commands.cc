@@ -128,7 +128,7 @@ CommandDefinition RemoveDownloadCommand(const SessionServices& services) {
       "download.remove",
       "Removes a download and frees its room; one that is running is "
       "cancelled. Only needed when a session downloads a lot.",
-      PageUse::kSee, services, {{"download", DownloadProperty()}}, {"download"},
+      PageUse::kAct, services, {{"download", DownloadProperty()}}, {"download"},
       [](SessionFiles& files, const Json& parameters) {
         return files.RemoveDownload(parameters["download"])
                    ? Succeeded(Json::object())
@@ -257,8 +257,9 @@ std::optional<size_t> FindTextSize(std::string_view bytes) {
     return std::nullopt;
   }
   const size_t size = ValidUtf8Size(bytes);
-  // What is left is the start of one more character at most.
-  return bytes.size() - size < 4 ? std::optional(size) : std::nullopt;
+  const std::string_view left = bytes.substr(size);
+  return left.empty() || IsCutCharacter(left) ? std::optional(size)
+                                              : std::nullopt;
 }
 
 CommandResult DescribeDownloads(const std::vector<DownloadInfo>& downloads) {

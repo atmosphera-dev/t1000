@@ -187,7 +187,13 @@ CommandDefinition ReadEventsCommand(const SessionServices& services) {
     if (page.withheld > 0) {
       result.value["hidden_by_blindfold"] = page.withheld;
     }
-    result.tells = [](const JournalEntry&) { return true; };
+    if (!page.entries.empty()) {
+      result.tells =
+          [first = page.entries.front().number,
+           last = page.entries.back().number](const JournalEntry& entry) {
+            return entry.number >= first && entry.number <= last;
+          };
+    }
     reply(result);
   };
   return command;

@@ -206,6 +206,24 @@ uint32_t ModifierOf(const KeyInput& key) {
   }
 }
 
+std::optional<KeyInput> WhileHeld(KeyInput key) {
+  if (key.as_typed) {
+    return key;
+  }
+  if (key.kind == KeyInput::Kind::kCharacter && (key.held & kCommandKeys)) {
+    return std::nullopt;
+  }
+  const auto* const found = std::find_if(
+      std::begin(kCharacterKeys), std::end(kCharacterKeys),
+      [&](const CharacterKey& one) {
+        return static_cast<char16_t>(one.plain) == key.plain_character;
+      });
+  if (found != std::end(kCharacterKeys)) {
+    key.character = key.held & kShiftHeld ? found->shifted : found->plain;
+  }
+  return key;
+}
+
 std::vector<Input> MakeKeyInput(const KeyChord& chord, KeyStroke stroke) {
   std::vector<Input> inputs;
   if (stroke != KeyStroke::kUp) {

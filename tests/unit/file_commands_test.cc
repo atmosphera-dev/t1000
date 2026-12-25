@@ -145,6 +145,7 @@ TEST(DescribeChunkTest, TellsTextFromOtherBytes) {
   EXPECT_EQ(describe("caf\xc3", 4)["base64"], ToBase64("caf\xc3"));
   EXPECT_EQ(describe(std::string("a\0b", 3), 3)["base64"], "YQBi");
   EXPECT_EQ(describe("\xc3", 9)["base64"], "ww==");
+  EXPECT_EQ(describe("ab\xff", 9)["base64"], ToBase64("ab\xff"));
   EXPECT_EQ(describe("", 0)["text"], "");
 }
 
