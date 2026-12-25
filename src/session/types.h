@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/engine.h"
+#include "page/snapshot.h"
 
 namespace t1000 {
 
@@ -22,6 +23,9 @@ struct SessionManagerOptions {
   std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
   // Zero: no limit.
   size_t max_sessions = 0;
+  // How long a reader waits for a page that the engine has not described yet,
+  // for example right after it has loaded.
+  std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -97,6 +101,35 @@ struct NavigationResult {
   int status = 0;
   uint64_t document = 0;  // 0 if the request never got one.
   std::string title;
+};
+
+// Reading a page.
+
+struct ReadPageOptions : SnapshotOptions {
+  std::string root;  // A reference, to read just that element. "" is the page.
+};
+
+enum class PageError {
+  kUnknownTab,
+  kNotReady,  // The tab is still opening.
+  kClosed,    // The session or the tab was closed.
+  // About the reference:
+  kUnknownReference,
+  kStaleReference,  // The element is gone. Take a new snapshot.
+};
+
+struct ReadPageResult {
+  std::optional<PageError> error;
+  std::string text;  // See page/snapshot.h.
+};
+
+struct LocateResult {
+  std::optional<PageError> error;
+  // In CSS pixels from the upper left corner of the view. Both are nothing if
+  // the element is not on the page's surface at all, |in_view| also if it is
+  // outside of what the view shows now.
+  std::optional<PageRect> bounds;
+  std::optional<PageRect> in_view;
 };
 
 // Closing a tab or a session.

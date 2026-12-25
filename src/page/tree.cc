@@ -115,6 +115,18 @@ PageTree::Outcome PageTree::Apply(PageUpdate update) {
   return Outcome::kApplied;
 }
 
+bool PageTree::HasAllFrames() const {
+  for (const auto& [id, frame] : frames_) {
+    for (const int32_t node : frame->hosting) {
+      if (!frames_.contains(
+              frame->data.nodes[frame->index.at(node)].child_frame)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 const PageFrame* PageTree::FindFrame(const std::string& frame) const {
   const auto found = frames_.find(frame);
   return found == frames_.end() ? nullptr : &found->second->data;

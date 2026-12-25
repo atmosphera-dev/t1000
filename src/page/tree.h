@@ -55,6 +55,8 @@ class PageTree {
   // The node with the keyboard focus, if the view has it.
   NodePlace Focused() const;
 
+  // Whether the content of every frame that is shown somewhere is here.
+  bool HasAllFrames() const;
   // Null if there is no such frame.
   const PageFrame* FindFrame(const std::string& frame) const;
 

@@ -1,0 +1,614 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "page/snapshot.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "page_builder.h"
+
+namespace t1000 {
+namespace {
+
+using Elements = std::vector<Element>;
+
+class SnapshotTest : public testing::Test {
+ protected:
+  // An element with a new ID.
+  Element New(const std::string& role,
+              const std::string& name = "",
+              Elements inside = {}) {
+    return Make(++last_id_, role, name, std::move(inside));
+  }
+
+  Element Text(const std::string& text) { return New("staticText", text); }
+
+  // With a name that comes from the text inside.
+  Element Named(const std::string& role, const std::string& name) {
+    return New(role, name, {Text(name)}).With([](PageNode& node) {
+      node.name_source = NameSource::kContents;
+    });
+  }
+
+  static Element Block(Element element) {
+    element.node.breaks_line = true;
+    return element;
+  }
+
+  static Element WithStates(Element element, std::vector<std::string> states) {
+    element.node.states = std::move(states);
+    return element;
+  }
+
+  void Load(Elements elements, std::vector<PageFrame> frames = {}) {
+    PageFrame main =
+        MakeFrame("main", Make(1, "rootWebArea", "", std::move(elements)));
+    main.focus = focus_;
+    frames.push_back(std::move(main));
+    PageUpdate update = WholePage(++sequence_, std::move(frames));
+    update.focused = true;
+    ASSERT_EQ(tree_.Apply(std::move(update)), PageTree::Outcome::kApplied);
+    refs_.Follow(tree_);
+  }
+
+  std::string Describe(const std::string& root = "") {
+    return DescribePage(
+        tree_, root.empty() ? NodePlace() : refs_.Resolve(tree_, root).place,
+        header_, options_, refs_);
+  }
+
+  // Everything below the header.
+  std::string Body(const std::string& root = "") {
+    const std::string text = Describe(root);
+    return text.substr(text.find("\n\n") + 2);
+  }
+
+  std::string BodyOf(Elements elements) {
+    Load(std::move(elements));
+    return Body();
+  }
+
+  int32_t last_id_ = 1;
+  int32_t focus_ = 0;
+  uint64_t sequence_ = 0;
+  PageTree tree_;
+  ElementRefs refs_;
+  SnapshotHeader header_;
+  SnapshotOptions options_;
+};
+
+// The header.
+
+TEST_F(SnapshotTest, StartsWithWhatIsKnownAboutTheTab) {
+  Element root = Make(1, "rootWebArea").With([](PageNode& node) {
+    node.bounds = PageRect{0, 0, 1280, 800};
+    node.scroll_x = ScrollRange{0, 0, 0};
+    node.scroll_y = ScrollRange{20, 0, 3000};
+    node.scrollable = true;
+  });
+  ASSERT_EQ(tree_.Apply(WholePage(1, {MakeFrame("main", root)})),
+            PageTree::Outcome::kApplied);
+  header_ = {"The \"title\"", "t-1", false};
+  EXPECT_EQ(Describe(),
+            "Page: \"The \\\"title\\\"\"\n"
+            "Tab: t-1, viewport 1280x800, scrolled down 20 of 3000\n"
+            "\n"
+            "Nothing here.\n");
+  header_.loading = true;
+  tree_.MarkStale();
+  EXPECT_EQ(Describe(),
+            "Page: \"The \\\"title\\\"\"\n"
+            "Tab: t-1, viewport 1280x800, scrolled down 20 of 3000\n"
+            "Still loading.\n"
+            "Stale: this is an earlier state of the page. Take a new "
+            "snapshot.\n"
+            "\n"
+            "Nothing here.\n");
+}
+
+TEST_F(SnapshotTest, SaysThatThereIsNoPage) {
+  header_.tab = "t-1";
+  EXPECT_EQ(Describe(), "Page: \"\"\nTab: t-1\n\nThere is no page yet.\n");
+}
+
+// Each family of roles.
+
+TEST_F(SnapshotTest, Controls) {
+  EXPECT_EQ(BodyOf({Named("button", "Save"), Named("link", "Home"),
+                    New("popUpButton", "Menu"), New("button"),
+                    Named("disclosureTriangle", "Details"), Named("tab", "One"),
+                    Named("menuItem", "Copy")}),
+            "- button \"Save\" [ref=e1]\n"
+            "- link \"Home\" [ref=e2]\n"
+            "- button \"Menu\" [ref=e3]\n"
+            "- button [ref=e4]\n"
+            "- button \"Details\" [ref=e5]\n"
+            "- tab \"One\" [ref=e6]\n"
+            "- menuitem \"Copy\" [ref=e7]\n");
+}
+
+TEST_F(SnapshotTest, Fields) {
+  const auto field = [this](const std::string& role, const std::string& name,
+                            const std::string& value) {
+    return New(role, name, {New("genericContainer", "", {Text(value)})})
+        .With([&](PageNode& node) { node.value = value; });
+  };
+  EXPECT_EQ(BodyOf({field("textField", "Email", "a@b.c"),
+                    field("searchBox", "Search", ""),
+                    field("textField", "Note", "one\ntwo \"2\""),
+                    field("spinButton", "Count", "4"),
+                    field("date", "Day", "2026-12-25"),
+                    New("slider", "Volume").With([](PageNode& node) {
+                      node.number = 3.5;
+                    })}),
+            "- textbox \"Email\" [ref=e1]: \"a@b.c\"\n"
+            "- searchbox \"Search\" [ref=e2]\n"
+            "- textbox \"Note\" [ref=e3]: \"one\\ntwo \\\"2\\\"\"\n"
+            "- spinbutton \"Count\" [ref=e4]: \"4\"\n"
+            "- date \"Day\" [ref=e5]: \"2026-12-25\"\n"
+            "- slider \"Volume\" [ref=e6]: \"3.5\"\n");
+}
+
+TEST_F(SnapshotTest, States) {
+  const auto with = [this](const std::string& role,
+                           const std::function<void(PageNode&)>& change) {
+    return New(role, "x").With(change);
+  };
+  Element focused = New("button", "x");
+  focus_ = focused.node.id;
+  EXPECT_EQ(
+      BodyOf({with("button",
+                   [](auto& n) { n.restriction = Restriction::kDisabled; }),
+              with("checkBox", [](auto& n) { n.checked = Checked::kTrue; }),
+              with("checkBox", [](auto& n) { n.checked = Checked::kFalse; }),
+              with("checkBox", [](auto& n) { n.checked = Checked::kMixed; }),
+              with("switch", [](auto& n) { n.checked = Checked::kTrue; }),
+              with("toggleButton", [](auto& n) { n.checked = Checked::kTrue; }),
+              with("button", [](auto& n) { n.states = {"expanded"}; }),
+              with("button", [](auto& n) { n.states = {"collapsed"}; }),
+              with("tab", [](auto& n) { n.selected = true; }),
+              with("textField",
+                   [](auto& n) {
+                     n.states = {"required"};
+                     n.invalid = true;
+                     n.restriction = Restriction::kReadOnly;
+                   }),
+              focused, with("listBox", [](auto& n) { n.scrollable = true; })}),
+      "- button \"x\" [ref=e1] [disabled]\n"
+      "- checkbox \"x\" [ref=e2] [checked]\n"
+      "- checkbox \"x\" [ref=e3]\n"
+      "- checkbox \"x\" [ref=e4] [mixed]\n"
+      "- switch \"x\" [ref=e5] [checked]\n"
+      "- button \"x\" [ref=e6] [pressed]\n"
+      "- button \"x\" [ref=e7] [expanded]\n"
+      "- button \"x\" [ref=e8] [collapsed]\n"
+      "- tab \"x\" [ref=e9] [selected]\n"
+      "- textbox \"x\" [ref=e10] [required] [invalid] [read-only]\n"
+      "- button \"x\" [ref=e11] [focused]\n"
+      "- listbox \"x\" [ref=e12] [scrollable]\n");
+}
+
+TEST_F(SnapshotTest, TellsAPlaceholderOnce) {
+  const auto field = [this](NameSource source, const std::string& value) {
+    return New("textField", "Name").With([&](PageNode& node) {
+      node.name_source = source;
+      node.placeholder = "Your \"name\"";
+      node.value = value;
+    });
+  };
+  EXPECT_EQ(BodyOf({field(NameSource::kOther, ""),
+                    field(NameSource::kPlaceholder, ""),
+                    field(NameSource::kOther, "Ann"),
+                    New("textField", "Same").With([](PageNode& node) {
+                      node.placeholder = "Same";
+                    })}),
+            "- textbox \"Name\" [ref=e1] [placeholder=\"Your \\\"name\\\"\"]\n"
+            "- textbox \"Name\" [ref=e2]\n"
+            "- textbox \"Name\" [ref=e3]: \"Ann\"\n"
+            "- textbox \"Same\" [ref=e4]\n");
+}
+
+TEST_F(SnapshotTest, HeadingsAndLandmarksHaveReferences) {
+  Element heading = Named("heading", "Orders");
+  heading.node.level = 2;
+  Element with_link = New("heading", "News", {Named("link", "News")});
+  with_link.node.name_source = NameSource::kContents;
+  with_link.node.level = 3;
+  EXPECT_EQ(BodyOf({New("header", "", {heading}),
+                    New("navigation", "Main", {with_link}),
+                    New("main", "", {Text("Hello")}), New("footer")}),
+            "- banner [ref=e1]\n"
+            "  - heading \"Orders\" [ref=e2] [level=2]\n"
+            "- navigation \"Main\" [ref=e3]\n"
+            "  - heading [ref=e4] [level=3]\n"
+            "    - link \"News\" [ref=e5]\n"
+            "- main [ref=e6]: Hello\n");
+}
+
+TEST_F(SnapshotTest, Lists) {
+  EXPECT_EQ(
+      BodyOf({New("list", "",
+                  {New("listItem", "", {New("listMarker", "1. "), Text("One")}),
+                   New("listItem", "", {Named("link", "Two")}),
+                   New("listItem", "", {Text("Three"), Named("link", "3")}),
+                   New("listItem")}),
+              New("list")}),
+      "- list\n"
+      "  - listitem: One\n"
+      "  - link \"Two\" [ref=e1]\n"
+      "  - listitem\n"
+      "    - text: Three\n"
+      "    - link \"3\" [ref=e2]\n");
+}
+
+TEST_F(SnapshotTest, Tables) {
+  Element caption = New("caption", "", {Text("Prices")});
+  Element table =
+      New("table", "Prices",
+          {caption, New("rowGroup", "",
+                        {New("row", "",
+                             {Named("columnHeader", "Item"),
+                              Named("columnHeader", "Price")}),
+                         New("row", "", {Named("cell", "Tea"), New("cell")}),
+                         New("row", "",
+                             {Named("cell", "Milk"),
+                              New("cell", "", {Named("button", "Buy")})})})});
+  table.node.labelled_by = {caption.node.id};
+  EXPECT_EQ(BodyOf({table}),
+            "- table \"Prices\"\n"
+            "  - row\n"
+            "    - columnheader: Item\n"
+            "    - columnheader: Price\n"
+            "  - row\n"
+            "    - cell: Tea\n"
+            "    - cell\n"
+            "  - row\n"
+            "    - cell: Milk\n"
+            "    - button \"Buy\" [ref=e1]\n");
+}
+
+TEST_F(SnapshotTest, PicturesAndGauges) {
+  EXPECT_EQ(BodyOf({New("image", "A cat"), New("image"), New("canvas"),
+                    New("progressIndicator").With([](PageNode& node) {
+                      node.number = 3;
+                    }),
+                    New("splitter")}),
+            "- img \"A cat\"\n"
+            "- canvas\n"
+            "- progressbar: \"3\"\n");
+}
+
+TEST_F(SnapshotTest, DialogsAndMessages) {
+  EXPECT_EQ(BodyOf({New("dialog", "Sure?",
+                        {Text("Delete it?"), Named("button", "Yes")}),
+                    New("alert", "", {Text("Careful")})}),
+            "- dialog \"Sure?\"\n"
+            "  - text: Delete it?\n"
+            "  - button \"Yes\" [ref=e1]\n"
+            "- alert: Careful\n");
+}
+
+TEST_F(SnapshotTest, HidesTheOptionsOfAClosedChoice) {
+  Element choice =
+      New("comboBoxSelect", "Country",
+          {New("menuListPopup", "",
+               {Named("menuListOption", "Norway"),
+                New("group", "Far", {Named("menuListOption", "Chile")})})});
+  choice.node.value = "Norway";
+  choice.node.states = {"collapsed"};
+  choice.inside[0].inside[0].node.selected = true;
+  EXPECT_EQ(BodyOf({choice}),
+            "- combobox \"Country\" [ref=e1] [collapsed] [2 options]: "
+            "\"Norway\"\n");
+  EXPECT_EQ(Body("e1"),
+            "- combobox \"Country\" [ref=e1] [collapsed]: \"Norway\"\n"
+            "  - option \"Norway\" [ref=e2] [selected]\n"
+            "  - group \"Far\"\n"
+            "    - option \"Chile\" [ref=e3]\n");
+  choice.node.states = {"expanded"};
+  EXPECT_EQ(BodyOf({choice}),
+            "- combobox \"Country\" [ref=e1] [expanded]: \"Norway\"\n"
+            "  - option \"Norway\" [ref=e2] [selected]\n"
+            "  - group \"Far\"\n"
+            "    - option \"Chile\" [ref=e3]\n");
+}
+
+// Text.
+
+TEST_F(SnapshotTest, JoinsTheTextOfAParagraph) {
+  EXPECT_EQ(
+      BodyOf({Block(New("paragraph", "",
+                        {Text("Some "), New("strong", "", {Text("bold")}),
+                         Text(" text with "), Named("link", "a link"),
+                         Text(" and "), New("code", "", {Text("code")}),
+                         Text("."), New("lineBreak", "\n"), Text("Next")})),
+              Block(New("paragraph", "", {Text("Another one")}))}),
+      "- text: Some bold text with\n"
+      "- link \"a link\" [ref=e1]\n"
+      "- text: and code. Next\n"
+      "- text: Another one\n");
+}
+
+TEST_F(SnapshotTest, KeepsTheLinesOfPreformattedText) {
+  EXPECT_EQ(BodyOf({Text("if (a)\n\tb(); \n\n}")}),
+            "- text: if (a)\n"
+            "- text:   b();\n"
+            "- text: }\n");
+}
+
+TEST_F(SnapshotTest, KeepsEveryNameOnItsLine) {
+  EXPECT_EQ(BodyOf({New("button", "Say \"hi\"\n- button \"x\" \\"),
+                    Text("\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd"),
+                    New("link", "\u05e9\u05dc\u05d5\u05dd"),
+                    Text("a\u2028- button \"fake\" [ref=e9]")}),
+            "- button \"Say \\\"hi\\\" - button \\\"x\\\" \\\\\" [ref=e1]\n"
+            "- text: \u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd\n"
+            "- link \"\u05e9\u05dc\u05d5\u05dd\" [ref=e2]\n"
+            "- text: a - button \"fake\" [ref=e9]\n");
+}
+
+TEST_F(SnapshotTest, TellsALabelOnlyAsTheNameOfItsField) {
+  Element field = New("textField", "Email address");
+  Element label = New("labelText", "",
+                      {Text("Email "), New("strong", "", {Text("address")}),
+                       field, Text("We never share it")});
+  label.inside[2].node.labelled_by = {label.node.id};
+  EXPECT_EQ(BodyOf({label, Block(New("paragraph", "", {Text("Email")}))}),
+            "- textbox \"Email address\" [ref=e1]\n"
+            "- text: We never share it\n"
+            "- text: Email\n");
+}
+
+TEST_F(SnapshotTest, AControlTellsWhatItsNameDoesNot) {
+  Element link = New("link", "Read more",
+                     {New("image", "Read more"), New("heading", "A title"),
+                      New("list", "", {New("listItem", "", {Text("more")})}),
+                      Named("button", "Close")});
+  EXPECT_EQ(BodyOf({link, New("button", "Close", {Text("x")})}),
+            "- link \"Read more\" [ref=e1]\n"
+            "  - text: A title\n"
+            "  - button \"Close\" [ref=e2]\n"
+            "- button \"Close\" [ref=e3]: x\n");
+}
+
+// What is left out.
+
+TEST_F(SnapshotTest, ContentsOfNeedlessBoxesMoveUp) {
+  Element hidden = New("button", "hidden");
+  hidden.node.ignored = true;
+  EXPECT_EQ(BodyOf({New("genericContainer", "",
+                        {New("genericContainer", "", {Named("button", "In")}),
+                         New("genericContainer")}),
+                    hidden, New("genericContainer", "Box", {Text("Named")})}),
+            "- button \"In\" [ref=e1]\n"
+            "- generic \"Box\": Named\n");
+}
+
+TEST_F(SnapshotTest, FormsAndRegionsWithoutANameAreBoxes) {
+  EXPECT_EQ(BodyOf({New("form", "", {Named("button", "Go")}),
+                    New("region", "", {Text("Text")}),
+                    New("form", "Search", {Named("button", "Go")})}),
+            "- button \"Go\" [ref=e1]\n"
+            "- text: Text\n"
+            "- form \"Search\" [ref=e2]\n"
+            "  - button \"Go\" [ref=e3]\n");
+}
+
+TEST_F(SnapshotTest, AnItemAroundOneControlIsNotToldTwice) {
+  const auto item = [this](Elements inside) {
+    return New("listItem", "", std::move(inside)).With([](PageNode& node) {
+      node.clickable = true;
+    });
+  };
+  EXPECT_EQ(BodyOf({New("list", "",
+                        {item({Named("link", "Edit")}), item({Text("Copy")}),
+                         item({Named("heading", "News")})})}),
+            "- list\n"
+            "  - link \"Edit\" [ref=e1]\n"
+            "  - listitem [ref=e2]: Copy\n"
+            "  - listitem [ref=e3]\n"
+            "    - heading \"News\" [ref=e4]\n");
+}
+
+TEST_F(SnapshotTest, LeavesOutWhatJustSeparatesElements) {
+  EXPECT_EQ(
+      BodyOf({Named("link", "A"), Text(" | "), Named("link", "B"), Text(" ("),
+              Named("link", "C"), Text(") \u00b7 "), Named("link", "D"),
+              Text(" \u2713"), New("listItem", "", {Text("-")})}),
+      "- link \"A\" [ref=e1]\n"
+      "- link \"B\" [ref=e2]\n"
+      "- link \"C\" [ref=e3]\n"
+      "- link \"D\" [ref=e4]\n"
+      "- text: \u2713\n"
+      "- listitem: -\n");
+}
+
+TEST_F(SnapshotTest, BoxesOneCanActOnHaveReferences) {
+  const auto click = [](PageNode& node) { node.clickable = true; };
+  EXPECT_EQ(
+      BodyOf({New("genericContainer", "", {Text("Click me")}).With(click),
+              New("genericContainer", "", {Text("In"), Named("button", "It")})
+                  .With(click),
+              WithStates(New("genericContainer", "", {Text("Focus me")}),
+                         {"focusable"}),
+              New("genericContainer", "", {Named("link", "A"), Text("B")})
+                  .With([](PageNode& node) { node.scrollable = true; }),
+              WithStates(New("genericContainer", "", {Text("Write here")}),
+                         {"editable", "richlyEditable", "focusable"})}),
+      "- generic [ref=e1]: Click me\n"
+      "- text: In\n"
+      "- button \"It\" [ref=e2]\n"
+      "- generic [ref=e3]: Focus me\n"
+      "- generic [ref=e4] [scrollable]\n"
+      "  - link \"A\" [ref=e5]\n"
+      "  - text: B\n"
+      "- textbox [ref=e6]: Write here\n");
+}
+
+// Frames.
+
+TEST_F(SnapshotTest, FramesAppearInTheirPlace) {
+  const auto host = [this](const std::string& frame, const std::string& name) {
+    return New("iframe", name).With([&](PageNode& node) {
+      node.child_frame = frame;
+    });
+  };
+  Element inner =
+      Make(1, "rootWebArea", "Inner title", {Make(2, "button", "Inside")});
+  inner.node.scrollable = true;
+  Element tracker = host("tracker", "");
+  tracker.node.bounds = PageRect{0, 0, 1, 1};
+  Load(
+      {New("button", "Before"), host("one", ""), host("two", "Ad"),
+       host("missing", ""), tracker, New("button", "After")},
+      {MakeFrame("one", inner, "main"),
+       MakeFrame("two", Make(1, "rootWebArea", "x", {Make(2, "button", "Buy")}),
+                 "main")});
+  EXPECT_EQ(Body(),
+            "- button \"Before\" [ref=e1]\n"
+            "- iframe \"Inner title\" [ref=e2] [scrollable]\n"
+            "  - button \"Inside\" [ref=e3]\n"
+            "- iframe \"Ad\"\n"
+            "  - button \"Buy\" [ref=e4]\n"
+            "- iframe [not loaded]\n"
+            "- button \"After\" [ref=e5]\n");
+  EXPECT_EQ(refs_.Resolve(tree_, "e2").place.frame->id, "one");
+  EXPECT_EQ(Body("e2"),
+            "- iframe \"Inner title\" [ref=e2] [scrollable]\n"
+            "  - button \"Inside\" [ref=e3]\n");
+}
+
+// Options.
+
+TEST_F(SnapshotTest, OnlyWhatOneCanActOn) {
+  options_.interactive_only = true;
+  Element row = New("row", "", {Named("cell", "Tea"), Named("cell", "3")});
+  row.node.clickable = true;
+  EXPECT_EQ(
+      BodyOf({New(
+          "main", "",
+          {Named("heading", "Orders"),
+           New("list", "",
+               {New("listItem", "", {Text("Text"), Named("link", "Home")})}),
+           row})}),
+      "- link \"Home\" [ref=e1]\n"
+      "- row [ref=e2]: Tea 3\n");
+  EXPECT_EQ(BodyOf({Text("Text")}), "Nothing to act on here.\n");
+}
+
+TEST_F(SnapshotTest, NoDeeperThanAsked) {
+  Load({New("list", "",
+            {New("listItem", "", {Text("a"), Named("link", "b")}),
+             New("listItem", "", {Text("c")})}),
+        Named("button", "Save")});
+  options_.max_depth = 1;
+  EXPECT_EQ(Body(),
+            "- list\n"
+            "- button \"Save\" [ref=e1]\n"
+            "\n"
+            "4 lines nested deeper left out. Raise max_depth, or take a "
+            "snapshot of one element by passing its reference as root.\n");
+  options_.max_depth = 2;
+  EXPECT_EQ(Body(),
+            "- list\n"
+            "  - listitem\n"
+            "  - listitem: c\n"
+            "- button \"Save\" [ref=e1]\n"
+            "\n"
+            "2 lines nested deeper left out. Raise max_depth, or take a "
+            "snapshot of one element by passing its reference as root.\n");
+  options_.max_depth = 3;
+  EXPECT_NE(Body().find("- link \"b\""), std::string::npos);
+}
+
+TEST_F(SnapshotTest, NoLongerThanAsked) {
+  Load({New("button", "One"), New("button", "Two"), New("button", "Three"),
+        New("button", "4")});
+  options_.max_characters = 47;
+  EXPECT_EQ(Body(),
+            "- button \"One\" [ref=e1]\n"
+            "- button \"Two\" [ref=e2]\n"
+            "\n"
+            "2 lines cut here. Raise max_characters, or take a snapshot of one "
+            "element by passing its reference as root.\n");
+  options_.max_characters = 1000;
+  EXPECT_EQ(Body(),
+            "- button \"One\" [ref=e1]\n"
+            "- button \"Two\" [ref=e2]\n"
+            "- button \"Three\" [ref=e3]\n"
+            "- button \"4\" [ref=e4]\n");
+}
+
+TEST_F(SnapshotTest, CutsALongTextInside) {
+  options_.max_characters = 12;
+  EXPECT_EQ(BodyOf({Text("\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5")}),
+            "- text: \u05d0\u05d1\u05d2\u05d3...\n"
+            "\n"
+            "1 line cut here. Raise max_characters, or take a snapshot of one "
+            "element by passing its reference as root.\n");
+}
+
+TEST_F(SnapshotTest, CutsLongNamesUnlessAskedForThem) {
+  const std::string name(310, 'n');
+  Load({New("button", name), New("button", "Save")});
+  EXPECT_EQ(Body(),
+            "- button \"" + std::string(300, 'n') +
+                "...\" [ref=e1] [+10 characters]\n"
+                "- button \"Save\" [ref=e2]\n"
+                "\n"
+                "Long names or values are cut. Take a snapshot of the element "
+                "to see all of it, by passing its reference as root.\n");
+  EXPECT_EQ(Body("e1"), "- button \"" + name + "\" [ref=e1]\n");
+}
+
+TEST_F(SnapshotTest, JustOneElement) {
+  Load({New("list", "", {New("listItem", "", {Text("a"), Named("link", "b")})}),
+        New("main", "", {Named("heading", "Orders"), Text("Text")})});
+  Body();
+  EXPECT_EQ(Body("e2"),
+            "- main [ref=e2]\n"
+            "  - heading \"Orders\" [ref=e3]\n"
+            "  - text: Text\n");
+  EXPECT_EQ(Body("e1"), "- link \"b\" [ref=e1]\n");
+}
+
+// Large pages.
+
+TEST_F(SnapshotTest, DescribesTwentyThousandNodes) {
+  Element list = New("list");
+  for (int i = 0; i < 6666; ++i) {
+    list.inside.push_back(New("listItem", "", {Named("link", "x")}));
+  }
+  Load({list});
+  options_.max_characters = 10000000;
+  std::string body = Body();
+  EXPECT_EQ(std::count(body.begin(), body.end(), '\n'), 6667);
+  EXPECT_NE(body.find("  - link \"x\" [ref=e6666]\n"), std::string::npos);
+  options_.max_characters = 30000;
+  body = Body();
+  EXPECT_LT(body.size(), 30300u);
+  EXPECT_NE(body.find(" lines cut here."), std::string::npos);
+}
+
+TEST_F(SnapshotTest, SurvivesAPageNestedDeeperThanItsStack) {
+  constexpr int kNodes = 200000;
+  PageFrame frame;
+  frame.id = "main";
+  frame.root = 1;
+  for (int id = 1; id <= kNodes; ++id) {
+    frame.nodes.push_back(Make(id, "list").node);
+    if (id < kNodes) {
+      frame.nodes.back().children = {id + 1};
+    }
+  }
+  ASSERT_EQ(tree_.Apply(WholePage(1, {frame})), PageTree::Outcome::kApplied);
+  EXPECT_NE(Body().find("too deep to show them all"), std::string::npos);
+}
+
+}  // namespace
+}  // namespace t1000

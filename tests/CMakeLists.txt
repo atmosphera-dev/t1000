@@ -5,6 +5,10 @@ include(GoogleTest)
 
 add_executable(t1000_core_tests
   unit/ids_test.cc
+  unit/page_bounds_test.cc
+  unit/page_refs_test.cc
+  unit/page_snapshot_test.cc
+  unit/page_text_test.cc
   unit/page_tree_test.cc
   unit/print_types_test.cc
   unit/session_manager_test.cc
@@ -65,6 +69,7 @@ set_tests_properties(integration.check PROPERTIES
 
 add_executable(t1000_session_tests
   integration/page_server.cc
+  integration/page_test.cc
   integration/processes.cc
   integration/session_test.cc
 )
