@@ -9,6 +9,7 @@ add_executable(t1000_core_tests
   unit/session_journal_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
+  unit/sharing_test.cc
   unit/task_queue_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)

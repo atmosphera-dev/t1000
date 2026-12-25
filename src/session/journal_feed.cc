@@ -25,23 +25,24 @@ const char* NameOf(EndReason reason) {
 
 JournalEvent DescribeForJournal(const SessionEvent& event) {
   if (event.kind == SessionEvent::Kind::kTabCrashed) {
-    return {"tab.crashed", event.tab, {}};
+    return {"tab.crashed", event.tab, {}, true};
   }
   return {event.kind == SessionEvent::Kind::kTabEnded ? "tab.ended"
                                                       : "session.ended",
           event.tab,
           {{"reason", NameOf(event.reason)},
-           {"engine_reason", event.engine_reason}}};
+           {"engine_reason", event.engine_reason}},
+          true};
 }
 
-void KeepJournals(SessionManager& manager,
-                  std::shared_ptr<SessionJournals> journals) {
+void KeepJournals(SessionManager& manager, std::shared_ptr<Sharing> sharing) {
   manager.AddObserver(
-      [journals = std::move(journals)](const SessionEvent& event) {
+      [sharing = std::move(sharing)](const SessionEvent& event) {
         if (event.kind == SessionEvent::Kind::kSessionEnded) {
-          journals->End(event.session, DescribeForJournal(event));
+          sharing->EndSession(event.session, DescribeForJournal(event));
         } else {
-          journals->Add(event.session, DescribeForJournal(event));
+          sharing->Note(event.session, sharing->Period(event.session),
+                        DescribeForJournal(event));
         }
       });
 }

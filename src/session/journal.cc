@@ -7,13 +7,19 @@
 
 namespace t1000 {
 
+SessionJournals::SessionJournals(std::shared_ptr<TaskQueue> core)
+    : core_(std::move(core)) {}
+
+void SessionJournals::AddObserver(JournalObserver observer) {
+  observers_->push_back(std::move(observer));
+}
+
 void SessionJournals::Add(const std::string& session, JournalEvent event) {
   Journal& journal = journals_[session];
   if (journal.ended) {
     return;
   }
-  journal.events.push_back(std::move(event));
-  ++journal.last;
+  Append(session, journal, std::move(event));
   if (journal.events.size() > kMaxEntries) {
     journal.events.pop_front();
   }
@@ -25,8 +31,7 @@ void SessionJournals::End(const std::string& session, JournalEvent event) {
     return;
   }
   journal.events.clear();
-  journal.events.push_back(std::move(event));
-  ++journal.last;
+  Append(session, journal, std::move(event));
   journal.ended = true;
 }
 
@@ -54,6 +59,29 @@ JournalPage SessionJournals::Read(const std::string& session,
     page.entries.push_back({number + 1, journal.events[number - gone]});
   }
   return page;
+}
+
+uint64_t SessionJournals::Last(const std::string& session) const {
+  const auto found = journals_.find(session);
+  return found == journals_.end() ? 0 : found->second.last;
+}
+
+void SessionJournals::Append(const std::string& session,
+                             Journal& journal,
+                             JournalEvent event) {
+  journal.events.push_back(std::move(event));
+  ++journal.last;
+  if (observers_->empty()) {
+    return;
+  }
+  core_->Post([observers = observers_, session,
+               entry = JournalEntry{journal.last, journal.events.back()}] {
+    // By index, because an observer may add another.
+    for (size_t i = 0; i < observers->size(); ++i) {
+      const JournalObserver observer = (*observers)[i];
+      observer(session, entry);
+    }
+  });
 }
 
 }  // namespace t1000

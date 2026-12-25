@@ -35,7 +35,7 @@ void AddMany(SessionJournals& journals, size_t count) {
 }
 
 TEST(SessionJournalTest, KnowsNothingAboutASessionWithoutEvents) {
-  const SessionJournals journals;
+  const SessionJournals journals(std::make_shared<TaskQueue>());
   const JournalPage page = journals.Read("s-1", 0);
   EXPECT_TRUE(page.entries.empty());
   EXPECT_EQ(page.dropped, 0u);
@@ -44,7 +44,7 @@ TEST(SessionJournalTest, KnowsNothingAboutASessionWithoutEvents) {
 }
 
 TEST(SessionJournalTest, KeepsAnyKindWithItsTabAndDetails) {
-  SessionJournals journals;
+  SessionJournals journals(std::make_shared<TaskQueue>());
   journals.Add("s-1", {"weather.changed", "t-1", {{"to", "rain"}}});
   const JournalPage page = journals.Read("s-1", 0);
   ASSERT_EQ(page.entries.size(), 1u);
@@ -55,7 +55,7 @@ TEST(SessionJournalTest, KeepsAnyKindWithItsTabAndDetails) {
 }
 
 TEST(SessionJournalTest, GivesWhatCameAfterANumber) {
-  SessionJournals journals;
+  SessionJournals journals(std::make_shared<TaskQueue>());
   AddMany(journals, 3);
   EXPECT_EQ(KindsOf(journals.Read("s-1", 1)), (Kinds{"n2", "n3"}));
   EXPECT_EQ(journals.Read("s-1", 1).entries[0].number, 2u);
@@ -66,14 +66,14 @@ TEST(SessionJournalTest, GivesWhatCameAfterANumber) {
 }
 
 TEST(SessionJournalTest, ReadingTakesNothingAway) {
-  SessionJournals journals;
+  SessionJournals journals(std::make_shared<TaskQueue>());
   AddMany(journals, 2);
   journals.Read("s-1", 0);
   EXPECT_EQ(KindsOf(journals.Read("s-1", 0)), (Kinds{"n1", "n2"}));
 }
 
 TEST(SessionJournalTest, CountsEachSessionByItself) {
-  SessionJournals journals;
+  SessionJournals journals(std::make_shared<TaskQueue>());
   AddMany(journals, 2);
   journals.Add("s-2", {"other", "", {}});
   EXPECT_EQ(KindsOf(journals.Read("s-2", 0)), Kinds{"other"});
@@ -83,7 +83,7 @@ TEST(SessionJournalTest, CountsEachSessionByItself) {
 
 TEST(SessionJournalTest, SaysHowManyWereDropped) {
   constexpr size_t kMax = SessionJournals::kMaxEntries;
-  SessionJournals journals;
+  SessionJournals journals(std::make_shared<TaskQueue>());
   AddMany(journals, kMax);
   EXPECT_EQ(journals.Read("s-1", 0).dropped, 0u);
   EXPECT_EQ(journals.Read("s-1", 0).entries.size(), kMax);
@@ -100,8 +100,35 @@ TEST(SessionJournalTest, SaysHowManyWereDropped) {
   EXPECT_EQ(journals.Read("s-1", 2).entries.size(), kMax);
 }
 
+TEST(SessionJournalTest, TellsObserversOfNewEntriesInATaskOfTheirOwn) {
+  const auto queue = std::make_shared<TaskQueue>();
+  SessionJournals journals(queue);
+  journals.Add("s-1", {"before", "", {}});
+  std::vector<std::string> seen;
+  journals.AddObserver(
+      [&](const std::string& session, const JournalEntry& entry) {
+        seen.push_back(session + " " + std::to_string(entry.number) + " " +
+                       entry.event.kind);
+        if (entry.event.kind == "first") {
+          journals.Add("s-2", {"answer", "", {}});
+        }
+      });
+  journals.Add("s-1", {"first", "", {}});
+  journals.End("s-1", {"last", "", {}});
+  EXPECT_TRUE(seen.empty()) << "whoever adds is not done yet";
+  queue->RunDue();
+  EXPECT_EQ(seen, (Kinds{"s-1 2 first", "s-1 3 last", "s-2 1 answer"}));
+}
+
+TEST(SessionJournalTest, KnowsItsNewestNumber) {
+  SessionJournals journals(std::make_shared<TaskQueue>());
+  EXPECT_EQ(journals.Last("s-1"), 0u);
+  AddMany(journals, 2);
+  EXPECT_EQ(journals.Last("s-1"), 2u);
+}
+
 TEST(SessionJournalTest, KeepsOnlyTheLastEntryOfAnEndedSession) {
-  SessionJournals journals;
+  SessionJournals journals(std::make_shared<TaskQueue>());
   AddMany(journals, 3);
   journals.End("s-1", {"session.ended", "", {}});
   EXPECT_TRUE(journals.HasEnded("s-1"));
@@ -123,6 +150,7 @@ TEST(DescribeForJournalTest, NamesTheEventsOfTheSessionManager) {
   EXPECT_EQ(DescribeForJournal(event).kind, "tab.crashed");
   EXPECT_EQ(DescribeForJournal(event).tab, "t-1");
   EXPECT_TRUE(DescribeForJournal(event).details.empty());
+  EXPECT_TRUE(DescribeForJournal(event).always_visible);
   event.kind = SessionEvent::Kind::kTabEnded;
   EXPECT_EQ(DescribeForJournal(event).kind, "tab.ended");
   event.kind = SessionEvent::Kind::kSessionEnded;
@@ -130,6 +158,7 @@ TEST(DescribeForJournalTest, NamesTheEventsOfTheSessionManager) {
   EXPECT_EQ(DescribeForJournal(event).kind, "session.ended");
   EXPECT_EQ(DescribeForJournal(event).details.at("engine_reason"),
             "failed badly");
+  EXPECT_TRUE(DescribeForJournal(event).always_visible);
 }
 
 TEST(DescribeForJournalTest, SaysWhySomethingEnded) {
@@ -147,9 +176,9 @@ TEST(DescribeForJournalTest, SaysWhySomethingEnded) {
 TEST(KeepJournalsTest, WritesDownWhatTheManagerTells) {
   const auto queue = std::make_shared<TaskQueue>();
   const auto engine = std::make_shared<FakeEngine>();
-  const auto journals = std::make_shared<SessionJournals>();
+  const auto journals = std::make_shared<SessionJournals>(queue);
   SessionManager manager(queue, engine);
-  KeepJournals(manager, journals);
+  KeepJournals(manager, std::make_shared<Sharing>(journals));
 
   std::string session;
   manager.OpenSession(
