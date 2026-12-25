@@ -66,7 +66,7 @@ struct ClipboardView {
 //
 // Whatever is kept here says from which periods it is, and callers say who they
 // are: agents do not find what came under a blindfold, also when that is over.
-// Pages do, since they work for the person as well.
+// Pages can paste what was copied under it, but only as long as it lasts.
 class SessionFiles final : public PageRequests {
  public:
   struct Callbacks {
@@ -111,6 +111,8 @@ class SessionFiles final : public PageRequests {
 
   // For the session manager.
 
+  // The blindfold is over. A page could show what was copied under it to all.
+  void EmptyPrivateClipboard();
   void AddTab(EngineViewId view, const std::string& tab);
   // Ends what the tab still waits for.
   void RemoveTab(EngineViewId view);
@@ -138,11 +140,13 @@ class SessionFiles final : public PageRequests {
                     const PickerOffer& offer,
                     PickerAnswer answer) override;
   void OnFilePickerGone(EngineViewId view, uint64_t request) override;
-  bool OnClipboardOffer(EngineViewId view,
-                        const ClipboardOffer& offer) override;
+  std::optional<uint64_t> OnClipboardOffer(
+      EngineViewId view,
+      const ClipboardOffer& offer) override;
   void OnClipboardWrite(EngineViewId view,
                         const ClipboardOffer& offer,
-                        ClipboardContents contents) override;
+                        ClipboardContents contents,
+                        uint64_t began) override;
   void OnClipboardLost(const ClipboardOffer& offer) override;
   void OnClipboardRead(EngineViewId view,
                        ClipboardBuffer buffer,
@@ -183,8 +187,6 @@ class SessionFiles final : public PageRequests {
   void SetClipboard(ClipboardBuffer buffer,
                     ClipboardContents contents,
                     const Periods& periods);
-  // What |offer| announced has arrived or got lost. Returns its periods.
-  Periods EndArrival(const ClipboardOffer& offer);
 
   const Callbacks callbacks_;
   bool ended_ = false;
@@ -195,10 +197,6 @@ class SessionFiles final : public PageRequests {
   std::map<ClipboardBuffer, Buffer> clipboard_;  // Always has both.
   // What pages are writing and has not arrived yet. Bounded like a clipboard.
   uint64_t arriving_ = 0;
-  // How many, and since which period there has always been one. The engine does
-  // not say which offer it is that arrives, so all count as begun then.
-  uint64_t arrivals_ = 0;
-  uint64_t arriving_since_ = 0;
 };
 
 }  // namespace t1000

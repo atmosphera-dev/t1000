@@ -334,6 +334,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Report(done, std::move(files));
   }
 
+  void EmptyPrivateClipboard(const std::string& handle) {
+    if (Session* const session = FindSession(handle)) {
+      session->files->EmptyPrivateClipboard();
+    }
+  }
+
   void ReadPage(const std::string& handle,
                 const ReadPageOptions& options,
                 const std::function<void(const ReadPageResult&)>& done) {
@@ -1719,6 +1725,11 @@ void SessionManager::GetFiles(const std::string& session, FilesDone done) {
   core_->Post([state = state_, session, done = std::move(done)] {
     state->GetFiles(session, done);
   });
+}
+
+void SessionManager::EmptyPrivateClipboard(const std::string& session) {
+  core_->Post(
+      [state = state_, session] { state->EmptyPrivateClipboard(session); });
 }
 
 void SessionManager::ReadPage(const std::string& tab,

@@ -72,8 +72,8 @@ class SessionFilesTest : public testing::Test {
              ClipboardBuffer buffer,
              const ClipboardContents& contents) {
     const ClipboardOffer offer = OfferOf(buffer, contents);
-    if (files_.OnClipboardOffer(view, offer)) {
-      files_.OnClipboardWrite(view, offer, contents);
+    if (const auto began = files_.OnClipboardOffer(view, offer)) {
+      files_.OnClipboardWrite(view, offer, contents, *began);
     }
   }
 
@@ -298,7 +298,7 @@ TEST_F(SessionFilesTest, BoundsWhatIsStillArriving) {
   EXPECT_FALSE(files_.OnClipboardOffer(kOtherView, one));
   files_.OnClipboardLost(all);
   EXPECT_TRUE(files_.OnClipboardOffer(kView, all));
-  files_.OnClipboardWrite(kView, all, {});
+  files_.OnClipboardWrite(kView, all, {}, 0);
   EXPECT_TRUE(files_.OnClipboardOffer(kOtherView, one));
 }
 
@@ -369,20 +369,29 @@ TEST_F(SessionFilesTest, TellsOfPrivateThingsInTheirOwnPeriod) {
   EXPECT_EQ(notices_.back().period, 2u);
 }
 
-TEST_F(SessionFilesTest, ACopyIsAsOldAsTheOldestThatWasStillToCome) {
-  const Caller agent{"claude", CallerKind::kAgent};
+TEST_F(SessionFilesTest, ACopyIsFromThePeriodInWhichItBegan) {
   const ClipboardOffer offer = OfferOf(ClipboardBuffer::kCopyPaste, Text("x"));
+  EXPECT_EQ(files_.OnClipboardOffer(kView, offer), 0u);
   period_ = 1;
-  EXPECT_TRUE(files_.OnClipboardOffer(kView, offer));
-  period_ = 2;
-  EXPECT_TRUE(files_.OnClipboardOffer(kView, offer));
-  files_.OnClipboardLost(offer);
-  files_.OnClipboardWrite(kView, offer, Text("x"));
-  EXPECT_FALSE(files_.ReadClipboard(agent).contents);
+  EXPECT_EQ(files_.OnClipboardOffer(kView, offer), 1u);
+  files_.OnClipboardWrite(kView, offer, Text("x"), 0);
   EXPECT_TRUE(files_.ReadClipboard(kPerson).is_private);
-  EXPECT_TRUE(files_.OnClipboardOffer(kView, offer));
-  files_.OnClipboardWrite(kView, offer, Text("x"));
-  EXPECT_TRUE(files_.ReadClipboard(agent).contents);
+}
+
+TEST_F(SessionFilesTest, EmptiesOnlyAPrivateClipboard) {
+  Write(kView, ClipboardBuffer::kSelection, Text("marked"));
+  period_ = 1;
+  Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
+  period_ = 2;
+  clipboard_changes_ = 0;
+  files_.EmptyPrivateClipboard();
+  // Pages have to hear that there is nothing more to paste.
+  EXPECT_EQ(clipboard_changes_, 1);
+  EXPECT_TRUE(files_.Clipboard(ClipboardBuffer::kCopyPaste).formats.empty());
+  EXPECT_EQ(files_.Clipboard(ClipboardBuffer::kSelection).formats,
+            Text("marked").formats);
+  files_.EmptyPrivateClipboard();
+  EXPECT_EQ(clipboard_changes_, 1);
 }
 
 }  // namespace

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "session_command_test.h"
@@ -51,9 +52,13 @@ class AfterBlindfoldTest : public SessionCommandTest {
     offer.size = text.size();
     return offer;
   }
-  void Copy(const std::string& text) {
-    EXPECT_TRUE(Page()->OnClipboardOffer(1, Offer(text)));
-    Page()->OnClipboardWrite(1, Offer(text), {{{"text/plain", text}}, ""});
+  void Copy(const std::string& text,
+            ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste) {
+    ClipboardOffer offer = Offer(text);
+    offer.buffer = buffer;
+    const auto began = Page()->OnClipboardOffer(1, offer);
+    ASSERT_TRUE(began);
+    Page()->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""}, *began);
     Run();
   }
 
@@ -132,44 +137,130 @@ TEST_F(AfterBlindfoldTest, AgentsFindNoDownloadOfThatTime) {
   }
 }
 
-TEST_F(AfterBlindfoldTest, AgentsDoNotGetWhatWasCopied) {
+// Every way in which a blindfold ends, but the end of the session, which leaves
+// no clipboard at all.
+struct WayOut {
+  std::string name;
+  bool by_person;  // Who turns it on.
+  std::vector<std::pair<std::string, Caller>> commands;
+};
+
+class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
+                                    public testing::WithParamInterface<WayOut> {
+ protected:
+  void TurnOn() {
+    EXPECT_EQ(Ask("help.ask", In({{"reason", "Log in."}})).code(), "");
+    EXPECT_EQ(CallAs(kPerson, "help.take", In()).code(), "");
+    Blindfold(true, GetParam().by_person ? kPerson : kAgent);
+  }
+  void TurnOff() {
+    for (const auto& [command, caller] : GetParam().commands) {
+      EXPECT_EQ(CallAs(caller, command, In()).code(), "");
+    }
+    const Json sessions = Ask("session.list").value()["sessions"];
+    EXPECT_EQ(sessions[0]["blindfold"], false);
+  }
+  // What a page would paste.
+  std::string Pasted(ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste) {
+    const auto& formats = Page()->Clipboard(buffer).formats;
+    return formats.contains("text/plain") ? formats.at("text/plain") : "";
+  }
+};
+
+TEST_P(ClipboardAfterBlindfoldTest, IsEmptyIfItWasPrivate) {
+  Copy("before");
+  TurnOn();
+  EXPECT_EQ(Pasted(), "before");
+  Copy(kSecret);
+  Copy(kSecret, ClipboardBuffer::kSelection);
+  EXPECT_EQ(Pasted(), kSecret);
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", In()).value()["text"], kSecret);
+  const uint64_t version =
+      Page()->ClipboardVersion(ClipboardBuffer::kCopyPaste);
+  TurnOff();
+  EXPECT_EQ(Pasted(), "");
+  EXPECT_EQ(Pasted(ClipboardBuffer::kSelection), "");
+  EXPECT_NE(Page()->ClipboardVersion(ClipboardBuffer::kCopyPaste), version);
+  for (const Caller& caller : {kAgent, kPerson}) {
+    EXPECT_EQ(CallAs(caller, "clipboard.read", In()).value()["empty"], true);
+  }
+  Copy("after");
+  EXPECT_EQ(Pasted(), "after");
+  EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "after");
+}
+
+TEST_P(ClipboardAfterBlindfoldTest, KeepsWhatWasCopiedBefore) {
+  Copy("before");
+  TurnOn();
+  TurnOff();
+  EXPECT_EQ(Pasted(), "before");
+  EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "before");
+}
+
+TEST_P(ClipboardAfterBlindfoldTest, DoesNotTakeWhatWasStillOnItsWay) {
+  TurnOn();
+  const auto began = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(began);
+  TurnOff();
+  // A new one overtakes it.
+  Copy("after");
+  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""},
+                           *began);
+  Run();
+  EXPECT_EQ(Pasted(), "after");
+  EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "after");
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    EveryWay,
+    ClipboardAfterBlindfoldTest,
+    testing::Values(
+        WayOut{"AgentTurnsItOff", false, {{"blindfold.off", kAgent}}},
+        WayOut{"PersonTurnsItOff", true, {{"blindfold.off", kPerson}}},
+        WayOut{"PersonTurnsOffAnAgents", false, {{"blindfold.off", kPerson}}},
+        WayOut{"PersonGivesBack", true, {{"help.give-back", kPerson}}},
+        WayOut{"PersonGivesBackWithAnAgents",
+               false,
+               {{"help.give-back", kPerson}}}),
+    [](const testing::TestParamInfo<WayOut>& one) { return one.param.name; });
+
+TEST_F(AfterBlindfoldTest, TheEndOfTheSessionLeavesNoClipboard) {
+  const auto page = Page();
+  Blindfold(true);
+  Copy(kSecret);
+  CallAs(kPerson, "session.close", In());
+  Engine().OnClosed("closed");
+  Run();
+  for (const auto buffer :
+       {ClipboardBuffer::kCopyPaste, ClipboardBuffer::kSelection}) {
+    EXPECT_TRUE(!page || page->Clipboard(buffer).formats.empty());
+  }
+}
+
+TEST_F(AfterBlindfoldTest, WithdrawingARequestDoesNotEndTheBlindfold) {
+  Ask("help.ask", In({{"reason", "Log in."}}));
+  Blindfold(true, kPerson);
+  Copy(kSecret);
+  EXPECT_EQ(Ask("help.withdraw", In()).code(), "");
+  EXPECT_EQ(Ask("blindfold.off", In()).code(), "set-by-person");
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", In()).value()["text"], kSecret);
+}
+
+TEST_F(AfterBlindfoldTest, AgentsDoNotHearWhatWasCopied) {
   Copy("open");
-  EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "open");
   const size_t before = emitted_.size();
   Blindfold(true);
   Copy(kSecret);
-  Blindfold(false);
-  const CallAnswer hidden = Ask("clipboard.read", In());
-  EXPECT_EQ(hidden.value()["private"], true);
-  EXPECT_FALSE(hidden.value().contains("text"));
-  // A page may still paste it. Agents do not even hear how long it is.
-  EXPECT_EQ(
-      Page()->Clipboard(ClipboardBuffer::kCopyPaste).formats.at("text/plain"),
-      kSecret);
   Page()->OnClipboardRead(1, ClipboardBuffer::kCopyPaste, "text/plain");
+  const auto late = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(late);
+  Blindfold(false);
+  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""},
+                           *late);
   Run();
-  EXPECT_EQ(CallAs(kPerson, "clipboard.read", In()).value()["text"], kSecret);
   const std::string all = AllForAgents(before);
   EXPECT_FALSE(Has(all, kSecret)) << all;
   EXPECT_FALSE(Has(all, "\"size\":" + std::to_string(kSecret.size()))) << all;
-
-  Copy("new");
-  EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "new");
-}
-
-TEST_F(AfterBlindfoldTest, ACopyThatArrivesLaterIsStillPrivate) {
-  Blindfold(true);
-  EXPECT_TRUE(Page()->OnClipboardOffer(1, Offer(kSecret)));
-  const size_t before = emitted_.size();
-  Blindfold(false);
-  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""});
-  Run();
-  EXPECT_EQ(Ask("clipboard.read", In()).value()["private"], true);
-  const std::string all = AllForAgents(before);
-  EXPECT_FALSE(Has(all, kSecret)) << all;
-  EXPECT_FALSE(Has(all, "clipboard.written")) << all;
-  Copy("new");
-  EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "new");
 }
 
 TEST_F(AfterBlindfoldTest, AgentsCannotAnswerAFilePickerOfThatTime) {

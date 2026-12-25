@@ -237,8 +237,8 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
         assert!(attempt < 100, "{list}");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let home_page = json!({"tab": tab, "url": pages.url("/")});
-    agent.as_person("tab.goto", home_page).await;
+    let form = json!({"tab": tab, "url": pages.url("/form")});
+    agent.as_person("tab.goto", form).await;
     agent.as_person("help.give-back", in_session.clone()).await;
 
     let download = json!({"session": session, "download": 1});
@@ -263,8 +263,20 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     for failed in [5, 6, 7] {
         assert_eq!(told[failed].is_error, Some(true), "{:?}", told[failed]);
     }
-    let copied = told[8].structured_content.as_ref().unwrap();
-    assert_eq!(copied["private"], true);
+    assert_eq!(told[8].structured_content, Some(json!({"empty": true})));
+    // It cannot paste the text into a page to read it there, either.
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let field = json!({"tab": tab, "ref": reference(&page, "\"Name\""), "action": "focus"});
+    agent.result("page_act", field).await;
+    let paste = json!({"tab": tab, "keys": "Control+v", "read": true});
+    let pasted = agent.page("page_press", paste.clone()).await;
+    assert!(!pasted.contains(SECRET), "{pasted}");
+    // It would have worked.
+    let mine = json!({"session": session, "text": "my own text"});
+    let written = agent.call("clipboard_write", mine).await;
+    assert_eq!(written.is_error, Some(false), "{written:?}");
+    let pasted = agent.page("page_press", paste).await;
+    assert!(pasted.contains("my own text"), "{pasted}");
     let told = serde_json::to_string(&told).unwrap();
     let heard = agent.heard().await;
     for secret in [SECRET, "statement.csv", "private.csv", "clipboard.written"] {

@@ -355,11 +355,7 @@ CommandResult DescribePickerError(PickerError error) {
 
 CommandResult DescribeClipboard(const ClipboardView& clipboard) {
   if (!clipboard.contents) {
-    return Succeeded({{"private", true},
-                      {"note",
-                       "A person copied something private under a blindfold. "
-                       "Only people can "
-                       "see it. The next thing that is copied replaces it."}});
+    return Succeeded({{"empty", true}});  // For this caller.
   }
   CommandResult result = Succeeded(Json::object());
   result.is_private = clipboard.is_private;

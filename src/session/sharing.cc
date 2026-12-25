@@ -267,6 +267,10 @@ void Sharing::ObserveHidden(
   hidden_ = std::move(observer);
 }
 
+void Sharing::ObserveLifting(std::function<void(const std::string&)> observer) {
+  lifted_ = std::move(observer);
+}
+
 JournalPage Sharing::ReadJournal(const Caller& caller,
                                  const std::string& handle,
                                  uint64_t after) const {
@@ -318,6 +322,9 @@ void Sharing::LiftBlindfold(const std::string& handle,
     ++session.period;
     ++changes_;
     journals_->Add(handle, EventBy("blindfold.off", caller));
+    if (lifted_) {
+      lifted_(handle);
+    }
   }
 }
 

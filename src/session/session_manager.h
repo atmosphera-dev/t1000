@@ -70,6 +70,10 @@ class SessionManager {
   void GetFiles(const std::string& session,
                 std::function<void(const std::shared_ptr<SessionFiles>&)> done);
 
+  // To be called when a blindfold of the session has ended: empties its
+  // clipboard if that was copied under it.
+  void EmptyPrivateClipboard(const std::string& session);
+
   // The page as text, with references to its elements. Waits a moment for a
   // page that has just loaded or changed its size, or that nobody asked for,
   // like a popup's, but not for one that GoToUrl() is still loading.

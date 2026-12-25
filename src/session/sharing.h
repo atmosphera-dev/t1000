@@ -113,6 +113,9 @@ class Sharing {
   // people who watch. It must not call this object.
   void ObserveHidden(std::function<void(const std::string& session,
                                         const JournalEvent& event)> observer);
+  // |observer| is told at once when a blindfold is over, however it ended, but
+  // not at the end of the session. It must not call this object.
+  void ObserveLifting(std::function<void(const std::string& session)> observer);
   JournalPage ReadJournal(const Caller& caller,
                           const std::string& session,
                           uint64_t after) const;
@@ -157,6 +160,7 @@ class Sharing {
 
   const std::shared_ptr<SessionJournals> journals_;
   std::function<void(const std::string&, const JournalEvent&)> hidden_;
+  std::function<void(const std::string&)> lifted_;
   uint64_t changes_ = 0;
   std::map<std::string, Session> sessions_;
   // The last period of each ended session that had a blindfold.

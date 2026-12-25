@@ -175,6 +175,15 @@ std::optional<ClipboardError> SessionFiles::WriteClipboard(
   return std::nullopt;
 }
 
+void SessionFiles::EmptyPrivateClipboard() {
+  const uint64_t now = callbacks_.period();
+  for (const auto& [name, buffer] : clipboard_) {
+    if (IsPrivate(buffer.periods)) {
+      SetClipboard(name, {}, {now, now});
+    }
+  }
+}
+
 void SessionFiles::AddTab(EngineViewId view, const std::string& tab) {
   tabs_[view] = tab;
 }
@@ -290,10 +299,11 @@ void SessionFiles::OnFilePickerGone(EngineViewId view, uint64_t request) {
   }
 }
 
-bool SessionFiles::OnClipboardOffer(EngineViewId view,
-                                    const ClipboardOffer& offer) {
+std::optional<uint64_t> SessionFiles::OnClipboardOffer(
+    EngineViewId view,
+    const ClipboardOffer& offer) {
   if (ended_) {
-    return false;
+    return std::nullopt;
   }
   if (offer.size > kClipboardLimit - arriving_) {
     // Pages write the other buffer whenever something is selected.
@@ -302,20 +312,20 @@ bool SessionFiles::OnClipboardOffer(EngineViewId view,
       details["reason"] = "too-large";
       Tell("clipboard.refused", TabOf(view), std::move(details));
     }
-    return false;
-  }
-  if (arrivals_++ == 0) {
-    arriving_since_ = callbacks_.period();
+    return std::nullopt;
   }
   arriving_ += offer.size;
-  return true;
+  return callbacks_.period();
 }
 
 void SessionFiles::OnClipboardWrite(EngineViewId view,
                                     const ClipboardOffer& offer,
-                                    ClipboardContents contents) {
-  const Periods periods = EndArrival(offer);
-  if (ended_) {
+                                    ClipboardContents contents,
+                                    uint64_t began) {
+  arriving_ -= offer.size;
+  const Periods periods{began, callbacks_.period()};
+  // See EmptyPrivateClipboard(): this one comes too late.
+  if (ended_ || (IsPrivate(periods) && !IsBlindfolded(periods.last))) {
     return;
   }
   if (offer.buffer == ClipboardBuffer::kCopyPaste) {
@@ -325,7 +335,7 @@ void SessionFiles::OnClipboardWrite(EngineViewId view,
 }
 
 void SessionFiles::OnClipboardLost(const ClipboardOffer& offer) {
-  EndArrival(offer);
+  arriving_ -= offer.size;
 }
 
 void SessionFiles::OnClipboardRead(EngineViewId view,
@@ -425,12 +435,6 @@ void SessionFiles::SetClipboard(ClipboardBuffer name,
   buffer.periods = periods;
   ++buffer.version;
   callbacks_.clipboard_changed();
-}
-
-Periods SessionFiles::EndArrival(const ClipboardOffer& offer) {
-  arriving_ -= offer.size;
-  --arrivals_;
-  return {arriving_since_, callbacks_.period()};
 }
 
 }  // namespace t1000

@@ -23,6 +23,13 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.waits = std::make_shared<Waits>(std::move(core), services.manager,
                                            services.journals, services.sharing);
   KeepJournals(*services.manager, services.sharing);
+  // The manager keeps the sharing, so not the other way round as well.
+  services.sharing->ObserveLifting(
+      [manager = std::weak_ptr(services.manager)](const std::string& session) {
+        if (const auto alive = manager.lock()) {
+          alive->EmptyPrivateClipboard(session);
+        }
+      });
   return services;
 }
 

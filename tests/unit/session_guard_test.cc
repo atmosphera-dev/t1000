@@ -106,7 +106,7 @@ class SessionGuardTest : public SessionCommandTest,
     requests->OnFilePicker(1, 1, {}, [](const auto&) {});
     ClipboardContents copied;
     copied.formats["text/plain"] = kSecret;
-    requests->OnClipboardWrite(1, {}, copied);
+    requests->OnClipboardWrite(1, {}, copied, 0);
     Engine().OnPopupOffered(1, 1, "http://b/");
     Run();
     popup_ = services.journals->Read(session_, 0)
