@@ -9,8 +9,11 @@
 namespace t1000 {
 
 SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
+                                    std::shared_ptr<TaskQueue> background,
                                     std::shared_ptr<SessionManager> manager) {
   SessionServices services;
+  services.core = core;
+  services.background = std::move(background);
   services.manager = std::move(manager);
   services.journals = std::make_shared<SessionJournals>(core);
   services.sharing = std::make_shared<Sharing>(services.journals);

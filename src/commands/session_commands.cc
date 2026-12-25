@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "commands/event_json.h"
+#include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
 #include "session/sharing.h"
@@ -184,25 +185,38 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
   command.description =
       "Goes to a URL and returns once the page has loaded or failed. The "
       "status is the HTTP status, also for an error page like 404, or 0 if the "
-      "page has none.";
-  command.schema =
-      ObjectSchema({{"tab", TabProperty()},
-                    {"url",
-                     {{"type", "string"},
-                      {"description", "A complete URL, with its scheme."}}}},
-                   {"tab", "url"});
+      "page has none. With read you get the page at once, which saves a call.";
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"url", TextProperty("A complete URL, with its scheme.")},
+       {"read", FlagProperty("Also return the page, as page.read does.")}},
+      {"tab", "url"});
   command.page_use = PageUse::kAct;
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 CommandDone reply) {
+  command.handler = [services](const CommandCall& call, CommandDone reply) {
     const std::string tab = call.parameters["tab"];
-    manager->GoToUrl(
+    const bool read = call.parameters.value("read", false);
+    const auto answer = [tab, reply = std::move(reply)](CommandResult result) {
+      result.tells = [tab](const JournalEntry& entry) {
+        return entry.event.tab == tab && IsEndOfLoad(entry.event.kind);
+      };
+      reply(result);
+    };
+    services.manager->GoToUrl(
         tab, call.parameters["url"],
-        [tab, reply = std::move(reply)](const NavigationResult& navigation) {
-          CommandResult result = DescribeNavigation(navigation);
-          result.tells = [tab](const JournalEntry& entry) {
-            return entry.event.tab == tab && IsEndOfLoad(entry.event.kind);
-          };
-          reply(result);
+        [services, tab, read, answer](const NavigationResult& navigation) {
+          if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
+            return answer(DescribeNavigation(navigation));
+          }
+          ReadSettledPage(
+              services, tab,
+              [status = navigation.status, answer](const ReadPageResult& page) {
+                CommandResult result = DescribePage(page);
+                if (!result.error) {
+                  // The text starts with the title.
+                  result.value["status"] = status;
+                }
+                answer(std::move(result));
+              });
         });
   };
   return command;
@@ -255,7 +269,7 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
                     "The session is still starting. Wait until session.open "
                     "has returned.");
     case OpenTabError::kBadSize:
-      return Failed("bad-parameters", "Width and height must be at least 1.");
+      return BadSize();
     case OpenTabError::kFailed:
       return Failed("tab-failed",
                     "The session could not open a tab. Try again, or open a "

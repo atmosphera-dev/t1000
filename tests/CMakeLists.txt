@@ -33,14 +33,17 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/base64_test.cc
   unit/byte_store_test.cc
   unit/compose_test.cc
   unit/config_test.cc
+  unit/crop_test.cc
   unit/delivery_queue_test.cc
   unit/downloads_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
+  unit/file_commands_test.cc
   unit/forcible_engine_test.cc
   unit/gestures_test.cc
   unit/help_commands_test.cc
@@ -50,13 +53,14 @@ add_executable(t1000_core_tests
   unit/keys_test.cc
   unit/list_command_test.cc
   unit/page_actions_test.cc
-  unit/picked_files_test.cc
   unit/page_bounds_test.cc
+  unit/page_commands_test.cc
   unit/page_refs_test.cc
   unit/page_scrolling_test.cc
   unit/page_snapshot_test.cc
   unit/page_text_test.cc
   unit/page_tree_test.cc
+  unit/picked_files_test.cc
   unit/picture_test.cc
   unit/plugin_host_test.cc
   unit/plugin_hpp_test.cc

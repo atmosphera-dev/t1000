@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/page_commands.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <string>
+
+#include "commands/base64.h"
+#include "session_command_test.h"
+
+namespace t1000 {
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+
+class PageCommandsTest : public SessionCommandTest {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo("Shop", {Make(2, "heading", "Offers"),
+                  Make(3, "button", "Buy").With([](PageNode& node) {
+                    node.bounds = PageRect{100, 50, 30.5, 20};
+                  })});
+  }
+
+  Json InTab(Json more = Json::object()) const {
+    more["tab"] = tab_;
+    return more;
+  }
+
+  static std::string TextOf(const CallAnswer& answer) {
+    return answer.code() == "" ? answer.value()["text"].get<std::string>()
+                               : answer.code();
+  }
+};
+
+TEST_F(PageCommandsTest, ReadsThePage) {
+  const std::string page = TextOf(Ask("page.read", InTab()));
+  EXPECT_TRUE(page.starts_with("Page: \"Shop\"\n")) << page;
+  EXPECT_NE(page.find("heading \"Offers\" [ref=e1]"), std::string::npos);
+  EXPECT_NE(page.find("button \"Buy\" [ref=e2]"), std::string::npos);
+
+  const std::string few =
+      TextOf(Ask("page.read", InTab({{"interactive", true}})));
+  EXPECT_EQ(few.find("Offers"), std::string::npos) << few;
+  EXPECT_NE(few.find("Buy"), std::string::npos) << few;
+  const std::string one = TextOf(Ask("page.read", InTab({{"ref", "e1"}})));
+  EXPECT_NE(one.find("Offers"), std::string::npos) << one;
+  EXPECT_EQ(one.find("Buy"), std::string::npos) << one;
+  const std::string start =
+      TextOf(Ask("page.read", InTab({{"characters", 1}})));
+  EXPECT_EQ(start.find("Buy"), std::string::npos) << start;
+}
+
+TEST_F(PageCommandsTest, SaysWhichReferenceIsWrong) {
+  const CallAnswer unknown = Ask("page.read", InTab({{"ref", "e77"}}));
+  EXPECT_EQ(unknown.code(), "unknown-reference");
+  EXPECT_NE(unknown.error().message.find("page.read"), std::string::npos);
+  Ask("page.read", InTab());
+  Show({});
+  EXPECT_EQ(Ask("page.read", InTab({{"ref", "e2"}})).code(), "stale-reference");
+}
+
+TEST_F(PageCommandsTest, GoesToAPageAndReadsIt) {
+  const CallAnswer answer =
+      Ask("tab.goto", InTab({{"url", "http://b/"}, {"read", true}}));
+  Load("Bank", {Make(2, "heading", "Hello")});
+  EXPECT_FALSE(answer) << "it may still change";
+  Pass(milliseconds(200));
+  Show({Make(2, "heading", "Hello Ann")});
+  Pass(milliseconds(200));
+  EXPECT_FALSE(answer);
+  Pass(milliseconds(100));
+  EXPECT_EQ(answer.value()["status"], 200);
+  EXPECT_NE(TextOf(answer).find("Hello Ann"), std::string::npos);
+  EXPECT_EQ(EventsWith(answer), std::vector<std::string>{});
+}
+
+TEST_F(PageCommandsTest, ReadsAPageThatNeverSettlesAfterAWhile) {
+  const CallAnswer answer =
+      Ask("tab.goto", InTab({{"url", "http://b/"}, {"read", true}}));
+  Load("News", {Make(2, "heading", "0")});
+  for (int i = 1; !answer && i < 100; ++i) {
+    Pass(milliseconds(200));
+    Show({Make(2, "heading", std::to_string(i))});
+  }
+  EXPECT_NE(TextOf(answer).find("\"News\""), std::string::npos);
+}
+
+TEST_F(PageCommandsTest, TakesAPictureOnceThePageHasSettled) {
+  Draw(1280, 800);
+  const CallAnswer whole = Ask("page.screenshot", InTab());
+  Pass(milliseconds(400));
+  EXPECT_FALSE(whole);
+  Draw(1280, 800);
+  Pass(milliseconds(400));
+  EXPECT_FALSE(whole);
+  Pass(milliseconds(100));
+  EXPECT_EQ(whole.value()["pixels"], "1280x800");
+  EXPECT_EQ(whole.value()["area"],
+            Json({{"x", 0}, {"y", 0}, {"width", 1280}, {"height", 800}}));
+  EXPECT_EQ(whole.value()["image"]["mime"], "image/png");
+  const auto png =
+      FromBase64(whole.value()["image"]["data"].get_ref<const std::string&>());
+  ASSERT_TRUE(png);
+  EXPECT_TRUE(png->starts_with("\x89PNG"));
+}
+
+TEST_F(PageCommandsTest, TakesAPictureOfOneElement) {
+  Ask("page.read", InTab());
+  Draw(2560, 1600, 2);
+  const CallAnswer part = Ask("page.screenshot", InTab({{"ref", "e2"}}));
+  Pass(milliseconds(500));
+  EXPECT_EQ(part.value()["pixels"], "61x40");
+  EXPECT_EQ(part.value()["area"]["x"], 100);
+  EXPECT_EQ(part.value()["area"]["y"], 50);
+  const CallAnswer small =
+      Ask("page.screenshot",
+          InTab({{"ref", "e2"}, {"max_side", 20}, {"format", "jpeg"}}));
+  Pass(milliseconds(500));
+  EXPECT_EQ(small.value()["pixels"], "20x13");
+  EXPECT_EQ(small.value()["area"], part.value()["area"]);
+  EXPECT_EQ(small.value()["image"]["mime"], "image/jpeg");
+  // The heading has no place on the screen.
+  const CallAnswer hidden = Ask("page.screenshot", InTab({{"ref", "e1"}}));
+  Pass(milliseconds(500));
+  EXPECT_EQ(hidden.code(), "not-in-view");
+}
+
+TEST_F(PageCommandsTest, SaysWhenThereIsNoPicture) {
+  const CallAnswer answer = Ask("page.screenshot", InTab());
+  Pass(seconds(9));
+  EXPECT_FALSE(answer);
+  Pass(seconds(1));
+  EXPECT_EQ(answer.code(), "no-picture");
+}
+
+TEST_F(PageCommandsTest, ResizesATab) {
+  const CallAnswer answer =
+      Ask("tab.resize", InTab({{"width", 390}, {"height", 844}, {"scale", 2}}));
+  EXPECT_EQ(engine->sessions[0]->calls.back(), "resize 390x844");
+  EXPECT_FALSE(answer);
+  Engine().OnViewResized(1, {390, 844, 2});
+  Run();
+  EXPECT_EQ(answer.code(), "");
+  EXPECT_EQ(
+      Ask("tab.resize", InTab({{"width", 90000}, {"height", 90000}})).code(),
+      "bad-parameters");
+}
+
+TEST(DescribeResizeTest, HasACodeForEveryError) {
+  const std::vector<std::pair<ResizeTabError, std::string>> codes = {
+      {ResizeTabError::kUnknownTab, "unknown-tab"},
+      {ResizeTabError::kNotReady, "not-ready"},
+      {ResizeTabError::kBadSize, "bad-parameters"},
+      {ResizeTabError::kSuperseded, "superseded"},
+      {ResizeTabError::kClosed, "closed"},
+  };
+  for (const auto& [error, code] : codes) {
+    EXPECT_EQ(DescribeResize({error}).error->code, code);
+  }
+}
+
+}  // namespace
+}  // namespace t1000

@@ -51,6 +51,7 @@ class Service {
 
  private:
   CoreThread core_;
+  CoreThread background_;  // See SessionServices.
   const std::shared_ptr<ForcibleEngine> engine_;
   const SessionServices sessions_;
   const std::shared_ptr<EventBus> events_;

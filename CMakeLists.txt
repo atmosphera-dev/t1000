@@ -31,12 +31,15 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/commands/base64.cc
   src/commands/command.cc
   src/commands/event_bus.cc
   src/commands/event_json.cc
+  src/commands/file_commands.cc
   src/commands/help_commands.cc
   src/commands/json.cc
   src/commands/list_command.cc
+  src/commands/page_commands.cc
   src/commands/registry.cc
   src/commands/schema.cc
   src/commands/schema_parts.cc
@@ -50,6 +53,7 @@ add_library(t1000_core STATIC
   src/core/utf8.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
+  src/feed/crop.cc
   src/feed/encode.cc
   src/feed/picture.cc
   src/feed/settled.cc
@@ -81,6 +85,7 @@ add_library(t1000_core STATIC
   src/session/ids.cc
   src/session/journal.cc
   src/session/journal_feed.cc
+  src/session/page_settled.cc
   src/session/session_manager.cc
   src/session/sharing.cc
   src/session/told_events.cc

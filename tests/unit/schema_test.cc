@@ -118,6 +118,43 @@ TEST(FindParameterProblemTest, NamesTheFieldThatIsWrong) {
             "count: The parameter \"count\" must be at most 5.");
 }
 
+TEST(FindParameterProblemTest, LooksIntoListsOfObjects) {
+  const Json schema =
+      WithProperty({{"type", "array"},
+                    {"description", "Files."},
+                    {"items", *ParseJson(R"({"type":"object","properties":{
+           "name":{"type":"string"},"size":{"type":"integer"}},
+           "required":["name"],"additionalProperties":false})")}});
+  EXPECT_EQ(FindSchemaProblem(schema), std::nullopt);
+  const std::string name = schema["properties"].items().begin().key();
+  const auto problem = [&](const Json& value) {
+    const auto found = FindParameterProblem(schema, {{name, value}});
+    return found ? found->message : "";
+  };
+  EXPECT_EQ(problem(Json::array()), "");
+  EXPECT_EQ(problem(Json::array({{{"name", "a"}}, {{"name", "b"}}})), "");
+  EXPECT_EQ(problem("a"),
+            "The parameter \"" + name + "\" must be a list of objects.");
+  EXPECT_EQ(problem(Json::array({{{"name", "a"}}, {{"size", 1}}})),
+            "The parameter \"" + name +
+                "\" is wrong in item 2: The parameter \"name\" is missing.");
+  EXPECT_EQ(problem(Json::array({1})),
+            "The parameter \"" + name +
+                "\" is wrong in item 1: It must be an object.");
+  Json given = {{name, Json::array({{{"name", "a"}, {"size", 2.0}}})}};
+  MakeWholeNumbersIntegers(schema, given);
+  EXPECT_TRUE(given[name][0]["size"].is_number_integer());
+}
+
+TEST(FindSchemaProblemTest, RefusesListsOfAnythingElse) {
+  for (const char* property :
+       {R"({"type":"array"})", R"({"type":"array","items":{"type":"string"}})",
+        R"({"type":"string","items":{}})"}) {
+    EXPECT_TRUE(FindSchemaProblem(WithProperty(*ParseJson(property))))
+        << property;
+  }
+}
+
 TEST(MakeWholeNumbersIntegersTest, OnlyWhereTheSchemaAsksForIntegers) {
   Json parameters =
       *ParseJson(R"({"count": 4.0, "text": 4.0, "kind": "a", "other": 4.0})");

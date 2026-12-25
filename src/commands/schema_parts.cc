@@ -25,6 +25,12 @@ Json NumberProperty(const std::string& description) {
   return {{"type", "integer"}, {"minimum", 0}, {"description", description}};
 }
 
+Json ListProperty(const std::string& description, Json items) {
+  return {{"type", "array"},
+          {"items", std::move(items)},
+          {"description", description}};
+}
+
 Json SessionProperty() {
   return TextProperty("The session, as session.open returned it.");
 }

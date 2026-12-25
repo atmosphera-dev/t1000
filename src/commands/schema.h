@@ -18,9 +18,10 @@ namespace t1000 {
 //    "required": [NAME, ...],               (optional)
 //    "additionalProperties": false}
 //
-// A PROPERTY has a "type" ("string", "integer" or "boolean") and may have a
-// "description", an "enum" (strings only), and a "minimum" and "maximum"
-// (integers only).
+// A PROPERTY has a "type" ("string", "integer", "boolean" or "array") and may
+// have a "description", an "enum" (strings only), and a "minimum" and "maximum"
+// (integers only). An array needs "items", which is again a schema of this
+// form: its items are objects.
 
 // Why |schema| is not of that form, or nothing.
 std::optional<std::string> FindSchemaProblem(const Json& schema);

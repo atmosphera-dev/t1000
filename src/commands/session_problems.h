@@ -20,6 +20,10 @@ CommandResult UnknownTab();
 CommandResult SessionHasEnded(const JournalPage& journal);
 CommandResult DescribeSharingError(SharingError error);
 CommandResult DescribePageError(PageError error);
+// The tab is still opening, or was closed.
+CommandResult TabNotOpen();
+CommandResult SessionNotOpen();
+CommandResult BadSize();
 
 // Instead of what came of an action under a blindfold.
 CommandResult NotTold();

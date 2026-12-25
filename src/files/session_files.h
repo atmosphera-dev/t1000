@@ -32,6 +32,8 @@ struct PageNotice {
   std::string kind;
   std::string tab;
   std::map<std::string, std::string> details;
+  // In which it happened, see SessionManager::StampEvents().
+  uint64_t period = 0;
 };
 
 enum class ClipboardError {

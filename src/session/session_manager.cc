@@ -311,10 +311,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     WithPage(
         handle,
         [this, ref, done](Session&, Tab& tab) {
-          const RefResult found = Resolve(tab, ref);
+          const RefResult found =
+              ref.empty() ? RefResult{RefState::kFound, tab.page.Root(), false}
+                          : Resolve(tab, ref);
           LocateResult result;
           result.error = ErrorOf(found.state);
-          if (!result.error) {
+          if (!result.error && found.place) {
             result.bounds = found.place.node->bounds;
             result.in_view = PartInView(tab.page, found.place);
           }
@@ -1380,6 +1382,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   void AnnounceNotice(const std::string& session, PageNotice notice) {
+    if (period_) {
+      notice.period = period_(session);
+    }
     core_->Post([weak = weak_from_this(), session, notice = std::move(notice)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->notice_observers_) {

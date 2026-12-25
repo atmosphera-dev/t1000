@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,6 +18,7 @@
 #include "commands/session_services.h"
 #include "fake_clock.h"
 #include "fake_engine.h"
+#include "feed/picture.h"
 #include "page_builder.h"
 #include "serve/core_commands.h"
 
@@ -27,8 +30,10 @@ struct SessionWorld {
   std::shared_ptr<TaskQueue> queue =
       std::make_shared<TaskQueue>(clock.AsClock());
   std::shared_ptr<FakeEngine> engine = std::make_shared<FakeEngine>();
+  // There is no other thread, so what takes long is done on this one, too.
   SessionServices services =
       MakeSessionServices(queue,
+                          queue,
                           std::make_shared<SessionManager>(queue, engine));
 };
 
@@ -81,6 +86,8 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     session_ = opened.value()["session"];
     const CallAnswer tab = Ask("tab.open", {{"session", session_}});
     Engine(number).OnViewReady(engine->sessions[number]->views.back());
+    // The one that WholePage() gives to pages.
+    Engine(number).OnViewGeometry(1, 1);
     Run();
     tab_ = tab.value()["tab"];
   }
@@ -95,9 +102,9 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     Show(std::move(elements));
   }
   void Show(std::vector<Element> elements) {
-    PageUpdate update = WholePage(
-        ++sequence_,
-        {MakeFrame("main", Make(1, "rootWebArea", "", std::move(elements)))});
+    Element root = Make(1, "rootWebArea", "", std::move(elements));
+    root.node.bounds = PageRect{0, 0, 1280, 800};
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
     update.document = document_;
     Engine().OnPageUpdate(1, update);
     Run();
@@ -109,6 +116,32 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
         Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/"}});
     Load(title, std::move(elements));
     EXPECT_EQ(answer.code(), "");
+  }
+
+  // The tab shows a gray picture of its page, of this many pixels.
+  void Draw(int width, int height, double scale = 1) {
+    PictureInfo info;
+    info.document = document_;
+    info.sequence = ++pictures_;
+    info.width = width;
+    info.height = height;
+    info.stride = static_cast<size_t>(width) * 4;
+    info.scale = scale;
+    engine->sessions.at(0)->streams.at(0)->OnPicture(
+        info, [](uint8_t* pixels, size_t size) {
+          std::fill_n(pixels, size, uint8_t{0x80});
+          return true;
+        });
+    Run();
+  }
+
+  // The engine accepts all input until no more comes.
+  void AcceptInput() {
+    auto& inputs = engine->sessions.at(0)->inputs;
+    while (accepted_ < inputs.size()) {
+      Engine().OnInputDone(1, ++accepted_, "accepted");
+      Run();
+    }
   }
 
   void Blindfold(bool on, const Caller& caller = kAgent) {
@@ -143,6 +176,8 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   uint64_t document_ = 0;
   uint64_t request_ = 0;
   uint64_t sequence_ = 0;
+  uint64_t pictures_ = 0;
+  size_t accepted_ = 0;
 };
 
 }  // namespace t1000

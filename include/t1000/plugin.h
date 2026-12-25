@@ -277,7 +277,8 @@ typedef struct t1000_host_api {
    *    "properties": {
    *      "NAME": {"type": "string", "enum": ["a", "b"]},
    *      "NAME": {"type": "integer", "minimum": 0, "maximum": 9},
-   *      "NAME": {"type": "boolean", "description": "What it is for."}},
+   *      "NAME": {"type": "boolean", "description": "What it is for."},
+   *      "NAME": {"type": "array", "items": {another schema like this one}}},
    *    "required": ["NAME"],
    *    "additionalProperties": false}
    *

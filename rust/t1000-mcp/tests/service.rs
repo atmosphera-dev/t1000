@@ -9,19 +9,29 @@ use rmcp::service::ClientLifecycleMode;
 use serde_json::json;
 use support::{Home, Pages, SECRET, current, guests};
 
-const TOOLS: [&str; 13] = [
+const TOOLS: [&str; 23] = [
     "blindfold_off",
     "blindfold_on",
+    "clipboard_read",
+    "clipboard_write",
+    "download_list",
+    "download_read",
+    "download_remove",
     "events_read",
+    "files_answer",
+    "files_refuse",
     "help_ask",
     "help_status",
     "help_withdraw",
+    "page_read",
+    "page_screenshot",
     "session_close",
     "session_list",
     "session_open",
     "tab_close",
     "tab_goto",
     "tab_open",
+    "tab_resize",
     "wait",
 ];
 
@@ -204,10 +214,15 @@ async fn a_blindfold_hides_what_the_person_does() {
         ("help_status", in_session.clone()),
         ("wait", element),
         ("wait", json!({"tab": tab, "until": "loaded"})),
+        ("page_read", json!({"tab": tab})),
+        ("page_screenshot", json!({"tab": tab})),
+        ("clipboard_read", in_session.clone()),
+        ("download_list", in_session.clone()),
     ];
     for (tool, arguments) in looks.clone() {
         told.push(agent.call(tool, arguments).await);
     }
+    let looks_count = looks.len();
     assert_eq!(told[3].is_error, Some(true));
     let home_page = json!({"tab": tab, "url": pages.url("/")});
     agent.as_person("tab.goto", home_page).await;
@@ -217,7 +232,7 @@ async fn a_blindfold_hides_what_the_person_does() {
     }
     // It sees the page again, but not what was there before.
     assert_eq!(
-        told[5].structured_content.as_ref().unwrap()["sessions"][0]["tabs"][0]["title"],
+        told[looks_count].structured_content.as_ref().unwrap()["sessions"][0]["tabs"][0]["title"],
         "A page"
     );
     let told = serde_json::to_string(&told).unwrap();
@@ -256,5 +271,25 @@ async fn a_wait_that_nobody_wants_any_more_ends() {
             .result("session_close", json!({"session": session}))
             .await;
     }
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_page_that_never_settles_is_read_all_the_same() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (_, tab) = agent.open_tab().await;
+    let ticker = json!({"tab": tab, "url": pages.url("/ticker"), "read": true});
+    let page = agent.page("tab_goto", ticker).await;
+    assert!(page.contains("Tick "), "{page}");
+    let picture = agent.call("page_screenshot", json!({"tab": tab})).await;
+    assert_eq!(picture.is_error, Some(false), "{picture:?}");
+    let element = json!({"tab": tab, "until": "element", "text": "never", "seconds": 1});
+    let error = agent.error("wait", element).await;
+    assert!(error.contains("page_read"), "{error}");
+    assert!(error.ends_with("(error: timeout)"), "{error}");
     t1000.stop().await;
 }

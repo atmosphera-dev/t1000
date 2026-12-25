@@ -39,5 +39,14 @@ TEST(Utf8Test, CountsAsPagesDo) {
   EXPECT_EQ(CountUtf16("\U0001F600!"), 3u);
 }
 
+TEST(ValidUtf8SizeTest, StopsBeforeTheFirstBadCharacter) {
+  EXPECT_EQ(ValidUtf8Size(""), 0u);
+  EXPECT_EQ(ValidUtf8Size("caf\xc3\xa9"), 5u);
+  EXPECT_EQ(ValidUtf8Size("caf\xc3"), 3u);
+  EXPECT_EQ(ValidUtf8Size("a\xff"
+                          "b"),
+            1u);
+}
+
 }  // namespace
 }  // namespace t1000

@@ -18,6 +18,9 @@ Json FlagProperty(const std::string& description);
 // Not negative.
 Json NumberProperty(const std::string& description);
 
+// Of objects of this schema.
+Json ListProperty(const std::string& description, Json items);
+
 Json SessionProperty();
 Json TabProperty();
 

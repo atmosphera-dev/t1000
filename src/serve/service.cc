@@ -23,6 +23,7 @@ Service::Service(const MakeEngine& make_engine,
     : engine_(std::make_shared<ForcibleEngine>(make_engine(core_.queue()))),
       sessions_(MakeSessionServices(
           core_.queue(),
+          background_.queue(),
           std::make_shared<SessionManager>(core_.queue(), engine_, options))),
       events_(std::make_shared<EventBus>(core_.queue())),
       registry_(std::make_shared<CommandRegistry>(
@@ -46,6 +47,7 @@ void Service::Stop() {
   std::promise<void> closed;
   sessions_.manager->Shutdown([&closed] { closed.set_value(); });
   closed.get_future().wait();
+  background_.Stop();
   core_.Stop();
 }
 

@@ -37,8 +37,21 @@ void PrintTo(const CommandCase& command, std::ostream* out) {
 const std::vector<CommandCase> kCommands = {
     {"blindfold.off", PageUse::kNone, {{"session", "SESSION"}}},
     {"blindfold.on", PageUse::kNone, {{"session", "SESSION"}}},
+    {"clipboard.read", PageUse::kSee, {{"session", "SESSION"}}},
+    {"clipboard.write", PageUse::kAct, {{"session", "SESSION"}, {"text", "x"}}},
     {"command.list", PageUse::kNone, Json::object()},
+    {"download.list", PageUse::kSee, {{"session", "SESSION"}}},
+    {"download.read", PageUse::kSee, {{"session", "SESSION"}, {"download", 1}}},
+    {"download.remove",
+     PageUse::kSee,
+     {{"session", "SESSION"}, {"download", 1}}},
     {"events.read", PageUse::kFilter, {{"session", "SESSION"}}},
+    {"files.answer",
+     PageUse::kAct,
+     {{"session", "SESSION"},
+      {"picker", 1},
+      {"files", Json::array({{{"name", "a.txt"}, {"text", "x"}}})}}},
+    {"files.refuse", PageUse::kAct, {{"session", "SESSION"}, {"picker", 1}}},
     {"help.ask",
      PageUse::kNone,
      {{"session", "SESSION"}, {"reason", "Log in."}}},
@@ -49,12 +62,19 @@ const std::vector<CommandCase> kCommands = {
      PageUse::kNone,
      {{"session", "SESSION"}},
      "no-help-request"},
+    {"page.read", PageUse::kSee, {{"tab", "TAB"}}},
+    {"page.screenshot", PageUse::kSee, {{"tab", "TAB"}}},
     {"session.close", PageUse::kNone, {{"session", "SESSION"}}},
     {"session.list", PageUse::kFilter, Json::object()},
     {"session.open", PageUse::kNone, Json::object()},
     {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
-    {"tab.goto", PageUse::kAct, {{"tab", "TAB"}, {"url", "http://b/"}}},
+    {"tab.goto",
+     PageUse::kAct,
+     {{"tab", "TAB"}, {"url", "http://b/"}, {"read", true}}},
     {"tab.open", PageUse::kNone, {{"session", "SESSION"}}},
+    {"tab.resize",
+     PageUse::kAct,
+     {{"tab", "TAB"}, {"width", 300}, {"height", 200}}},
     {"wait",
      PageUse::kFilter,
      {{"tab", "TAB"}, {"until", "element"}, {"text", kSecret}}},
@@ -65,7 +85,23 @@ class SessionGuardTest : public SessionCommandTest,
  protected:
   void SetUp() override {
     OpenTab();
-    GoTo(kSecret, {Make(2, "button", kSecret)});
+    const auto requests = engine->sessions[0]->requests();
+    requests->OnDownload(1, "d", {kSecret, "text/plain", "http://a/"});
+    requests->OnDownloadBytes("d", 0, kSecret);
+    requests->OnDownloadComplete("d");
+    requests->OnFilePicker(1, 1, {}, [](const auto&) {});
+    ClipboardContents copied;
+    copied.formats["text/plain"] = kSecret;
+    requests->OnClipboardWrite(1, {}, copied);
+    GoTo(kSecret, ThePage());
+    Draw(1280, 800);
+    Ask("page.read", {{"tab", tab_}});
+  }
+
+  static std::vector<Element> ThePage() {
+    return {Make(2, "button", kSecret).With([](PageNode& node) {
+      node.actions = {"default"};
+    })};
   }
 
   Json Parameters() const {
@@ -91,10 +127,14 @@ class SessionGuardTest : public SessionCommandTest,
       Engine().OnViewClosed(1, "closed");
     } else if (GetParam().name == "session.close") {
       Engine().OnClosed("closed");
-    } else {
-      Load(kSecret, {Make(2, "button", kSecret)});
+    } else if (GetParam().name == "tab.goto") {
+      Load(kSecret, ThePage());
+    } else if (GetParam().name == "tab.resize") {
+      Engine().OnViewResized(1, {300, 200, 1});
     }
     Run();
+    AcceptInput();
+    Pass(std::chrono::seconds(1));  // Until pages and pictures have settled.
     Pass(std::chrono::seconds(60));
   }
 
@@ -181,7 +221,6 @@ TEST_P(SessionGuardTest, TellsNothingIfABlindfoldStartsBeforeTheAnswer) {
 TEST_P(SessionGuardTest, TellsNothingOfABlindfoldThatIsOver) {
   TurnOn();
   const CallAnswer answer = Ask(GetParam().name, Parameters());
-  Show({Make(2, "button", kSecret)});
   if (answer.code() != "none") {
     return;  // Answered under the blindfold. The tests above cover that.
   }

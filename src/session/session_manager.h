@@ -69,7 +69,7 @@ class SessionManager {
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
 
-  // Where the element is that |ref| from ReadPage() stands for.
+  // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,
                      const std::string& ref,
                      std::function<void(const LocateResult&)> done);
@@ -145,8 +145,8 @@ class SessionManager {
   ObserverId AddNoticeObserver(NoticeObserver observer);
 
   // Observers are told of an event some time after it has happened. |period| is
-  // asked for SessionEvent::period right then, on the core thread, with the
-  // session. It must not block or call the manager.
+  // asked for SessionEvent::period or PageNotice::period right then, on the
+  // core thread, with the session. It must not block or call the manager.
   void StampEvents(std::function<uint64_t(const std::string&)> period);
 
   // Closes all sessions and opens no more. Completes when the engine has let go

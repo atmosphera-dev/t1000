@@ -17,6 +17,9 @@ namespace t1000 {
 // What the commands about sessions work with. All but the manager are used on
 // the core thread only.
 struct SessionServices {
+  std::shared_ptr<TaskQueue> core;
+  // For work that would hold up the core thread, like encoding pictures.
+  std::shared_ptr<TaskQueue> background;
   std::shared_ptr<SessionManager> manager;
   std::shared_ptr<SessionJournals> journals;
   std::shared_ptr<Sharing> sharing;
@@ -27,6 +30,7 @@ struct SessionServices {
 // Makes the others for |manager|, and keeps the journals of its sessions from
 // now on.
 SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
+                                    std::shared_ptr<TaskQueue> background,
                                     std::shared_ptr<SessionManager> manager);
 
 }  // namespace t1000

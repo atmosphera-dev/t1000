@@ -37,15 +37,20 @@ size_t CharacterSize(std::string_view text) {
 
 }  // namespace
 
-bool IsUtf8(std::string_view text) {
-  while (!text.empty()) {
-    const size_t size = CharacterSize(text);
+size_t ValidUtf8Size(std::string_view text) {
+  size_t valid = 0;
+  while (valid < text.size()) {
+    const size_t size = CharacterSize(text.substr(valid));
     if (size == 0) {
-      return false;
+      break;
     }
-    text.remove_prefix(size);
+    valid += size;
   }
-  return true;
+  return valid;
+}
+
+bool IsUtf8(std::string_view text) {
+  return ValidUtf8Size(text) == text.size();
 }
 
 size_t CountUtf16(std::string_view text) {

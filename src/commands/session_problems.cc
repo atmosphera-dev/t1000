@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "engine/view_geometry.h"
+
 namespace t1000 {
 namespace {
 
@@ -114,6 +116,27 @@ CommandResult DescribePageError(PageError error) {
                     "with page.read, and use a reference from there.");
   }
   std::abort();
+}
+
+CommandResult TabNotOpen() {
+  return Problem("not-ready",
+                 "The tab is still opening, or was closed. See the state of "
+                 "all tabs with session.list.");
+}
+
+CommandResult SessionNotOpen() {
+  return Problem("not-ready",
+                 "The session is still starting, or is closing. See its state "
+                 "with session.list.");
+}
+
+CommandResult BadSize() {
+  return Problem("bad-parameters",
+                 "This size does not work. Width and height go from 1 to " +
+                     std::to_string(kMaxPictureSide) +
+                     " pixels, and all pixels together to " +
+                     std::to_string(kMaxPicturePixels) +
+                     ", counted with the scale.");
 }
 
 CommandResult NotTold() {

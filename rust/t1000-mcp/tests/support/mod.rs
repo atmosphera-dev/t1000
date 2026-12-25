@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A page server, a running T1000 and MCP clients for it.
 
+mod pages;
+
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -32,6 +34,8 @@ use tokio::{
     time::timeout,
 };
 
+pub use pages::SECRET;
+
 /// Only something that is stuck takes this long.
 const PATIENCE: Duration = Duration::from_secs(150);
 
@@ -39,11 +43,7 @@ pub async fn within<T>(work: impl Future<Output = T>) -> T {
     timeout(PATIENCE, work).await.expect("it is stuck")
 }
 
-/// What only a person may see.
-pub const SECRET: &str = "hunter2";
-
-/// Serves a page at `/`, and one with [`SECRET`] at `/account`. `/held` gets no
-/// answer.
+/// Serves the pages of [`pages`]. `/held` gets no answer.
 pub struct Pages {
     port: u16,
     held: Arc<Notify>,
@@ -86,15 +86,12 @@ async fn answer(mut stream: TcpStream, held: Arc<Notify>) {
         let _ = stream.read_u8().await;
         return;
     }
-    let page = if request.starts_with(b"GET /account ") {
-        format!("<!doctype html><title>{SECRET}</title><p>{SECRET}")
-    } else {
-        "<!doctype html><title>A page</title><p>Hello".to_owned()
-    };
+    let request = String::from_utf8_lossy(&request);
+    let path = request.split(' ').nth(1).unwrap_or("/");
+    let (headers, body) = pages::answer(path);
     let answer = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{page}",
-        page.len()
+        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     );
     let _ = stream.write_all(answer.as_bytes()).await;
 }
@@ -228,6 +225,15 @@ impl Client {
         let result = self.call(tool, arguments).await;
         assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
         result.structured_content.unwrap()
+    }
+
+    /// The page that a call returns, which has to work.
+    pub async fn page(&self, tool: &str, arguments: Value) -> String {
+        let result = self.call(tool, arguments).await;
+        assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
+        // Whatever else there is, comes first.
+        let text = result.content.last().unwrap().as_text();
+        text.expect("no text").text.clone()
     }
 
     /// The text of a call that has to fail.
