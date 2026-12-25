@@ -58,11 +58,16 @@ std::string Page(const std::string& title, const std::string& script = "") {
          "</script><p>Hello";
 }
 
-std::string Response(const std::string& path, const std::string& request) {
+// |page| is the body for |path|, if the test has set one.
+std::string Response(const std::string& path,
+                     const std::string& request,
+                     const std::string& page) {
   std::string status = "200 OK";
   std::string headers;
   std::string body;
-  if (path.starts_with("/page/")) {
+  if (!page.empty()) {
+    body = page;
+  } else if (path.starts_with("/page/")) {
     body = Page(path.substr(6));
   } else if (path == "/empty") {
     status = "204 No Content";
@@ -128,6 +133,17 @@ std::string PageServer::Url(const std::string& path) const {
   return "http://localhost:" + std::to_string(port_) + path;
 }
 
+void PageServer::SetPage(const std::string& path, const std::string& html) {
+  std::lock_guard lock(mutex_);
+  pages_[path] = html;
+}
+
+std::string PageServer::PageAt(const std::string& path) {
+  std::lock_guard lock(mutex_);
+  const auto found = pages_.find(path);
+  return found == pages_.end() ? "" : found->second;
+}
+
 bool PageServer::WaitForHeldRequest() {
   std::unique_lock lock(mutex_);
   return changed_.wait_for(lock, kPatience, [this] { return held_; });
@@ -162,7 +178,7 @@ void PageServer::Serve(int connection) {
       changed_.notify_all();
       changed_.wait(lock, [this] { return released_; });
     }
-    SendAll(connection, Response(path, request));
+    SendAll(connection, Response(path, request, PageAt(path)));
   }
   close(connection);
 }

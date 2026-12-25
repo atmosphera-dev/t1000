@@ -1,0 +1,719 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "page/snapshot.h"
+
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "page/roles.h"
+#include "page/text.h"
+
+namespace t1000 {
+namespace {
+
+// Longer ones are cut, except those of the element that was asked for.
+constexpr size_t kLongName = 300;
+constexpr size_t kLongValue = 1000;
+// Of the text that stands for an element without a name in a flat list.
+constexpr size_t kLongHint = 100;
+// Pages can nest their elements as deep as they like, but our stack ends.
+constexpr int kDeepest = 1000;
+
+// A line to be, with the lines below it.
+struct Item {
+  // Text:
+  bool is_text = false;
+  bool open = false;      // More text on the same line may follow.
+  bool verbatim = false;  // Its white space matters.
+  std::string text;       // Of an element: the only text inside of it.
+
+  // An element:
+  NodePlace place;
+  RoleInfo role{"", RoleKind::kStructure};
+  std::string name;
+  std::optional<std::string> value;
+  std::vector<std::string> states;
+  bool wants_ref = false;
+  bool acts = false;        // One can act on it or scroll it.
+  bool holds_acts = false;  // And on something inside of it.
+  std::vector<Item> inside;
+};
+
+using Items = std::vector<Item>;
+
+bool Has(const std::vector<std::string>& list, std::string_view word) {
+  return std::find(list.begin(), list.end(), word) != list.end();
+}
+
+// Text after this is on another line.
+void EndLine(Items& items) {
+  if (!items.empty()) {
+    items.back().open = false;
+  }
+}
+
+Item TextItem(std::string text) {
+  Item item;
+  item.is_text = true;
+  item.text = std::move(text);
+  return item;
+}
+
+void AddText(Items& items, std::string_view text) {
+  if (text.find('\n') == std::string_view::npos) {
+    if (!items.empty() && items.back().is_text && items.back().open) {
+      items.back().text += text;
+    } else {
+      items.push_back(TextItem(std::string(text)));
+      items.back().open = true;
+    }
+    return;
+  }
+  // Only text that keeps its line breaks on the page still has them.
+  EndLine(items);
+  while (!text.empty()) {
+    const size_t end = std::min(text.find('\n'), text.size());
+    items.push_back(TextItem(std::string(text.substr(0, end))));
+    items.back().verbatim = true;
+    text.remove_prefix(std::min(end + 1, text.size()));
+  }
+}
+
+// The text without control characters and the space at its end.
+std::string TidyLine(std::string_view line) {
+  std::string tidy;
+  const size_t indent = std::min(line.find_first_not_of(" \t"), line.size());
+  for (const char byte : line.substr(0, indent)) {
+    tidy += byte == '\t' ? "  " : " ";
+  }
+  const std::string rest = Squeeze(line);
+  return rest.empty() ? "" : tidy + rest;
+}
+
+// Marks that only separate the things around them.
+bool IsJustSeparators(std::string_view text) {
+  constexpr std::string_view kSeparators[] = {
+      " ",      "|",      "(",      ")",      "[",      "]",      ",",
+      ".",      ";",      ":",      "/",      "-",      "\u00b7", "\u2022",
+      "\u2013", "\u2014", "\u00ab", "\u00bb", "\u2039", "\u203a"};
+  while (!text.empty()) {
+    const auto* const found = std::find_if(
+        std::begin(kSeparators), std::end(kSeparators),
+        [&](std::string_view mark) { return text.starts_with(mark); });
+    if (found == std::end(kSeparators)) {
+      return false;
+    }
+    text.remove_prefix(found->size());
+  }
+  return true;
+}
+
+// Completes the text among |items| and drops what is empty, or just separates
+// one element from the next.
+void TidyTexts(Items& items) {
+  const bool has_elements =
+      std::any_of(items.begin(), items.end(),
+                  [](const Item& item) { return !item.is_text; });
+  for (Item& item : items) {
+    if (item.is_text) {
+      item.text = item.verbatim ? TidyLine(item.text) : Squeeze(item.text);
+    }
+  }
+  std::erase_if(items, [&](const Item& item) {
+    return item.is_text &&
+           (item.text.empty() ||
+            (has_elements && !item.verbatim && IsJustSeparators(item.text)));
+  });
+}
+
+// There is nothing to tell what it is.
+bool IsEmptyBox(const Item& item) {
+  return item.role.kind == RoleKind::kStructure && item.name.empty() &&
+         item.text.empty() && item.inside.empty() &&
+         !item.place.node->scrollable;
+}
+
+// Puts texts on one line if there is nothing else.
+void JoinLines(Items& items) {
+  if (items.empty() ||
+      !std::all_of(items.begin(), items.end(),
+                   [](const Item& item) { return item.is_text; })) {
+    return;
+  }
+  for (size_t i = 1; i < items.size(); ++i) {
+    items[0].text += " " + items[i].text;
+  }
+  items.resize(1);
+}
+
+// What is left to tell about the contents of a control whose name is |name|:
+// text that is not in the name, and other controls with the groups they are in.
+Items LeftToTell(Items items, const std::string& name) {
+  Items left;
+  for (Item& item : items) {
+    if (item.is_text) {
+      if (!HasWords(name, Squeeze(item.text))) {
+        left.push_back(std::move(item));
+      }
+      continue;
+    }
+    if (IsEmptyBox(item)) {
+      continue;
+    }
+    if (item.acts || (item.holds_acts && !item.name.empty())) {
+      left.push_back(std::move(item));
+      continue;
+    }
+    for (std::string* const text : {&item.name, &item.text}) {
+      if (!HasWords(name, Squeeze(*text))) {
+        left.push_back(TextItem(std::move(*text)));
+      }
+    }
+    Items inside = LeftToTell(std::move(item.inside), name);
+    std::move(inside.begin(), inside.end(), std::back_inserter(left));
+  }
+  return left;
+}
+
+size_t CountOptions(const Items& items) {
+  size_t count = 0;
+  for (const Item& item : items) {
+    count += item.role.word == "option";
+    count += CountOptions(item.inside);
+  }
+  return count;
+}
+
+std::string JoinTexts(const Item& item) {
+  std::string joined = item.text;
+  for (const Item& inside : item.inside) {
+    for (const std::string& text : {inside.name, JoinTexts(inside)}) {
+      if (!text.empty()) {
+        joined += (joined.empty() ? "" : " ") + text;
+      }
+    }
+  }
+  return joined;
+}
+
+bool HasValue(RoleKind kind) {
+  return kind == RoleKind::kField || kind == RoleKind::kChoice ||
+         kind == RoleKind::kGauge;
+}
+
+bool IsControl(RoleKind kind) {
+  return kind == RoleKind::kControl || kind == RoleKind::kField ||
+         kind == RoleKind::kChoice;
+}
+
+// Builds the lines of a page, from the inside out.
+class Teller {
+ public:
+  // |asked| is told in full, whatever it is.
+  Teller(const PageTree& tree, const NodePlace& asked)
+      : tree_(tree), asked_(asked), focused_(tree.Focused()) {}
+
+  // How many elements are nested too deep to be told.
+  size_t too_deep() const { return too_deep_; }
+
+  Items TellPage(const NodePlace& root) {
+    Items items;
+    AddInside(root, 0, items);
+    TidyTexts(items);
+    return items;
+  }
+
+  Items TellElement(const NodePlace& place) {
+    Items items;
+    Add(place, 0, items);
+    TidyTexts(items);
+    return items;
+  }
+
+ private:
+  void AddInside(const NodePlace& place, int depth, Items& items) {
+    if (depth >= kDeepest) {
+      too_deep_ += place.node->children.size();
+      return;
+    }
+    const bool in_label = EnterLabel(place);
+    for (const NodePlace& child : tree_.ChildrenOf(place)) {
+      Add(child, depth + 1, items);
+    }
+    if (in_label) {
+      label_ = nullptr;
+    }
+  }
+
+  void Add(const NodePlace& place, int depth, Items& items) {
+    const PageNode& node = *place.node;
+    const RoleInfo role = LookUp(node);
+    if (node.ignored) {
+      return AddContents(place, depth, items);
+    }
+    switch (role.kind) {
+      case RoleKind::kDecoration:
+        return;
+      case RoleKind::kLineBreak:
+        return AddText(items, " ");
+      case RoleKind::kText:
+        if (!label_ || !label_->Covers(node.name)) {
+          AddText(items, node.name);
+        }
+        return;
+      case RoleKind::kFrame:
+        return AddFrame(place, depth, items);
+      default:
+        break;
+    }
+    Item item = Describe(place, role);
+    if (role.kind == RoleKind::kStructure && item.name.empty() && !item.acts &&
+        !IsAsked(place)) {
+      return AddContents(place, depth, items);
+    }
+    if (role.kind != RoleKind::kField && role.kind != RoleKind::kGauge) {
+      AddInside(place, depth, item.inside);
+    }
+    Finish(std::move(item), node.breaks_line, items);
+  }
+
+  // Just what is inside of something that is not worth a line.
+  void AddContents(const NodePlace& place, int depth, Items& items) {
+    if (place.node->breaks_line) {
+      EndLine(items);
+    }
+    AddInside(place, depth, items);
+    if (place.node->breaks_line) {
+      EndLine(items);
+    }
+  }
+
+  // Editable parts of a page have no role of their own.
+  static RoleInfo LookUp(const PageNode& node) {
+    const RoleInfo role = LookUpRole(node.role);
+    if (Has(node.states, "richlyEditable") && Has(node.states, "focusable") &&
+        (role.kind == RoleKind::kStructure || role.kind == RoleKind::kField)) {
+      return {"textbox", RoleKind::kContainer};
+    }
+    // Without a name, these are just boxes.
+    if ((role.word == "form" || role.word == "region") && node.name.empty()) {
+      return {"generic", RoleKind::kStructure};
+    }
+    return role;
+  }
+
+  bool IsAsked(const NodePlace& place) const {
+    return asked_.node == place.node;
+  }
+
+  Item Describe(const NodePlace& place, const RoleInfo& role) const {
+    const PageNode& node = *place.node;
+    Item item;
+    item.place = place;
+    item.role = role;
+    // Otherwise the contents tell the same.
+    if (node.name_source != NameSource::kContents || IsControl(role.kind) ||
+        role.kind == RoleKind::kHeading) {
+      item.name = Squeeze(node.name);
+    }
+    if (HasValue(role.kind)) {
+      item.value = node.value;
+      if (node.value.empty() && node.number) {
+        item.value = FormatNumber(*node.number);
+      }
+    }
+    item.acts = IsControl(role.kind) || Has(node.states, "focusable") ||
+                node.clickable || node.scrollable;
+    item.wants_ref = item.acts || role.kind == RoleKind::kHeading ||
+                     role.kind == RoleKind::kLandmark;
+    item.states = DescribeStates(place, role);
+    return item;
+  }
+
+  std::vector<std::string> DescribeStates(const NodePlace& place,
+                                          const RoleInfo& role) const {
+    const PageNode& node = *place.node;
+    std::vector<std::string> states;
+    const auto add = [&states](bool condition, std::string_view state) {
+      if (condition) {
+        states.emplace_back(state);
+      }
+    };
+    if (role.kind == RoleKind::kHeading && node.level > 0) {
+      states.push_back("level=" + std::to_string(node.level));
+    }
+    add(node.restriction == Restriction::kDisabled, "disabled");
+    add(node.checked == Checked::kTrue,
+        node.role == "toggleButton" ? "pressed" : "checked");
+    add(node.checked == Checked::kMixed, "mixed");
+    add(Has(node.states, "expanded"), "expanded");
+    add(Has(node.states, "collapsed"), "collapsed");
+    add(node.selected, "selected");
+    add(Has(node.states, "required"), "required");
+    add(node.invalid, "invalid");
+    add(node.restriction == Restriction::kReadOnly && HasValue(role.kind),
+        "read-only");
+    add(focused_.node == place.node, "focused");
+    add(node.scrollable, "scrollable");
+    if (node.value.empty() && !node.placeholder.empty() &&
+        node.name_source != NameSource::kPlaceholder &&
+        node.placeholder != node.name) {
+      states.push_back("placeholder=" + Quote(node.placeholder));
+    }
+    return states;
+  }
+
+  void AddFrame(const NodePlace& place, int depth, Items& items) {
+    Item item = Describe(place, {"iframe", RoleKind::kFrame});
+    const PageFrame* const shown = tree_.FindFrame(place.node->child_frame);
+    if (shown) {
+      // Scrolling is something the page inside does.
+      const NodePlace root = tree_.Find(shown->id, shown->root);
+      Item inner = Describe(root, item.role);
+      if (item.name.empty()) {
+        item.name = std::move(inner.name);
+      }
+      if (root.node->scrollable) {
+        item.place = root;
+        item.acts = item.wants_ref = true;
+        item.states = std::move(inner.states);
+      }
+      AddInside(root, depth, item.inside);
+    } else if (!place.node->child_frame.empty() && HasArea(*place.node)) {
+      item.states.push_back("not loaded");
+    }
+    Finish(std::move(item), true, items);
+  }
+
+  static bool HasArea(const PageNode& node) {
+    return !node.bounds || (node.bounds->width > 1 && node.bounds->height > 1);
+  }
+
+  // Decides what is left of |item| now that its contents are known, and adds
+  // it to |items|.
+  void Finish(Item item, bool breaks_line, Items& items) {
+    for (const Item& inside : item.inside) {
+      item.holds_acts |= inside.acts || inside.holds_acts;
+    }
+    const RoleKind kind = item.role.kind;
+    const bool asked = IsAsked(item.place);
+    const bool scrolls = item.place.node->scrollable;
+    // Pages listen for clicks on boxes around whole parts of themselves, or let
+    // them take the focus. What matters is inside then.
+    if (kind == RoleKind::kStructure && item.name.empty() && !scrolls &&
+        item.holds_acts && !asked) {
+      if (breaks_line) {
+        EndLine(items);
+      }
+      std::move(item.inside.begin(), item.inside.end(),
+                std::back_inserter(items));
+      if (breaks_line) {
+        EndLine(items);
+      }
+      return;
+    }
+    TidyTexts(item.inside);
+    if (kind == RoleKind::kChoice && Has(item.states, "collapsed") && !asked) {
+      const size_t options = CountOptions(item.inside);
+      if (options > 0) {
+        item.states.push_back(std::to_string(options) + " options");
+        item.inside.clear();
+      }
+    }
+    if (kind == RoleKind::kHeading && HoldsElement(item) &&
+        item.place.node->name_source == NameSource::kContents) {
+      item.name.clear();
+    } else if (IsControl(kind) || kind == RoleKind::kHeading) {
+      item.inside = LeftToTell(std::move(item.inside), item.name);
+      if (item.value) {
+        item.inside = LeftToTell(std::move(item.inside), Squeeze(*item.value));
+      }
+      JoinLines(item.inside);
+    }
+    if (item.inside.size() == 1 && item.inside[0].is_text) {
+      item.text = std::move(item.inside[0].text);
+      item.inside.clear();
+    }
+    if ((IsNeedless(item) ||
+         (IsEmptyBox(item) && !item.place.node->clickable)) &&
+        !asked) {
+      return;
+    }
+    // A list is made of items and a row of cells, so there is no need to say it
+    // of those that are just one other thing.
+    if ((item.role.word == "listitem" || item.role.word == "cell") &&
+        item.inside.size() == 1 && item.name.empty() && item.states.empty() &&
+        (!item.acts || item.inside[0].acts) && !asked) {
+      Item only = std::move(item.inside[0]);
+      item = std::move(only);
+    }
+    items.push_back(std::move(item));
+  }
+
+  static bool HoldsElement(const Item& item) {
+    return std::any_of(item.inside.begin(), item.inside.end(),
+                       [](const Item& inside) { return !inside.is_text; });
+  }
+
+  // Nothing is lost without it. But an empty cell keeps the others in place.
+  static bool IsNeedless(const Item& item) {
+    return item.name.empty() && item.text.empty() && item.inside.empty() &&
+           !item.acts && !item.value && item.states.empty() &&
+           item.role.kind != RoleKind::kPicture &&
+           (item.role.kind != RoleKind::kPart || item.role.word == "listitem");
+  }
+
+  // The names of the elements that a node is the label of.
+  struct Label {
+    std::vector<std::string> names;
+
+    bool Covers(std::string_view text) const {
+      const std::string squeezed = Squeeze(text);
+      return std::any_of(
+          names.begin(), names.end(),
+          [&](const std::string& name) { return HasWords(name, squeezed); });
+    }
+  };
+
+  // Text in a label is told as the name of what it labels. True if |place| is a
+  // label and not inside of another one.
+  bool EnterLabel(const NodePlace& place) {
+    const auto [labels, added] = labels_.try_emplace(place.frame);
+    if (added) {
+      for (const PageNode& node : place.frame->nodes) {
+        for (const int32_t label : node.labelled_by) {
+          if (!node.ignored) {
+            labels->second[label].names.push_back(Squeeze(node.name));
+          }
+        }
+      }
+    }
+    const auto found = labels->second.find(place.node->id);
+    if (label_ || found == labels->second.end()) {
+      return false;
+    }
+    label_ = &found->second;
+    return true;
+  }
+
+  const PageTree& tree_;
+  const NodePlace asked_;
+  const NodePlace focused_;
+  size_t too_deep_ = 0;
+  std::map<const PageFrame*, std::map<int32_t, Label>> labels_;
+  const Label* label_ = nullptr;  // The one we are in.
+};
+
+// Turns items into lines, up to the limits.
+class Writer {
+ public:
+  Writer(const SnapshotOptions& options,
+         const NodePlace& asked,
+         ElementRefs& refs)
+      : options_(options), asked_(asked), refs_(refs) {}
+
+  void Write(const Items& items, size_t depth = 0) {
+    if (options_.max_depth > 0 && depth >= options_.max_depth) {
+      below_depth_ += Count(items);
+      return;
+    }
+    for (const Item& item : items) {
+      if (!options_.interactive_only) {
+        WriteLine(depth, item);
+      } else if (item.acts) {
+        WriteLine(0, item);
+      }
+      Write(item.inside, depth + 1);
+    }
+  }
+
+  std::string Finish(size_t too_deep) && {
+    std::string text = std::move(text_);
+    auto note = [&text, first = true](const std::string& line) mutable {
+      text += (first ? "\n" : "") + line + "\n";
+      first = false;
+    };
+    if (lines_cut_ > 0) {
+      note(Lines(lines_cut_, "line") +
+           " cut here. Raise max_characters, or take a snapshot of one "
+           "element by passing its reference as root.");
+    }
+    if (below_depth_ > 0) {
+      note(Lines(below_depth_, "line") +
+           " nested deeper left out. Raise max_depth, or take a snapshot of "
+           "one element by passing its reference as root.");
+    }
+    if (long_cut_) {
+      note(
+          "Long names or values are cut. Take a snapshot of the element to see "
+          "all of it, by passing its reference as root.");
+    }
+    if (too_deep > 0) {
+      note("The page nests elements too deep to show them all.");
+    }
+    return text;
+  }
+
+  bool empty() const { return text_.empty() && lines_cut_ == 0; }
+
+ private:
+  static std::string Lines(size_t count, const std::string& what) {
+    return std::to_string(count) + " " + what + (count == 1 ? "" : "s");
+  }
+
+  size_t Count(const Items& items) const {
+    size_t count = 0;
+    for (const Item& item : items) {
+      count += (!options_.interactive_only || item.acts) + Count(item.inside);
+    }
+    return count;
+  }
+
+  void WriteLine(size_t depth, const Item& item) {
+    // Once something is cut, so is all that follows: gaps would mislead.
+    if (lines_cut_ > 0) {
+      ++lines_cut_;
+      return;
+    }
+    std::string line = std::string(depth * 2, ' ') + "- ";
+    line += item.is_text ? "text: " + item.text : ElementLine(item);
+    const size_t size = CountCharacters(line) + 1;  // With its end.
+    if (written_ + size > options_.max_characters) {
+      ++lines_cut_;
+      const size_t room = options_.max_characters - written_;
+      if (item.is_text && room > line.find("text: ") + 6) {
+        text_ += std::string(FirstCharacters(line, room)) + "...\n";
+      }
+      return;
+    }
+    written_ += size;
+    text_ += line + "\n";
+  }
+
+  std::string ElementLine(const Item& item) {
+    size_t cut = 0;
+    std::string line(item.role.word);
+    if (!item.name.empty()) {
+      line += " " + Quote(Shorten(item, item.name, kLongName, &cut));
+    }
+    std::string value;
+    if (item.value && !item.value->empty()) {
+      value = ": " + Quote(Shorten(item, *item.value, kLongValue, &cut));
+    } else {
+      value = Text(item, &cut);
+    }
+    if (item.wants_ref) {
+      line += " [ref=" + refs_.RefFor(item.place) + "]";
+    }
+    for (const std::string& state : item.states) {
+      line += " [" + state + "]";
+    }
+    if (cut > 0) {
+      long_cut_ = true;
+      line += " [+" + std::to_string(cut) + " characters]";
+    }
+    return line + value;
+  }
+
+  // What follows the colon of an element without a value.
+  std::string Text(const Item& item, size_t* cut) const {
+    std::string text = item.text;
+    if (options_.interactive_only && item.name.empty() && text.empty()) {
+      text = JoinTexts(item);
+    }
+    if (options_.interactive_only) {
+      text = Shorten(item, text, kLongHint, cut);
+    }
+    return text.empty() ? "" : ": " + text;
+  }
+
+  std::string Shorten(const Item& item,
+                      const std::string& text,
+                      size_t limit,
+                      size_t* cut) const {
+    const std::string_view start = FirstCharacters(text, limit);
+    if (start.size() == text.size() || item.place.node == asked_.node) {
+      return text;
+    }
+    *cut += CountCharacters(std::string_view(text).substr(start.size()));
+    return std::string(start) + "...";
+  }
+
+  const SnapshotOptions& options_;
+  const NodePlace asked_;
+  ElementRefs& refs_;
+  std::string text_;
+  size_t written_ = 0;
+  size_t lines_cut_ = 0;
+  size_t below_depth_ = 0;
+  bool long_cut_ = false;
+};
+
+std::string DescribeScroll(const std::optional<ScrollRange>& range,
+                           const char* direction) {
+  if (!range || range->max <= range->min) {
+    return "";
+  }
+  return std::string(", scrolled ") + direction + " " +
+         std::to_string(range->position - range->min) + " of " +
+         std::to_string(range->max - range->min);
+}
+
+std::string DescribeHeader(const PageTree& tree, const SnapshotHeader& header) {
+  std::string text = "Page: " + Quote(header.title) + "\nTab: " + header.tab;
+  if (const NodePlace root = tree.Root()) {
+    if (root.node->bounds) {
+      text += ", viewport " + FormatNumber(root.node->bounds->width) + "x" +
+              FormatNumber(root.node->bounds->height);
+    }
+    text += DescribeScroll(root.node->scroll_y, "down");
+    text += DescribeScroll(root.node->scroll_x, "right");
+  }
+  text += "\n";
+  if (header.loading) {
+    text += "Still loading.\n";
+  }
+  if (tree.stale()) {
+    text +=
+        "Stale: this is an earlier state of the page. Take a new snapshot.\n";
+  }
+  return text;
+}
+
+// The reference of a frame means the root of the page inside, because that is
+// what scrolls. For anything else this is just |place|.
+NodePlace FrameAround(const PageTree& tree, const NodePlace& place) {
+  return place && place.node->id == place.frame->root ? tree.ParentOf(place)
+                                                      : place;
+}
+
+}  // namespace
+
+std::string DescribePage(const PageTree& tree,
+                         const NodePlace& root,
+                         const SnapshotHeader& header,
+                         const SnapshotOptions& options,
+                         ElementRefs& refs) {
+  std::string text = DescribeHeader(tree, header) + "\n";
+  if (!tree.Root()) {
+    return text + "There is no page yet.\n";
+  }
+  const NodePlace asked = FrameAround(tree, root);
+  Teller teller(tree, asked);
+  const Items items =
+      asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
+  Writer writer(options, asked, refs);
+  writer.Write(items);
+  if (writer.empty()) {
+    text += options.interactive_only ? "Nothing to act on here.\n"
+                                     : "Nothing here.\n";
+  }
+  return text + std::move(writer).Finish(teller.too_deep());
+}
+
+}  // namespace t1000
