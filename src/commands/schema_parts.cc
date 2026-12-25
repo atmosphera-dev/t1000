@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/schema_parts.h"
+
+#include <utility>
+
+namespace t1000 {
+
+Json ObjectSchema(Json properties, Json required) {
+  return {{"type", "object"},
+          {"properties", std::move(properties)},
+          {"required", std::move(required)},
+          {"additionalProperties", false}};
+}
+
+Json TextProperty(const std::string& description) {
+  return {{"type", "string"}, {"description", description}};
+}
+
+Json FlagProperty(const std::string& description) {
+  return {{"type", "boolean"}, {"description", description}};
+}
+
+Json NumberProperty(const std::string& description) {
+  return {{"type", "integer"}, {"minimum", 0}, {"description", description}};
+}
+
+Json SessionProperty() {
+  return TextProperty("The session, as session.open returned it.");
+}
+
+Json TabProperty() {
+  return TextProperty("The tab, as tab.open returned it.");
+}
+
+}  // namespace t1000

@@ -83,6 +83,7 @@ unsafe extern "C" fn call(
     caller: *const sys::t1000_caller,
     done: sys::t1000_completion,
     user_data: *mut c_void,
+    number: *mut u64,
 ) -> i32 {
     let (command, parameters) = unsafe { (view(command), view(parameters)) };
     if command == "refused" {
@@ -97,6 +98,12 @@ unsafe extern "C" fn call(
     let caller = caller.unwrap_or_default();
     host.add(format!("call {command} {parameters}{caller}"));
     host.calls.lock().unwrap().push((done, user_data as usize));
+    unsafe { *number = 7 };
+    sys::T1000_OK
+}
+
+unsafe extern "C" fn cancel(host: *mut sys::t1000_host, number: u64) -> i32 {
+    unsafe { fake(host).add(format!("cancel {number}")) };
     sys::T1000_OK
 }
 
@@ -124,6 +131,7 @@ static API: sys::t1000_host_api = sys::t1000_host_api {
     subscribe: Some(subscribe),
     register_command: Some(register_command),
     call: Some(call),
+    cancel: Some(cancel),
     reply: Some(reply),
 };
 
@@ -435,11 +443,16 @@ fn the_host_passes_everything_on() {
         label: "Ann".to_owned(),
         kind: CallerKind::Person,
     };
-    host.call("tab.open", "{}", |_| {}).unwrap();
+    assert_eq!(host.call("tab.open", "{}", |_| {}), Ok(7));
     host.call_for(&ann, "tab.close", "{}", |_| {}).unwrap();
+    assert_eq!(host.cancel(7), Ok(()));
     assert_eq!(
         running.host.take(),
-        ["call tab.open {}", "call tab.close {} for 1 Ann"]
+        [
+            "call tab.open {}",
+            "call tab.close {} for 1 Ann",
+            "cancel 7"
+        ]
     );
     running.host.complete(sys::T1000_RESULT, "{}");
     running.host.complete(sys::T1000_RESULT, "{}");

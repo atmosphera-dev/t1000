@@ -203,6 +203,21 @@ TEST_F(WaitingTest, CompletesOnceWhenFoundBeforeTheLimit) {
   Pass(seconds(60));
 }
 
+TEST_F(WaitingTest, CanBeStopped) {
+  WaitOptions options;
+  options.what = WaitFor::kElement;
+  options.session = session_;
+  options.tab = tab_;
+  options.element = {"button", "Done"};
+  const WaitId wait = waits_->Start(
+      kAgent, options, [](const WaitResult&) { ADD_FAILURE() << "completed"; });
+  Run();
+  waits_->Stop(wait);
+  waits_->Stop(wait);
+  Show({Make(3, "button", "Done")});
+  Pass(seconds(60));
+}
+
 TEST_F(WaitingTest, WithoutTimeItTellsHowItIsNow) {
   WaitOptions options;
   options.what = WaitFor::kElement;

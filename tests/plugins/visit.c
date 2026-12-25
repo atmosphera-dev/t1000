@@ -112,7 +112,7 @@ static void call_next(visit* current,
                       t1000_completion done) {
   plugin* const self = current->owner;
   if (self->api->call(self->host, text_of(command), text_of(parameters), NULL,
-                      done, current) != T1000_OK) {
+                      done, current, NULL) != T1000_OK) {
     keep_result(current, T1000_ERROR,
                 text_of("{\"code\":\"shutting-down\","
                         "\"message\":\"T1000 is shutting down.\"}"));

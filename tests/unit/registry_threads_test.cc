@@ -47,7 +47,7 @@ TEST(RegistryThreadsTest, CompletesEveryCallOnceWhileItShutsDown) {
              worker.queue()->Post([reply = std::move(reply)] { reply({}); });
            }}));
       for (int i = 0; i < kCalls; ++i) {
-        registry.Call(name, {name}, name + ".run", Json::object(),
+        registry.Call(name, Caller{name}, name + ".run", Json::object(),
                       [&completed](const CommandResult&) { ++completed; });
       }
       registry.EndCallsOf(name);

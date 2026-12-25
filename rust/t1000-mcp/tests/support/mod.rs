@@ -14,10 +14,10 @@ use std::{
 use rmcp::{
     RoleClient,
     model::{
-        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, Implementation,
-        ProtocolVersion,
+        CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ClientRequest,
+        Implementation, ProtocolVersion, Request,
     },
-    service::{ClientLifecycleMode, ClientServiceExt, RunningService},
+    service::{ClientLifecycleMode, ClientServiceExt, PeerRequestOptions, RunningService},
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
         streamable_http_client::StreamableHttpClientTransportConfig,
@@ -39,7 +39,11 @@ pub async fn within<T>(work: impl Future<Output = T>) -> T {
     timeout(PATIENCE, work).await.expect("it is stuck")
 }
 
-/// Serves a page at `/`. `/held` gets no answer.
+/// What only a person may see.
+pub const SECRET: &str = "hunter2";
+
+/// Serves a page at `/`, and one with [`SECRET`] at `/account`. `/held` gets no
+/// answer.
 pub struct Pages {
     port: u16,
     held: Arc<Notify>,
@@ -82,7 +86,11 @@ async fn answer(mut stream: TcpStream, held: Arc<Notify>) {
         let _ = stream.read_u8().await;
         return;
     }
-    let page = "<!doctype html><title>A page</title><p>Hello";
+    let page = if request.starts_with(b"GET /account ") {
+        format!("<!doctype html><title>{SECRET}</title><p>{SECRET}")
+    } else {
+        "<!doctype html><title>A page</title><p>Hello".to_owned()
+    };
     let answer = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n{page}",
@@ -97,6 +105,15 @@ pub struct Home(tempfile::TempDir);
 impl Home {
     pub fn new() -> Self {
         Self(tempfile::tempdir().unwrap())
+    }
+
+    /// With the plugin that lets agents play a person.
+    pub async fn start_t1000_with_person(&self) -> T1000 {
+        let plugin = program("T1000_TEST_PLUGINS").join("person.so");
+        let config = serde_json::json!({"plugins": [{"path": plugin}]});
+        fs::create_dir(self.0.path().join("t1000")).unwrap();
+        fs::write(self.0.path().join("t1000/config.json"), config.to_string()).unwrap();
+        self.start_t1000().await
     }
 
     pub async fn start_t1000(&self) -> T1000 {
@@ -218,6 +235,32 @@ impl Client {
         let result = self.call(tool, arguments).await;
         assert_eq!(result.is_error, Some(true), "{tool}: {result:?}");
         result.content[0].as_text().unwrap().text.clone()
+    }
+
+    /// Calls a command as the person Ann.
+    pub async fn as_person(&self, command: &str, parameters: Value) -> Value {
+        let call = serde_json::json!({"command": command, "parameters": parameters.to_string()});
+        self.result("person_call", call).await
+    }
+
+    /// All events plugins have heard, as text.
+    pub async fn heard(&self) -> String {
+        self.result("person_heard", serde_json::json!({}))
+            .await
+            .to_string()
+    }
+
+    /// Starts a call and gives it up once `started` is done.
+    pub async fn give_up(&self, tool: &str, arguments: Value, started: impl Future<Output = ()>) {
+        let request = CallToolRequestParams::new(tool.to_owned())
+            .with_arguments(arguments.as_object().unwrap().clone());
+        let sent = self.0.peer().send_cancellable_request(
+            ClientRequest::CallToolRequest(Request::new(request)),
+            PeerRequestOptions::no_options(),
+        );
+        let sent = within(sent).await.unwrap();
+        within(started).await;
+        within(sent.cancel(None)).await.unwrap();
     }
 
     /// Opens a session with a tab, and returns both handles.

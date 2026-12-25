@@ -28,12 +28,20 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/commands/command.cc
   src/commands/event_bus.cc
+  src/commands/event_json.cc
+  src/commands/help_commands.cc
   src/commands/json.cc
   src/commands/list_command.cc
   src/commands/registry.cc
   src/commands/schema.cc
+  src/commands/schema_parts.cc
   src/commands/session_commands.cc
+  src/commands/session_guard.cc
+  src/commands/session_problems.cc
+  src/commands/session_services.cc
+  src/commands/wait_commands.cc
   src/config/config.cc
   src/core/task_queue.cc
   src/page/bounds.cc
@@ -46,6 +54,7 @@ add_library(t1000_core STATIC
   src/plugins/host.cc
   src/plugins/loader.cc
   src/plugins/plugin.cc
+  src/serve/core_commands.cc
   src/serve/forcible_engine.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
@@ -54,6 +63,7 @@ add_library(t1000_core STATIC
   src/session/journal_feed.cc
   src/session/session_manager.cc
   src/session/sharing.cc
+  src/session/told_events.cc
   src/session/waiting.cc
 )
 target_include_directories(t1000_core PUBLIC src)

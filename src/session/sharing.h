@@ -66,8 +66,13 @@ class Sharing {
                                     SessionUse use) const;
 
   // Changes whenever a blindfold starts or ends. Note it when something about
-  // the page comes into being or is asked for, and pass it on with that.
+  // the page comes into being or is asked for, and pass it on with that. Stays
+  // as it is when the session ends.
   uint64_t Period(const std::string& session) const;
+  // The same for all sessions together.
+  uint64_t Changes() const { return changes_; }
+  bool AnyBlindfold() const;
+  bool HasBlindfold(const std::string& session) const;
   // Whether |caller| may see now what belongs to |period|. For agents, not if
   // there has been a blindfold since.
   bool MayHandOver(const Caller& caller,
@@ -105,6 +110,8 @@ class Sharing {
   JournalPage ReadJournal(const Caller& caller,
                           const std::string& session,
                           uint64_t after) const;
+  // The newest number, or 0.
+  uint64_t LastEntry(const std::string& session) const;
 
   // With the last entry of its journal.
   void EndSession(const std::string& session, JournalEvent event);
@@ -143,6 +150,7 @@ class Sharing {
                JournalEvent event);
 
   const std::shared_ptr<SessionJournals> journals_;
+  uint64_t changes_ = 0;
   std::map<std::string, Session> sessions_;
 };
 

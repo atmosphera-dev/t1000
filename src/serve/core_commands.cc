@@ -1,0 +1,22 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "serve/core_commands.h"
+
+#include "commands/help_commands.h"
+#include "commands/list_command.h"
+#include "commands/session_commands.h"
+#include "commands/wait_commands.h"
+
+namespace t1000 {
+
+void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
+                          const SessionServices& services,
+                          const std::shared_ptr<EventBus>& events) {
+  RegisterListCommand(registry);
+  RegisterSessionCommands(*registry, services);
+  RegisterWaitCommands(*registry, services);
+  RegisterHelpCommands(*registry, services);
+  ForwardJournals(*services.journals, events);
+}
+
+}  // namespace t1000

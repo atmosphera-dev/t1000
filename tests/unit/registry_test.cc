@@ -119,8 +119,8 @@ TEST_F(RegistryTest, EmitsTheStartAndTheEndOfEveryCall) {
   EXPECT_EQ(emitted_[1].data,
             Json({{"call", calls_[0].id}, {"result", {{"x", 1}}}}));
 
-  registry_->Call("me", {"Ann", CallerKind::kPerson}, "no.such", {{"y", 2}},
-                  [](const CommandResult&) {});
+  registry_->Call("me", Caller{"Ann", CallerKind::kPerson}, "no.such",
+                  {{"y", 2}}, [](const CommandResult&) {});
   Run();
   ASSERT_EQ(emitted_.size(), 4u);
   EXPECT_EQ(emitted_[2].data["parameters"], Json({{"y", 2}}));
@@ -146,7 +146,7 @@ TEST_F(RegistryTest, MeasuresHowLongACallTook) {
   EXPECT_FALSE(registry.Register(
       {"a.b", "", NumberSchema(),
        [&reply](const CommandCall&, CommandDone done) { reply = done; }}));
-  registry.Call("test", {"test"}, "a.b", Json::object(),
+  registry.Call("test", Caller{"test"}, "a.b", Json::object(),
                 [](const CommandResult&) {});
   core->RunDue();
   now += std::chrono::milliseconds(1234);
@@ -163,12 +163,13 @@ TEST_F(RegistryTest, RefusesCommandsItCannotOffer) {
     EXPECT_FALSE(error && error->message.empty());
     return error ? std::optional(error->problem) : std::nullopt;
   };
-  for (const char* name : {"", "a", "a.", ".a", "a..b", "a.B", "a.b c"}) {
+  for (const char* name : {"", "a.", ".a", "a..b", "a.B", "a.b c"}) {
     EXPECT_EQ(problem(name, NumberSchema()), RegisterProblem::kBadName) << name;
   }
   EXPECT_EQ(problem("a.c", Json::object()), RegisterProblem::kBadSchema);
   EXPECT_EQ(problem("a.b", NumberSchema()), RegisterProblem::kExists);
   EXPECT_EQ(problem("a.b.c-2", NumberSchema()), std::nullopt);
+  EXPECT_EQ(problem("wait", NumberSchema()), std::nullopt);
 }
 
 TEST_F(RegistryTest, RefusesNewCallsButFinishesOpenOnes) {
@@ -200,12 +201,45 @@ TEST_F(RegistryTest, EndsTheCallsOfOnePluginOrAll) {
   EXPECT_EQ(emitted_.back().data["error"]["code"], "shutting-down");
 }
 
+TEST_F(RegistryTest, CancelsACallAndWhatItWaitsFor) {
+  std::vector<std::string> ended;
+  EXPECT_FALSE(
+      registry_->Register({"a.b", "", NumberSchema(),
+                           [&](const CommandCall& call, CommandDone reply) {
+                             replies_.push_back(std::move(reply));
+                             call.at_end([&ended, plugin = call.plugin] {
+                               ended.push_back(plugin);
+                             });
+                           }}));
+  CallAnswer mine;
+  const uint64_t number = registry_->Call("me", std::nullopt, "a.b",
+                                          Json::object(), mine.Function());
+  Run();
+  EXPECT_EQ(emitted_.at(0).data["call"], number);
+  const CallAnswer other = Call("a.b", Json::object(), "you");
+  registry_->Cancel("you", number);
+  registry_->Cancel("me", number + 100);
+  Run();
+  EXPECT_FALSE(mine);
+  registry_->Cancel("me", number);
+  Run();
+  EXPECT_EQ(mine.code(), "cancelled");
+  EXPECT_FALSE(other);
+  EXPECT_EQ(ended, std::vector<std::string>{"me"});
+  replies_[0](Value({}));  // Too late; completing twice would fail.
+  replies_[1](Value({}));
+  registry_->Cancel("me", number);
+  Run();
+  EXPECT_EQ(other.code(), "");
+  EXPECT_EQ(ended, (std::vector<std::string>{"me", "you"}));
+}
+
 TEST_F(RegistryTest, ACompletionMayCallAgain) {
   AddSlow("a.b");
   CallAnswer second;
-  registry_->Call("test", {"test"}, "no.such", Json::object(),
+  registry_->Call("test", Caller{"test"}, "no.such", Json::object(),
                   [&](const CommandResult&) {
-                    registry_->Call("test", {"test"}, "no.such-either",
+                    registry_->Call("test", Caller{"test"}, "no.such-either",
                                     Json::object(), second.Function());
                   });
   Run();
@@ -219,7 +253,7 @@ TEST_F(RegistryTest, RepliesMayComeAfterTheRegistryIsGone) {
     EXPECT_FALSE(registry.Register(
         {"a.b", "", NumberSchema(),
          [&reply](const CommandCall&, CommandDone done) { reply = done; }}));
-    registry.Call("test", {"test"}, "a.b", Json::object(),
+    registry.Call("test", Caller{"test"}, "a.b", Json::object(),
                   [](const CommandResult&) {});
     Run();
   }

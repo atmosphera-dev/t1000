@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_COMMANDS_SCHEMA_PARTS_H_
+#define T1000_COMMANDS_SCHEMA_PARTS_H_
+
+#include <string>
+
+#include "commands/json.h"
+
+namespace t1000 {
+
+// Parts of the schemas (see schema.h) of the core's commands.
+
+Json ObjectSchema(Json properties, Json required = Json::array());
+
+Json TextProperty(const std::string& description);
+Json FlagProperty(const std::string& description);
+// Not negative.
+Json NumberProperty(const std::string& description);
+
+Json SessionProperty();
+Json TabProperty();
+
+}  // namespace t1000
+
+#endif  // T1000_COMMANDS_SCHEMA_PARTS_H_

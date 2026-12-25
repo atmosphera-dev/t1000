@@ -308,6 +308,17 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     BeginClose(*session, EndReason::kClosed);
   }
 
+  std::string SessionOf(const std::string& handle) const {
+    if (sessions_.contains(handle)) {
+      return handle;
+    }
+    if (const auto tab = tabs_.find(handle); tab != tabs_.end()) {
+      return tab->second.first;
+    }
+    const auto ended = ended_.find(handle);
+    return ended == ended_.end() ? "" : ended->second;
+  }
+
   void Touch(const std::string& handle) {
     Session* session = FindSession(handle);
     if (!session) {
@@ -495,7 +506,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (const CloseDone& done : session.closers) {
       Report(done, CloseResult{true, session.forced});
     }
-    ended_.insert(session.handle);
+    ended_.emplace(session.handle, session.handle);
     sessions_.erase(std::string(session.handle));
     ReportShutdown();
   }
@@ -842,7 +853,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (const CloseDone& done : tab.closers) {
       Report(done, CloseResult{true, session.forced});
     }
-    ended_.insert(tab.handle);
+    ended_.emplace(tab.handle, session.handle);
     tabs_.erase(tab.handle);
     session.tabs.erase(EngineViewId(tab.view));
   }
@@ -982,8 +993,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   std::map<std::string, Session> sessions_;
   // Where a tab is: its session and view.
   std::map<std::string, std::pair<std::string, EngineViewId>> tabs_;
-  // Handles that existed, to tell them from unknown ones.
-  std::set<std::string> ended_;
+  // Handles that existed, to tell them from unknown ones, with their session.
+  std::map<std::string, std::string> ended_;
   std::map<ObserverId, SessionObserver> observers_;
   bool shutting_down_ = false;
   std::vector<std::function<void()>> shutdowns_;
@@ -1071,6 +1082,10 @@ void SessionManager::CloseSession(const std::string& session, CloseDone done) {
   core_->Post([state = state_, session, done = std::move(done)] {
     state->CloseSession(session, done);
   });
+}
+
+std::string SessionManager::SessionOf(const std::string& handle) const {
+  return state_->SessionOf(handle);
 }
 
 void SessionManager::Touch(const std::string& handle) {

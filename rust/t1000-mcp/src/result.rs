@@ -41,7 +41,13 @@ pub fn describe_error(error: CommandError, tools: &Tools) -> CallToolResult {
     if let Some(details) = error.details {
         structured["details"] = details;
     }
-    let mut described = CallToolResult::error(vec![ContentBlock::text(text)]);
+    let mut content = vec![ContentBlock::text(text)];
+    if let Some(events) = error.events {
+        let events = json!({"events": events});
+        content.push(ContentBlock::text(events.to_string()));
+        structured["events"] = events["events"].clone();
+    }
+    let mut described = CallToolResult::error(content);
     described.structured_content = Some(structured);
     described
 }
@@ -133,12 +139,16 @@ mod tests {
             code: "unknown-tab".to_owned(),
             message: "Open one with tab.open.".to_owned(),
             details: Some(json!({"tab": 1})),
+            events: Some(json!([{"event": "tab.ended"}])),
         };
         let described = describe_error(error, &tools);
         assert_eq!(described.is_error, Some(true));
         assert_eq!(
             serde_json::to_value(&described.content).unwrap(),
-            json!([{"type": "text", "text": "Open one with tab_open. (error: unknown-tab)"}])
+            json!([
+                {"type": "text", "text": "Open one with tab_open. (error: unknown-tab)"},
+                {"type": "text", "text": "{\"events\":[{\"event\":\"tab.ended\"}]}"},
+            ])
         );
         assert_eq!(
             described.structured_content,
@@ -146,6 +156,7 @@ mod tests {
                 "code": "unknown-tab",
                 "message": "Open one with tab_open.",
                 "details": {"tab": 1},
+                "events": [{"event": "tab.ended"}],
             }))
         );
     }

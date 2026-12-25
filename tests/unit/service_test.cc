@@ -167,9 +167,12 @@ TEST_F(ServiceTest, ListsTheCommands) {
   for (const Json& command : list["commands"]) {
     names.push_back(command["name"]);
   }
-  EXPECT_EQ(names,
-            (Lines{"command.list", "one.run", "session.close", "session.list",
-                   "session.open", "tab.close", "tab.goto", "tab.open"}));
+  EXPECT_EQ(
+      names,
+      (Lines{"blindfold.off", "blindfold.on", "command.list", "events.read",
+             "help.ask", "help.give-back", "help.status", "help.take",
+             "help.withdraw", "one.run", "session.close", "session.list",
+             "session.open", "tab.close", "tab.goto", "tab.open", "wait"}));
 }
 
 TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {

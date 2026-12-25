@@ -17,7 +17,7 @@
   OFFSET(t1000_caller, label, 0);               \
   OFFSET(t1000_caller, kind, 16);               \
   OFFSET(t1000_caller, reserved, 20);           \
-  SIZE(t1000_host_api, 64);                     \
+  SIZE(t1000_host_api, 72);                     \
   OFFSET(t1000_host_api, struct_size, 0);       \
   OFFSET(t1000_host_api, interface_version, 4); \
   OFFSET(t1000_host_api, log, 8);               \
@@ -26,7 +26,8 @@
   OFFSET(t1000_host_api, subscribe, 32);        \
   OFFSET(t1000_host_api, register_command, 40); \
   OFFSET(t1000_host_api, call, 48);             \
-  OFFSET(t1000_host_api, reply, 56);            \
+  OFFSET(t1000_host_api, cancel, 56);           \
+  OFFSET(t1000_host_api, reply, 64);            \
   SIZE(t1000_plugin_api, 48);                   \
   OFFSET(t1000_plugin_api, struct_size, 0);     \
   OFFSET(t1000_plugin_api, reserved, 4);        \

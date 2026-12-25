@@ -112,10 +112,10 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     });
   }
 
-  void Start(const Caller& caller,
-             const WaitOptions& options,
-             std::function<void(const WaitResult&)> done) {
-    const uint64_t id = ++last_id_;
+  WaitId Start(const Caller& caller,
+               const WaitOptions& options,
+               std::function<void(const WaitResult&)> done) {
+    const WaitId id = ++last_id_;
     Wait& wait = waits_[id];
     wait.caller = caller;
     wait.options = options;
@@ -123,7 +123,8 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     wait.period = sharing_->Period(options.session);
     wait.help_number = sharing_->Help(caller, options.session).number;
     if (LookAtSession(wait)) {
-      return Finish(id);
+      Finish(id);
+      return id;
     }
     if (IsAboutPage(options.what)) {
       wait.follower = manager_->FollowPage(
@@ -145,7 +146,10 @@ class Waits::State final : public std::enable_shared_from_this<State> {
             state->Finish(id);  // The outcome is still kTimeout.
           }
         });
+    return id;
   }
+
+  void Stop(WaitId id) { Take(id); }
 
  private:
   void LookAgain(const std::string& session) {
@@ -248,19 +252,29 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     }
   }
 
-  void Finish(uint64_t id) {
+  // Ends the wait without telling anybody. Nothing if it is over.
+  std::optional<Wait> Take(WaitId id) {
     const auto found = waits_.find(id);
     if (found == waits_.end()) {
+      return std::nullopt;
+    }
+    Wait wait = std::move(found->second);
+    waits_.erase(found);
+    if (wait.timer) {
+      core_->Cancel(*wait.timer);
+    }
+    if (wait.follower) {
+      manager_->StopFollowing(wait.options.tab, *wait.follower);
+    }
+    return wait;
+  }
+
+  void Finish(WaitId id) {
+    auto taken = Take(id);
+    if (!taken) {
       return;
     }
-    if (found->second.timer) {
-      core_->Cancel(*found->second.timer);
-    }
-    if (found->second.follower) {
-      manager_->StopFollowing(found->second.options.tab,
-                              *found->second.follower);
-    }
-    core_->Post([state = shared_from_this(), wait = std::move(found->second)] {
+    core_->Post([state = shared_from_this(), wait = *std::move(taken)] {
       WaitResult result = wait.result;
       // A blindfold may have started since.
       if (!state->MaySee(wait)) {
@@ -271,7 +285,6 @@ class Waits::State final : public std::enable_shared_from_this<State> {
       }
       wait.done(result);
     });
-    waits_.erase(found);
   }
 
   const std::shared_ptr<TaskQueue> core_;
@@ -295,10 +308,14 @@ Waits::Waits(std::shared_ptr<TaskQueue> core,
 
 Waits::~Waits() = default;
 
-void Waits::Start(const Caller& caller,
-                  const WaitOptions& options,
-                  std::function<void(const WaitResult&)> done) {
-  state_->Start(caller, options, std::move(done));
+WaitId Waits::Start(const Caller& caller,
+                    const WaitOptions& options,
+                    std::function<void(const WaitResult&)> done) {
+  return state_->Start(caller, options, std::move(done));
+}
+
+void Waits::Stop(WaitId wait) {
+  state_->Stop(wait);
 }
 
 }  // namespace t1000

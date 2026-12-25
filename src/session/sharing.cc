@@ -63,6 +63,17 @@ uint64_t Sharing::Period(const std::string& handle) const {
   return session ? session->period : 0;
 }
 
+bool Sharing::AnyBlindfold() const {
+  return std::any_of(
+      sessions_.begin(), sessions_.end(),
+      [](const auto& session) { return Blindfolded(session.second); });
+}
+
+bool Sharing::HasBlindfold(const std::string& handle) const {
+  const Session* const session = Find(handle);
+  return session && Blindfolded(*session);
+}
+
 bool Sharing::MayHandOver(const Caller& caller,
                           const std::string& handle,
                           uint64_t period) const {
@@ -83,6 +94,7 @@ std::optional<SharingError> Sharing::TurnBlindfoldOn(
     return std::nullopt;
   }
   ++session->period;
+  ++changes_;
   session->blindfold_by_person = person;
   journals_->Add(handle, EventBy("blindfold.on", caller));
   return std::nullopt;
@@ -255,8 +267,20 @@ JournalPage Sharing::ReadJournal(const Caller& caller,
   return page;
 }
 
+uint64_t Sharing::LastEntry(const std::string& handle) const {
+  return journals_->Last(handle);
+}
+
 void Sharing::EndSession(const std::string& handle, JournalEvent event) {
-  sessions_.erase(handle);
+  const auto found = sessions_.find(handle);
+  if (found != sessions_.end()) {
+    // What is on its way still belongs to its period. If a blindfold is on, it
+    // stays on for good.
+    Session ended;
+    ended.period = found->second.period;
+    ended.blindfold_by_person = found->second.blindfold_by_person;
+    found->second = std::move(ended);
+  }
   journals_->End(handle, std::move(event));
 }
 
@@ -283,6 +307,7 @@ void Sharing::LiftBlindfold(const std::string& handle,
                             const Caller& caller) {
   if (Blindfolded(session)) {
     ++session.period;
+    ++changes_;
     journals_->Add(handle, EventBy("blindfold.off", caller));
   }
 }

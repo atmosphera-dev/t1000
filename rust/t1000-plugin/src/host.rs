@@ -131,13 +131,14 @@ impl Host {
 
     /// Calls a command for the plugin itself. `parameters` is a JSON object. If
     /// this returns `Ok`, `done` runs once, on the delivery thread; otherwise it
-    /// is dropped here.
+    /// is dropped here. Returns the number of the call, for
+    /// [`cancel`](Self::cancel).
     pub fn call(
         &self,
         command: &str,
         parameters: &str,
         done: impl FnOnce(Outcome<'_>) + Send + 'static,
-    ) -> Result<(), HostError> {
+    ) -> Result<u64, HostError> {
         self.call_as(None, command, parameters, done)
     }
 
@@ -148,7 +149,7 @@ impl Host {
         command: &str,
         parameters: &str,
         done: impl FnOnce(Outcome<'_>) + Send + 'static,
-    ) -> Result<(), HostError> {
+    ) -> Result<u64, HostError> {
         self.call_as(Some(caller), command, parameters, done)
     }
 
@@ -158,13 +159,14 @@ impl Host {
         command: &str,
         parameters: &str,
         done: impl FnOnce(Outcome<'_>) + Send + 'static,
-    ) -> Result<(), HostError> {
+    ) -> Result<u64, HostError> {
         let caller = caller.map(Caller::lend);
         let caller = caller.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
         let pending = Box::into_raw(Box::new(Pending {
             host: *self,
             done: Box::new(done),
         }));
+        let mut number = 0;
         let status = HostError::check(host_call!(
             self,
             call,
@@ -172,13 +174,20 @@ impl Host {
             borrow(parameters),
             caller,
             Some(complete),
-            pending.cast()
+            pending.cast(),
+            &raw mut number
         ));
         if status.is_err() {
             // SAFETY: T1000 only uses it if it took the call.
             drop(unsafe { Box::from_raw(pending) });
         }
-        status
+        status.map(|()| number)
+    }
+
+    /// Gives up a call of this plugin. It completes with the error `cancelled`,
+    /// unless its answer is on the way already. Does nothing if it is over.
+    pub fn cancel(&self, number: u64) -> Result<(), HostError> {
+        HostError::check(host_call!(self, cancel, number))
     }
 
     pub(crate) fn reply(&self, call: u64, outcome: Outcome<'_>) -> Result<(), HostError> {

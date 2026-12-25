@@ -4,10 +4,15 @@
 #define T1000_COMMANDS_SESSION_COMMANDS_H_
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "commands/event_bus.h"
 #include "commands/registry.h"
-#include "session/session_manager.h"
+#include "commands/session_services.h"
+#include "session/caller.h"
+#include "session/journal.h"
+#include "session/sharing.h"
 #include "session/types.h"
 
 namespace t1000 {
@@ -15,12 +20,12 @@ namespace t1000 {
 // Adds "session.open", "session.list", "session.close", "tab.open", "tab.close"
 // and "tab.goto". The registry must not have them yet.
 void RegisterSessionCommands(CommandRegistry& registry,
-                             std::shared_ptr<SessionManager> manager);
+                             const SessionServices& services);
 
-// Emits what the manager's observers are told as "session.ended", "tab.ended",
-// "tab.crashed", "page.loaded" and "page.failed".
-void ForwardSessionEvents(SessionManager& manager,
-                          std::shared_ptr<EventBus> events);
+// Emits every new entry of the journals as an event of its kind. So what a
+// blindfold hides is not emitted either.
+void ForwardJournals(SessionJournals& journals,
+                     std::shared_ptr<EventBus> events);
 
 // What the commands and events say for each thing the manager may tell:
 CommandResult DescribeOpenedSession(const OpenSessionResult& opened);
@@ -28,8 +33,12 @@ CommandResult DescribeOpenedTab(const OpenTabResult& opened);
 CommandResult DescribeNavigation(const NavigationResult& navigation);
 CommandResult DescribeClosedSession(const CloseResult& closed);
 CommandResult DescribeClosedTab(const CloseResult& closed);
-CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions);
-Event DescribeSessionEvent(const SessionEvent& event);
+// Without the titles of pages that |caller| may not see.
+CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
+                               const Sharing& sharing,
+                               const Caller& caller);
+Event DescribeJournalEntry(const std::string& session,
+                           const JournalEntry& entry);
 
 }  // namespace t1000
 

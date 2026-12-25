@@ -1,0 +1,24 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/session_services.h"
+
+#include <utility>
+
+#include "session/journal_feed.h"
+
+namespace t1000 {
+
+SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
+                                    std::shared_ptr<SessionManager> manager) {
+  SessionServices services;
+  services.manager = std::move(manager);
+  services.journals = std::make_shared<SessionJournals>(core);
+  services.sharing = std::make_shared<Sharing>(services.journals);
+  services.told = std::make_shared<ToldEvents>(services.sharing);
+  services.waits = std::make_shared<Waits>(std::move(core), services.manager,
+                                           services.journals, services.sharing);
+  KeepJournals(*services.manager, services.sharing);
+  return services;
+}
+
+}  // namespace t1000

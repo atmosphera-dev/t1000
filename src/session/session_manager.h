@@ -81,6 +81,10 @@ class SessionManager {
   void CloseSession(const std::string& session,
                     std::function<void(const CloseResult&)> done);
 
+  // The session of a session or tab, also of one that has ended. "" if there
+  // never was such a thing. On the core thread only.
+  std::string SessionOf(const std::string& handle) const;
+
   // Counts as use of the session, like the calls above. |handle| is a session
   // or a tab. Does nothing if there is no such thing.
   void Touch(const std::string& handle);

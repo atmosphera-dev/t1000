@@ -6,7 +6,9 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "commands/event_bus.h"
@@ -44,7 +46,14 @@ class CallAnswer {
 // A registry whose core thread is the test's: Run() does what is due.
 class CommandTest : public testing::Test {
  protected:
-  CommandTest() {
+  // Without a |guard|, calls may do everything.
+  explicit CommandTest(
+      std::shared_ptr<TaskQueue> core = std::make_shared<TaskQueue>(),
+      std::shared_ptr<CallGuard> guard = nullptr)
+      : core_(std::move(core)),
+        registry_(std::make_shared<CommandRegistry>(core_,
+                                                    events_,
+                                                    std::move(guard))) {
     events_->AddObserver(
         [this](const Event& event) { emitted_.push_back(event); });
   }
@@ -55,15 +64,15 @@ class CommandTest : public testing::Test {
                   const Json& parameters = Json::object(),
                   const std::string& plugin = "test") {
     CallAnswer answer;
-    registry_->Call(plugin, {plugin}, command, parameters, answer.Function());
+    registry_->Call(plugin, std::nullopt, command, parameters,
+                    answer.Function());
     Run();
     return answer;
   }
 
-  const std::shared_ptr<TaskQueue> core_ = std::make_shared<TaskQueue>();
+  const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<EventBus> events_ = std::make_shared<EventBus>(core_);
-  const std::shared_ptr<CommandRegistry> registry_ =
-      std::make_shared<CommandRegistry>(core_, events_);
+  const std::shared_ptr<CommandRegistry> registry_;
   std::vector<Event> emitted_;
 };
 

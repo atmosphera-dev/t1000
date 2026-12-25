@@ -221,6 +221,22 @@ TEST_F(SessionManagerTest, OpensASessionAndReportsItsProtection) {
   EXPECT_TRUE(events_.empty());
 }
 
+TEST_F(SessionManagerTest, KnowsTheSessionOfAHandleAlsoAfterItsEnd) {
+  const std::string session = OpenSession();
+  const std::string first = OpenTab(session);
+  const std::string second = OpenTab(session);
+  EndView(0, 1);
+  const auto expect_all = [&] {
+    for (const std::string& handle : {session, first, second}) {
+      EXPECT_EQ(manager_->SessionOf(handle), session);
+    }
+  };
+  expect_all();
+  EndSession(0);
+  expect_all();
+  EXPECT_EQ(manager_->SessionOf("t-1"), "");
+}
+
 TEST_F(SessionManagerTest, AsksForMemoryStorageAndProtectionByDefault) {
   StartSession();
   EXPECT_EQ(fake(0).options.storage, StorageMode::kMemory);

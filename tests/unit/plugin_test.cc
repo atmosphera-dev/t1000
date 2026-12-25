@@ -51,20 +51,16 @@ TEST(ReadAnswerTest, RefusesEverythingElse) {
 
 TEST(ReadCallerTest, NeedsALabelAndAKind) {
   std::string problem;
-  EXPECT_EQ(ReadCaller(nullptr, "one", problem),
-            (Caller{"one", CallerKind::kAgent}));
   const t1000_caller person = {T1000_STRING("Ann"), T1000_PERSON, 0};
-  EXPECT_EQ(ReadCaller(&person, "one", problem),
-            (Caller{"Ann", CallerKind::kPerson}));
+  EXPECT_EQ(ReadCaller(person, problem), (Caller{"Ann", CallerKind::kPerson}));
   const t1000_caller agent = {T1000_STRING("Ann"), T1000_AGENT, 0};
-  EXPECT_EQ(ReadCaller(&agent, "one", problem),
-            (Caller{"Ann", CallerKind::kAgent}));
+  EXPECT_EQ(ReadCaller(agent, problem), (Caller{"Ann", CallerKind::kAgent}));
   EXPECT_EQ(problem, "");
   const t1000_caller nameless = {T1000_STRING(""), T1000_AGENT, 0};
-  EXPECT_FALSE(ReadCaller(&nameless, "one", problem));
+  EXPECT_FALSE(ReadCaller(nameless, problem));
   EXPECT_EQ(problem, "the caller has no label");
   const t1000_caller other = {T1000_STRING("Ann"), 2, 0};
-  EXPECT_FALSE(ReadCaller(&other, "one", problem));
+  EXPECT_FALSE(ReadCaller(other, problem));
   EXPECT_EQ(problem, "the caller is neither T1000_AGENT nor T1000_PERSON");
 }
 

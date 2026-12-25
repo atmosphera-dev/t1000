@@ -22,7 +22,10 @@ endfunction()
 
 t1000_add_test_plugin(visit_c plugins/visit.c)
 t1000_add_test_plugin(visit_cpp plugins/visit.cc)
-target_link_libraries(visit_cpp PRIVATE nlohmann_json::nlohmann_json)
+t1000_add_test_plugin(person plugins/person.cc)
+foreach(plugin visit_cpp person)
+  target_link_libraries(${plugin} PRIVATE nlohmann_json::nlohmann_json)
+endforeach()
 foreach(broken START VERSION ENTRY)
   string(TOLOWER broken_${broken} name)
   t1000_add_test_plugin(${name} plugins/broken.c)
@@ -33,7 +36,9 @@ add_executable(t1000_core_tests
   unit/config_test.cc
   unit/delivery_queue_test.cc
   unit/event_bus_test.cc
+  unit/event_json_test.cc
   unit/forcible_engine_test.cc
+  unit/help_commands_test.cc
   unit/ids_test.cc
   unit/json_test.cc
   unit/list_command_test.cc
@@ -54,12 +59,15 @@ add_executable(t1000_core_tests
   unit/schema_test.cc
   unit/service_test.cc
   unit/session_commands_test.cc
+  unit/session_guard_test.cc
   unit/session_journal_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/sharing_test.cc
   unit/stop_signals_test.cc
   unit/task_queue_test.cc
+  unit/told_events_test.cc
+  unit/wait_commands_test.cc
   unit/waiting_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
@@ -172,7 +180,8 @@ if(T1000_RUST)
   set_tests_properties(integration.mcp PROPERTIES
     LABELS integration
     ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
-T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio"
+T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:person>"
     RUN_SERIAL ON
     TIMEOUT 900)
 endif()

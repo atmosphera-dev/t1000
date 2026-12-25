@@ -1,0 +1,331 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What the blindfold and a person's help mean for each command of the core.
+#include "commands/session_guard.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <ostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "session_command_test.h"
+
+namespace t1000 {
+namespace {
+
+using Names = std::vector<std::string>;
+
+// It is on the test's page, in its title, and in an event about it.
+constexpr char kSecret[] = "hunter2";
+
+struct CommandCase {
+  std::string name;
+  PageUse page_use;
+  Json parameters;        // "TAB" and "SESSION" stand for those of the test.
+  std::string code = "";  // Of the call without any blindfold or help.
+};
+
+void PrintTo(const CommandCase& command, std::ostream* out) {
+  *out << command.name;
+}
+
+// A new command needs its line here: what may it tell under a blindfold?
+const std::vector<CommandCase> kCommands = {
+    {"blindfold.off", PageUse::kNone, {{"session", "SESSION"}}},
+    {"blindfold.on", PageUse::kNone, {{"session", "SESSION"}}},
+    {"command.list", PageUse::kNone, Json::object()},
+    {"events.read", PageUse::kFilter, {{"session", "SESSION"}}},
+    {"help.ask",
+     PageUse::kNone,
+     {{"session", "SESSION"}, {"reason", "Log in."}}},
+    {"help.give-back", PageUse::kNone, {{"session", "SESSION"}}, "only-people"},
+    {"help.status", PageUse::kFilter, {{"session", "SESSION"}}},
+    {"help.take", PageUse::kNone, {{"session", "SESSION"}}, "only-people"},
+    {"help.withdraw",
+     PageUse::kNone,
+     {{"session", "SESSION"}},
+     "no-help-request"},
+    {"session.close", PageUse::kNone, {{"session", "SESSION"}}},
+    {"session.list", PageUse::kFilter, Json::object()},
+    {"session.open", PageUse::kNone, Json::object()},
+    {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
+    {"tab.goto", PageUse::kAct, {{"tab", "TAB"}, {"url", "http://b/"}}},
+    {"tab.open", PageUse::kNone, {{"session", "SESSION"}}},
+    {"wait",
+     PageUse::kFilter,
+     {{"tab", "TAB"}, {"until", "element"}, {"text", kSecret}}},
+};
+
+class SessionGuardTest : public SessionCommandTest,
+                         public testing::WithParamInterface<CommandCase> {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo(kSecret, {Make(2, "button", kSecret)});
+  }
+
+  Json Parameters() const {
+    Json parameters = GetParam().parameters;
+    for (auto& [name, value] : parameters.items()) {
+      if (value == "TAB") {
+        value = tab_;
+      } else if (value == "SESSION") {
+        value = session_;
+      }
+    }
+    return parameters;
+  }
+
+  // Lets the engine finish what the call has started.
+  void FinishWork() {
+    if (GetParam().name == "session.open") {
+      Engine(1).OnPrepared({}, {});
+      Engine(1).OnStateChanged("ACTIVE");
+    } else if (GetParam().name == "tab.open") {
+      Engine().OnViewReady(2);
+    } else if (GetParam().name == "tab.close") {
+      Engine().OnViewClosed(1, "closed");
+    } else if (GetParam().name == "session.close") {
+      Engine().OnClosed("closed");
+    } else {
+      Load(kSecret, {Make(2, "button", kSecret)});
+    }
+    Run();
+    Pass(std::chrono::seconds(60));
+  }
+
+  // An event about the page that no agent has been told of yet.
+  void HappenSecretly() {
+    services.sharing->Note(session_, services.sharing->Period(session_),
+                           {"download.started", tab_, {{"name", kSecret}}});
+    Run();
+  }
+
+  static bool HasSecret(const Json& json) {
+    return ToText(json).find(kSecret) != std::string::npos;
+  }
+  static bool HasSecret(const CallAnswer& answer) {
+    return HasSecret(answer.code().empty() ? answer.value()
+                                           : ErrorJson(answer.error()));
+  }
+  // Whether any event but the first |before| ones tells it to plugins.
+  bool EmittedSecret(size_t before) const {
+    for (size_t i = before; i < emitted_.size(); ++i) {
+      if (HasSecret(emitted_[i].data)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void TurnOn() {
+    services.sharing->TurnBlindfoldOn(kPerson, session_);
+    Run();
+  }
+  void TurnOff() {
+    services.sharing->TurnBlindfoldOff(kPerson, session_);
+    Run();
+  }
+};
+
+TEST_P(SessionGuardTest, TellsEverythingWithoutABlindfold) {
+  HappenSecretly();
+  const CallAnswer answer = Ask(GetParam().name, Parameters());
+  FinishWork();
+  EXPECT_EQ(answer.code(), GetParam().code);
+  // The tests below prove something only where there is a secret to tell: with
+  // the new events, except in the answers of these.
+  const std::set<std::string> without = {"blindfold.on", "command.list",
+                                         "session.close", "session.open"};
+  EXPECT_EQ(HasSecret(answer), !without.contains(GetParam().name));
+}
+
+TEST_P(SessionGuardTest, TellsNothingUnderABlindfold) {
+  HappenSecretly();
+  TurnOn();
+  const size_t before = emitted_.size();
+  const CallAnswer answer = Ask(GetParam().name, Parameters());
+  FinishWork();
+  EXPECT_FALSE(HasSecret(answer));
+  EXPECT_FALSE(EmittedSecret(before));
+  if (GetParam().page_use == PageUse::kSee) {
+    EXPECT_EQ(answer.code(), "blindfolded");
+  } else if (GetParam().page_use == PageUse::kAct) {
+    EXPECT_TRUE(answer.value().contains("not_told"));
+  }
+}
+
+TEST_P(SessionGuardTest, TellsNothingIfABlindfoldStartsBeforeTheAnswer) {
+  HappenSecretly();
+  CallAnswer answer;
+  registry_->Call("mcp", kAgent, GetParam().name, Parameters(),
+                  answer.Function());
+  // Runs after the handler, and before the answer leaves.
+  size_t before = 0;
+  core_->Post([&] {
+    before = emitted_.size();
+    services.sharing->TurnBlindfoldOn(kPerson, session_);
+  });
+  Run();
+  if (answer.code() == "none") {
+    FinishWork();
+  }
+  EXPECT_FALSE(HasSecret(answer));
+  EXPECT_FALSE(EmittedSecret(before));
+}
+
+TEST_P(SessionGuardTest, TellsNothingOfABlindfoldThatIsOver) {
+  TurnOn();
+  const CallAnswer answer = Ask(GetParam().name, Parameters());
+  Show({Make(2, "button", kSecret)});
+  if (answer.code() != "none") {
+    return;  // Answered under the blindfold. The tests above cover that.
+  }
+  const size_t before = emitted_.size();
+  TurnOff();
+  FinishWork();
+  EXPECT_FALSE(HasSecret(answer));
+  EXPECT_FALSE(EmittedSecret(before));
+}
+
+TEST_P(SessionGuardTest, OnlyActionsWaitForAPersonWhoHelps) {
+  services.sharing->AskForHelp(kAgent, session_, "Log in.");
+  const CallAnswer answer = Ask(GetParam().name, Parameters());
+  FinishWork();
+  EXPECT_EQ(answer.code() == "helping", GetParam().page_use == PageUse::kAct);
+}
+
+std::string TestName(const testing::TestParamInfo<CommandCase>& info) {
+  std::string name = info.param.name;
+  for (char& character : name) {
+    if (character == '.' || character == '-') {
+      character = '_';
+    }
+  }
+  return name;
+}
+
+INSTANTIATE_TEST_SUITE_P(EveryCommand,
+                         SessionGuardTest,
+                         testing::ValuesIn(kCommands),
+                         TestName);
+
+class SessionGuardRulesTest : public SessionCommandTest {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo("Shop", {Make(2, "button", "Buy")});
+  }
+};
+
+TEST_F(SessionGuardRulesTest, TheListAboveHasEveryCommand) {
+  Names expected;
+  for (const CommandCase& command : kCommands) {
+    expected.push_back(command.name);
+  }
+  Names found;
+  for (const auto& command : registry_->List()) {
+    found.push_back(command->name);
+    for (const CommandCase& known : kCommands) {
+      if (known.name == command->name) {
+        EXPECT_EQ(command->page_use, known.page_use) << known.name;
+      }
+    }
+  }
+  EXPECT_EQ(found, expected);
+}
+
+TEST_F(SessionGuardRulesTest, PeopleSeeAndActAllTheTime) {
+  EXPECT_EQ(Ask("help.ask", {{"session", session_}, {"reason", "x"}}).code(),
+            "");
+  Blindfold(true);
+  const Json list = CallAs(kPerson, "session.list").value()["sessions"];
+  EXPECT_EQ(list[0]["blindfold"], true);
+  EXPECT_EQ(list[0]["tabs"][0]["title"], "Shop");
+  const CallAnswer page =
+      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  Load("Bank");
+  EXPECT_EQ(page.value()["title"], "Bank");
+}
+
+TEST_F(SessionGuardRulesTest, NamesWhatIsNotThere) {
+  EXPECT_EQ(Ask("tab.goto", {{"tab", "t-1"}, {"url", "http://b/"}}).code(),
+            "unknown-tab");
+  EXPECT_EQ(Ask("events.read", {{"session", "s-1"}}).code(), "unknown-session");
+  Engine().OnClosed("failed");
+  Run();
+  const CallAnswer late =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_EQ(late.code(), "session-ended");
+  EXPECT_NE(late.error().message.find("it crashed"), std::string::npos);
+  EXPECT_EQ(EventsWith(late), Names{"session.ended"});
+  EXPECT_EQ(EventsWith(Ask("help.status", {{"session", session_}})), Names{});
+}
+
+TEST_F(SessionGuardRulesTest, PluginsHearNoParametersOrResultsUnderABlindfold) {
+  Blindfold(true);
+  emitted_.clear();
+  // Nobody knows what a call without a session is about.
+  for (const std::string command : {"help.status", "session.list", "no.such"}) {
+    CallAs(kPerson, command,
+           command == "session.list" ? Json::object()
+                                     : Json{{"session", session_}});
+  }
+  ASSERT_EQ(emitted_.size(), 6u);
+  for (Event& event : emitted_) {
+    EXPECT_EQ(event.data["hidden"], true);
+    for (const char* key : {"parameters", "result", "error"}) {
+      EXPECT_FALSE(event.data.contains(key)) << event.name << " " << key;
+    }
+    EXPECT_TRUE(event.data.contains(
+        event.name == "call.started" ? "command" : "duration_ms"));
+  }
+  Blindfold(false);
+  emitted_.clear();
+  Ask("help.status", {{"session", session_}});
+  EXPECT_EQ(emitted_.at(0).data["parameters"]["session"], session_);
+  EXPECT_EQ(emitted_.at(1).data["result"]["state"], "none");
+}
+
+TEST_F(SessionGuardRulesTest, AgentsGetNewEventsOnceWithAnyAnswer) {
+  Happen("download.started");
+  const Json tab = {{"tab", tab_}, {"until", "loaded"}};
+  EXPECT_EQ(EventsWith(Ask("wait", tab)), Names{"download.started"});
+  EXPECT_EQ(EventsWith(Ask("wait", tab)), Names{});
+  Happen("download.ended");
+  const CallAnswer failed = Ask("wait", {{"tab", tab_}, {"until", "element"}});
+  EXPECT_EQ(failed.code(), "bad-parameters");
+  EXPECT_EQ(EventsWith(failed), Names{"download.ended"});
+  // Another agent is told what happens from its first call on.
+  EXPECT_EQ(EventsWith(CallAs({"codex"}, "wait", tab)), Names{});
+  Happen("popup.opened");
+  EXPECT_EQ(EventsWith(CallAs({"codex"}, "wait", tab)), Names{"popup.opened"});
+  EXPECT_EQ(EventsWith(Ask("wait", tab)), Names{"popup.opened"});
+}
+
+TEST_F(SessionGuardRulesTest, SomeCallersGetNoEvents) {
+  Happen("download.started");
+  const Json tab = {{"tab", tab_}, {"until", "loaded"}};
+  EXPECT_EQ(EventsWith(CallAs(kPerson, "wait", tab)), Names{});
+  EXPECT_EQ(EventsWith(Call("wait", tab, "recorder")), Names{});
+}
+
+TEST_F(SessionGuardRulesTest, AnswersDoNotRepeatWhatTheyTell) {
+  // The load itself, which GoTo() has caused, is not among them.
+  EXPECT_EQ(EventsWith(Ask("events.read", {{"session", session_}})), Names{});
+  const CallAnswer again =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  Load("Bank");
+  EXPECT_EQ(EventsWith(again), Names{});
+  EXPECT_EQ(EventsWith(Ask("blindfold.on", {{"session", session_}})), Names{});
+  CallAs(kPerson, "blindfold.off", {{"session", session_}});
+  EXPECT_EQ(EventsWith(Ask("help.status", {{"session", session_}})),
+            Names{"blindfold.off"});
+}
+
+}  // namespace
+}  // namespace t1000

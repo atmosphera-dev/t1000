@@ -3,8 +3,11 @@
 #include "commands/registry.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -18,6 +21,21 @@ struct OpenCall {
   std::string plugin;
   CommandDone done;
   TaskQueue::TimePoint started;
+  std::unique_ptr<GuardedCall> guard;
+  std::function<void()> at_end;  // May be empty.
+};
+
+// Without a guard.
+class UnguardedCall final : public GuardedCall {
+ public:
+  const std::string& session() const override { return session_; }
+  std::optional<CommandResult> Refuse(PageUse) override { return std::nullopt; }
+  bool MayBeTold() const override { return true; }
+  CommandResult Filter(CommandResult result) const override { return result; }
+  void AddEvents(CommandResult&) override {}
+
+ private:
+  const std::string session_;
 };
 
 bool IsLowerCaseLetter(char character) {
@@ -25,16 +43,14 @@ bool IsLowerCaseLetter(char character) {
 }
 
 bool IsCommandName(std::string_view name) {
-  size_t words = 1;
   for (size_t dot = name.find('.'); dot != std::string_view::npos;
        dot = name.find('.')) {
     if (!IsWord(name.substr(0, dot))) {
       return false;
     }
     name.remove_prefix(dot + 1);
-    ++words;
   }
-  return words > 1 && IsWord(name);
+  return IsWord(name);
 }
 
 Json CallerJson(const Caller& caller) {
@@ -43,32 +59,23 @@ Json CallerJson(const Caller& caller) {
 }
 
 CommandResult ShuttingDown() {
-  return Failed("shutting-down",
-                "T1000 is shutting down. Start it again and repeat the call.");
+  return AlwaysVisible(
+      Failed("shutting-down",
+             "T1000 is shutting down. Start it again and repeat the call."));
+}
+
+CommandResult Cancelled() {
+  return AlwaysVisible(
+      Failed("cancelled", "The caller did not wait for the answer."));
 }
 
 CommandResult BadParameters(const ParameterProblem& problem) {
-  return Failed(
-      "bad-parameters", problem.message,
-      problem.field.empty() ? Json() : Json{{"field", problem.field}});
+  return AlwaysVisible(
+      Failed("bad-parameters", problem.message,
+             problem.field.empty() ? Json() : Json{{"field", problem.field}}));
 }
 
 }  // namespace
-
-CommandResult Failed(std::string code, std::string message, Json details) {
-  CommandResult result;
-  result.error =
-      CommandError{std::move(code), std::move(message), std::move(details)};
-  return result;
-}
-
-Json ErrorJson(const CommandError& error) {
-  Json json = {{"code", error.code}, {"message", error.message}};
-  if (!error.details.is_null()) {
-    json["details"] = error.details;
-  }
-  return json;
-}
 
 bool IsWord(std::string_view text) {
   return !text.empty() && IsLowerCaseLetter(text[0]) &&
@@ -81,8 +88,12 @@ bool IsWord(std::string_view text) {
 class CommandRegistry::State final
     : public std::enable_shared_from_this<State> {
  public:
-  State(std::shared_ptr<TaskQueue> core, std::shared_ptr<EventBus> events)
-      : core_(std::move(core)), events_(std::move(events)) {}
+  State(std::shared_ptr<TaskQueue> core,
+        std::shared_ptr<EventBus> events,
+        std::shared_ptr<CallGuard> guard)
+      : core_(std::move(core)),
+        events_(std::move(events)),
+        guard_(std::move(guard)) {}
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
@@ -92,7 +103,7 @@ class CommandRegistry::State final
     if (!IsCommandName(command.name)) {
       return RegisterError{
           RegisterProblem::kBadName,
-          "a command name is two or more words joined by \".\", each of "
+          "a command name is one or more words joined by \".\", each of "
           "lower-case letters, digits and \"-\""};
     }
     if (const auto problem = FindSchemaProblem(command.schema)) {
@@ -117,17 +128,23 @@ class CommandRegistry::State final
     return commands;
   }
 
+  uint64_t NewId() { return ++last_id_; }
+
   // On the core thread:
 
   void Start(CommandCall call, CommandDone done) {
-    call.id = ++last_id_;
-    open_[call.id] = {call.plugin, std::move(done), core_->Now()};
-    events_->Emit({"call.started",
-                   {{"call", call.id},
-                    {"plugin", call.plugin},
-                    {"caller", CallerJson(call.caller)},
-                    {"command", call.command},
-                    {"parameters", call.parameters}}});
+    OpenCall& open = open_[call.id];
+    open = {call.plugin, std::move(done), core_->Now(),
+            guard_ ? guard_->Start(call) : std::make_unique<UnguardedCall>(),
+            nullptr};
+    GuardedCall& guard = *open.guard;
+    call.session = guard.session();
+    Event event{"call.started",
+                {{"call", call.id},
+                 {"plugin", call.plugin},
+                 {"caller", CallerJson(call.caller)},
+                 {"command", call.command}}};
+    Tell(event, guard.MayBeTold(), "parameters", call.parameters);
     if (refusing_) {
       return Finish(call.id, ShuttingDown());
     }
@@ -143,28 +160,48 @@ class CommandRegistry::State final
             FindParameterProblem(command->schema, call.parameters)) {
       return Finish(call.id, BadParameters(*problem));
     }
+    if (const auto refusal = guard.Refuse(command->page_use)) {
+      return Finish(call.id, *refusal);
+    }
+    call.at_end = [this, id = call.id](std::function<void()> action) {
+      const auto found = open_.find(id);
+      if (found != open_.end()) {
+        found->second.at_end = std::move(action);
+      }
+    };
     command->handler(call, Reply(call.id));
   }
 
-  void Finish(uint64_t id, const CommandResult& result) {
+  // The guard looks at the answer in the same step in which it leaves, so
+  // nothing can change in between.
+  void Finish(uint64_t id, const CommandResult& answer) {
     const auto found = open_.find(id);
     if (found == open_.end()) {
       return;  // It has been answered, or ended.
     }
     const OpenCall call = std::move(found->second);
     open_.erase(found);
-    Event event{"call.finished", {{"call", id}}};
-    if (result.error) {
-      event.data["error"] = ErrorJson(*result.error);
-    } else {
-      event.data["result"] = result.value;
+    if (call.at_end) {
+      call.at_end();
     }
-    event.data["duration_ms"] =
-        std::chrono::duration_cast<std::chrono::milliseconds>(core_->Now() -
-                                                              call.started)
-            .count();
-    events_->Emit(event);
+    CommandResult result = call.guard->Filter(answer);
+    Event event{
+        "call.finished",
+        {{"call", id},
+         {"duration_ms", std::chrono::duration_cast<std::chrono::milliseconds>(
+                             core_->Now() - call.started)
+                             .count()}}};
+    Tell(event, call.guard->MayBeTold(), result.error ? "error" : "result",
+         result.error ? ErrorJson(*result.error) : result.value);
+    call.guard->AddEvents(result);
     call.done(result);
+  }
+
+  void Cancel(const std::string& plugin, uint64_t id) {
+    const auto found = open_.find(id);
+    if (found != open_.end() && found->second.plugin == plugin) {
+      Finish(id, Cancelled());
+    }
   }
 
   void RefuseNewCalls() { refusing_ = true; }
@@ -183,6 +220,19 @@ class CommandRegistry::State final
   }
 
  private:
+  // Emits |event|, with |value| as |name| in it if that |may_be_told|.
+  void Tell(Event& event,
+            bool may_be_told,
+            const char* name,
+            const Json& value) const {
+    if (may_be_told) {
+      event.data[name] = value;
+    } else {
+      event.data["hidden"] = true;
+    }
+    events_->Emit(event);
+  }
+
   std::shared_ptr<const CommandDefinition> Find(const std::string& name) {
     std::lock_guard lock(mutex_);
     const auto found = commands_.find(name);
@@ -202,19 +252,23 @@ class CommandRegistry::State final
 
   const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<EventBus> events_;
+  const std::shared_ptr<CallGuard> guard_;  // May be null.
+  std::atomic<uint64_t> last_id_{0};
   std::mutex mutex_;
   // Guarded by |mutex_|.
   std::map<std::string, std::shared_ptr<const CommandDefinition>> commands_;
   // Used on the core thread only:
   std::map<uint64_t, OpenCall> open_;
-  uint64_t last_id_ = 0;
   bool refusing_ = false;
 };
 
 CommandRegistry::CommandRegistry(std::shared_ptr<TaskQueue> core,
-                                 std::shared_ptr<EventBus> events)
+                                 std::shared_ptr<EventBus> events,
+                                 std::shared_ptr<CallGuard> guard)
     : core_(std::move(core)),
-      state_(std::make_shared<State>(core_, std::move(events))) {}
+      state_(
+          std::make_shared<State>(core_, std::move(events), std::move(guard))) {
+}
 
 CommandRegistry::~CommandRegistry() = default;
 
@@ -228,19 +282,27 @@ std::vector<std::shared_ptr<const CommandDefinition>> CommandRegistry::List()
   return state_->List();
 }
 
-void CommandRegistry::Call(const std::string& plugin,
-                           const Caller& caller,
-                           const std::string& command,
-                           Json parameters,
-                           CommandDone done) {
+uint64_t CommandRegistry::Call(const std::string& plugin,
+                               const std::optional<Caller>& caller,
+                               const std::string& command,
+                               Json parameters,
+                               CommandDone done) {
   CommandCall call;
+  call.id = state_->NewId();
   call.plugin = plugin;
-  call.caller = caller;
+  call.caller = caller.value_or(Caller{plugin, CallerKind::kAgent});
+  call.for_plugin = !caller;
   call.command = command;
   call.parameters = std::move(parameters);
+  const uint64_t id = call.id;
   core_->Post([state = state_, call = std::move(call), done = std::move(done)] {
     state->Start(call, done);
   });
+  return id;
+}
+
+void CommandRegistry::Cancel(const std::string& plugin, uint64_t call) {
+  core_->Post([state = state_, plugin, call] { state->Cancel(plugin, call); });
 }
 
 void CommandRegistry::RefuseNewCalls() {
