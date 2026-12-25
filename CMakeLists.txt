@@ -14,6 +14,7 @@ set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
 option(T1000_RUST "Build the Rust workspace in rust/" ON)
+option(T1000_RECORDER "Build the recorder, which needs FFmpeg" ON)
 
 find_package(PNG REQUIRED)
 find_package(Threads REQUIRED)
@@ -95,6 +96,10 @@ target_link_libraries(t1000_core PUBLIC
 target_link_libraries(t1000_core PRIVATE Boost::headers)
 target_compile_definitions(t1000_core PRIVATE T1000_VERSION="${PROJECT_VERSION}")
 t1000_enable_warnings(t1000_core)
+
+if(T1000_RECORDER)
+  add_subdirectory(plugins/recorder)
+endif()
 
 include(CTest)
 if(T1000_SANITIZE)
