@@ -10,15 +10,37 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+set(T1000_SANITIZE "" CACHE STRING
+  "Build only the Alloy-free core and its tests, with this -fsanitize value")
+
 find_package(Threads REQUIRED)
-include(cmake/AlloySdk.cmake)
-t1000_add_alloy_sdk()
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
 endfunction()
 
+# Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/core/task_queue.cc
+)
+target_include_directories(t1000_core PUBLIC src)
+target_link_libraries(t1000_core PUBLIC Threads::Threads)
+t1000_enable_warnings(t1000_core)
+
+include(CTest)
+if(T1000_SANITIZE)
+  target_compile_options(t1000_core PUBLIC -fsanitize=${T1000_SANITIZE})
+  target_link_options(t1000_core PUBLIC -fsanitize=${T1000_SANITIZE})
+  if(BUILD_TESTING)
+    add_subdirectory(tests)
+  endif()
+  return()
+endif()
+
+include(cmake/AlloySdk.cmake)
+t1000_add_alloy_sdk()
+
+add_library(t1000_app STATIC
   src/alloy/abi_check.cc
   src/check/guest_check.cc
   src/check/report.cc
@@ -26,17 +48,15 @@ add_library(t1000_core STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
 )
-target_include_directories(t1000_core PUBLIC src)
-target_link_libraries(t1000_core PUBLIC Alloy::wrapper PRIVATE Threads::Threads)
-t1000_enable_warnings(t1000_core)
+target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
+t1000_enable_warnings(t1000_app)
 
 add_executable(t1000 src/main.cc)
 target_compile_definitions(t1000 PRIVATE T1000_VERSION="${PROJECT_VERSION}")
-target_link_libraries(t1000 PRIVATE t1000_core)
+target_link_libraries(t1000 PRIVATE t1000_app)
 t1000_enable_warnings(t1000)
 t1000_use_runtime_layout(t1000)
 
-include(CTest)
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
