@@ -3,13 +3,15 @@
 #ifndef T1000_CLI_EXIT_CODES_H_
 #define T1000_CLI_EXIT_CODES_H_
 
-#include "check/result.h"
-
 namespace t1000 {
+
+struct GuestCheckResult;
 
 inline constexpr int kExitOk = 0;
 inline constexpr int kExitCheckFailed = 1;
+inline constexpr int kExitNotStarted = 1;
 inline constexpr int kExitWrongArguments = 2;
+inline constexpr int kExitWrongConfiguration = 2;
 inline constexpr int kExitWrongAlloyBuild = 3;
 
 int ExitCodeFor(const GuestCheckResult& result);

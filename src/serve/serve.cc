@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "serve/serve.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <thread>
+#include <utility>
+
+#include "cli/exit_codes.h"
+#include "config/config.h"
+#include "engine/alloy_engine.h"
+#include "plugins/host.h"
+#include "serve/service.h"
+#include "serve/stop_signals.h"
+
+namespace t1000 {
+namespace {
+
+// |text| with its line breaks made visible, so that it stays on one line.
+std::string OnOneLine(const std::string& text) {
+  std::string line;
+  for (const char character : text) {
+    if (character == '\n') {
+      line += "\\n";
+    } else if (character == '\r') {
+      line += "\\r";
+    } else {
+      line += character;
+    }
+  }
+  return line;
+}
+
+// Called from any thread. One write for each line keeps them apart.
+void WriteLog(const std::string& line) {
+  std::cerr << line + "\n";
+}
+
+int Fail(const std::string& message, int exit_code) {
+  WriteLog("t1000: " + message);
+  return exit_code;
+}
+
+// Stops the service. A signal that comes meanwhile ends the sessions by force.
+void StopService(Service& service, StopSignals& signals) {
+  std::thread watcher([&] {
+    while (signals.Wait()) {
+      WriteLog("t1000: ending the sessions by force");
+      service.ForceSessions();
+    }
+  });
+  service.Stop();
+  signals.Release();
+  watcher.join();
+}
+
+}  // namespace
+
+std::optional<std::filesystem::path> ChooseConfigFile(
+    const std::string& given,
+    const std::optional<std::filesystem::path>& standard) {
+  if (!given.empty()) {
+    return given;
+  }
+  // If it cannot be told whether it exists, reading it gives the error.
+  std::error_code error;
+  return standard && (std::filesystem::exists(*standard, error) || error)
+             ? standard
+             : std::nullopt;
+}
+
+std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
+                      size_t plugins) {
+  return "t1000 is ready (plugins: " + std::to_string(plugins) +
+         ", configuration: " +
+         (config_file ? OnOneLine(config_file->string())
+                      : std::string("none")) +
+         ")";
+}
+
+int Serve(const ServeOptions& options, const AbiStatus& abi) {
+  if (!abi.matches) {
+    return Fail(AbiMismatchMessage(abi), kExitWrongAlloyBuild);
+  }
+  const auto file = ChooseConfigFile(
+      options.config,
+      DefaultConfigFile(std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME")));
+  const ConfigResult read = file ? ReadConfig(*file) : ConfigResult();
+  if (!read.error.empty()) {
+    return Fail(read.error, kExitWrongConfiguration);
+  }
+  // From here on, a signal waits until the start is over.
+  StopSignals signals;
+  const LoadedSources plugins = LoadPlugins(read.config.plugins);
+  if (!plugins.error.empty()) {
+    return Fail(plugins.error, kExitNotStarted);
+  }
+  Service service(
+      [](std::shared_ptr<TaskQueue> core) {
+        return std::make_shared<AlloyEngine>(std::move(core));
+      },
+      SessionOptionsFrom(read.config), WriteLog);
+  const auto problem = service.Start(plugins.sources);
+  if (!problem) {
+    std::cout << ReadyLine(file, plugins.sources.size()) << std::endl;
+    signals.Wait();
+  }
+  StopService(service, signals);
+  return problem ? Fail(*problem, kExitNotStarted) : kExitOk;
+}
+
+}  // namespace t1000

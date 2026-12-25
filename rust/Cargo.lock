@@ -1397,6 +1397,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "t1000-plugin"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "t1000-plugin-sys",
+]
+
+[[package]]
+name = "t1000-plugin-sys"
+version = "0.1.0"
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
