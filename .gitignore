@@ -1,0 +1,6 @@
+.envrc
+token
+*.local.toml
+/build/
+/sdk/
+target/
