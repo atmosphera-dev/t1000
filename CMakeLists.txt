@@ -13,8 +13,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(T1000_SANITIZE "" CACHE STRING
   "Build only the Alloy-free core and its tests, with this -fsanitize value")
 
+option(T1000_RUST "Build the Rust workspace in rust/" ON)
+
 find_package(PNG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(nlohmann_json 3.11 REQUIRED)
 find_library(T1000_TURBOJPEG_LIBRARY turbojpeg REQUIRED)
 find_path(T1000_TURBOJPEG_INCLUDE turbojpeg.h REQUIRED)
 
@@ -22,8 +25,18 @@ function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
 endfunction()
 
+# All a plugin needs.
+add_library(t1000_plugin_interface INTERFACE)
+target_include_directories(t1000_plugin_interface INTERFACE include)
+
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
+  src/commands/event_bus.cc
+  src/commands/json.cc
+  src/commands/registry.cc
+  src/commands/schema.cc
+  src/commands/session_commands.cc
+  src/config/config.cc
   src/core/task_queue.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc
@@ -32,12 +45,27 @@ add_library(t1000_core STATIC
   src/feed/picture.cc
   src/feed/settled.cc
   src/feed/tab_feed.cc
+  src/page/bounds.cc
+  src/page/refs.cc
+  src/page/roles.cc
+  src/page/snapshot.cc
+  src/page/text.cc
+  src/page/tree.cc
+  src/plugins/delivery_queue.cc
+  src/plugins/host.cc
+  src/plugins/loader.cc
+  src/plugins/plugin.cc
+  src/serve/forcible_engine.cc
+  src/serve/service.cc
+  src/serve/stop_signals.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
 target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
-target_link_libraries(t1000_core
-  PUBLIC PNG::PNG Threads::Threads "${T1000_TURBOJPEG_LIBRARY}")
+target_link_libraries(t1000_core PUBLIC
+  t1000_plugin_interface nlohmann_json::nlohmann_json PNG::PNG
+  Threads::Threads "${T1000_TURBOJPEG_LIBRARY}"
+  ${CMAKE_DL_LIBS})
 t1000_enable_warnings(t1000_core)
 
 include(CTest)
@@ -62,11 +90,18 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/alloy_page_update.cc
   src/engine/cursor_name.cc
   src/engine/landlock.cc
+  src/serve/serve.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
+
+if(T1000_RUST)
+  include(cmake/Rust.cmake)
+  t1000_add_rust_workspace()
+endif()
 
 add_executable(t1000 src/main.cc)
 target_compile_definitions(t1000 PRIVATE T1000_VERSION="${PROJECT_VERSION}")

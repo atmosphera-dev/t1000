@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "t1000-mcp-stdio"
+version = "0.1.0"
+description = "Connects MCP clients that speak stdio to the running T1000 service"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+libc = "0.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde_json = "1"
+tokio = { version = "1.55", features = ["io-std", "io-util", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+tempfile = "3"
+tokio = { version = "1.55", features = ["net", "process"] }
+tokio-util = "0.7"

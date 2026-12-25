@@ -79,6 +79,7 @@ class QuickSession final : public EngineSession {
     Send([](auto& receiver) { receiver.OnClosed("closed"); });
   }
   void Terminate() override {}
+  void RequestPage(EngineViewId) override {}
 
  private:
   void Send(std::function<void(EngineSessionEvents&)> event) {

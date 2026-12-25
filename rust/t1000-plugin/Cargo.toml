@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "t1000-plugin"
+version = "0.1.0"
+description = "Write T1000 plugins in safe Rust"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+t1000-plugin-sys = { path = "../t1000-plugin-sys" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[[example]]
+name = "visit_rust"
+path = "examples/visit.rs"
+crate-type = ["cdylib"]

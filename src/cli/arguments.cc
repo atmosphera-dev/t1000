@@ -57,6 +57,24 @@ ParsedArguments ParseCheckArguments(
   return parsed;
 }
 
+ParsedArguments ParseServeArguments(
+    const std::vector<std::string_view>& words) {
+  Arguments arguments;
+  arguments.command = Command::kServe;
+  for (size_t i = 1; i < words.size(); ++i) {
+    if (words[i] != "--config") {
+      return ParseError("unknown argument: " + std::string(words[i]));
+    }
+    if (++i == words.size() || words[i].empty()) {
+      return ParseError("--config needs a value");
+    }
+    arguments.serve.config = words[i];
+  }
+  ParsedArguments parsed;
+  parsed.arguments = std::move(arguments);
+  return parsed;
+}
+
 }  // namespace
 
 std::optional<std::chrono::seconds> ParseTimeout(std::string_view text) {
@@ -76,6 +94,9 @@ ParsedArguments ParseArguments(const std::vector<std::string_view>& words) {
   if (words[0] == "check") {
     return ParseCheckArguments(words);
   }
+  if (words[0] == "serve") {
+    return ParseServeArguments(words);
+  }
   if (words[0] != "--version") {
     return ParseError("unknown command: " + std::string(words[0]));
   }
@@ -90,7 +111,8 @@ ParsedArguments ParseArguments(const std::vector<std::string_view>& words) {
 std::string UsageText() {
   return "usage: t1000 --version\n"
          "       t1000 check [--url URL] [--allow-unprotected] [--json]\n"
-         "                   [--timeout SECONDS] [--screenshot FILE]\n";
+         "                   [--timeout SECONDS] [--screenshot FILE]\n"
+         "       t1000 serve [--config FILE]\n";
 }
 
 }  // namespace t1000

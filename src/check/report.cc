@@ -115,7 +115,7 @@ std::string SessionJson(const SessionOutcome& session) {
          "}";
 }
 
-std::string NavigationJson(const std::optional<NavigationOutcome>& page) {
+std::string NavigationJson(const std::optional<CheckNavigation>& page) {
   if (!page) {
     return "null";
   }
@@ -140,7 +140,7 @@ std::string JoinWords(const std::vector<std::string>& words) {
   return text.empty() ? "none" : text;
 }
 
-std::string PageText(const NavigationOutcome& page) {
+std::string PageText(const CheckNavigation& page) {
   return "Page: " + JsonString(page.url) + "\n  status: " +
          (page.status ? std::to_string(*page.status) : "none") +
          "\n  title: " + JsonString(page.title) + "\n";

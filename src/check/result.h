@@ -52,7 +52,7 @@ struct SessionOutcome {
   std::optional<std::string> close_reason;  // Set once everything is gone.
 };
 
-struct NavigationOutcome {
+struct CheckNavigation {
   std::string url;
   bool rejected = false;
   // HTTP status, 0 if the page has none, or a negative Alloy error. Empty if
@@ -68,7 +68,7 @@ struct GuestCheckResult {
   std::optional<ProtectionReached> protection;
   std::vector<std::string> capabilities;
   SessionOutcome session;
-  std::optional<NavigationOutcome> navigation;  // Set when a URL was given.
+  std::optional<CheckNavigation> navigation;  // Set when a URL was given.
   // Of the loaded page, if a screenshot was asked for.
   std::optional<FeedPicture> picture;
   std::string screenshot_error;  // Why the file could not be written.

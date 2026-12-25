@@ -3,15 +3,63 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
+# Adds a plugin for the tests to load, <name>.so.
+function(t1000_add_test_plugin name source)
+  add_library(${name} MODULE ${source})
+  target_link_libraries(${name} PRIVATE t1000_plugin_interface)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  set_target_properties(${name} PROPERTIES
+    PREFIX ""
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    C_VISIBILITY_PRESET hidden
+    # The oldest C++ plugin.hpp works with.
+    CXX_STANDARD 17
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+endfunction()
+
+t1000_add_test_plugin(visit_c plugins/visit.c)
+t1000_add_test_plugin(visit_cpp plugins/visit.cc)
+target_link_libraries(visit_cpp PRIVATE nlohmann_json::nlohmann_json)
+foreach(broken START VERSION ENTRY)
+  string(TOLOWER broken_${broken} name)
+  t1000_add_test_plugin(${name} plugins/broken.c)
+  target_compile_definitions(${name} PRIVATE BROKEN=BROKEN_${broken})
+endforeach()
+
 add_executable(t1000_core_tests
   unit/compose_test.cc
+  unit/config_test.cc
+  unit/delivery_queue_test.cc
   unit/encode_test.cc
+  unit/event_bus_test.cc
+  unit/forcible_engine_test.cc
   unit/ids_test.cc
+  unit/json_test.cc
+  unit/page_bounds_test.cc
+  unit/page_refs_test.cc
+  unit/page_snapshot_test.cc
+  unit/page_text_test.cc
+  unit/page_tree_test.cc
   unit/picture_test.cc
+  unit/plugin_host_test.cc
+  unit/plugin_hpp_test.cc
+  unit/plugin_layout.c
+  unit/plugin_layout_test.cc
+  unit/plugin_loader_test.cc
+  unit/plugin_test.cc
   unit/print_types_test.cc
+  unit/registry_test.cc
+  unit/registry_threads_test.cc
+  unit/schema_test.cc
+  unit/service_test.cc
+  unit/session_commands_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/settled_test.cc
+  unit/stop_signals_test.cc
   unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/task_queue_test.cc
@@ -20,6 +68,10 @@ add_executable(t1000_core_tests
 target_include_directories(t1000_core_tests PRIVATE .)
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
+add_dependencies(t1000_core_tests
+  visit_c visit_cpp broken_start broken_version broken_entry)
+target_compile_definitions(t1000_core_tests PRIVATE
+  T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
 
 if(T1000_SANITIZE)
@@ -31,6 +83,7 @@ find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 add_executable(t1000_unit_tests
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_page_update_test.cc
   unit/arguments_test.cc
   unit/cursor_name_test.cc
   unit/exit_codes_test.cc
@@ -41,6 +94,7 @@ add_executable(t1000_unit_tests
   unit/report_test.cc
   unit/result_test.cc
   unit/screenshot_test.cc
+  unit/serve_test.cc
 )
 target_include_directories(t1000_unit_tests PRIVATE . integration)
 target_link_libraries(t1000_unit_tests PRIVATE t1000_app GTest::gtest_main)
@@ -57,6 +111,11 @@ add_test(NAME alloy_sdk_cmake
 set_tests_properties(alloy_sdk_cmake PROPERTIES
   ENVIRONMENT "CMAKE=${CMAKE_COMMAND};GENERATOR=${CMAKE_GENERATOR}")
 
+add_test(NAME rust_cmake
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/rust_cmake_test.py")
+set_tests_properties(rust_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+
 add_test(NAME version COMMAND t1000 --version)
 set_tests_properties(version PROPERTIES
   PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")
@@ -70,10 +129,32 @@ set_tests_properties(integration.check PROPERTIES
   RUN_SERIAL ON
   TIMEOUT 900)
 
+if(T1000_RUST)
+  add_custom_target(visit_rust ALL
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${T1000_RUST_OUTPUT}/examples/libvisit_rust.so"
+      "$<TARGET_FILE_DIR:visit_c>/visit_rust.so"
+    VERBATIM)
+  add_dependencies(visit_rust rust_workspace)
+endif()
+
+add_test(NAME integration.serve
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/serve_test.py" -v)
+set_tests_properties(integration.serve PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
+
 add_executable(t1000_session_tests
+  integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
   integration/page_server.cc
+  integration/page_test.cc
   integration/popup_test.cc
   integration/processes.cc
   integration/session_test.cc

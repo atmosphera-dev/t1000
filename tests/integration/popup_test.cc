@@ -49,6 +49,11 @@ TEST_F(PopupTest, AnAcceptedPopupIsATabThatKnowsItsOpener) {
   const std::string child = accepted.tab;
   EXPECT_TRUE(WaitForTitle(child, "child of opener"));
   EXPECT_TRUE(WaitForTitle(opener_, "has child"));
+  Pending<ReadPageResult> page;
+  manager_->ReadPage(child, {}, page.Function());
+  const ReadPageResult text = page.Get();
+  EXPECT_FALSE(text.error);
+  EXPECT_NE(text.text.find("Hello"), std::string::npos) << text.text;
   {
     Follower follower(FeedOf(child));
     const FeedPicture picture = follower.WaitFor([](const FeedPicture& shown) {

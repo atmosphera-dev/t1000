@@ -3,12 +3,12 @@
 ## Requirements
 
 Linux x64, CMake 3.25, Ninja, a C++20 compiler, Python 3.12, `zstd`, GoogleTest,
-libpng, libjpeg-turbo and the system libraries Alloy's `libcef.so` links to. On Debian 13 or Ubuntu
-24.04:
+libpng, libjpeg-turbo, nlohmann-json and the system libraries Alloy's
+`libcef.so` links to. On Debian 13 or Ubuntu 24.04:
 
 ```sh
 sudo apt-get install cmake g++ libgtest-dev libpng-dev libturbojpeg0-dev \
-  ninja-build python3 zstd \
+  ninja-build nlohmann-json3-dev python3 zstd \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
   libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
   libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 \
@@ -36,6 +36,10 @@ finds its files by this layout, so move `dist/` only as a whole.
 
 To change the Alloy version, change `alloy-sdk.json`.
 
+The build also runs Cargo for the workspace in `rust/`. For that, install
+[rustup](https://rustup.rs); it gets the Rust version `rust-toolchain.toml` names.
+Without Rust, pass `-DT1000_RUST=OFF`.
+
 ## Test
 
 ```sh
@@ -46,14 +50,30 @@ ctest --test-dir build --output-on-failure -L integration
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
 
-The core in `src/core/`, `src/feed/` and `src/session/` does not use Alloy, so
-its tests also run under the thread sanitizer. This build contains nothing else
-and needs no Alloy SDK:
+Most of T1000 is in the library `t1000_core`, which does not use Alloy, so its
+tests also run under the thread sanitizer. This build contains nothing else and
+needs no Alloy SDK:
 
 ```sh
 cmake -S . -B build-tsan -G Ninja -DT1000_SANITIZE=thread
 cmake --build build-tsan && ctest --test-dir build-tsan --output-on-failure
 ```
+
+The Rust workspace has its own tests and checks:
+
+```sh
+cd rust
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+### After a change of the plugin interface
+
+`include/t1000/plugin.h` is what plugins are built against. Change the numbers in
+`tests/unit/plugin_layout.h` and in `rust/t1000-plugin-sys/src/lib.rs` with it, and
+run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
+`bindgen`).
 
 ### Known problem: a session sometimes does not start
 
@@ -107,7 +127,7 @@ Every source file starts with SPDX copyright and license lines, like the
 existing ones. Format with clang-format 19, the version in the container:
 
 ```sh
-clang-format -i $(git ls-files '*.cc' '*.h')
+clang-format -i $(git ls-files '*.c' '*.cc' '*.h' '*.hpp')
 ```
 
 Logic goes into small named functions with unit tests in `tests/unit/`. Code

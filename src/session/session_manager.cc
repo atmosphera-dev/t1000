@@ -10,6 +10,10 @@
 #include <set>
 #include <utility>
 
+#include "page/bounds.h"
+#include "page/refs.h"
+#include "page/snapshot.h"
+#include "page/tree.h"
 #include "session/ids.h"
 
 namespace t1000 {
@@ -22,6 +26,16 @@ using NavigationDone = std::function<void(const NavigationResult&)>;
 using PictureDone = std::function<void(const PictureResult&)>;
 using FeedDone = std::function<void(const std::shared_ptr<TabFeed>&)>;
 using CloseDone = std::function<void(const CloseResult&)>;
+
+struct Session;
+struct Tab;
+
+// Somebody who waits for a page to be known. Gets an error if the tab ends.
+struct PageReader {
+  std::function<void(Session&, Tab&)> read;
+  std::function<void(PageError)> refuse;
+  std::optional<TaskQueue::TaskId> timer;
+};
 
 struct Tab {
   std::string handle;
@@ -37,6 +51,14 @@ struct Tab {
   uint64_t title_document = 0;
   std::string title;
   std::vector<CloseDone> closers;
+  PageTree page;
+  bool page_requested = false;  // A complete update is on its way.
+  ElementRefs refs;
+  std::map<uint64_t, PageReader> readers;
+  uint64_t loaded_document = 0;  // The latest one that has loaded.
+  // A page of which not all was described in time, so nobody waits for the rest
+  // again.
+  uint64_t incomplete_document = 0;
 };
 
 // Undecided.
@@ -309,6 +331,39 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Report(done, open ? tab->feed : nullptr);
   }
 
+  void ReadPage(const std::string& handle,
+                const ReadPageOptions& options,
+                const std::function<void(const ReadPageResult&)>& done) {
+    WithPage(
+        handle,
+        [this, options, done](Session&, Tab& tab) {
+          Report(done, DescribeTab(tab, options));
+        },
+        [this, done](PageError error) {
+          Report(done, ReadPageResult{error, ""});
+        });
+  }
+
+  void LocateElement(const std::string& handle,
+                     const std::string& ref,
+                     const std::function<void(const LocateResult&)>& done) {
+    WithPage(
+        handle,
+        [this, ref, done](Session&, Tab& tab) {
+          const RefResult found = Resolve(tab, ref);
+          LocateResult result;
+          result.error = ErrorOf(found.state);
+          if (!result.error) {
+            result.bounds = found.place.node->bounds;
+            result.in_view = PartInView(tab.page, found.place);
+          }
+          Report(done, result);
+        },
+        [this, done](PageError error) {
+          Report(done, LocateResult{error, {}, {}});
+        });
+  }
+
   void CloseTab(const std::string& handle, CloseDone done) {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
@@ -454,6 +509,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         state.CursorChanged(session, tab, name);
       });
     }
+    void OnPageUpdate(EngineViewId view, PageUpdate update) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.PageUpdated(session, tab, std::move(update));
+      });
+    }
+    void OnPageUpdateLost(EngineViewId view) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.PageUpdateLost(session, tab);
+      });
+    }
 
    private:
     template <typename Action>
@@ -569,6 +634,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                         uint64_t request,
                         uint64_t document,
                         int status) {
+    if (status >= 0) {
+      tab.loaded_document = std::max(tab.loaded_document, document);
+    }
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
@@ -652,6 +720,155 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     tabs_[handle] = {session.handle, view};
   }
 
+  void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
+    const bool complete = update.complete;
+    const PageTree::Outcome outcome = tab.page.Apply(std::move(update));
+    if (outcome == PageTree::Outcome::kDoesNotFit) {
+      PageUpdateLost(session, tab);
+    } else if (complete) {
+      tab.page_requested = false;
+    }
+    if (outcome == PageTree::Outcome::kApplied) {
+      tab.refs.Follow(tab.page);
+      if (IsPageKnown(tab)) {
+        for (auto& [id, reader] : std::exchange(tab.readers, {})) {
+          StopTimer(reader.timer);
+          reader.read(session, tab);
+        }
+      }
+    }
+  }
+
+  // Whether all we know is still about a page before the one that has loaded.
+  static bool IsPageBefore(const Tab& tab) {
+    return tab.page.document() < tab.loaded_document;
+  }
+
+  // Whether what the engine has told about the page is all of it, as far as we
+  // can tell. It describes a page some time after it has loaded, its frames
+  // even later, and both again after a change of the view's size.
+  static bool IsPageKnown(const Tab& tab) {
+    if (tab.loaded_document == 0 && tab.requests.empty()) {
+      return true;  // A new tab. There is nothing to describe.
+    }
+    const uint64_t document = tab.page.document();
+    if (tab.page.stale() || !tab.page.Root() || IsPageBefore(tab)) {
+      return false;
+    }
+    // An early description of the page has only the start of it.
+    const bool lags_behind =
+        document == tab.loaded_document && !tab.page.Root().frame->loaded;
+    return document == tab.incomplete_document ||
+           (!lags_behind && tab.page.HasAllFrames());
+  }
+
+  // Calls |read| once the page is known, or |page_limit| has passed.
+  void WithPage(const std::string& handle,
+                std::function<void(Session&, Tab&)> read,
+                std::function<void(PageError)> refuse) {
+    const auto [session, tab] = FindTab(handle);
+    if (!tab) {
+      return refuse(ended_.contains(handle) ? PageError::kClosed
+                                            : PageError::kUnknownTab);
+    }
+    if (tab->state != LifeState::kOpen) {
+      return refuse(tab->state == LifeState::kStarting ? PageError::kNotReady
+                                                       : PageError::kClosed);
+    }
+    session->last_use = core_->Now();
+    if (IsPageKnown(*tab)) {
+      return read(*session, *tab);
+    }
+    if (tab->page.stale() && !tab->page_requested) {
+      RequestPage(*session, *tab);
+    }
+    const uint64_t id = NewId();
+    PageReader& reader = tab->readers[id];
+    reader.read = std::move(read);
+    reader.refuse = std::move(refuse);
+    reader.timer =
+        StartTimer(options_.page_limit, session->handle,
+                   [view = tab->view, id](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found != late.tabs.end()) {
+                       state.StopWaiting(late, found->second, id);
+                     }
+                   });
+  }
+
+  // Makes do with what is known.
+  void StopWaiting(Session& session, Tab& tab, uint64_t reader) {
+    const auto found = tab.readers.find(reader);
+    if (found == tab.readers.end()) {
+      return;
+    }
+    if (tab.page.Root() && !tab.page.stale() && !IsPageBefore(tab)) {
+      tab.incomplete_document = tab.page.document();
+    }
+    const PageReader late = std::move(found->second);
+    tab.readers.erase(found);
+    late.read(session, tab);
+  }
+
+  static std::optional<PageError> ErrorOf(RefState state) {
+    switch (state) {
+      case RefState::kFound:
+        return std::nullopt;
+      case RefState::kStale:
+        return PageError::kStaleReference;
+      case RefState::kUnknown:
+        break;
+    }
+    return PageError::kUnknownReference;
+  }
+
+  // An element of the page before is gone, even if the engine has not told so.
+  static RefResult Resolve(const Tab& tab, const std::string& ref) {
+    const RefResult found = tab.refs.Resolve(tab.page, ref);
+    return found.state == RefState::kFound && IsPageBefore(tab)
+               ? RefResult{RefState::kStale, {}}
+               : found;
+  }
+
+  static ReadPageResult DescribeTab(Tab& tab, const ReadPageOptions& options) {
+    NodePlace root;
+    if (!options.root.empty()) {
+      const RefResult found = Resolve(tab, options.root);
+      if (const auto error = ErrorOf(found.state)) {
+        return {error, ""};
+      }
+      root = found.place;
+    }
+    // Rather nothing than the page before.
+    static const PageTree kNothing;
+    const PageTree& page = IsPageBefore(tab) ? kNothing : tab.page;
+    SnapshotHeader header;
+    if (tab.title_document ==
+        std::max(tab.page.document(), tab.loaded_document)) {
+      header.title = tab.title;
+    }
+    header.tab = tab.handle;
+    header.loading =
+        !tab.requests.empty() || (page.Root() && !page.Root().frame->loaded);
+    return {std::nullopt, DescribePage(page, root, header, options, tab.refs)};
+  }
+
+  // Asks once. If the answer is no good either, somebody who wants to read the
+  // page asks again; asking right away could go on forever.
+  void PageUpdateLost(Session& session, Tab& tab) {
+    tab.page.MarkStale();
+    if (tab.page_requested) {
+      tab.page_requested = false;
+    } else {
+      RequestPage(session, tab);
+    }
+  }
+
+  void RequestPage(Session& session, Tab& tab) {
+    tab.page_requested = true;
+    session.engine->RequestPage(tab.view);
+  }
+
   // Ending things:
 
   // The one way a session starts to end. Everything still going on in it
@@ -697,6 +914,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     for (const auto& [size, done] : std::exchange(tab.resizes, {})) {
       Report(done, ResizeTabResult{ResizeTabError::kClosed});
+    }
+    for (auto& [id, reader] : std::exchange(tab.readers, {})) {
+      StopTimer(reader.timer);
+      reader.refuse(PageError::kClosed);
     }
     tab.feed->End();
   }
@@ -974,6 +1195,23 @@ void SessionManager::LatestPicture(const std::string& tab,
 void SessionManager::GetFeed(const std::string& tab, FeedDone done) {
   core_->Post([state = state_, tab, done = std::move(done)] {
     state->GetFeed(tab, done);
+  });
+}
+
+void SessionManager::ReadPage(const std::string& tab,
+                              const ReadPageOptions& options,
+                              std::function<void(const ReadPageResult&)> done) {
+  core_->Post([state = state_, tab, options, done = std::move(done)] {
+    state->ReadPage(tab, options, done);
+  });
+}
+
+void SessionManager::LocateElement(
+    const std::string& tab,
+    const std::string& ref,
+    std::function<void(const LocateResult&)> done) {
+  core_->Post([state = state_, tab, ref, done = std::move(done)] {
+    state->LocateElement(tab, ref, done);
   });
 }
 

@@ -1,0 +1,223 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Runs `t1000 serve` with real plugins and guests.
+
+$T1000 names the program and $T1000_TEST_PLUGINS the directory of the plugins.
+$T1000_RUST is 1 if the Rust plugin is there.
+"""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import threading
+import unittest
+
+from check_test import HANG_SECONDS, Server, T1000, TITLE, guest_processes
+
+PLUGINS = Path(os.environ["T1000_TEST_PLUGINS"])
+WITH_RUST = os.environ["T1000_RUST"] == "1"
+READY = "t1000 is ready"
+
+
+class Service:
+    """A running `t1000 serve` whose output can be waited for."""
+
+    def __init__(self, arguments, environment):
+        self.process = subprocess.Popen([T1000, "serve", *arguments], text=True,
+                                        env=environment, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE)
+        self.lines = []
+        self.changed = threading.Condition()
+        self.open_streams = 2
+        self.readers = [threading.Thread(target=self.read, args=(stream,), daemon=True)
+                        for stream in (self.process.stdout, self.process.stderr)]
+        for reader in self.readers:
+            reader.start()
+
+    def read(self, stream):
+        for line in stream:
+            print(line, end="", flush=True)
+            with self.changed:
+                self.lines.append(line.rstrip("\n"))
+                self.changed.notify_all()
+        with self.changed:
+            self.open_streams -= 1
+            self.changed.notify_all()
+
+    def find(self, start):
+        return next((line for line in self.lines if line.startswith(start)), None)
+
+    def wait_for(self, start):
+        """The first line that starts like this; fails if the program ends first."""
+        with self.changed:
+            self.changed.wait_for(lambda: self.find(start) or not self.open_streams,
+                                  HANG_SECONDS)
+            line = self.find(start)
+        if line is None:
+            raise AssertionError(f"no line {start!r}")
+        return line
+
+    def finish(self):
+        """Wait for the end; return the exit code."""
+        code = self.process.wait(HANG_SECONDS)
+        for reader in self.readers:
+            reader.join(HANG_SECONDS)
+        return code
+
+    def stop(self, number=signal.SIGTERM):
+        self.process.send_signal(number)
+        return self.finish()
+
+
+class ServeTest(unittest.TestCase):
+    def setUp(self):
+        self.already_running = guest_processes()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.home)}
+        self.server = Server()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.release.set)
+
+    def guests(self):
+        return {pid: name for pid, name in guest_processes().items()
+                if pid not in self.already_running}
+
+    def write_config(self, config, path="own.json"):
+        file = self.home / path
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(config if isinstance(config, str) else json.dumps(config))
+        return str(file)
+
+    def serve(self, *arguments):
+        service = Service(arguments, self.environment)
+
+        def clean_up():
+            if service.process.poll() is None:
+                service.process.kill()
+            service.finish()
+            service.process.stdout.close()
+            service.process.stderr.close()
+
+        self.addCleanup(clean_up)
+        return service
+
+    def serve_plugins(self, *plugins):
+        """Serve with (name, config) pairs of test plugins."""
+        return self.serve("--config", self.write_config(
+            {"plugins": [{"path": str(PLUGINS / f"{name}.so"), "config": config}
+                         for name, config in plugins]}))
+
+    def assert_stops(self, service, number=signal.SIGTERM):
+        self.assertEqual(service.stop(number), 0)
+        self.assertEqual(self.guests(), {}, "guest processes left running")
+
+    def assert_visited(self, service, plugin):
+        """Check what a visit at the start has logged."""
+        line = service.wait_for(f"[{plugin}] visited: ")
+        self.assertEqual(json.loads(line.partition("visited: result ")[2]),
+                         {"status": 200, "title": TITLE})
+        event = service.wait_for(f"[{plugin}] event: session.ended ")
+        self.assertEqual(json.loads(event.partition("session.ended ")[2])["reason"],
+                         "closed")
+
+    def assert_refuses(self, service, code, *parts):
+        self.assertEqual(service.finish(), code)
+        output = "\n".join(service.lines)
+        for part in parts:
+            self.assertIn(part, output)
+        self.assertNotIn(READY, output)
+
+    def test_runs_without_a_configuration(self):
+        service = self.serve()
+        self.assertEqual(service.wait_for(READY),
+                         f"{READY} (plugins: 0, configuration: none)")
+        self.assert_stops(service, signal.SIGINT)
+
+    def test_reads_the_usual_configuration_file(self):
+        file = self.write_config(
+            {"plugins": [{"path": os.path.relpath(PLUGINS / "visit_c.so",
+                                                  self.home / "t1000")}]},
+            "t1000/config.json")
+        service = self.serve()
+        self.assertEqual(service.wait_for(READY),
+                         f"{READY} (plugins: 1, configuration: {file})")
+        self.assert_stops(service)
+        self.assertIn("[visit-c] stopped", service.lines)
+
+    def check_visit(self, name):
+        service = self.serve_plugins((name, {"url": self.server.url("/")}))
+        self.assert_visited(service, name.replace("_", "-"))
+        self.assert_stops(service)
+        self.assertEqual(self.server.requests.count("/"), 1)
+
+    def test_a_c_plugin_opens_a_page(self):
+        self.check_visit("visit_c")
+
+    def test_a_cpp_plugin_opens_a_page(self):
+        self.check_visit("visit_cpp")
+
+    @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
+    def test_a_rust_plugin_opens_a_page(self):
+        self.check_visit("visit_rust")
+
+    def check_visit_through(self, name):
+        """Let the C++ plugin call the command of another one."""
+        command = name.replace("_", "-") + ".run"
+        service = self.serve_plugins((name, {}), ("visit_cpp", {
+            "url": self.server.url("/"), "through": command}))
+        self.assert_visited(service, "visit-cpp")
+        self.assert_stops(service)
+        self.assertEqual(self.server.requests.count("/"), 1)
+
+    def test_a_plugin_calls_the_command_of_a_c_plugin(self):
+        self.check_visit_through("visit_c")
+
+    @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
+    def test_a_plugin_calls_the_command_of_a_rust_plugin(self):
+        self.check_visit_through("visit_rust")
+
+    def test_stops_while_a_page_is_loading(self):
+        service = self.serve_plugins(("visit_c", {"url": self.server.url("/held")}))
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        self.assertNotEqual(self.guests(), {})
+        self.assert_stops(service)
+        self.assertIn('"code":"shutting-down"', service.wait_for("[visit-c] visited: error"))
+
+    def test_a_second_signal_ends_the_sessions_by_force(self):
+        service = self.serve_plugins(("visit_c", {"url": self.server.url("/held")}))
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        engines = [pid for pid, name in self.guests().items()
+                   if name == "alloy_guest_engine"]
+        for pid in engines:  # Now no session can close by itself.
+            os.kill(pid, signal.SIGSTOP)
+        service.process.send_signal(signal.SIGTERM)
+        service.wait_for("[visit-c] stopped")
+        self.assert_stops(service)
+        service.wait_for("t1000: ending the sessions by force")
+
+    def test_says_why_a_plugin_does_not_work(self):
+        for name, reason in (
+                ("broken_version", "built for version 1 of the plugin interface"),
+                ("broken_entry", "does not export t1000_plugin_entry"),
+                ("broken_start", "start() failed: it is broken on purpose"),
+                ("missing", "No such file")):
+            with self.subTest(name):
+                service = self.serve_plugins(("visit_c", {}), (name, {}))
+                self.assert_refuses(service, 1, str(PLUGINS / f"{name}.so"), reason)
+
+    def test_says_what_is_wrong_with_the_configuration(self):
+        file = self.write_config({"sessions": {"maximum": 1}})
+        self.assert_refuses(self.serve("--config", file), 2, file,
+                            'unknown key "sessions.maximum"')
+        self.assert_refuses(self.serve("--config", "missing.json"), 2, "missing.json")
+        self.assert_refuses(self.serve("--port", "1"), 2, "unknown argument: --port")
+
+
+if __name__ == "__main__":
+    unittest.main()

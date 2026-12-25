@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/page_update.h"
 #include "engine/view_geometry.h"
 #include "feed/picture.h"
 
@@ -145,6 +146,12 @@ class EngineSessionEvents {
   virtual void OnInputDone(EngineViewId,
                            uint64_t /*input*/,
                            const std::string& /*outcome*/) {}
+  // For those who want to know what the page consists of. The first update is
+  // complete.
+  virtual void OnPageUpdate(EngineViewId, PageUpdate) {}
+  // An update got lost, so the next useful one is a complete one. If nobody
+  // asks for it, the engine may still send one by itself.
+  virtual void OnPageUpdateLost(EngineViewId) {}
 };
 
 // Methods return at once; events tell what became of it. Destroying a session
@@ -186,6 +193,9 @@ class EngineSession {
   virtual void Close() = 0;
   // Does not wait for pages. Also valid after Close().
   virtual void Terminate() = 0;
+
+  // Asks for a complete page update.
+  virtual void RequestPage(EngineViewId view) = 0;
 };
 
 class Engine {

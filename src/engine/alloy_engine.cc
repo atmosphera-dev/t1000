@@ -8,9 +8,11 @@
 #include <utility>
 #include <vector>
 
+#include "engine/alloy_page_update.h"
 #include "engine/cursor_name.h"
 #include "engine/landlock.h"
 #include "engine/stream_start.h"
+#include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/alloy/alloy_guest_stream.h"
 #include "include/internal/cef_types.h"
@@ -204,14 +206,36 @@ class ViewBridge final : public AlloyGuestViewHandler {
                 const CefString& reason) override;
 
  private:
-  void StartStream(AlloyGuestView& view);
+  // Starts the stream and the description of the page.
+  void Follow(AlloyGuestView& view);
 
   const Bridge bridge_;
   const EngineViewId id_;
   const std::shared_ptr<EngineViewStream> stream_;
-  StreamStart start_;  // Used on the session's own thread only.
+  // Used on the session's own thread only:
+  StreamStart start_;
+  bool followed_ = false;
 
   IMPLEMENT_REFCOUNTING(ViewBridge);
+};
+
+// Alloy calls this one on a thread of its own.
+class PageBridge final : public AlloyGuestAccessibilityHandler {
+ public:
+  PageBridge(Bridge bridge, EngineViewId id)
+      : bridge_(std::move(bridge)), id_(id) {}
+  PageBridge(const PageBridge&) = delete;
+  PageBridge& operator=(const PageBridge&) = delete;
+
+  void OnUpdate(CefRefPtr<CefDictionaryValue> update) override;
+  void OnUnavailable() override;
+  void OnClosed() override {}
+
+ private:
+  const Bridge bridge_;
+  const EngineViewId id_;
+
+  IMPLEMENT_REFCOUNTING(PageBridge);
 };
 
 // Used on the core thread only, except that it may be destroyed elsewhere once
@@ -260,7 +284,7 @@ class AlloySession final : public EngineSession,
 
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
     const auto found = views_.find(view);
-    return found != views_.end() && found->second.view
+    return found != views_.end() && found->second.ready
                ? found->second.view->Navigate(url)
                : 0;
   }
@@ -337,10 +361,18 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  void RequestPage(EngineViewId view) override {
+    const auto found = views_.find(view);
+    if (found != views_.end() && found->second.view) {
+      if (const auto page = found->second.view->GetAccessibility()) {
+        page->Resync();
+      }
+    }
+  }
+
   // For the bridges:
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
 
-  // The view exists. If it streams, it is ready once it has its size.
   void ViewCreated(EngineViewId id, const CefRefPtr<AlloyGuestView>& view) {
     const auto found = views_.find(id);
     if (found == views_.end()) {
@@ -349,8 +381,18 @@ class AlloySession final : public EngineSession,
     found->second.view = view;
     if (found->second.closing) {
       view->Close();
-    } else if (!found->second.streams) {
-      ReportReady(id, found->second);
+    }
+  }
+
+  // Alloy drops the request to describe the page, without a word, if the view
+  // goes to a page before it has dealt with it. So nobody gets to use the view
+  // until Alloy has answered with its first update, or that it cannot. If the
+  // view streams, it also needs its size first.
+  void PageAnswered(EngineViewId id) {
+    const auto found = views_.find(id);
+    if (found != views_.end()) {
+      found->second.described = true;
+      ReportWhenReady(id, found->second);
     }
   }
 
@@ -363,20 +405,26 @@ class AlloySession final : public EngineSession,
     if (!view.geometry.Reached(size)) {
       Configure(view);
     } else if (!view.ready) {
-      ReportReady(id, view);
+      view.configured = true;
+      ReportWhenReady(id, view);
     } else if (const auto receiver = events()) {
       receiver->OnViewResized(id, size);
     }
   }
 
-  // A popup's page may go on to another one just when the stream starts, and
-  // the start is lost then: see StreamStart. Asking for the size once a page
-  // has loaded tells: either it is reported, or StreamUnavailable() comes.
+  // A popup's page may go on to another one just when we start to follow it,
+  // and Alloy forgets about that then: see StreamStart. Asking once a page has
+  // loaded tells: either there is an answer, or Alloy says that it cannot.
   void CheckStart(EngineViewId id) {
     const auto found = views_.find(id);
-    if (found != views_.end() && found->second.view && found->second.streams &&
-        !found->second.ready && !found->second.closing) {
+    if (found == views_.end() || !found->second.view || found->second.closing) {
+      return;
+    }
+    if (!found->second.configured) {
       Configure(found->second);
+    }
+    if (!found->second.described) {
+      RequestPage(id);
     }
   }
 
@@ -401,13 +449,31 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  // Alloy could not do something. Before the view is ready, that was starting
-  // its stream, and such a view is of no use. Nothing asked for later depends
-  // on this.
+  // Alloy could not do something. Before the view has its size, that was
+  // starting its stream, and such a view is of no use. Nothing asked for later
+  // depends on this.
   void StreamUnavailable(EngineViewId id) {
     const auto found = views_.find(id);
-    if (found != views_.end() && !found->second.ready) {
+    if (found != views_.end() && !found->second.configured) {
       CloseView(id);
+    }
+  }
+
+  // Alloy tells of the page and of the end of the view on different threads, so
+  // these may come after the end. Then nobody wants to know.
+  void PageUpdated(EngineViewId id, PageUpdate update) {
+    PageAnswered(id);
+    const auto receiver = events();
+    if (receiver && views_.contains(id)) {
+      receiver->OnPageUpdate(id, std::move(update));
+    }
+  }
+
+  void PageUpdateLost(EngineViewId id) {
+    PageAnswered(id);
+    const auto receiver = events();
+    if (receiver && views_.contains(id)) {
+      receiver->OnPageUpdateLost(id);
     }
   }
 
@@ -440,11 +506,12 @@ class AlloySession final : public EngineSession,
  private:
   struct View {
     View(const ViewSize& size, bool has_stream)
-        : geometry(size), streams(has_stream) {}
+        : geometry(size), configured(!has_stream) {}
 
     CefRefPtr<AlloyGuestView> view;  // Null until Alloy has created it.
     ViewGeometry geometry;
-    bool streams;
+    bool configured;         // It has its size, or does not stream.
+    bool described = false;  // Alloy has begun to describe its page.
     bool ready = false;
     bool closing = false;
   };
@@ -454,7 +521,10 @@ class AlloySession final : public EngineSession,
     EngineViewId opener;
   };
 
-  void ReportReady(EngineViewId id, View& view) {
+  void ReportWhenReady(EngineViewId id, View& view) {
+    if (view.ready || view.closing || !view.described || !view.configured) {
+      return;
+    }
     view.ready = true;
     if (const auto receiver = events()) {
       receiver->OnViewReady(id);
@@ -510,11 +580,35 @@ void ViewBridge::OnReady(CefRefPtr<AlloyGuestView> view) {
     session.ViewCreated(id, view);
   });
   if (start_.Created()) {
-    StartStream(*view);
+    Follow(*view);
   }
 }
 
-void ViewBridge::StartStream(AlloyGuestView& view) {
+void PageBridge::OnUpdate(CefRefPtr<CefDictionaryValue> update) {
+  std::optional<PageUpdate> read = ReadPageUpdate(*update);
+  if (!read) {
+    return OnUnavailable();
+  }
+  // Shared, because an action has to be copyable. It runs once.
+  bridge_.Post([id = id_, page = std::make_shared<PageUpdate>(
+                              std::move(*read))](AlloySession& session) {
+    session.PageUpdated(id, std::move(*page));
+  });
+}
+
+void PageBridge::OnUnavailable() {
+  bridge_.Post(
+      [id = id_](AlloySession& session) { session.PageUpdateLost(id); });
+}
+
+void ViewBridge::Follow(AlloyGuestView& view) {
+  followed_ = true;
+  const CefRefPtr<PageBridge> page = new PageBridge(bridge_, id_);
+  const CefRefPtr<AlloyGuestAccessibility> accessibility =
+      view.GetAccessibility();
+  if (!accessibility || !accessibility->Start(page)) {
+    page->OnUnavailable();
+  }
   if (!stream_) {
     return;
   }
@@ -530,7 +624,7 @@ void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView> view,
                                 uint64_t document,
                                 const CefString& title) {
   if (start_.TitleChanged(document, title.ToString())) {
-    StartStream(*view);
+    Follow(*view);
   }
   bridge_.Post(
       [id = id_, document, text = title.ToString()](AlloySession& session) {
@@ -545,10 +639,13 @@ void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView> view,
                                       uint64_t document,
                                       int status) {
   if (start_.Loaded(document, status)) {
-    StartStream(*view);
+    Follow(*view);
   }
-  bridge_.Post([id = id_, request, document, status](AlloySession& session) {
-    session.CheckStart(id);
+  bridge_.Post([id = id_, request, document, status,
+                followed = followed_](AlloySession& session) {
+    if (followed) {
+      session.CheckStart(id);
+    }
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
     }

@@ -27,7 +27,7 @@ FailureReason ChooseStartupFailure(const GuestCheckResult& result) {
 }
 
 std::optional<FailureReason> ChooseNavigationFailure(
-    const NavigationOutcome& navigation) {
+    const CheckNavigation& navigation) {
   if (navigation.rejected) {
     return FailureReason::kUrlRejected;
   }
@@ -132,8 +132,8 @@ std::optional<FailureReason> ChooseFailure(const GuestCheckResult& result) {
 
 std::string DescribeFailure(FailureReason reason,
                             const GuestCheckResult& result) {
-  const NavigationOutcome navigation =
-      result.navigation.value_or(NavigationOutcome());
+  const CheckNavigation navigation =
+      result.navigation.value_or(CheckNavigation());
   const int status = navigation.status.value_or(0);
   switch (reason) {
     case FailureReason::kWrongAlloyBuild:
