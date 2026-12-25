@@ -45,8 +45,9 @@ ctest --test-dir build --output-on-failure -L integration
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
 
-The core in `src/core/` does not use Alloy, so its tests also run under the
-thread sanitizer. This build contains nothing else and needs no Alloy SDK:
+The core in `src/core/` and `src/session/` does not use Alloy, so its tests also
+run under the thread sanitizer. This build contains nothing else and needs no
+Alloy SDK:
 
 ```sh
 cmake -S . -B build-tsan -G Ninja -DT1000_SANITIZE=thread
@@ -56,11 +57,12 @@ cmake --build build-tsan && ctest --test-dir build-tsan --output-on-failure
 ### Known problem: a session sometimes does not start
 
 Alloy 0.1.0 has a race that makes roughly 1 in 470 guest sessions fail to start,
-so an integration test fails now and then. The printed report then has exit code
-1, `"protection":null`, `"close_reason":"failed"` and the failure reason
-`session-failed`. Run the tests again. A failure that looks different, or this
-one twice in a row, is something else and needs a look. T1000 does not retry by
-itself. A later Alloy release will fix this.
+so an integration test fails now and then. The report `t1000 check` prints then
+has exit code 1, `"protection":null`, `"close_reason":"failed"` and the failure
+reason `session-failed`; the session tests print `KNOWN ALLOY START FAILURE`. Run
+the tests again. A failure that looks different, or this one twice in a row, is
+something else and needs a look. T1000 does not retry by itself. A later Alloy
+release will fix this.
 
 ## Ubuntu and AppArmor
 
@@ -72,7 +74,7 @@ after an Alloy SDK update:
 ```sh
 lib="$PWD/build/dist/lib"
 sed -e "s|@@PROFILE@@|t1000-dev|g" \
-  -e "s|@@APP@@|$lib/t1000|g" \
+  -e "s|@@APP@@|$lib/{t1000,t1000_session_tests}|g" \
   -e "s|@@BOOTSTRAP@@|$lib/alloy_guest_host|g" \
   -e "s|@@ENGINE@@|$lib/alloy_guest_engine|g" \
   build/dist/packaging/alloy-guest.apparmor.in >build/t1000-dev-alloy-guest &&

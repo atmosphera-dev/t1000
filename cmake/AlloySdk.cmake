@@ -71,9 +71,9 @@ function(t1000_add_alloy_sdk)
   set(T1000_ALLOY_SDK "${sdk}" PARENT_SCOPE)
 endfunction()
 
-# Puts the target in dist/lib/ beside a copy of the SDK runtime. Alloy finds its
-# guest programs beside libcef.so, and its resources through ../Resources.
-function(t1000_use_runtime_layout target)
+# Copies the SDK runtime to dist/. Alloy finds its guest programs beside
+# libcef.so, and its resources through ../Resources.
+function(t1000_stage_alloy_runtime)
   set(dist "${PROJECT_BINARY_DIR}/dist")
   set(stage "${PROJECT_SOURCE_DIR}/cmake/StageAlloyRuntime.cmake")
   set(stamp "${PROJECT_BINARY_DIR}/alloy-runtime.stamp")
@@ -91,9 +91,16 @@ function(t1000_use_runtime_layout target)
     VERBATIM
   )
   add_custom_target(alloy_runtime ALL DEPENDS "${stamp}")
+endfunction()
+
+# Puts a program that starts guests in dist/lib/, beside that runtime.
+function(t1000_use_runtime_layout target)
+  if(NOT TARGET alloy_runtime)
+    t1000_stage_alloy_runtime()
+  endif()
   add_dependencies(${target} alloy_runtime)
   set_target_properties(${target} PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${dist}/lib"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/dist/lib"
     BUILD_WITH_INSTALL_RPATH ON
     INSTALL_RPATH "$ORIGIN"
   )

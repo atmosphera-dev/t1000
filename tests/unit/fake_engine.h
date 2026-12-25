@@ -67,7 +67,12 @@ class FakeEngine final : public Engine {
     return sessions.back();
   }
 
+  bool OffersWriteProtection() const override {
+    return offers_write_protection;
+  }
+
   bool starts = true;
+  bool offers_write_protection = true;
   std::vector<std::shared_ptr<FakeEngineSession>> sessions;
 };
 

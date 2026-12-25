@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "check/result.h"
 
+#include "engine/landlock.h"
+
 namespace t1000 {
 namespace {
 

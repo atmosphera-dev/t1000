@@ -1,0 +1,893 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "session/session_manager.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "fake_clock.h"
+#include "fake_engine.h"
+
+namespace t1000 {
+namespace {
+
+using std::chrono::hours;
+using std::chrono::seconds;
+using Calls = std::vector<std::string>;
+
+// What a completion function was given. Fails the test if it is called twice.
+template <typename Result>
+class Answer {
+ public:
+  auto Function() {
+    return [value = value_](const Result& result) {
+      EXPECT_FALSE(*value) << "completed twice";
+      *value = result;
+    };
+  }
+  explicit operator bool() const { return value_->has_value(); }
+  const Result* operator->() const { return &value_->value(); }
+  const Result& operator*() const { return value_->value(); }
+
+ private:
+  std::shared_ptr<std::optional<Result>> value_ =
+      std::make_shared<std::optional<Result>>();
+};
+
+class SessionManagerTest : public testing::Test {
+ protected:
+  void SetUp() override { Create({}); }
+
+  void Create(const SessionManagerOptions& options) {
+    manager_.emplace(queue_, engine_, options);
+    manager_->AddObserver([this](const SessionEvent& event) {
+      events_.push_back(event);
+      log_ += "event ";
+    });
+  }
+
+  void Run() { queue_->RunDue(); }
+
+  void Pass(TaskQueue::Duration duration) {
+    clock_.Advance(duration);
+    Run();
+  }
+
+  // Runs |action| as the engine would, on the core thread.
+  template <typename Action>
+  void Engine(size_t session, const Action& action) {
+    queue_->Post([&, events = fake(session).events()] {
+      ASSERT_TRUE(events);
+      action(*events);
+    });
+    Run();
+  }
+
+  FakeEngineSession& fake(size_t session) {
+    return *engine_->sessions.at(session);
+  }
+
+  void Prepare(size_t session,
+               const std::string& filesystem = "data-writes-denied") {
+    Engine(session, [&](EngineSessionEvents& events) {
+      ProtectionReached protection;
+      protection.filesystem = filesystem;
+      events.OnPrepared(protection, {});
+    });
+  }
+
+  void ChangeState(size_t session, const std::string& state) {
+    Engine(session, [&](auto& events) { events.OnStateChanged(state); });
+  }
+
+  void EndSession(size_t session, const std::string& reason = "closed") {
+    Engine(session, [&](auto& events) { events.OnClosed(reason); });
+  }
+
+  void EndView(size_t session,
+               EngineViewId view,
+               const std::string& reason = "closed") {
+    Engine(session, [&](auto& events) { events.OnViewClosed(view, reason); });
+  }
+
+  void Complete(size_t session,
+                EngineViewId view,
+                uint64_t request,
+                uint64_t document,
+                int status) {
+    Engine(session, [&](auto& events) {
+      events.OnNavigationComplete(view, request, document, status);
+    });
+  }
+
+  Answer<OpenSessionResult> StartSession(const SessionOptions& options = {}) {
+    Answer<OpenSessionResult> answer;
+    manager_->OpenSession(options, answer.Function());
+    Run();
+    return answer;
+  }
+
+  // The handle of a new open session.
+  std::string OpenSession(const SessionOptions& options = {}) {
+    const auto answer = StartSession(options);
+    const size_t session = engine_->sessions.size() - 1;
+    Prepare(session);
+    ChangeState(session, "ACTIVE");
+    EXPECT_TRUE(answer);
+    EXPECT_FALSE(answer->error);
+    return answer->session;
+  }
+
+  Answer<OpenTabResult> StartTab(const std::string& session,
+                                 const TabOptions& options = {}) {
+    Answer<OpenTabResult> answer;
+    manager_->OpenTab(session, options, answer.Function());
+    Run();
+    return answer;
+  }
+
+  // The handle of a new open tab in |session|, the engine's number |number|.
+  std::string OpenTab(const std::string& session, size_t number = 0) {
+    const auto answer = StartTab(session);
+    Engine(number, [&](auto& events) {
+      events.OnViewReady(fake(number).views.back());
+    });
+    EXPECT_TRUE(answer);
+    EXPECT_FALSE(answer->error);
+    return answer->tab;
+  }
+
+  Answer<NavigationResult> GoTo(const std::string& tab,
+                                const std::string& url = "http://a/") {
+    Answer<NavigationResult> answer;
+    manager_->GoToUrl(tab, url, answer.Function());
+    Run();
+    return answer;
+  }
+
+  Answer<CloseResult> CloseTab(const std::string& tab) {
+    Answer<CloseResult> answer;
+    manager_->CloseTab(tab, answer.Function());
+    Run();
+    return answer;
+  }
+
+  Answer<CloseResult> CloseSession(const std::string& session) {
+    Answer<CloseResult> answer;
+    manager_->CloseSession(session, answer.Function());
+    Run();
+    return answer;
+  }
+
+  std::vector<SessionInfo> List() {
+    Answer<std::vector<SessionInfo>> answer;
+    manager_->ListSessions(answer.Function());
+    Run();
+    return *answer;
+  }
+
+  void Touch(const std::string& handle) {
+    manager_->Touch(handle);
+    Run();
+  }
+
+  void Unwatch(WatcherId watcher) {
+    manager_->RemoveWatcher(watcher);
+    Run();
+  }
+
+  WatcherId Watch(const std::string& session) {
+    std::optional<WatcherId> watcher;
+    manager_->AddWatcher(
+        session, [&](std::optional<WatcherId> added) { watcher = added; });
+    Run();
+    EXPECT_TRUE(watcher);
+    return watcher.value_or(0);
+  }
+
+  bool Asked(size_t session, const std::string& call) {
+    return !fake(session).calls.empty() && fake(session).calls.back() == call;
+  }
+
+  FakeClock clock_;
+  std::shared_ptr<TaskQueue> queue_ =
+      std::make_shared<TaskQueue>(clock_.AsClock());
+  std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
+  std::vector<SessionEvent> events_;
+  std::string log_;
+  std::optional<SessionManager> manager_;
+};
+
+// Opening a session.
+
+TEST_F(SessionManagerTest, OpensASessionAndReportsItsProtection) {
+  const auto answer = StartSession();
+  Prepare(0);
+  EXPECT_EQ(fake(0).calls, Calls{"accept"});
+  EXPECT_FALSE(answer) << "accepted is not open yet";
+  ChangeState(0, "ACTIVE");
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+  EXPECT_TRUE(answer->session.starts_with("s-"));
+  EXPECT_EQ(answer->protection.filesystem, "data-writes-denied");
+  EXPECT_TRUE(events_.empty());
+}
+
+TEST_F(SessionManagerTest, AsksForMemoryStorageAndProtectionByDefault) {
+  StartSession();
+  EXPECT_EQ(fake(0).options.storage, StorageMode::kMemory);
+  EXPECT_FALSE(fake(0).options.allow_unprotected);
+}
+
+TEST_F(SessionManagerTest, PassesTheOptionsOn) {
+  SessionOptions options;
+  options.storage = StorageMode::kStateless;
+  options.allow_unprotected = true;
+  StartSession(options);
+  EXPECT_EQ(fake(0).options.storage, StorageMode::kStateless);
+  EXPECT_TRUE(fake(0).options.allow_unprotected);
+}
+
+TEST_F(SessionManagerTest, ReportsAnEngineThatDoesNotStart) {
+  engine_->starts = false;
+  const auto answer = StartSession();
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, OpenSessionError::kNotStarted);
+  EXPECT_TRUE(List().empty());
+}
+
+TEST_F(SessionManagerTest, ReportsAMachineThatCannotRunGuests) {
+  const auto answer = StartSession();
+  fake(0).accepts = false;
+  Prepare(0, "unavailable");
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, OpenSessionError::kGuestsUnsupported);
+  EndSession(0, "failed");
+  EXPECT_TRUE(List().empty());
+  EXPECT_TRUE(events_.empty()) << "it was never open";
+}
+
+TEST_F(SessionManagerTest, ASessionThatDiesBeforeItIsAcceptedHasFailed) {
+  const auto answer = StartSession();
+  fake(0).accepts = false;
+  Prepare(0);
+  EXPECT_FALSE(answer);
+  EndSession(0, "failed");
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, OpenSessionError::kFailed);
+}
+
+struct FailedOpen {
+  std::string reason;
+  bool allow_unprotected;
+  bool offers_write_protection;
+  OpenSessionError error;
+};
+
+class FailedOpenTest : public SessionManagerTest,
+                       public testing::WithParamInterface<FailedOpen> {};
+
+TEST_P(FailedOpenTest, SaysWhyAndDoesNotTryAgain) {
+  engine_->offers_write_protection = GetParam().offers_write_protection;
+  SessionOptions options;
+  options.allow_unprotected = GetParam().allow_unprotected;
+  const auto answer = StartSession(options);
+  ChangeState(0, "FAILED");
+  EXPECT_FALSE(answer) << "the engine has not given its reason yet";
+  EndSession(0, GetParam().reason);
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, GetParam().error);
+  EXPECT_EQ(answer->engine_reason, GetParam().reason);
+  EXPECT_EQ(engine_->sessions.size(), 1u);
+  EXPECT_TRUE(events_.empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    FailedOpenTest,
+    testing::Values(
+        FailedOpen{"refused", false, true,
+                   OpenSessionError::kProtectionRefused},
+        FailedOpen{"failed", false, false,
+                   OpenSessionError::kProtectionRefused},
+        FailedOpen{"failed", true, false, OpenSessionError::kFailed},
+        FailedOpen{"failed", false, true, OpenSessionError::kFailed},
+        FailedOpen{"incompatible", false, true,
+                   OpenSessionError::kWrongEngineBuild}));
+
+TEST_F(SessionManagerTest, HasNoSessionLimitUnlessAsked) {
+  for (int i = 0; i < 100; ++i) {
+    StartSession();
+  }
+  EXPECT_EQ(List().size(), 100u);
+}
+
+TEST_F(SessionManagerTest, RefusesMoreSessionsThanTheLimit) {
+  SessionManagerOptions options;
+  options.max_sessions = 1;
+  Create(options);
+  const std::string session = OpenSession();
+  const auto refused = StartSession();
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->error, OpenSessionError::kTooManySessions);
+  CloseSession(session);
+  EndSession(0);
+  EXPECT_FALSE(StartSession()) << "there is room again";
+}
+
+// Close and ready can come in either order.
+
+TEST_F(SessionManagerTest, CloseBeforeReadyWins) {
+  const auto opened = StartSession();
+  const auto closed = CloseSession(List().at(0).session);
+  ASSERT_TRUE(opened);
+  EXPECT_EQ(opened->error, OpenSessionError::kClosed);
+  EXPECT_FALSE(closed) << "the engine still has the session";
+  // These were on their way already.
+  Prepare(0);
+  ChangeState(0, "ACTIVE");
+  EXPECT_EQ(fake(0).calls, Calls{"close"}) << "accepted after all";
+  EXPECT_EQ(List().at(0).state, LifeState::kClosing);
+  EndSession(0);
+  ASSERT_TRUE(closed);
+  EXPECT_TRUE(closed->known);
+  EXPECT_TRUE(events_.empty());
+}
+
+TEST_F(SessionManagerTest, ReadyBeforeCloseIsOpenThenClosed) {
+  const auto opened = StartSession();
+  const std::string session = List().at(0).session;
+  Prepare(0);
+  // Both are waiting when the core thread gets to them.
+  queue_->Post([this] { fake(0).events()->OnStateChanged("ACTIVE"); });
+  const auto closed = CloseSession(session);
+  ASSERT_TRUE(opened);
+  EXPECT_FALSE(opened->error);
+  EXPECT_FALSE(closed);
+  EndSession(0);
+  EXPECT_TRUE(closed);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].reason, EndReason::kClosed);
+}
+
+// Listing.
+
+TEST_F(SessionManagerTest, ListsSessionsAndTabsInTheOrderTheyWereOpened) {
+  SessionOptions options;
+  options.name = "shopping";
+  options.storage = StorageMode::kStateless;
+  const std::string first = OpenSession(options);
+  const std::string second = OpenSession();
+  StartSession();
+  const std::string tab1 = OpenTab(first);
+  const std::string tab2 = OpenTab(first);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 5, "Title"); });
+  clock_.Advance(seconds(30));
+  Touch(second);
+
+  const std::vector<SessionInfo> list = List();
+  ASSERT_EQ(list.size(), 3u);
+  EXPECT_EQ(list[0].session, first);
+  EXPECT_EQ(list[0].name, "shopping");
+  EXPECT_EQ(list[0].storage, StorageMode::kStateless);
+  EXPECT_EQ(list[0].state, LifeState::kOpen);
+  EXPECT_EQ(list[0].protection.filesystem, "data-writes-denied");
+  EXPECT_EQ(list[0].unused, seconds(30));
+  ASSERT_EQ(list[0].tabs.size(), 2u);
+  EXPECT_EQ(list[0].tabs[0].tab, tab1);
+  EXPECT_EQ(list[0].tabs[0].title, "Title");
+  EXPECT_EQ(list[0].tabs[1].tab, tab2);
+  EXPECT_EQ(list[1].session, second);
+  EXPECT_EQ(list[1].storage, StorageMode::kMemory);
+  EXPECT_EQ(list[1].unused, seconds(0));
+  EXPECT_EQ(list[2].state, LifeState::kStarting);
+}
+
+// Tabs.
+
+TEST_F(SessionManagerTest, OpensATabOfTheDefaultSize) {
+  const std::string session = OpenSession();
+  const auto answer = StartTab(session);
+  EXPECT_FALSE(answer);
+  EXPECT_EQ(fake(0).calls.back(), "create 1280x800");
+  Engine(0, [](auto& events) { events.OnViewReady(1); });
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+  EXPECT_TRUE(answer->tab.starts_with("t-"));
+}
+
+TEST_F(SessionManagerTest, OpensATabOfAnotherSize) {
+  StartTab(OpenSession(), {390, 844});
+  EXPECT_EQ(fake(0).calls.back(), "create 390x844");
+}
+
+TEST_F(SessionManagerTest, SaysWhyATabDoesNotOpen) {
+  EXPECT_EQ(StartTab("s-made-up")->error, OpenTabError::kUnknownSession);
+  StartSession();
+  EXPECT_EQ(StartTab(List().at(0).session)->error, OpenTabError::kNotReady);
+  const std::string session = OpenSession();
+  EXPECT_EQ(StartTab(session, {0, 800})->error, OpenTabError::kBadSize);
+  EXPECT_EQ(StartTab(session, {1280, -1})->error, OpenTabError::kBadSize);
+  fake(1).creates_views = false;
+  EXPECT_EQ(StartTab(session)->error, OpenTabError::kFailed);
+  fake(1).creates_views = true;
+  const auto fails_later = StartTab(session);
+  EndView(1, fake(1).views.back(), "failed");
+  EXPECT_EQ(fails_later->error, OpenTabError::kFailed);
+  CloseSession(session);
+  EXPECT_EQ(StartTab(session)->error, OpenTabError::kClosed);
+  EndSession(1);
+  EXPECT_EQ(StartTab(session)->error, OpenTabError::kClosed);
+}
+
+TEST_F(SessionManagerTest, ClosesATabThatIsStillOpening) {
+  const std::string session = OpenSession();
+  const auto opened = StartTab(session);
+  const auto closed = CloseTab(List().at(0).tabs.at(0).tab);
+  EXPECT_EQ(opened->error, OpenTabError::kClosed);
+  Engine(0, [](auto& events) { events.OnViewReady(1); });
+  EndView(0, 1);
+  EXPECT_TRUE(closed->known);
+  EXPECT_TRUE(events_.empty()) << "it was never open";
+  EXPECT_TRUE(List().at(0).tabs.empty());
+}
+
+TEST_F(SessionManagerTest, ClosingATabIsIdempotentAndEndsOnlyThatTab) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const std::string other = OpenTab(session);
+  const auto request = GoTo(tab);
+  const auto first = CloseTab(tab);
+  const auto second = CloseTab(tab);
+  EXPECT_EQ(request->outcome, NavigationOutcome::kClosed);
+  EXPECT_EQ(GoTo(tab)->outcome, NavigationOutcome::kClosed);
+  EXPECT_FALSE(first);
+  Complete(0, 1, 1, 0, kNavigationAborted);  // The engine's word comes late.
+  EndView(0, 1);
+  EXPECT_TRUE(first->known);
+  EXPECT_FALSE(first->forced);
+  EXPECT_TRUE(second->known);
+  EXPECT_TRUE(CloseTab(tab)->known);
+  EXPECT_EQ(GoTo(tab)->outcome, NavigationOutcome::kClosed);
+  EXPECT_FALSE(CloseTab("t-made-up")->known);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabEnded);
+  EXPECT_EQ(events_[0].session, session);
+  EXPECT_EQ(events_[0].tab, tab);
+  EXPECT_EQ(events_[0].reason, EndReason::kClosed);
+  EXPECT_EQ(List().at(0).tabs.at(0).tab, other);
+  const auto views =
+      std::count(fake(0).calls.begin(), fake(0).calls.end(), "close view");
+  EXPECT_EQ(views, 1);
+}
+
+TEST_F(SessionManagerTest, TellsWhenATabEndsByItself) {
+  const std::string session = OpenSession();
+  const std::string closes = OpenTab(session);
+  const std::string fails = OpenTab(session);
+  EndView(0, 1, "closed");
+  EndView(0, 2, "failed");
+  ASSERT_EQ(events_.size(), 2u);
+  EXPECT_EQ(events_[0].tab, closes);
+  EXPECT_EQ(events_[0].reason, EndReason::kClosed);
+  EXPECT_EQ(events_[1].tab, fails);
+  EXPECT_EQ(events_[1].reason, EndReason::kFailed);
+  EXPECT_EQ(events_[1].engine_reason, "failed");
+  EXPECT_EQ(List().at(0).state, LifeState::kOpen);
+}
+
+// Going to a URL.
+
+TEST_F(SessionManagerTest, GoesToAUrl) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto answer = GoTo(tab, "http://localhost/page");
+  EXPECT_EQ(fake(0).calls.back(), "go http://localhost/page");
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 7, "Title"); });
+  Complete(0, 1, 0, 6, 200);  // A load the page started itself.
+  EXPECT_FALSE(answer);
+  Complete(0, 1, 1, 7, 404);
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->outcome, NavigationOutcome::kLoaded);
+  EXPECT_EQ(answer->status, 404);
+  EXPECT_EQ(answer->document, 7u);
+  EXPECT_EQ(answer->title, "Title");
+}
+
+TEST_F(SessionManagerTest, DoesNotReportTheTitleOfAnotherDocument) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto answer = GoTo(tab);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 6, "Old"); });
+  Complete(0, 1, 1, 7, 200);
+  EXPECT_EQ(answer->title, "");
+}
+
+TEST_F(SessionManagerTest, ReportsANetworkError) {
+  const auto answer = GoTo(OpenTab(OpenSession()));
+  Complete(0, 1, 1, 3, -102);
+  EXPECT_EQ(answer->outcome, NavigationOutcome::kNetworkError);
+  EXPECT_EQ(answer->status, -102);
+}
+
+TEST_F(SessionManagerTest, DoesNotCallAnAbortedLoadSuperseded) {
+  const auto answer = GoTo(OpenTab(OpenSession()));
+  Complete(0, 1, 1, 3, kNavigationAborted);  // For example a download.
+  EXPECT_EQ(answer->outcome, NavigationOutcome::kNetworkError);
+}
+
+TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = GoTo(tab, "http://a/");
+  const auto second = GoTo(tab, "http://b/");
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  EXPECT_EQ(first->outcome, NavigationOutcome::kSuperseded);
+  EXPECT_FALSE(second);
+  Complete(0, 1, 2, 4, 200);
+  EXPECT_EQ(second->outcome, NavigationOutcome::kLoaded);
+}
+
+TEST_F(SessionManagerTest, KeepsTheResultOfALoadThatFinishedFirstAfterAll) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = GoTo(tab, "http://a/");
+  const auto second = GoTo(tab, "http://b/");
+  Complete(0, 1, 1, 3, 200);
+  EXPECT_EQ(first->outcome, NavigationOutcome::kLoaded);
+  EXPECT_FALSE(second);
+}
+
+TEST_F(SessionManagerTest, ARejectedUrlLeavesTheRunningRequestAlone) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = GoTo(tab, "http://a/");
+  fake(0).accepts_urls = false;
+  EXPECT_EQ(GoTo(tab, "nonsense:")->outcome, NavigationOutcome::kRejected);
+  EXPECT_FALSE(first);
+  Complete(0, 1, 1, 3, 200);
+  EXPECT_EQ(first->outcome, NavigationOutcome::kLoaded);
+}
+
+TEST_F(SessionManagerTest, KeepsTheRequestsOfTabsApart) {
+  const std::string session = OpenSession();
+  const std::string tab1 = OpenTab(session);
+  const std::string tab2 = OpenTab(session);
+  const auto first = GoTo(tab1);
+  const auto second = GoTo(tab2);
+  Complete(0, 2, 1, 9, 201);  // Request 1 of the second tab.
+  EXPECT_FALSE(first);
+  EXPECT_EQ(second->status, 201);
+}
+
+TEST_F(SessionManagerTest, RefusesAUrlForATabThatIsNotThere) {
+  const std::string session = OpenSession();
+  StartTab(session);
+  EXPECT_EQ(GoTo(List().at(0).tabs.at(0).tab)->outcome,
+            NavigationOutcome::kNotReady);
+  EXPECT_EQ(GoTo("t-made-up")->outcome, NavigationOutcome::kUnknownTab);
+  EXPECT_EQ(GoTo(session)->outcome, NavigationOutcome::kUnknownTab);
+}
+
+// Crashes.
+
+TEST_F(SessionManagerTest, ATabSurvivesAPageCrash) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const auto crashed = GoTo(tab);
+  Complete(0, 1, 1, 3, kNavigationCrashed);
+  EXPECT_EQ(crashed->outcome, NavigationOutcome::kCrashed);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
+  EXPECT_EQ(events_[0].session, session);
+  EXPECT_EQ(events_[0].tab, tab);
+  const auto next = GoTo(tab);
+  Complete(0, 1, 2, 4, 200);
+  EXPECT_EQ(next->outcome, NavigationOutcome::kLoaded);
+}
+
+TEST_F(SessionManagerTest, TellsOfACrashWithoutARequest) {
+  const std::string tab = OpenTab(OpenSession());
+  Complete(0, 1, 0, 3, kNavigationCrashed);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
+}
+
+TEST_F(SessionManagerTest, ASessionCrashEndsEverythingInItAndNothingElse) {
+  const std::string session = OpenSession();
+  const std::string other = OpenSession();
+  const std::string tab1 = OpenTab(session, 0);
+  const std::string tab2 = OpenTab(session, 0);
+  const auto opening = StartTab(session);
+  const std::string other_tab = OpenTab(other, 1);
+  const auto request1 = GoTo(tab1);
+  const auto request2 = GoTo(tab2);
+  const auto other_request = GoTo(other_tab);
+  const auto closing = CloseTab(tab2);
+
+  // In this order, as Alloy does it.
+  ChangeState(0, "FAILED");
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  EndView(0, 1, "failed");
+  EndView(0, 2, "failed");
+  EndView(0, 3, "failed");
+  EXPECT_TRUE(events_.empty());
+  EndSession(0, "failed");
+
+  EXPECT_EQ(request1->outcome, NavigationOutcome::kCrashed);
+  EXPECT_EQ(request2->outcome, NavigationOutcome::kClosed);
+  EXPECT_EQ(opening->error, OpenTabError::kFailed);
+  EXPECT_TRUE(closing->known);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kSessionEnded);
+  EXPECT_EQ(events_[0].session, session);
+  EXPECT_EQ(events_[0].reason, EndReason::kFailed);
+  EXPECT_EQ(events_[0].engine_reason, "failed");
+  EXPECT_EQ(GoTo(tab1)->outcome, NavigationOutcome::kClosed);
+  EXPECT_FALSE(other_request);
+  Complete(1, 1, 1, 3, 200);
+  EXPECT_EQ(other_request->outcome, NavigationOutcome::kLoaded);
+  ASSERT_EQ(List().size(), 1u);
+  EXPECT_EQ(List()[0].session, other);
+}
+
+TEST_F(SessionManagerTest, ASessionCrashWithoutAnyWarningEndsEverythingToo) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto request = GoTo(tab);
+  EndSession(0, "failed");
+  EXPECT_EQ(request->outcome, NavigationOutcome::kCrashed);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].reason, EndReason::kFailed);
+}
+
+// Closing a session.
+
+TEST_F(SessionManagerTest, ClosesASessionOnceTheEngineHasLetGo) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const auto request = GoTo(tab);
+  const auto tab_closed = CloseTab(tab);
+  const auto first = CloseSession(session);
+  const auto second = CloseSession(session);
+  EXPECT_EQ(request->outcome, NavigationOutcome::kClosed);
+  EXPECT_FALSE(first);
+  EXPECT_FALSE(second);
+  EndSession(0);
+  EXPECT_TRUE(tab_closed->known);
+  EXPECT_TRUE(first->known);
+  EXPECT_FALSE(first->forced);
+  EXPECT_TRUE(second->known);
+  EXPECT_EQ(std::count(fake(0).calls.begin(), fake(0).calls.end(), "close"), 1);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].reason, EndReason::kClosed);
+  EXPECT_TRUE(CloseSession(session)->known);
+  EXPECT_FALSE(CloseSession("s-made-up")->known);
+  EXPECT_EQ(events_.size(), 1u);
+}
+
+TEST_F(SessionManagerTest, ForcesASessionThatDoesNotCloseInTime) {
+  const std::string session = OpenSession();
+  const auto closed = CloseSession(session);
+  Pass(seconds(9));
+  EXPECT_TRUE(Asked(0, "close"));
+  Pass(seconds(1));
+  EXPECT_TRUE(Asked(0, "terminate"));
+  EXPECT_FALSE(closed);
+  EndSession(0);
+  EXPECT_TRUE(closed->known);
+  EXPECT_TRUE(closed->forced);
+}
+
+TEST_F(SessionManagerTest, DoesNotForceASessionThatClosedInTime) {
+  CloseSession(OpenSession());
+  EndSession(0);
+  Pass(seconds(100));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, DropsEventsThatComeAfterTheEnd) {
+  const std::string session = OpenSession();
+  OpenTab(session);
+  const auto events = fake(0).events();
+  CloseSession(session);
+  EndSession(0);
+  events_.clear();
+  queue_->Post([&] {
+    events->OnStateChanged("ACTIVE");
+    events->OnViewReady(1);
+    events->OnTitleChanged(1, 3, "Late");
+    events->OnNavigationComplete(1, 1, 3, kNavigationCrashed);
+    events->OnViewClosed(1, "closed");
+    events->OnClosed("closed");
+  });
+  Run();
+  EXPECT_TRUE(events_.empty());
+  EXPECT_TRUE(List().empty());
+}
+
+TEST_F(SessionManagerTest, TellsObserversBeforeItCompletesTheClose) {
+  const std::string session = OpenSession();
+  manager_->CloseSession(session,
+                         [this](const CloseResult&) { log_ += "closed "; });
+  Run();
+  EndSession(0);
+  EXPECT_EQ(log_, "event closed ");
+}
+
+TEST_F(SessionManagerTest, StopsTellingAnObserverThatWasRemoved) {
+  int seen = 0;
+  const ObserverId id =
+      manager_->AddObserver([&](const SessionEvent&) { ++seen; });
+  CloseSession(OpenSession());
+  EndSession(0);
+  manager_->RemoveObserver(id);
+  CloseSession(OpenSession());
+  EndSession(1);
+  EXPECT_EQ(seen, 1);
+  EXPECT_EQ(events_.size(), 2u);
+}
+
+TEST_F(SessionManagerTest, ACompletionMayCallTheManager) {
+  Answer<CloseResult> closed;
+  manager_->OpenSession({}, [&](const OpenSessionResult& result) {
+    manager_->CloseSession(result.session, closed.Function());
+  });
+  Run();
+  Prepare(0);
+  ChangeState(0, "ACTIVE");
+  EXPECT_TRUE(Asked(0, "close"));
+  EndSession(0);
+  EXPECT_TRUE(closed);
+}
+
+// Closing for lack of use.
+
+TEST_F(SessionManagerTest, ClosesASessionNobodyUsesForEightHours) {
+  OpenSession();
+  Pass(hours(8) - seconds(1));
+  EXPECT_FALSE(Asked(0, "close"));
+  Pass(seconds(1));
+  EXPECT_TRUE(Asked(0, "close"));
+  EndSession(0);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].reason, EndReason::kIdle);
+}
+
+TEST_F(SessionManagerTest, UseStartsTheTimeAgain) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  Pass(hours(7));
+  Touch(session);
+  Pass(hours(7));
+  Touch(tab);
+  Pass(hours(7));
+  GoTo(tab);
+  Pass(hours(7));
+  StartTab(session);
+  Pass(hours(8) - seconds(1));
+  EXPECT_FALSE(Asked(0, "close"));
+  Pass(seconds(1));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, ListingAndTouchingStrangersIsNotUse) {
+  OpenSession();
+  Pass(hours(4));
+  List();
+  Touch("s-made-up");
+  Pass(hours(4));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, StaysOpenWhileSomebodyWatches) {
+  const std::string session = OpenSession();
+  const WatcherId first = Watch(session);
+  const WatcherId second = Watch(session);
+  Pass(hours(100));
+  EXPECT_EQ(List().at(0).unused, seconds(0));
+  Unwatch(first);
+  Unwatch(first);
+  Pass(hours(100));
+  EXPECT_FALSE(Asked(0, "close"));
+  Unwatch(second);
+  Pass(hours(8) - seconds(1));
+  EXPECT_FALSE(Asked(0, "close")) << "the time starts when the last one leaves";
+  Pass(seconds(1));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, CannotWatchASessionThatIsNotThere) {
+  const std::string session = OpenSession();
+  CloseSession(session);
+  for (const std::string& handle : {session, std::string("s-made-up")}) {
+    std::optional<WatcherId> watcher = 1;
+    manager_->AddWatcher(
+        handle, [&](std::optional<WatcherId> added) { watcher = added; });
+    Run();
+    EXPECT_FALSE(watcher);
+  }
+}
+
+TEST_F(SessionManagerTest, TheIdleTimeIsAnOption) {
+  SessionManagerOptions options;
+  options.idle_timeout = seconds(5);
+  Create(options);
+  OpenSession();
+  Pass(seconds(5));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, ZeroTurnsIdleClosingOff) {
+  SessionManagerOptions options;
+  options.idle_timeout = seconds(0);
+  Create(options);
+  const std::string session = OpenSession();
+  Unwatch(Watch(session));
+  Pass(hours(10000));
+  EXPECT_FALSE(Asked(0, "close"));
+}
+
+// Shutting down.
+
+TEST_F(SessionManagerTest, ShutdownClosesAllSessionsAtTheSameTime) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto request = GoTo(tab);
+  const auto starting = StartSession();
+  int done = 0;
+  manager_->Shutdown([&] { ++done; });
+  Run();
+  EXPECT_EQ(request->outcome, NavigationOutcome::kClosed);
+  EXPECT_EQ(starting->error, OpenSessionError::kClosed);
+  EXPECT_TRUE(Asked(0, "close"));
+  EXPECT_TRUE(Asked(1, "close"));
+  EXPECT_EQ(StartSession()->error, OpenSessionError::kShuttingDown);
+  Prepare(1);  // It was about to be ready.
+  EXPECT_TRUE(Asked(1, "close"));
+  EndSession(1);
+  EXPECT_EQ(done, 0);
+  Pass(seconds(10));
+  EXPECT_TRUE(Asked(0, "terminate"));
+  EndSession(0);
+  EXPECT_EQ(done, 1);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].reason, EndReason::kShutdown);
+}
+
+TEST_F(SessionManagerTest, ShutdownWithoutSessionsCompletesEveryTime) {
+  int done = 0;
+  manager_->Shutdown([&] { ++done; });
+  manager_->Shutdown([&] { ++done; });
+  Run();
+  EXPECT_EQ(done, 2);
+}
+
+TEST_F(SessionManagerTest, ShutdownWaitsForASessionThatIsClosingAlready) {
+  CloseSession(OpenSession());
+  int done = 0;
+  manager_->Shutdown([&] { ++done; });
+  Run();
+  EXPECT_EQ(done, 0);
+  EndSession(0);
+  EXPECT_EQ(done, 1);
+  EXPECT_EQ(events_.at(0).reason, EndReason::kClosed);
+}
+
+TEST_F(SessionManagerTest, LetsGoOfTheEngineSessionAtItsEnd) {
+  const std::weak_ptr<FakeEngineSession> session = [this] {
+    CloseSession(OpenSession());
+    return engine_->sessions.at(0);
+  }();
+  EndSession(0);
+  engine_->sessions.clear();
+  EXPECT_TRUE(session.expired());
+}
+
+TEST_F(SessionManagerTest, DestroyingItLetsGoOfItsSessions) {
+  OpenSession();
+  manager_.reset();
+  EXPECT_EQ(engine_->sessions.at(0).use_count(), 1);
+  Pass(hours(9));  // Its timers do nothing.
+}
+
+}  // namespace
+}  // namespace t1000

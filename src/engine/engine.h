@@ -18,8 +18,11 @@ namespace t1000 {
 inline constexpr std::string_view kWriteProtection = "data-writes-denied";
 inline constexpr std::string_view kNoProtection = "unavailable";
 
-// The session state in which views can be created.
+// The session states the core acts on. Views can be created in the first; the
+// others say that the session is ending, and OnClosed() will follow.
 inline constexpr std::string_view kEngineStateActive = "ACTIVE";
+inline constexpr std::string_view kEngineStateClosing = "CLOSING";
+inline constexpr std::string_view kEngineStateFailed = "FAILED";
 
 // Navigation results that are not a network error or an HTTP status.
 inline constexpr int kNavigationAborted = -3;
@@ -93,7 +96,7 @@ class EngineSession {
   // one, which then completes with kNavigationAborted.
   virtual uint64_t Navigate(EngineViewId view, const std::string& url) = 0;
   virtual void CloseView(EngineViewId view) = 0;
-  // Pages may delay this without limit.
+  // Pages may delay this.
   virtual void Close() = 0;
   // Does not wait for pages. Also valid after Close().
   virtual void Terminate() = 0;
@@ -108,6 +111,10 @@ class Engine {
   virtual std::shared_ptr<EngineSession> StartSession(
       const EngineSessionOptions& options,
       std::weak_ptr<EngineSessionEvents> events) = 0;
+
+  // False if this machine lacks what write protection needs. A protected
+  // session then just fails, so this tells the cause.
+  virtual bool OffersWriteProtection() const = 0;
 };
 
 }  // namespace t1000

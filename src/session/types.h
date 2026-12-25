@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_SESSION_TYPES_H_
+#define T1000_SESSION_TYPES_H_
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "engine/engine.h"
+
+namespace t1000 {
+
+struct SessionManagerOptions {
+  // A session closes after this long without use. Zero: never.
+  std::chrono::steady_clock::duration idle_timeout = std::chrono::hours(8);
+  // How long pages may delay the end of a session.
+  std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
+  // Zero: no limit.
+  size_t max_sessions = 0;
+};
+
+enum class LifeState { kStarting, kOpen, kClosing };
+
+// Opening a session.
+
+struct SessionOptions {
+  StorageMode storage = StorageMode::kMemory;
+  std::string name;
+  // Run even without Alloy's write protection. It is then off everywhere, also
+  // where it would work.
+  bool allow_unprotected = false;
+};
+
+enum class OpenSessionError {
+  kShuttingDown,
+  kTooManySessions,
+  kNotStarted,         // The engine did not even try.
+  kGuestsUnsupported,  // |protection.limits| says why.
+  kProtectionRefused,  // Only |allow_unprotected| runs without it.
+  kWrongEngineBuild,
+  kFailed,
+  kClosed,  // Closed before it was ready.
+};
+
+struct OpenSessionResult {
+  std::optional<OpenSessionError> error;
+  std::string session;
+  // Empty if the session ended before the engine reported it.
+  ProtectionReached protection;
+  std::string engine_reason;  // The engine's word for a failure, if any.
+};
+
+// Opening a tab.
+
+struct TabOptions {
+  int width = 1280;
+  int height = 800;
+};
+
+enum class OpenTabError {
+  kUnknownSession,
+  kNotReady,  // The session is still starting.
+  kBadSize,
+  kFailed,
+  kClosed,  // The session or the tab was closed.
+};
+
+struct OpenTabResult {
+  std::optional<OpenTabError> error;
+  std::string tab;
+};
+
+// Going to a URL.
+
+enum class NavigationOutcome {
+  kLoaded,        // |status| is the HTTP status, or 0 if the page has none.
+  kNetworkError,  // |status| is the browser's error, a negative number.
+  kCrashed,       // The page's process or the whole session crashed.
+  kSuperseded,    // By a newer request in the same tab.
+  kClosed,        // The session or the tab was closed.
+  kRejected,      // The engine did not take the request, usually a bad URL.
+  kNotReady,      // The tab is still opening.
+  kUnknownTab,
+};
+
+struct NavigationResult {
+  NavigationOutcome outcome = NavigationOutcome::kUnknownTab;
+  int status = 0;
+  uint64_t document = 0;  // 0 if the request never got one.
+  std::string title;
+};
+
+// Closing a tab or a session.
+
+struct CloseResult {
+  bool known = false;   // There is or was such a tab or session.
+  bool forced = false;  // Pages held up the end of the session for too long.
+};
+
+// Listing sessions.
+
+struct TabInfo {
+  std::string tab;
+  LifeState state = LifeState::kStarting;
+  std::string title;
+};
+
+struct SessionInfo {
+  std::string session;
+  std::string name;
+  StorageMode storage = StorageMode::kMemory;
+  LifeState state = LifeState::kStarting;
+  ProtectionReached protection;
+  std::vector<TabInfo> tabs;  // In the order they were opened.
+  // Time since last use. Zero while somebody watches.
+  std::chrono::steady_clock::duration unused{};
+};
+
+// Watching a session.
+
+using WatcherId = uint64_t;
+
+// Events.
+
+enum class EndReason {
+  kClosed,  // Somebody asked, or a page closed its own tab.
+  kIdle,
+  kShutdown,
+  kFailed,  // It crashed.
+};
+
+struct SessionEvent {
+  enum class Kind {
+    // The page's process is gone; the tab can go to a new URL. Alloy 0.1.0 only
+    // tells of this while a request is running.
+    kTabCrashed,
+    kTabEnded,      // While its session goes on.
+    kSessionEnded,  // With all of its tabs, which get no events of their own.
+  };
+  Kind kind = Kind::kSessionEnded;
+  std::string session;
+  std::string tab;  // Empty for kSessionEnded.
+  // Not used for kTabCrashed:
+  EndReason reason = EndReason::kClosed;
+  std::string engine_reason;
+};
+
+using ObserverId = uint64_t;
+using SessionObserver = std::function<void(const SessionEvent&)>;
+
+}  // namespace t1000
+
+#endif  // T1000_SESSION_TYPES_H_

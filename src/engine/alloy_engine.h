@@ -20,6 +20,8 @@ class AlloyEngine final : public Engine {
       const EngineSessionOptions& options,
       std::weak_ptr<EngineSessionEvents> events) override;
 
+  bool OffersWriteProtection() const override;
+
  private:
   const std::shared_ptr<TaskQueue> core_;
 };

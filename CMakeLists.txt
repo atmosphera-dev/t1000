@@ -22,6 +22,8 @@ endfunction()
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
   src/core/task_queue.cc
+  src/session/ids.cc
+  src/session/session_manager.cc
 )
 target_include_directories(t1000_core PUBLIC src)
 target_link_libraries(t1000_core PUBLIC Threads::Threads)
@@ -48,6 +50,7 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/landlock.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)

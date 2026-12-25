@@ -76,7 +76,7 @@ jobs:
         run: |
           lib="$PWD/build/dist/lib"
           sed -e "s|@@PROFILE@@|t1000-ci|g" \
-            -e "s|@@APP@@|$lib/t1000|g" \
+            -e "s|@@APP@@|$lib/{t1000,t1000_session_tests}|g" \
             -e "s|@@BOOTSTRAP@@|$lib/alloy_guest_host|g" \
             -e "s|@@ENGINE@@|$lib/alloy_guest_engine|g" \
             build/dist/packaging/alloy-guest.apparmor.in >build/t1000-ci-alloy-guest

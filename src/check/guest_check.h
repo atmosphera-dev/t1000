@@ -10,6 +10,7 @@
 #include "check/result.h"
 #include "core/task_queue.h"
 #include "engine/engine.h"
+#include "engine/landlock.h"
 
 namespace t1000 {
 
@@ -26,9 +27,6 @@ void StartGuestCheck(std::shared_ptr<TaskQueue> core,
                      const GuestCheckOptions& options,
                      const AbiStatus& abi,
                      std::function<void(const GuestCheckResult&)> done);
-
-// The kernel's Landlock ABI, or 0 if it does not offer Landlock.
-int ReadLandlockAbi();
 
 }  // namespace t1000
 

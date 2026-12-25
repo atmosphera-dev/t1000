@@ -4,6 +4,9 @@ find_package(GTest REQUIRED)
 include(GoogleTest)
 
 add_executable(t1000_core_tests
+  unit/ids_test.cc
+  unit/session_manager_test.cc
+  unit/session_manager_threads_test.cc
   unit/task_queue_test.cc
 )
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
@@ -51,3 +54,16 @@ set_tests_properties(integration.check PROPERTIES
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>"
   RUN_SERIAL ON
   TIMEOUT 900)
+
+add_executable(t1000_session_tests
+  integration/page_server.cc
+  integration/processes.cc
+  integration/session_test.cc
+)
+target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)
+t1000_enable_warnings(t1000_session_tests)
+t1000_use_runtime_layout(t1000_session_tests)
+gtest_discover_tests(t1000_session_tests
+  TEST_PREFIX integration.
+  DISCOVERY_TIMEOUT 60
+  PROPERTIES LABELS integration RUN_SERIAL ON TIMEOUT 900)

@@ -6,6 +6,7 @@
 #include <map>
 #include <utility>
 
+#include "engine/landlock.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/internal/cef_types.h"
 
@@ -302,6 +303,10 @@ std::shared_ptr<EngineSession> AlloyEngine::StartSession(
     std::weak_ptr<EngineSessionEvents> events) {
   auto session = std::make_shared<AlloySession>(core_, std::move(events));
   return session->Start(options) ? session : nullptr;
+}
+
+bool AlloyEngine::OffersWriteProtection() const {
+  return ReadLandlockAbi() >= kRequiredLandlockAbi;
 }
 
 }  // namespace t1000

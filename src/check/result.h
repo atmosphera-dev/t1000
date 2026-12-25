@@ -14,9 +14,6 @@
 
 namespace t1000 {
 
-// Alloy's write protection needs this Landlock ABI.
-inline constexpr int kRequiredLandlockAbi = 3;
-
 struct GuestCheckOptions {
   std::string url;  // Empty: start a session without opening a page.
   bool allow_unprotected = false;

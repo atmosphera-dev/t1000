@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The manager with real threads: several callers, the core thread, and an
+// engine whose events start on a thread of its own, as Alloy's do. Mostly for
+// the thread sanitizer.
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <future>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "core/task_queue.h"
+#include "session/session_manager.h"
+
+namespace t1000 {
+namespace {
+
+// Everything works at once.
+class QuickSession final : public EngineSession {
+ public:
+  QuickSession(std::shared_ptr<TaskQueue> core,
+               std::shared_ptr<TaskQueue> own_thread,
+               std::weak_ptr<EngineSessionEvents> events)
+      : core_(std::move(core)),
+        own_thread_(std::move(own_thread)),
+        events_(std::move(events)) {
+    Send([](auto& receiver) { receiver.OnPrepared({}, {}); });
+  }
+
+  bool Accept() override {
+    Send([](auto& receiver) { receiver.OnStateChanged("ACTIVE"); });
+    return true;
+  }
+  bool CreateView(EngineViewId view, int, int) override {
+    Send([view](auto& receiver) { receiver.OnViewReady(view); });
+    return true;
+  }
+  uint64_t Navigate(EngineViewId view, const std::string&) override {
+    const uint64_t request = ++requests_;
+    Send([view, request](auto& receiver) {
+      receiver.OnTitleChanged(view, request, "Title");
+      receiver.OnNavigationComplete(view, request, request, 200);
+    });
+    return request;
+  }
+  void CloseView(EngineViewId view) override {
+    Send([view](auto& receiver) { receiver.OnViewClosed(view, "closed"); });
+  }
+  void Close() override {
+    Send([](auto& receiver) { receiver.OnClosed("closed"); });
+  }
+  void Terminate() override {}
+
+ private:
+  void Send(std::function<void(EngineSessionEvents&)> event) {
+    own_thread_->Post([core = core_, events = events_, event] {
+      core->Post([events, event] {
+        if (const auto receiver = events.lock()) {
+          event(*receiver);
+        }
+      });
+    });
+  }
+
+  const std::shared_ptr<TaskQueue> core_;
+  const std::shared_ptr<TaskQueue> own_thread_;
+  const std::weak_ptr<EngineSessionEvents> events_;
+  uint64_t requests_ = 0;
+};
+
+class QuickEngine final : public Engine {
+ public:
+  explicit QuickEngine(std::shared_ptr<TaskQueue> core)
+      : core_(std::move(core)) {}
+  std::shared_ptr<EngineSession> StartSession(
+      const EngineSessionOptions&,
+      std::weak_ptr<EngineSessionEvents> events) override {
+    return std::make_shared<QuickSession>(core_, own_thread_.queue(),
+                                          std::move(events));
+  }
+  bool OffersWriteProtection() const override { return true; }
+
+ private:
+  const std::shared_ptr<TaskQueue> core_;
+  CoreThread own_thread_;
+};
+
+// Calls |method| with |arguments| and waits for the result.
+template <typename Result, typename... Parameters, typename... Arguments>
+Result Wait(SessionManager& manager,
+            void (SessionManager::*method)(Parameters...),
+            const Arguments&... arguments) {
+  std::promise<Result> result;
+  (manager.*method)(arguments..., [&result](const Result& value) {
+    result.set_value(value);
+  });
+  return result.get_future().get();
+}
+
+void ShutDown(SessionManager& manager) {
+  std::promise<void> done;
+  manager.Shutdown([&done] { done.set_value(); });
+  done.get_future().wait();
+}
+
+TEST(SessionManagerThreadsTest, ServesSeveralCallersAtOnce) {
+  constexpr int kCallers = 4;
+  constexpr int kRounds = 25;
+  CoreThread core;
+  SessionManager manager(core.queue(),
+                         std::make_shared<QuickEngine>(core.queue()));
+  int ended = 0;  // Only the core thread counts, so there is no lock.
+  manager.AddObserver([&ended](const SessionEvent& event) {
+    ended += event.kind == SessionEvent::Kind::kSessionEnded;
+  });
+  std::vector<std::thread> callers;
+  for (int caller = 0; caller < kCallers; ++caller) {
+    callers.emplace_back([&manager] {
+      for (int round = 0; round < kRounds; ++round) {
+        const auto session = Wait<OpenSessionResult>(
+            manager, &SessionManager::OpenSession, SessionOptions());
+        EXPECT_FALSE(session.error);
+        const auto tab = Wait<OpenTabResult>(manager, &SessionManager::OpenTab,
+                                             session.session, TabOptions());
+        EXPECT_FALSE(tab.error);
+        const auto page = Wait<NavigationResult>(
+            manager, &SessionManager::GoToUrl, tab.tab, "http://a/");
+        EXPECT_EQ(page.outcome, NavigationOutcome::kLoaded);
+        EXPECT_EQ(page.title, "Title");
+        manager.Touch(tab.tab);
+        Wait<std::vector<SessionInfo>>(manager, &SessionManager::ListSessions);
+        EXPECT_TRUE(Wait<CloseResult>(manager, &SessionManager::CloseSession,
+                                      session.session)
+                        .known);
+      }
+    });
+  }
+  for (std::thread& caller : callers) {
+    caller.join();
+  }
+  ShutDown(manager);
+  core.Stop();
+  EXPECT_EQ(ended, kCallers * kRounds);
+}
+
+TEST(SessionManagerThreadsTest, CompletesEveryCallWhenShutDownMeanwhile) {
+  constexpr int kCallers = 4;
+  constexpr int kSessions = 50;
+  std::atomic<int> completed = 0;
+  {
+    CoreThread core;
+    SessionManager manager(core.queue(),
+                           std::make_shared<QuickEngine>(core.queue()));
+    std::vector<std::thread> callers;
+    for (int caller = 0; caller < kCallers; ++caller) {
+      callers.emplace_back([&] {
+        for (int i = 0; i < kSessions; ++i) {
+          manager.OpenSession(
+              {}, [&completed](const OpenSessionResult&) { ++completed; });
+        }
+      });
+    }
+    ShutDown(manager);
+    for (std::thread& caller : callers) {
+      caller.join();
+    }
+    core.Stop();
+  }
+  EXPECT_EQ(completed, kCallers * kSessions);
+}
+
+TEST(SessionManagerThreadsTest, MayBeDestroyedWithSessionsOpen) {
+  CoreThread core;
+  {
+    SessionManager manager(core.queue(),
+                           std::make_shared<QuickEngine>(core.queue()));
+    Wait<OpenSessionResult>(manager, &SessionManager::OpenSession,
+                            SessionOptions());
+  }
+  core.Stop();
+}
+
+}  // namespace
+}  // namespace t1000
