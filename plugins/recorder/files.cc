@@ -5,7 +5,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
+#include <cstdio>
 #include <system_error>
 
 namespace t1000::recorder {
@@ -37,6 +39,43 @@ bool WriteAll(int fd, std::string_view bytes) {
     }
   }
   return true;
+}
+
+bool ReplaceFile(const std::string& path, std::string_view bytes) {
+  const std::string unfinished = path + ".new";
+  unlink(unfinished.c_str());
+  const OwnedFd file = CreatePrivateFile(unfinished);
+  if (!file) {
+    return false;
+  }
+  if (WriteAll(file.get(), bytes) &&
+      rename(unfinished.c_str(), path.c_str()) == 0) {
+    return true;
+  }
+  const int error = errno;
+  unlink(unfinished.c_str());
+  errno = error;
+  return false;
+}
+
+std::optional<std::string> ReadFile(const std::string& path) {
+  const OwnedFd file(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+  if (!file) {
+    return std::nullopt;
+  }
+  std::string bytes;
+  std::array<char, 64 * 1024> part;
+  while (true) {
+    const ssize_t size = read(file.get(), part.data(), part.size());
+    if (size == 0) {
+      return bytes;
+    }
+    if (size > 0) {
+      bytes.append(part.data(), static_cast<size_t>(size));
+    } else if (errno != EINTR) {
+      return std::nullopt;
+    }
+  }
 }
 
 }  // namespace t1000::recorder

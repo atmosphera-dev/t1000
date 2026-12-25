@@ -46,6 +46,38 @@ TEST(RecorderFilesTest, SaysWhenItCannotWrite) {
   EXPECT_EQ(errno, ENOSPC);
 }
 
+TEST(RecorderFilesTest, ReplacesAFileAsAWhole) {
+  const TemporaryFolder folder;
+  EXPECT_TRUE(ReplaceFile(folder / "a", "first"));
+  EXPECT_EQ(ModeOf(folder / "a"), 0600U);
+  EXPECT_EQ(ReadFile(folder / "a"), "first");
+  // One that was not completed is in the way.
+  EXPECT_TRUE(CreatePrivateFile(folder / "a.new"));
+  EXPECT_TRUE(ReplaceFile(folder / "a", "second"));
+  EXPECT_EQ(ReadFile(folder / "a"), "second");
+  EXPECT_FALSE(std::filesystem::exists(folder / "a.new"));
+}
+
+TEST(RecorderFilesTest, KeepsTheOldFileIfItCannotReplaceIt) {
+  const TemporaryFolder folder;
+  std::filesystem::create_directory(folder / "a");
+  EXPECT_FALSE(ReplaceFile(folder / "a", "text"));
+  EXPECT_EQ(errno, EISDIR);
+  EXPECT_TRUE(std::filesystem::is_directory(folder / "a"));
+  EXPECT_FALSE(std::filesystem::exists(folder / "a.new"));
+}
+
+TEST(RecorderFilesTest, ReadsAFileOfAnySize) {
+  const TemporaryFolder folder;
+  EXPECT_FALSE(ReadFile(folder / "a"));
+  EXPECT_EQ(errno, ENOENT);
+  EXPECT_FALSE(ReadFile(folder.path()));
+  std::string text(200'000, 'x');
+  text[100'000] = '\0';
+  EXPECT_TRUE(ReplaceFile(folder / "a", text));
+  EXPECT_EQ(ReadFile(folder / "a"), text);
+}
+
 TEST(RecorderFilesTest, ClosesAFileOnce) {
   const TemporaryFolder folder;
   OwnedFd first = CreatePrivateFile(folder / "a");

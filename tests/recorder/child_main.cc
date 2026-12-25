@@ -8,6 +8,12 @@
 // still       One picture, then nothing.
 // video-full  Like video, but files cannot be bigger than 300,000 bytes. Prints
 //             the problem and how many calls there were after it.
+// history     A step with a picture, again and again. Prints how many are
+//             written.
+// history-full  Steps until a file has 300,000 bytes and cannot get bigger,
+// five
+//             more, and the step "after" when it can. Prints the problem and
+//             how many steps were lost.
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -18,6 +24,7 @@
 #include <string>
 #include <thread>
 
+#include "history.h"
 #include "samples.h"
 #include "video.h"
 
@@ -84,6 +91,56 @@ int RecordToFullDisk(const std::string& folder) {
   return 0;
 }
 
+void WaitForSteps(const HistoryWriter& history, uint64_t number) {
+  while (history.status().steps + history.status().lost_lines < number) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+Step MakeStep(uint64_t number, const std::string& command) {
+  Step step;
+  step.start_us = static_cast<int64_t>(number);
+  step.command = command;
+  step.result = std::string(1000, 'x');
+  return step;
+}
+
+int WriteHistoryForEver(const std::string& folder) {
+  HistoryWriter history(folder);
+  for (uint64_t i = 1;; ++i) {
+    Step step = MakeStep(i, "step");
+    step.after = PaintNoise(i, 64, 48);
+    history.AddStep(step);
+    WaitForSteps(history, i);
+    std::cout << i << std::endl;
+  }
+}
+
+int WriteHistoryToFullDisk(const std::string& folder) {
+  std::signal(SIGXFSZ, SIG_IGN);
+  rlimit limit{};
+  getrlimit(RLIMIT_FSIZE, &limit);
+  const rlimit low = {300'000, limit.rlim_max};
+  setrlimit(RLIMIT_FSIZE, &low);
+  HistoryWriter history(folder);
+  uint64_t i = 0;
+  const auto add = [&](const std::string& command) {
+    history.AddStep(MakeStep(++i, command));
+    WaitForSteps(history, i);
+  };
+  while (!history.status().problem) {
+    add("step");
+  }
+  std::cout << *history.status().problem << std::endl;
+  for (int more = 0; more < 5; ++more) {
+    add("lost");
+  }
+  setrlimit(RLIMIT_FSIZE, &limit);
+  add("after");
+  std::cout << history.status().lost_lines << std::endl;
+  return 0;
+}
+
 }  // namespace
 }  // namespace t1000::recorder
 
@@ -99,7 +156,13 @@ int main(int argc, char** argv) {
     if (what == "video-full") {
       return t1000::recorder::RecordToFullDisk(argv[2]);
     }
+    if (what == "history") {
+      return t1000::recorder::WriteHistoryForEver(argv[2]);
+    }
+    if (what == "history-full") {
+      return t1000::recorder::WriteHistoryToFullDisk(argv[2]);
+    }
   }
-  std::cerr << "usage: t1000_recorder_child video|still|video-full FOLDER\n";
+  std::cerr << "usage: t1000_recorder_child WHAT FOLDER\n";
   return 2;
 }

@@ -7,15 +7,19 @@ pkg_check_modules(T1000_FFMPEG REQUIRED IMPORTED_TARGET
 # Uses neither Alloy nor T1000's core, so the sanitizer build covers it.
 add_library(t1000_recorder STATIC
   files.cc
+  history.cc
+  index.cc
   input_queue.cc
   picture.cc
+  png.cc
   sound.cc
+  text_diff.cc
   video.cc
   webm_file.cc
 )
 target_include_directories(t1000_recorder PUBLIC .)
 target_link_libraries(t1000_recorder PUBLIC
-  PkgConfig::T1000_FFMPEG Threads::Threads)
+  nlohmann_json::nlohmann_json PkgConfig::T1000_FFMPEG Threads::Threads)
 # For the plugin.
 set_target_properties(t1000_recorder PROPERTIES POSITION_INDEPENDENT_CODE ON)
 t1000_enable_warnings(t1000_recorder)

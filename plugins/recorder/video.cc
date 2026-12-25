@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "video.h"
 
-#include <sys/resource.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <chrono>
 #include <utility>
+
+#include "priority.h"
 
 namespace t1000::recorder {
 namespace {
@@ -16,12 +15,6 @@ using Clock = std::chrono::steady_clock;
 
 // On a page that stands still, the last cluster would stay in memory.
 constexpr auto kFlushAfter = std::chrono::milliseconds(500);
-
-// The browser goes first when the machine is busy. On Linux this is for the
-// calling thread, and the encoder's threads inherit it.
-void LowerPriority() {
-  setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
-}
 
 }  // namespace
 

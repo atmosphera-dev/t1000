@@ -7,10 +7,14 @@ t1000_enable_warnings(t1000_recorder_child)
 add_executable(t1000_recorder_tests
   child.cc
   files_test.cc
+  history_test.cc
+  index_test.cc
   input_queue_test.cc
   picture_test.cc
+  png_test.cc
   read_video.cc
   sound_test.cc
+  text_diff_test.cc
   video_test.cc
 )
 target_link_libraries(t1000_recorder_tests PRIVATE

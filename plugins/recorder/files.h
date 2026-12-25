@@ -3,6 +3,7 @@
 #ifndef T1000_RECORDER_FILES_H_
 #define T1000_RECORDER_FILES_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,6 +38,14 @@ OwnedFd CreatePrivateFile(const std::string& path);
 
 // False, with errno set, if not all of it could be written.
 bool WriteAll(int fd, std::string_view bytes);
+
+// Writes a file for this user only and puts it at |path| when it is complete.
+// False, with errno set, if that did not work; the old file is still there
+// then.
+bool ReplaceFile(const std::string& path, std::string_view bytes);
+
+// Nothing, with errno set, if it cannot be read.
+std::optional<std::string> ReadFile(const std::string& path);
 
 }  // namespace t1000::recorder
 
