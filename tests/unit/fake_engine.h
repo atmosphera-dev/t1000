@@ -24,11 +24,14 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("accept");
     return accepts;
   }
-  bool CreateView(EngineViewId view, int width, int height) override {
-    calls.push_back("create " + std::to_string(width) + "x" +
-                    std::to_string(height));
+  bool CreateView(EngineViewId view,
+                  const ViewSize& size,
+                  std::shared_ptr<EngineViewStream> stream) override {
+    calls.push_back("create " + std::to_string(size.width) + "x" +
+                    std::to_string(size.height));
     if (creates_views) {
       views.push_back(view);
+      streams.push_back(std::move(stream));
     }
     return creates_views;
   }
@@ -45,6 +48,7 @@ class FakeEngineSession final : public EngineSession {
   void AnnounceClipboardChange() override {
     calls.push_back("clipboard changed");
   }
+  void RequestPage(EngineViewId) override { calls.push_back("request page"); }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
   std::shared_ptr<PageRequests> requests() const {
@@ -57,6 +61,7 @@ class FakeEngineSession final : public EngineSession {
   bool accepts_urls = true;
   std::vector<std::string> calls;
   std::vector<EngineViewId> views;  // In the order they were created.
+  std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
 
  private:
   const std::weak_ptr<EngineSessionEvents> events_;

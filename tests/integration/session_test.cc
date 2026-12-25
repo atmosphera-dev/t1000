@@ -4,219 +4,22 @@
 // The session manager with real Alloy guests. Run one test at a time: they
 // count the guest processes of this process.
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <chrono>
-#include <condition_variable>
-#include <future>
 #include <iostream>
+#include <map>
 #include <memory>
-#include <mutex>
-#include <optional>
 #include <string>
-#include <vector>
+#include <utility>
 
-#include "alloy/abi_check.h"
-#include "core/task_queue.h"
-#include "engine/alloy_engine.h"
 #include "notices.h"
-#include "page_server.h"
 #include "print_files.h"
-#include "print_types.h"
-#include "processes.h"
-#include "renderer_crash.h"
-#include "session/session_manager.h"
+#include "session_fixture.h"
 
 namespace t1000 {
 namespace {
 
 using std::chrono::seconds;
-
-// Only a stuck test waits this long.
-constexpr seconds kPatience{90};
-
-template <typename Result>
-class Pending {
- public:
-  auto Function() {
-    return [promise = promise_](const Result& result) {
-      promise->set_value(result);
-    };
-  }
-
-  // The result. A default one, and a failed test, if there is none in time.
-  Result Get() {
-    if (future_.wait_for(kPatience) != std::future_status::ready) {
-      ADD_FAILURE() << "no result";
-      return Result();
-    }
-    return future_.get();
-  }
-
- private:
-  std::shared_ptr<std::promise<Result>> promise_ =
-      std::make_shared<std::promise<Result>>();
-  std::future<Result> future_ = promise_->get_future();
-};
-
-class SessionTest : public testing::Test {
- protected:
-  void SetUp() override {
-    ASSERT_TRUE(CheckAlloyAbi().matches);
-    ASSERT_TRUE(Children().empty());
-    Start({});
-  }
-
-  void TearDown() override {
-    ShutDown();
-    // Alloy has reaped a session before it reports the end, so there is nothing
-    // to wait for.
-    for (const Process& left : Descendants(getpid())) {
-      ADD_FAILURE() << "left running: " << left.id << " " << left.command;
-    }
-  }
-
-  void Start(const SessionManagerOptions& options) {
-    ShutDown();
-    core_.emplace();
-    manager_.emplace(core_->queue(),
-                     std::make_shared<AlloyEngine>(core_->queue()), options);
-    manager_->AddObserver([this](const SessionEvent& event) {
-      std::lock_guard lock(mutex_);
-      events_.push_back(event);
-      changed_.notify_all();
-    });
-  }
-
-  void ShutDown() {
-    if (!manager_) {
-      return;
-    }
-    Pending<bool> done;
-    manager_->Shutdown([done = done.Function()] { done(true); });
-    EXPECT_TRUE(done.Get());
-    core_->Stop();
-    manager_.reset();
-    core_.reset();
-  }
-
-  Pending<OpenSessionResult> StartSession() {
-    Pending<OpenSessionResult> result;
-    manager_->OpenSession({}, result.Function());
-    return result;
-  }
-
-  // The handle, or "" and a failed test that says why.
-  std::string OpenSession() {
-    const OpenSessionResult result = StartSession().Get();
-    if (result.error) {
-      ADD_FAILURE() << DescribeFailure(result);
-      return "";
-    }
-    EXPECT_EQ(result.protection.filesystem, kWriteProtection);
-    return result.session;
-  }
-
-  // See "Known problem" in docs/DEVELOPMENT.md.
-  static bool IsKnownStartFailure(const OpenSessionResult& result) {
-    return result.error == OpenSessionError::kFailed &&
-           result.engine_reason == "failed" &&
-           result.protection.filesystem.empty();
-  }
-
-  static std::string DescribeFailure(const OpenSessionResult& result) {
-    return std::string(IsKnownStartFailure(result)
-                           ? "KNOWN ALLOY START FAILURE"
-                           : "the session did not start") +
-           ": error " + testing::PrintToString(*result.error) +
-           ", engine reason \"" + result.engine_reason + "\", protection \"" +
-           result.protection.filesystem + "\"";
-  }
-
-  std::string OpenTab(const std::string& session) {
-    Pending<OpenTabResult> result;
-    manager_->OpenTab(session, {}, result.Function());
-    const OpenTabResult tab = result.Get();
-    EXPECT_FALSE(tab.error);
-    return tab.tab;
-  }
-
-  Pending<NavigationResult> StartGoingTo(const std::string& tab,
-                                         const std::string& path) {
-    Pending<NavigationResult> result;
-    manager_->GoToUrl(tab, server_.Url(path), result.Function());
-    return result;
-  }
-
-  NavigationResult GoTo(const std::string& tab, const std::string& path) {
-    return StartGoingTo(tab, path).Get();
-  }
-
-  void ExpectLoads(const std::string& tab,
-                   const std::string& path,
-                   const std::string& title) {
-    const NavigationResult result = GoTo(tab, path);
-    EXPECT_TRUE(EndedAs(result, NavigationOutcome::kLoaded)) << path;
-    EXPECT_EQ(result.status, 200) << path;
-    EXPECT_EQ(result.title, title) << path;
-    EXPECT_NE(result.document, 0u) << path;
-  }
-
-  // |result| is that of a request in |tab| that met the end of the renderer.
-  void ExpectCrash(const std::string& tab,
-                   const NavigationResult& result,
-                   bool may_load) {
-    std::cout << "at the crash: " << testing::PrintToString(result)
-              << std::endl;
-    EXPECT_TRUE(EndedAsOneOf(
-        result, OutcomesAtRendererCrash(CheckAlloyAbi().actual, may_load)));
-    if (result.outcome == NavigationOutcome::kCrashed) {
-      EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
-    }
-  }
-
-  CloseResult CloseSession(const std::string& session) {
-    Pending<CloseResult> result;
-    manager_->CloseSession(session, result.Function());
-    return result.Get();
-  }
-
-  CloseResult CloseTab(const std::string& tab) {
-    Pending<CloseResult> result;
-    manager_->CloseTab(tab, result.Function());
-    return result.Get();
-  }
-
-  // The first event of this kind. A default one, and a failed test, if there is
-  // none in time.
-  SessionEvent WaitForEvent(SessionEvent::Kind kind) {
-    std::unique_lock lock(mutex_);
-    SessionEvent found;
-    const bool seen = changed_.wait_for(lock, kPatience, [&] {
-      for (const SessionEvent& event : events_) {
-        if (event.kind == kind) {
-          found = event;
-          return true;
-        }
-      }
-      return false;
-    });
-    EXPECT_TRUE(seen) << "no event";
-    return found;
-  }
-
-  size_t EventCount() {
-    std::lock_guard lock(mutex_);
-    return events_.size();
-  }
-
-  PageServer server_;
-  std::mutex mutex_;
-  std::condition_variable changed_;
-  std::vector<SessionEvent> events_;  // Guarded by |mutex_|.
-  std::optional<CoreThread> core_;
-  std::optional<SessionManager> manager_;
-};
 
 TEST_F(SessionTest, TwoSessionsWithTwoTabsEachLoadPages) {
   for (const std::string name : {"one", "two"}) {
@@ -555,9 +358,8 @@ TEST_F(SessionTest, LeavesNothingBehindAfterTwentyRounds) {
     EXPECT_TRUE(Children().empty()) << "round " << round;
   }
   EXPECT_LE(known_failures, 1);
-  std::cout << "files before " << files << ", after " << OpenFileCount()
-            << std::endl;
-  EXPECT_EQ(OpenFileCount(), files);
+  EXPECT_TRUE(OpenFilesReturnTo(files))
+      << "files before " << files << ", after " << OpenFileCount();
 }
 
 }  // namespace

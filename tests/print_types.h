@@ -58,6 +58,24 @@ inline void PrintTo(NavigationOutcome outcome, std::ostream* out) {
   }
 }
 
+inline void PrintTo(PageError error, std::ostream* out) {
+  switch (error) {
+    T1000_PRINT_NAME(PageError, kUnknownTab);
+    T1000_PRINT_NAME(PageError, kNotReady);
+    T1000_PRINT_NAME(PageError, kClosed);
+    T1000_PRINT_NAME(PageError, kUnknownReference);
+    T1000_PRINT_NAME(PageError, kStaleReference);
+  }
+}
+
+inline void PrintTo(PictureError error, std::ostream* out) {
+  switch (error) {
+    T1000_PRINT_NAME(PictureError, kUnknownTab);
+    T1000_PRINT_NAME(PictureError, kNotReady);
+    T1000_PRINT_NAME(PictureError, kClosed);
+  }
+}
+
 inline void PrintTo(LifeState state, std::ostream* out) {
   switch (state) {
     T1000_PRINT_NAME(LifeState, kStarting);

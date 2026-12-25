@@ -26,6 +26,15 @@ add_library(t1000_core STATIC
   src/files/downloads.cc
   src/files/picked_files.cc
   src/files/session_files.cc
+  src/page/bounds.cc
+  src/page/refs.cc
+  src/page/roles.cc
+  src/page/snapshot.cc
+  src/page/text.cc
+  src/page/tree.cc
+  src/engine/view_geometry.cc
+  src/feed/picture.cc
+  src/feed/tab_feed.cc
   src/session/ids.cc
   src/session/session_manager.cc
 )
@@ -55,6 +64,7 @@ add_library(t1000_app STATIC
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
   src/engine/alloy_page_requests.cc
+  src/engine/alloy_page_update.cc
   src/engine/landlock.cc
 )
 target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)

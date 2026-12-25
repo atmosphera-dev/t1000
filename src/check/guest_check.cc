@@ -15,8 +15,7 @@ namespace t1000 {
 namespace {
 
 constexpr EngineViewId kView = 1;
-constexpr int kViewWidth = 1280;
-constexpr int kViewHeight = 800;
+constexpr ViewSize kViewSize{1280, 800};
 
 // How long to wait for the final event after Terminate().
 constexpr std::chrono::seconds kTerminateWait{10};
@@ -86,7 +85,7 @@ class GuestCheck final : public EngineSessionEvents,
     result_.session.active = true;
     if (!result_.navigation) {
       FinishWork();
-    } else if (!session_->CreateView(kView, kViewWidth, kViewHeight)) {
+    } else if (!session_->CreateView(kView, kViewSize, nullptr)) {
       FailView();
     }
   }

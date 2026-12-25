@@ -56,6 +56,30 @@ class SessionManager {
   void GetFiles(const std::string& session,
                 std::function<void(const std::shared_ptr<SessionFiles>&)> done);
 
+  // The page as text, with references to its elements. Waits a moment for a
+  // page that has just loaded or changed its size, but not for one that is
+  // still loading.
+  void ReadPage(const std::string& tab,
+                const ReadPageOptions& options,
+                std::function<void(const ReadPageResult&)> done);
+
+  // Where the element is that |ref| from ReadPage() stands for.
+  void LocateElement(const std::string& tab,
+                     const std::string& ref,
+                     std::function<void(const LocateResult&)> done);
+
+  // Completes at once with the latest picture if it is as wished, otherwise
+  // when there is one. A tab has none before its first page, and gets no fresh
+  // one after a crash until it goes to another page.
+  void LatestPicture(const std::string& tab,
+                     const PictureWish& wish,
+                     std::function<void(const PictureResult&)> done);
+
+  // To follow a tab's pictures. Null if there is no such open tab. The feed may
+  // be kept, also when the tab has ended.
+  void GetFeed(const std::string& tab,
+               std::function<void(const std::shared_ptr<TabFeed>&)> done);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to

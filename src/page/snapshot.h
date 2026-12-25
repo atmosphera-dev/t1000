@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_PAGE_SNAPSHOT_H_
+#define T1000_PAGE_SNAPSHOT_H_
+
+#include <cstddef>
+#include <string>
+
+#include "page/refs.h"
+#include "page/tree.h"
+
+namespace t1000 {
+
+struct SnapshotOptions {
+  // Only what one can act on, as a flat list.
+  bool interactive_only = false;
+  // Leaves out what is nested deeper. 1 is just the outermost elements, 0 means
+  // no limit.
+  size_t max_depth = 0;
+  // Of everything below the header.
+  size_t max_characters = 30000;
+};
+
+// What a snapshot says about the tab.
+struct SnapshotHeader {
+  std::string title;
+  std::string tab;
+  bool loading = false;
+};
+
+// The page, or just the element |root| if it is set, as text for an agent:
+//
+//   Page: "Orders"
+//   Tab: t-0123, viewport 1280x800, scrolled down 0 of 3000
+//
+//   - heading "Orders" [ref=e1] [level=1]
+//   - list
+//     - link "Home" [ref=e2]
+//     - listitem: Some text
+//   - textbox "Email" [ref=e3] [required]: "a@b.c"
+//
+// One line per element, two spaces per level. In quotes: its name, and after a
+// colon its value. Without quotes: text on the page. Every line about the page
+// starts with a dash; the others are ours.
+//
+// Elements that are told get a reference from |refs| if one can act on them or
+// scroll them, and so do headings and landmarks.
+std::string DescribePage(const PageTree& tree,
+                         const NodePlace& root,
+                         const SnapshotHeader& header,
+                         const SnapshotOptions& options,
+                         ElementRefs& refs);
+
+}  // namespace t1000
+
+#endif  // T1000_PAGE_SNAPSHOT_H_

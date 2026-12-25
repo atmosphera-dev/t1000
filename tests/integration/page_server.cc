@@ -77,6 +77,15 @@ std::string Page(const std::string& title, const std::string& script = "") {
          "</script><p>Hello";
 }
 
+std::string QuartersPage() {
+  return "<!doctype html><title>quarters</title><style>"
+         "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
+         "<div style='background:rgb(200,30,60)'></div>"
+         "<div style='background:rgb(20,160,70)'></div>"
+         "<div style='background:rgb(40,80,220)'></div>"
+         "<div style='background:rgb(250,210,10)'></div>";
+}
+
 void SendAll(int connection, const std::string& text) {
   size_t sent = 0;
   while (sent < text.size()) {
@@ -120,6 +129,17 @@ std::string PageServer::Url(const std::string& path) const {
   return "http://localhost:" + std::to_string(port_) + path;
 }
 
+void PageServer::SetPage(const std::string& path, const std::string& html) {
+  std::lock_guard lock(mutex_);
+  pages_[path] = html;
+}
+
+std::string PageServer::PageAt(const std::string& path) {
+  std::lock_guard lock(mutex_);
+  const auto found = pages_.find(path);
+  return found == pages_.end() ? "" : found->second;
+}
+
 bool PageServer::WaitForHeldRequest() {
   std::unique_lock lock(mutex_);
   return changed_.wait_for(lock, kPatience, [this] { return held_; });
@@ -139,11 +159,6 @@ std::string PageServer::FileContent(size_t size) {
   return content;
 }
 
-void PageServer::SetPage(const std::string& path, const std::string& html) {
-  std::lock_guard lock(mutex_);
-  pages_[path] = html;
-}
-
 std::vector<std::string> PageServer::Uploads() {
   std::lock_guard lock(mutex_);
   return uploads_;
@@ -156,6 +171,16 @@ std::string PageServer::Response(const std::string& path,
   std::string body;
   if (path.starts_with("/page/")) {
     body = Page(path.substr(6));
+  } else if (path == "/quarters") {
+    body = QuartersPage();
+  } else if (path.starts_with("/color/")) {
+    body = Page(path.substr(7)) + "<style>body{background:" + path.substr(7) +
+           "}</style>";
+  } else if (path == "/animated") {
+    body = Page("animated",
+                "let n=0;const step=()=>{n=(n+1)%200;document.documentElement"
+                ".style.background=`rgb(${n},0,0)`;requestAnimationFrame(step)"
+                "};step()");
   } else if (path == "/empty") {
     status = "204 No Content";
   } else if (path == "/held") {
@@ -171,11 +196,8 @@ std::string PageServer::Response(const std::string& path,
     std::lock_guard lock(mutex_);
     uploads_.push_back(BodyOf(request));
   } else {
-    std::lock_guard lock(mutex_);
-    const auto page = pages_.find(path);
-    if (page != pages_.end()) {
-      body = page->second;
-    } else {
+    body = PageAt(path);
+    if (body.empty()) {
       status = "404 Not Found";
       body = Page("missing");
     }
