@@ -181,6 +181,7 @@ class PictureStreamTest : public testing::Test {
       }
     };
     host.period = [this] { return period_; };
+    host.ask = [this](const FeedPicture&) { return answer_; };
     host.has_room = [this] { return has_room_; };
     host.sent = [this](uint64_t number, const PictureSize&) { sent_ = number; };
     host.dropped = [this] { ++dropped_; };
@@ -214,6 +215,7 @@ class PictureStreamTest : public testing::Test {
       std::make_shared<TaskQueue>(clock_.AsClock());
   const std::shared_ptr<TabFeed> feed_ = std::make_shared<TabFeed>("t");
   std::optional<uint64_t> period_ = 0;
+  PictureAnswer answer_ = PictureAnswer::kShow;
   bool has_room_ = true;
   bool local_ = false;
   std::shared_ptr<PictureStream> stream_;
@@ -325,6 +327,7 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   PictureStream::Host host;
   host.send = [this](const ApiMessage&) { got_.push_back("sent"); };
   host.period = [this] { return period_; };
+  host.ask = [this](const FeedPicture&) { return answer_; };
   host.has_room = [] { return true; };
   host.sent = [](uint64_t, const PictureSize&) {};
   host.dropped = [this] { ++dropped_; };
@@ -337,13 +340,38 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   queue_->RunDue();
   EXPECT_EQ(Got(), Lines{});
   EXPECT_EQ(dropped_, 1);
-  // Over again. The page is still the same, so its picture may be seen now.
+  // Over again, and the client may have the picture.
   period_ = 2;
   Pass(milliseconds(100));
   stream_->Continue();
   slow->RunDue();
   queue_->RunDue();
   EXPECT_EQ(Got(), (Lines{"sent", "sent"}));
+}
+
+TEST_F(PictureStreamTest, WaitsForThePictureAfterAPrivateOne) {
+  answer_ = PictureAnswer::kPrivate;
+  Draw(20);
+  Start();
+  answer_ = PictureAnswer::kShow;
+  Pass(std::chrono::seconds(1));
+  stream_->Continue();
+  queue_->RunDue();
+  EXPECT_EQ(Got(), Lines{});
+  EXPECT_FALSE(stream_->IsMaking());
+  Draw(21);
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 21", "picture 1 of 21"}));
+}
+
+TEST_F(PictureStreamTest, AsksAgainForAPictureOfWhichNobodyKnowsYet) {
+  answer_ = PictureAnswer::kNotYetKnown;
+  Draw(20);
+  Start();
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(Got(), Lines{});
+  answer_ = PictureAnswer::kShow;
+  Pass(milliseconds(50));
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 20", "picture 1 of 20"}));
 }
 
 // Nobody can open a file as long as this lives.

@@ -68,6 +68,7 @@ class TestSession final : public EngineSession {
   void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
+  void StartClock(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
   void Close() override {
     journal_.Add("close");

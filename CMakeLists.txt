@@ -70,6 +70,7 @@ add_library(t1000_core STATIC
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/engine/session_clock.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
@@ -109,6 +110,7 @@ add_library(t1000_core STATIC
   src/session/page_settled.cc
   src/session/session_manager.cc
   src/session/sharing.cc
+  src/session/shown_pictures.cc
   src/session/told_events.cc
   src/session/waiting.cc
 )

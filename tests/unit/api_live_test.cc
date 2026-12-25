@@ -170,6 +170,10 @@ TEST_F(LiveTabsTest, OnlyPeopleSeeUnderABlindfold) {
   EXPECT_EQ(Do(claude, "pictures.subscribe", {{"tab", tab_}}).code(),
             "blindfolded");
   Blindfold(false, kPerson);
+  EXPECT_EQ(Said(kAgent), Lines{}) << "it was drawn under the blindfold";
+  EXPECT_EQ(Asked("describe again"), 1) << "or nothing new might ever come";
+  Pass(std::chrono::milliseconds(1));
+  DrawLater();
   EXPECT_EQ(Said(kAgent), Lines{"picture"});
 }
 
@@ -183,6 +187,55 @@ TEST_F(LiveTabsTest, GivingBackEndsTheBlindfoldForWhoWatches) {
   DrawLater();
   EXPECT_EQ(Said(kAgent), Lines{});
   CallAs(kPerson, "help.give-back", {{"session", session_}});
+  EXPECT_EQ(Said(kAgent), Lines{});
+  Pass(std::chrono::milliseconds(1));
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, AnAgentThatComesLaterGetsNoPrivatePictureEither) {
+  OpenTab();
+  GoTo("A page");
+  Blindfold(true);
+  DrawLater();
+  Blindfold(false);
+  Pass(std::chrono::minutes(5));
+  Watch(Client(kAgent));
+  EXPECT_EQ(Said(kAgent), Lines{});
+  // People see it: for them there was no blindfold.
+  Watch(Client(kPerson));
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, APictureThatComesLateIsStillPrivate) {
+  OpenTab();
+  GoTo("A page");
+  Watch(Client(kAgent));
+  Blindfold(true);
+  Blindfold(false);
+  Pass(std::chrono::milliseconds(10));
+  Draw(1280, 800, 1, 0, std::chrono::milliseconds(20));
+  EXPECT_EQ(Said(kAgent), Lines{});
+  Draw(1280, 800, 1, 0, std::chrono::milliseconds(5));
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, WaitsUntilTheEngineKnowsWhenAPictureWasDrawn) {
+  OpenTab();
+  GoTo("A page");
+  session_clock_ = std::make_shared<SessionClock>();
+  Watch(Client(kAgent));
+  Blindfold(true);
+  Blindfold(false);
+  EXPECT_EQ(Asked("start clock"), 0) << "nothing depends on it yet";
+  Pass(std::chrono::seconds(1));
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{});
+  EXPECT_GT(Asked("start clock"), 0);
+  session_clock_->Set(0, 0);
+  Pass(std::chrono::seconds(1));
   EXPECT_EQ(Said(kAgent), Lines{"picture"});
 }
 

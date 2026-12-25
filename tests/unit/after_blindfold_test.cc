@@ -397,6 +397,34 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearOfTheEndOfAHiddenPopup) {
   EXPECT_TRUE(ended(7));
 }
 
+TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
+  Blindfold(true);
+  Pass(std::chrono::seconds(1));
+  Draw(300, 200);
+  Blindfold(false);
+  const CallAnswer answer = Ask("page.screenshot", {{"tab", tab_}});
+  const CallAnswer person = CallAs(kPerson, "page.screenshot", {{"tab", tab_}});
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(person.value()["pixels"], "300x200");
+  EXPECT_FALSE(answer);
+  EXPECT_GT(Asked("describe again"), 0);
+  Draw(400, 300);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(answer.value()["pixels"], "400x300");
+}
+
+TEST_F(AfterBlindfoldTest, AScreenshotThatNeverComesSaysSo) {
+  Blindfold(true);
+  Draw(300, 200);
+  Blindfold(false);
+  const CallAnswer answer = Ask("page.screenshot", {{"tab", tab_}});
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(answer.code(), "no-picture");
+  const long asked = Asked("describe again");
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(Asked("describe again"), asked) << "nobody waits any more";
+}
+
 TEST_F(AfterBlindfoldTest, TheListOfSessionsHasNoTitleOfAPageOfThatTime) {
   const auto title = [this](const Caller& caller) {
     return CallAs(caller, "session.list")

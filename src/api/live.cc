@@ -237,7 +237,7 @@ void LiveTabs::Watch(const LiveClient& client,
   const uint64_t id = ++last_subscription_;
   const auto stream = std::make_shared<PictureStream>(
       services_.core, background_, feed, options, client.local, id,
-      HostFor(client, session, id));
+      HostFor(client, session, options.tab, id));
   Subscription& subscription = known->subscriptions[id];
   subscription.tab = options.tab;
   subscription.session = session;
@@ -250,6 +250,7 @@ void LiveTabs::Watch(const LiveClient& client,
 
 PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
                                       const std::string& session,
+                                      const std::string& tab,
                                       uint64_t id) {
   const std::string label = client.caller.label;
   PictureStream::Host host;
@@ -262,6 +263,10 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
     return services_.sharing->Check(caller, session, SessionUse::kSee)
                ? std::nullopt
                : std::optional(services_.sharing->Period(session));
+  };
+  host.ask = [this, caller = client.caller, session,
+              tab](const FeedPicture& picture) {
+    return services_.shown->Ask(caller, session, tab, picture);
   };
   host.has_room = [this, label] {
     const Client* const holder = Find(label);

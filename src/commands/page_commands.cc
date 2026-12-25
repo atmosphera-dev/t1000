@@ -62,6 +62,35 @@ CommandDefinition ReadCommand(const SessionServices& services) {
   return command;
 }
 
+using PictureDone = std::function<void(const std::optional<FeedPicture>&)>;
+
+struct Viewer {
+  Caller caller;
+  std::string session;
+  std::string tab;
+};
+
+// Calls |*done| with a picture that |viewer| may see, once the page has
+// settled, or with nothing when the tab ends. Stops when |*done| is null.
+void WhenSettledFor(const SessionServices& services,
+                    const Viewer& viewer,
+                    const std::shared_ptr<TabFeed>& feed,
+                    const std::shared_ptr<PictureDone>& done) {
+  WhenSettled(
+      services.core, feed, {}, [=](const std::optional<FeedPicture>& picture) {
+        const PictureDone take = *done;
+        if (!take) {
+          return;
+        }
+        if (picture &&
+            services.shown->Ask(viewer.caller, viewer.session, viewer.tab,
+                                *picture) != PictureAnswer::kShow) {
+          return WhenSettledFor(services, viewer, feed, done);
+        }
+        take(picture);
+      });
+}
+
 CommandDefinition ScreenshotCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "page.screenshot";
@@ -91,11 +120,11 @@ CommandDefinition ScreenshotCommand(const SessionServices& services) {
     options.max_side = call.parameters.value("max_side", 0);
     const std::string tab = call.parameters["tab"];
     const std::string ref = call.parameters.value("ref", "");
+    const Viewer viewer{call.caller, call.session, tab};
     // A new tab shows nothing, and a crashed one nothing new.
     const auto limit = services.core->PostDelayed(
         kPictureLimit, [reply] { reply(NoPicture()); });
-    const auto done = std::make_shared<
-        std::function<void(const std::optional<FeedPicture>&)>>();
+    const auto done = std::make_shared<PictureDone>();
     // The feed may keep its part of this until there is a picture.
     call.at_end([core = services.core, limit, done] {
       if (limit) {
@@ -119,16 +148,11 @@ CommandDefinition ScreenshotCommand(const SessionServices& services) {
       // Only now: until the page has settled, the element may move.
       WithArea(services, tab, ref, reply, make);
     };
-    services.manager->GetFeed(tab, [=](std::shared_ptr<TabFeed> feed) {
+    services.manager->GetFeed(tab, [=](const std::shared_ptr<TabFeed>& feed) {
       if (!feed) {
         return reply(TabNotOpen());
       }
-      WhenSettled(services.core, std::move(feed), {},
-                  [done](std::optional<FeedPicture> picture) {
-                    if (const auto take = *done) {
-                      take(picture);
-                    }
-                  });
+      WhenSettledFor(services, viewer, feed, done);
     });
   };
   return command;

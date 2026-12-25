@@ -101,6 +101,7 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
              const CommandDone& done);
   PictureStream::Host HostFor(const LiveClient& client,
                               const std::string& session,
+                              const std::string& tab,
                               uint64_t id);
   // "pictures.next" and the like.
   CommandResult HandlePictures(Client& client,

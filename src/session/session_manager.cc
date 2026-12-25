@@ -493,6 +493,20 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     Report(done, tab->feed);
   }
 
+  void StartClock(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->StartClock(tab->view);
+    }
+  }
+
+  void DrawAgain(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->DescribeAgain(tab->view);
+    }
+  }
+
   void CloseTab(const std::string& handle, CloseDone done) {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
@@ -1887,6 +1901,14 @@ void SessionManager::GetFeed(const std::string& tab, FeedDone done) {
   core_->Post([state = state_, tab, done = std::move(done)] {
     state->GetFeed(tab, done);
   });
+}
+
+void SessionManager::StartClock(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->StartClock(tab); });
+}
+
+void SessionManager::DrawAgain(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->DrawAgain(tab); });
 }
 
 void SessionManager::CloseTab(const std::string& tab, CloseDone done) {

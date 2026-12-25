@@ -16,6 +16,7 @@
 #include "commands/json.h"
 #include "core/task_queue.h"
 #include "feed/tab_feed.h"
+#include "session/shown_pictures.h"
 
 namespace t1000 {
 
@@ -74,6 +75,8 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
     std::function<void(ApiMessage)> send;
     // The period (see Sharing) if the client may see the tab now, or nothing.
     std::function<std::optional<uint64_t>()> period;
+    // Whether the client may have this picture, see ShownPictures.
+    std::function<PictureAnswer(const FeedPicture& picture)> ask;
     // The client has a picture less to look at, or it has one more.
     std::function<bool()> has_room;
     std::function<void(uint64_t number, const PictureSize& size)> sent;
@@ -105,6 +108,7 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
  private:
   // From now on the newest picture there is counts as new again.
   void Follow();
+  void ContinueIn(TaskQueue::Duration time);
   void End();
   void Make(FeedPicture picture, uint64_t period);
   void Made(const MadePicture& made, uint64_t period);
