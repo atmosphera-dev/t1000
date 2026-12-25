@@ -34,6 +34,11 @@ struct PageReader {
   std::optional<TaskQueue::TaskId> timer;
 };
 
+struct Follower {
+  PageFollower follow;
+  std::function<void(PageError)> ended;
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -53,6 +58,9 @@ struct Tab {
   // A page of which not all was described in time, so nobody waits for the rest
   // again.
   uint64_t incomplete_document = 0;
+  std::map<PageFollowerId, Follower> followers;
+  // Runs while somebody follows a page that is not known.
+  std::optional<TaskQueue::TaskId> follow_timer;
 };
 
 struct Session {
@@ -234,7 +242,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
           Report(done, DescribeTab(tab, options));
         },
         [this, done](PageError error) {
-          Report(done, ReadPageResult{error, ""});
+          Report(done, ReadPageResult{error, "", 0});
         });
   }
 
@@ -256,6 +264,25 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         [this, done](PageError error) {
           Report(done, LocateResult{error, {}, {}});
         });
+  }
+
+  void FollowPage(PageFollowerId id,
+                  const std::string& handle,
+                  PageFollower follow,
+                  std::function<void(PageError)> ended) {
+    const auto [session, tab] = FindTab(handle);
+    if (const auto error = WhyNoPage(handle, tab)) {
+      return ended(*error);
+    }
+    session->last_use = core_->Now();
+    tab->followers[id] = {std::move(follow), std::move(ended)};
+    ShowPage(*session, *tab);
+  }
+
+  void StopFollowing(const std::string& handle, PageFollowerId id) {
+    if (Tab* const tab = FindTab(handle).second) {
+      tab->followers.erase(id);
+    }
   }
 
   void CloseTab(const std::string& handle, CloseDone done) {
@@ -520,12 +547,18 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       Report(found->second, std::move(result));
       tab.requests.erase(found);
     }
-    if (status == kNavigationCrashed && tab.state == LifeState::kOpen) {
+    if (status != kNavigationAborted && tab.state == LifeState::kOpen) {
       SessionEvent event;
-      event.kind = SessionEvent::Kind::kTabCrashed;
+      event.kind = status == kNavigationCrashed
+                       ? SessionEvent::Kind::kTabCrashed
+                       : SessionEvent::Kind::kPageLoaded;
       event.session = session.handle;
       event.tab = tab.handle;
+      event.status = status;
       Announce(std::move(event));
+    }
+    if (status != kNavigationCrashed) {
+      ShowPage(session, tab);
     }
   }
 
@@ -545,7 +578,76 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
           reader.read(session, tab);
         }
       }
+      ShowPage(session, tab);
     }
+  }
+
+  static bool IsLoading(const Tab& tab) {
+    return !tab.requests.empty() ||
+           (tab.page.Root() && !tab.page.Root().frame->loaded);
+  }
+
+  // Shows the page to those who follow it, unless what is here is about an
+  // earlier one.
+  void ShowPage(Session& session, Tab& tab) {
+    if (tab.followers.empty()) {
+      return;
+    }
+    const bool known = IsPageKnown(tab);
+    if (!tab.page.stale() && tab.page.Root() &&
+        tab.page.document() >= tab.loaded_document) {
+      const PageView view{tab.page, tab.refs, known, IsLoading(tab)};
+      std::erase_if(tab.followers, [&view](const auto& follower) {
+        return follower.second.follow(view);
+      });
+    }
+    if (known || tab.followers.empty()) {
+      StopTimer(tab.follow_timer);
+    } else if (!tab.follow_timer) {
+      WaitForAllOfThePage(session, tab);
+    }
+  }
+
+  // After |page_limit| those who follow the page have to make do with what is
+  // known of it, like its readers.
+  void WaitForAllOfThePage(Session& session, Tab& tab) {
+    if (tab.page.stale() && !tab.page_requested) {
+      RequestPage(session, tab);
+    }
+    tab.follow_timer =
+        StartTimer(options_.page_limit, session.handle,
+                   [view = tab.view, document = tab.page.document()](
+                       State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found == late.tabs.end()) {
+                       return;
+                     }
+                     Tab& same = found->second;
+                     same.follow_timer.reset();
+                     // Another page gets the whole time again.
+                     if (same.page.Root() && same.page.document() == document) {
+                       same.incomplete_document = document;
+                     }
+                     state.ShowPage(late, same);
+                   });
+  }
+
+  // Nothing if |tab|, which |handle| leads to, is open.
+  std::optional<PageError> WhyNoPage(const std::string& handle,
+                                     const Tab* tab) const {
+    if (!tab) {
+      return ended_.contains(handle) ? PageError::kClosed
+                                     : PageError::kUnknownTab;
+    }
+    switch (tab->state) {
+      case LifeState::kStarting:
+        return PageError::kNotReady;
+      case LifeState::kOpen:
+        return std::nullopt;
+      case LifeState::kClosing:
+        break;
+    }
+    return PageError::kClosed;
   }
 
   // Whether what the engine has told about the page is all of it, as far as we
@@ -572,13 +674,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                 std::function<void(Session&, Tab&)> read,
                 std::function<void(PageError)> refuse) {
     const auto [session, tab] = FindTab(handle);
-    if (!tab) {
-      return refuse(ended_.contains(handle) ? PageError::kClosed
-                                            : PageError::kUnknownTab);
-    }
-    if (tab->state != LifeState::kOpen) {
-      return refuse(tab->state == LifeState::kStarting ? PageError::kNotReady
-                                                       : PageError::kClosed);
+    if (const auto error = WhyNoPage(handle, tab)) {
+      return refuse(*error);
     }
     session->last_use = core_->Now();
     if (IsPageKnown(*tab)) {
@@ -632,7 +729,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (!options.root.empty()) {
       const RefResult found = tab.refs.Resolve(tab.page, options.root);
       if (const auto error = ErrorOf(found.state)) {
-        return {error, ""};
+        return {error, "", 0};
       }
       root = found.place;
     }
@@ -641,10 +738,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       header.title = tab.title;
     }
     header.tab = tab.handle;
-    header.loading = !tab.requests.empty() ||
-                     (tab.page.Root() && !tab.page.Root().frame->loaded);
+    header.loading = IsLoading(tab);
     return {std::nullopt,
-            DescribePage(tab.page, root, header, options, tab.refs)};
+            DescribePage(tab.page, root, header, options, tab.refs),
+            tab.page.sequence()};
   }
 
   // Asks once. If the answer is no good either, somebody who wants to read the
@@ -656,6 +753,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     } else {
       RequestPage(session, tab);
     }
+    ShowPage(session, tab);  // Asks again after a while.
   }
 
   void RequestPage(Session& session, Tab& tab) {
@@ -705,6 +803,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (auto& [id, reader] : std::exchange(tab.readers, {})) {
       StopTimer(reader.timer);
       reader.refuse(PageError::kClosed);
+    }
+    StopTimer(tab.follow_timer);
+    for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
+      follower.ended(PageError::kClosed);
     }
   }
 
@@ -912,6 +1014,24 @@ void SessionManager::LocateElement(
   core_->Post([state = state_, tab, ref, done = std::move(done)] {
     state->LocateElement(tab, ref, done);
   });
+}
+
+PageFollowerId SessionManager::FollowPage(
+    const std::string& tab,
+    PageFollower follower,
+    std::function<void(PageError)> ended) {
+  const PageFollowerId id = state_->NewId();
+  core_->Post([state = state_, id, tab, follower = std::move(follower),
+               ended = std::move(ended)] {
+    state->FollowPage(id, tab, follower, ended);
+  });
+  return id;
+}
+
+void SessionManager::StopFollowing(const std::string& tab,
+                                   PageFollowerId follower) {
+  core_->Post(
+      [state = state_, tab, follower] { state->StopFollowing(tab, follower); });
 }
 
 void SessionManager::CloseTab(const std::string& tab, CloseDone done) {

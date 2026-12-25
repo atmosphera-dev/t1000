@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -560,19 +561,7 @@ class Writer {
   }
 
   bool empty() const { return text_.empty() && lines_cut_ == 0; }
-
- private:
-  static std::string Lines(size_t count, const std::string& what) {
-    return std::to_string(count) + " " + what + (count == 1 ? "" : "s");
-  }
-
-  size_t Count(const Items& items) const {
-    size_t count = 0;
-    for (const Item& item : items) {
-      count += (!options_.interactive_only || item.acts) + Count(item.inside);
-    }
-    return count;
-  }
+  const std::string& text() const { return text_; }
 
   void WriteLine(size_t depth, const Item& item) {
     // Once something is cut, so is all that follows: gaps would mislead.
@@ -593,6 +582,19 @@ class Writer {
     }
     written_ += size + 1;
     text_ += line + "\n";
+  }
+
+ private:
+  static std::string Lines(size_t count, const std::string& what) {
+    return std::to_string(count) + " " + what + (count == 1 ? "" : "s");
+  }
+
+  size_t Count(const Items& items) const {
+    size_t count = 0;
+    for (const Item& item : items) {
+      count += (!options_.interactive_only || item.acts) + Count(item.inside);
+    }
+    return count;
   }
 
   std::string ElementLine(const Item& item) {
@@ -685,6 +687,31 @@ std::string DescribeHeader(const PageTree& tree, const SnapshotHeader& header) {
   return text;
 }
 
+// The text of |query| must be squeezed.
+bool Fits(const Item& item, const ElementQuery& query) {
+  if (!query.role.empty() &&
+      query.role != (item.is_text ? "text" : item.role.word)) {
+    return false;
+  }
+  return item.name.find(query.text) != std::string::npos ||
+         item.text.find(query.text) != std::string::npos ||
+         (item.value &&
+          Squeeze(*item.value).find(query.text) != std::string::npos);
+}
+
+// The first one from the top, or null.
+const Item* FindItem(const Items& items, const ElementQuery& query) {
+  for (const Item& item : items) {
+    if (Fits(item, query)) {
+      return &item;
+    }
+    if (const Item* const inside = FindItem(item.inside, query)) {
+      return inside;
+    }
+  }
+  return nullptr;
+}
+
 // The reference of a frame means the root of the page inside, because that is
 // what scrolls. For anything else this is just |place|.
 NodePlace FrameAround(const PageTree& tree, const NodePlace& place) {
@@ -714,6 +741,40 @@ std::string DescribePage(const PageTree& tree,
                                      : "Nothing here.\n";
   }
   return text + std::move(writer).Finish(teller.too_deep());
+}
+
+std::string DescribeElement(const PageTree& tree,
+                            const NodePlace& element,
+                            ElementRefs& refs) {
+  const NodePlace asked = FrameAround(tree, element);
+  Teller teller(tree, asked);
+  // The whole page, for the root of the main frame.
+  const Items items =
+      asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
+  SnapshotOptions options;
+  options.max_characters = std::numeric_limits<size_t>::max() / 2;
+  Writer writer(options, asked, refs);
+  writer.Write(items);
+  return writer.text();
+}
+
+std::optional<FoundElement> FindElement(const PageTree& tree,
+                                        const ElementQuery& query,
+                                        ElementRefs& refs) {
+  if (!tree.Root()) {
+    return std::nullopt;
+  }
+  Teller teller(tree, {});
+  const Items items = teller.TellPage(tree.Root());
+  const Item* const found = FindItem(items, {query.role, Squeeze(query.text)});
+  if (!found) {
+    return std::nullopt;
+  }
+  const SnapshotOptions options;
+  Writer writer(options, {}, refs);
+  writer.WriteLine(0, *found);
+  return FoundElement{found->wants_ref ? refs.RefFor(found->place) : "",
+                      writer.text().substr(0, writer.text().find('\n'))};
 }
 
 }  // namespace t1000

@@ -161,9 +161,24 @@ TEST(DescribeForJournalTest, NamesTheEventsOfTheSessionManager) {
   EXPECT_TRUE(DescribeForJournal(event).always_visible);
 }
 
+TEST(DescribeForJournalTest, TellsHowALoadEnded) {
+  SessionEvent event;
+  event.tab = "t-1";
+  event.kind = SessionEvent::Kind::kPageLoaded;
+  event.status = 404;
+  EXPECT_EQ(DescribeForJournal(event).kind, "page.loaded");
+  EXPECT_EQ(DescribeForJournal(event).tab, "t-1");
+  EXPECT_EQ(DescribeForJournal(event).details.at("status"), "404");
+  EXPECT_FALSE(DescribeForJournal(event).always_visible);
+  event.status = -105;
+  EXPECT_EQ(DescribeForJournal(event).kind, "page.failed");
+  EXPECT_EQ(DescribeForJournal(event).details.at("error"), "-105");
+}
+
 TEST(DescribeForJournalTest, SaysWhySomethingEnded) {
   const auto reason = [](EndReason end) {
     SessionEvent event;
+    event.kind = SessionEvent::Kind::kTabEnded;
     event.reason = end;
     return DescribeForJournal(event).details.at("reason");
   };
@@ -193,12 +208,13 @@ TEST(KeepJournalsTest, WritesDownWhatTheManagerTells) {
                   [&](const OpenTabResult& opened) { tab = opened.tab; });
   queue->RunDue();
   events->OnViewReady(1);
+  events->OnNavigationComplete(1, 0, 3, 200);
   events->OnNavigationComplete(1, 0, 0, kNavigationCrashed);
   events->OnViewClosed(1, "closed");
   queue->RunDue();
 
   const JournalPage page = journals->Read(session, 0);
-  EXPECT_EQ(KindsOf(page), (Kinds{"tab.crashed", "tab.ended"}));
+  EXPECT_EQ(KindsOf(page), (Kinds{"page.loaded", "tab.crashed", "tab.ended"}));
   EXPECT_EQ(page.entries.at(0).event.tab, tab);
 
   events->OnClosed("failed");

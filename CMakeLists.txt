@@ -33,6 +33,7 @@ add_library(t1000_core STATIC
   src/session/journal_feed.cc
   src/session/session_manager.cc
   src/session/sharing.cc
+  src/session/waiting.cc
 )
 target_include_directories(t1000_core PUBLIC src)
 target_link_libraries(t1000_core PUBLIC Threads::Threads)

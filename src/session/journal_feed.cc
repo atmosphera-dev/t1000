@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "session/journal_feed.h"
 
+#include <string>
 #include <utility>
 
 namespace t1000 {
@@ -26,6 +27,12 @@ const char* NameOf(EndReason reason) {
 JournalEvent DescribeForJournal(const SessionEvent& event) {
   if (event.kind == SessionEvent::Kind::kTabCrashed) {
     return {"tab.crashed", event.tab, {}, true};
+  }
+  if (event.kind == SessionEvent::Kind::kPageLoaded) {
+    const std::string status = std::to_string(event.status);
+    return event.status < 0
+               ? JournalEvent{"page.failed", event.tab, {{"error", status}}}
+               : JournalEvent{"page.loaded", event.tab, {{"status", status}}};
   }
   return {event.kind == SessionEvent::Kind::kTabEnded ? "tab.ended"
                                                       : "session.ended",

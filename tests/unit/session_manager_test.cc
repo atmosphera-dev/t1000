@@ -1139,6 +1139,155 @@ TEST_F(PageReadingTest, AReaderLearnsThatTheTabHasEnded) {
   EXPECT_EQ(Read()->error, PageError::kUnknownTab);
 }
 
+TEST_F(PageReadingTest, NumbersTheStatesOfThePage) {
+  EXPECT_EQ(Read()->page_state, 0u);
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  const uint64_t state = Read()->page_state;
+  EXPECT_GT(state, 0u);
+  EXPECT_EQ(Read()->page_state, state);
+  Send(Page(2, 1, "Saved"));
+  EXPECT_GT(Read()->page_state, state);
+}
+
+// Following the page.
+
+class PageFollowingTest : public PageReadingTest {
+ protected:
+  PageFollowerId Follow() {
+    const PageFollowerId id = manager_->FollowPage(
+        tab_,
+        [this](const PageView& page) {
+          std::string state =
+              page.tree.Find(page.tree.Root().frame->id, 2).node->name;
+          state += page.known ? "" : " unknown";
+          state += page.loading ? " loading" : "";
+          seen_.push_back(state);
+          return state == last_;
+        },
+        [this](PageError error) {
+          EXPECT_FALSE(ended_);
+          ended_ = error;
+        });
+    Run();
+    return id;
+  }
+
+  std::string last_;  // Enough once this is seen.
+  Calls seen_;
+  std::optional<PageError> ended_;
+};
+
+TEST_F(PageFollowingTest, ShowsThePageNowAndAfterEachChange) {
+  last_ = "C";
+  Load(1);
+  Send(Page(1, 1, "A"));
+  Follow();
+  EXPECT_EQ(seen_, Calls{"A"});
+  Send(Page(2, 1, "B"));
+  Send(Page(3, 1, "C"));
+  Send(Page(4, 1, "D"));
+  EXPECT_EQ(seen_, (Calls{"A", "B", "C"})) << "it had seen enough";
+  CloseTab(tab_);
+  EXPECT_FALSE(ended_);
+}
+
+TEST_F(PageFollowingTest, DoesNotShowThePageBefore) {
+  Load(1);
+  Send(Page(1, 1, "A"));
+  Load(2);
+  Follow();
+  EXPECT_TRUE(seen_.empty());
+  Send(Page(2, 2, "B"));
+  EXPECT_EQ(seen_, Calls{"B"});
+}
+
+TEST_F(PageFollowingTest, SaysWhatIsNotAllOfThePage) {
+  Load(1);
+  PageUpdate early = Page(1, 1, "A");
+  early.frames[0].loaded = false;
+  Send(early);
+  Follow();
+  EXPECT_EQ(seen_, Calls{"A unknown loading"});
+  Pass(seconds(5));
+  EXPECT_EQ(seen_.back(), "A loading") << "there is no more to come";
+  Load(2);
+  early = Page(2, 2, "B");
+  early.frames[0].loaded = false;
+  Send(early);
+  EXPECT_EQ(seen_.back(), "B unknown loading");
+}
+
+TEST_F(PageFollowingTest, GivesAnotherPageTheWholeTimeAgain) {
+  Load(1);
+  PageUpdate early = Page(1, 1, "A");
+  early.frames[0].loaded = false;
+  Send(early);
+  Follow();
+  Pass(seconds(4));
+  Load(2);
+  early = Page(2, 2, "B");
+  early.frames[0].loaded = false;
+  Send(early);
+  Pass(seconds(4));
+  EXPECT_EQ(seen_.back(), "B unknown loading");
+  Pass(seconds(5));
+  EXPECT_EQ(seen_.back(), "B loading");
+}
+
+TEST_F(PageFollowingTest, AsksAgainForAPageThatGotLost) {
+  Load(1);
+  Send(Page(1, 1, "A"));
+  Follow();
+  for (int i = 0; i < 2; ++i) {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  }
+  const size_t calls = fake(0).calls.size();
+  Pass(seconds(5));
+  EXPECT_EQ(fake(0).calls.size(), calls + 1);
+  EXPECT_TRUE(Asked(0, "request page"));
+  EXPECT_EQ(seen_, Calls{"A"}) << "a stale page is not shown";
+  Send(Page(7, 1, "B"));
+  EXPECT_EQ(seen_, (Calls{"A", "B"}));
+}
+
+TEST_F(PageFollowingTest, EndsWithTheTab) {
+  Load(1);
+  Follow();
+  CloseTab(tab_);
+  EXPECT_EQ(ended_, PageError::kClosed);
+  ended_.reset();
+  Follow();
+  EXPECT_EQ(ended_, PageError::kClosed);
+  Pass(seconds(5));  // Its timer does nothing.
+}
+
+TEST_F(PageFollowingTest, CanBeStopped) {
+  Load(1);
+  Send(Page(1, 1, "A"));
+  manager_->StopFollowing(tab_, Follow());
+  Run();
+  Send(Page(2, 1, "B"));
+  EXPECT_EQ(seen_, Calls{"A"});
+}
+
+// Loads.
+
+TEST_F(PageReadingTest, TellsOfLoadsThatEndedWithAPageOrAnError) {
+  Load(1);
+  Complete(0, 1, 0, 2, 404);  // The page went there itself.
+  Complete(0, 1, 0, 0, -105);
+  Complete(0, 1, 0, 0, kNavigationAborted);
+  std::vector<int> loads;
+  for (const SessionEvent& event : events_) {
+    EXPECT_EQ(event.kind, SessionEvent::Kind::kPageLoaded);
+    EXPECT_EQ(event.session, session_);
+    EXPECT_EQ(event.tab, tab_);
+    loads.push_back(event.status);
+  }
+  EXPECT_EQ(loads, (std::vector<int>{200, 404, -105}));
+}
+
 TEST_F(PageReadingTest, ATabThatIsStillOpeningCannotBeRead) {
   StartTab(session_);
   tab_ = List().at(0).tabs.at(1).tab;
