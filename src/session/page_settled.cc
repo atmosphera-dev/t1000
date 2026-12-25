@@ -52,8 +52,20 @@ class Settling final : public std::enable_shared_from_this<Settling> {
     Stop(quiet_);
     if (done_) {
       quiet_ = core_->PostDelayed(
-          options_.quiet, [self = shared_from_this()] { self->Finish(); });
+          options_.quiet, [self = shared_from_this()] { self->QuietPassed(); });
     }
+  }
+
+  // The follower does not hear when the page begins to go away, only when there
+  // is something to show again. So if it is on its way, that starts a new quiet
+  // time, unless the limit comes first.
+  void QuietPassed() {
+    quiet_.reset();
+    manager_->HasLoadedPage(tab_, [self = shared_from_this()](bool loaded) {
+      if (loaded && !self->quiet_) {
+        self->Finish();
+      }
+    });
   }
 
   void Finish() {

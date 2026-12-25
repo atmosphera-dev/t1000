@@ -82,6 +82,10 @@ class SessionManager {
                      const std::string& ref,
                      std::function<void(const LocateResult&)> done);
 
+  // Whether the tab's page is here and not on its way to another one. |done| is
+  // called in the same task, so that nothing can happen in between.
+  void HasLoadedPage(const std::string& tab, std::function<void(bool)> done);
+
   // Shows |follower| the page as it is now and after every change, until it
   // returns true, on the core thread. There is nothing to show while the tab
   // has no page. It must not block, but may call or destroy the manager. If

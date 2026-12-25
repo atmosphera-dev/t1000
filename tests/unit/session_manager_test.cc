@@ -1152,6 +1152,28 @@ class PageReadingTest : public SessionManagerTest {
   uint64_t request_ = 0;
 };
 
+TEST_F(PageReadingTest, DoesNotTakeTheViewOfThePageBefore) {
+  const auto view = [this](uint64_t sequence, uint64_t document) {
+    PageUpdate update = Page(sequence, document, "Old");
+    update.frames[0].nodes[0].bounds = PageRect{0, 0, 100, 100};
+    return update;
+  };
+  Load(1);
+  Send(view(1, 1));
+  const auto first = Locate("");
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->bounds);
+  // Nothing comes of the next page.
+  Load(2);
+  const auto second = Locate("");
+  Pass(seconds(5));
+  ASSERT_TRUE(second);
+  EXPECT_FALSE(second->error);
+  EXPECT_FALSE(second->bounds);
+  Send(view(2, 2));
+  EXPECT_TRUE(Locate("")->bounds);
+}
+
 TEST_F(PageReadingTest, ANewTabHasNoPageYet) {
   const auto answer = Read();
   ASSERT_TRUE(answer);

@@ -12,7 +12,8 @@ build/dist/lib/t1000 serve
 ```
 
 Then add `t1000-mcp-stdio`, which finds the running T1000 by itself, also after a
-restart. The build puts it into `build/rust/release/`.
+restart. The build puts it into `build/rust/release/`, a Debug build into
+`build/rust/debug/`.
 
 | Client | How |
 |---|---|

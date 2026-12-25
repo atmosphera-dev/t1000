@@ -352,7 +352,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         handle,
         [this, ref, done](Session&, Tab& tab) {
           const RefResult found =
-              ref.empty() ? RefResult{RefState::kFound, tab.page.Root(), false}
+              ref.empty() ? RefResult{RefState::kFound, RootNow(tab), false}
                           : Resolve(tab, ref);
           LocateResult result;
           result.error = ErrorOf(found.state);
@@ -365,6 +365,11 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         [this, done](PageError error) {
           Report(done, LocateResult{error, {}, {}});
         });
+  }
+
+  bool HasLoadedPage(const std::string& handle) {
+    const Tab* const tab = FindTab(handle).second;
+    return tab && IsPageHere(*tab) && !IsLoading(*tab);
   }
 
   void FollowPage(PageFollowerId id,
@@ -1104,8 +1109,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   static bool IsLoading(const Tab& tab) {
-    return !tab.requests.empty() || (!IsPageBefore(tab) && tab.page.Root() &&
-                                     !tab.page.Root().frame->loaded);
+    const NodePlace root = RootNow(tab);
+    return !tab.requests.empty() || (root && !root.frame->loaded);
   }
 
   // Shows the page to those who follow it, unless what is here is about an
@@ -1187,6 +1192,11 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Whether all the engine has described is still a page before that one.
   static bool IsPageBefore(const Tab& tab) {
     return tab.page.document() < LatestPage(tab);
+  }
+
+  // The root of the page, or nothing if only a page before it is here.
+  static NodePlace RootNow(const Tab& tab) {
+    return IsPageBefore(tab) ? NodePlace() : tab.page.Root();
   }
 
   // Whether at least some of the page is here, as it is now.
@@ -1705,6 +1715,13 @@ void SessionManager::LocateElement(
     std::function<void(const LocateResult&)> done) {
   core_->Post([state = state_, tab, ref, done = std::move(done)] {
     state->LocateElement(tab, ref, done);
+  });
+}
+
+void SessionManager::HasLoadedPage(const std::string& tab,
+                                   std::function<void(bool)> done) {
+  core_->Post([state = state_, tab, done = std::move(done)] {
+    done(state->HasLoadedPage(tab));
   });
 }
 

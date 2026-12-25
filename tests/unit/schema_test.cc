@@ -141,6 +141,16 @@ TEST(FindParameterProblemTest, LooksIntoListsOfObjects) {
   EXPECT_EQ(problem(Json::array({1})),
             "The parameter \"" + name +
                 "\" is wrong in item 1: It must be an object.");
+  Json odd = schema;
+  odd["properties"][name]["items"] = *ParseJson(
+      R"({"type":"object","properties":{"":{"type":"string"}},
+          "required":[""],"additionalProperties":false})");
+  const auto missing =
+      FindParameterProblem(odd, {{name, Json::array({Json::object()})}});
+  ASSERT_TRUE(missing);
+  EXPECT_EQ(missing->message, "The parameter \"" + name +
+                                  "\" is wrong in item 1: The parameter \"\" "
+                                  "is missing.");
   Json given = {{name, Json::array({{{"name", "a"}, {"size", 2.0}}})}};
   MakeWholeNumbersIntegers(schema, given);
   EXPECT_TRUE(given[name][0]["size"].is_number_integer());

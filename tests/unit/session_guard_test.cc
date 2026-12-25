@@ -239,6 +239,10 @@ TEST_P(SessionGuardTest, TellsNothingIfABlindfoldStartsBeforeTheAnswer) {
   if (answer.code() == "none") {
     FinishWork();
   }
+  if (GetParam().page_use == PageUse::kSee) {
+    // Also without a secret in it that could be found, like a picture.
+    EXPECT_EQ(answer.code(), "blindfolded");
+  }
   EXPECT_FALSE(HasSecret(answer));
   EXPECT_FALSE(EmittedSecret(before));
 }
@@ -252,6 +256,9 @@ TEST_P(SessionGuardTest, TellsNothingOfABlindfoldThatIsOver) {
   const size_t before = emitted_.size();
   TurnOff();
   FinishWork();
+  if (GetParam().page_use == PageUse::kSee) {
+    EXPECT_EQ(answer.code(), "blindfolded");
+  }
   EXPECT_FALSE(HasSecret(answer));
   EXPECT_FALSE(EmittedSecret(before));
 }
@@ -260,6 +267,7 @@ TEST_P(SessionGuardTest, OnlyActionsWaitForAPersonWhoHelps) {
   services.sharing->AskForHelp(kAgent, session_, "Log in.");
   const CallAnswer answer = Ask(GetParam().name, Parameters());
   FinishWork();
+  ASSERT_TRUE(answer);
   EXPECT_EQ(answer.code() == "helping", GetParam().page_use == PageUse::kAct);
 }
 
