@@ -39,6 +39,7 @@ mod call;
 mod caller;
 mod glue;
 mod host;
+mod pictures;
 mod text;
 
 pub use call::Call;
@@ -46,6 +47,7 @@ pub use caller::{Audience, Caller, CallerKind};
 #[doc(hidden)]
 pub use glue::{Entry, entry};
 pub use host::{Host, HostError, Outcome};
+pub use pictures::{Notice, NoticeKind, Picture, Pictures, Pixels};
 pub use text::error_json;
 
 /// Why a plugin does not start. Any error or text can be turned into one with

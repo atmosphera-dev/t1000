@@ -206,7 +206,7 @@ typedef struct t1000_host_api {
    * Returns the table of an additional part of the host, or NULL if this T1000
    * does not have it. |id| names the part and its version, like "t1000.NAME/1".
    * A returned table stays valid until the process ends; its own documentation
-   * says what is in it. There is no such part yet.
+   * says what is in it. There is "t1000.pictures/0", see pictures.h.
    *
    * When: always, also in create().
    */

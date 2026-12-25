@@ -103,6 +103,8 @@ class Host {
     api_->log(host_, T1000_LOG_INFO, Borrow(message));
   }
 
+  // For the functions of an additional part.
+  t1000_host* handle() const noexcept { return host_; }
   const void* GetApi(std::string_view id) const noexcept {
     return api_->get_api(host_, Borrow(id));
   }

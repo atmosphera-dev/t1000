@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The C interface for T1000 plugins, made by bindgen from
-//! `include/t1000/plugin.h`. The comments there explain everything. Use the
+//! `include/t1000/plugin.h` and the headers of the additional parts beside it. The
+//! comments there explain everything. Use the
 //! crate `t1000-plugin` to write a plugin in safe Rust.
 #![no_std]
 #![allow(non_camel_case_types)]
@@ -50,6 +51,35 @@ mod tests {
         assert_eq!(offset_of!(t1000_plugin_api, on_event), 24);
         assert_eq!(offset_of!(t1000_plugin_api, on_command), 32);
         assert_eq!(offset_of!(t1000_plugin_api, get_extension), 40);
+
+        assert_eq!(size_of::<t1000_pixels>(), 24);
+        assert_eq!(offset_of!(t1000_pixels, data), 0);
+        assert_eq!(offset_of!(t1000_pixels, stride), 8);
+        assert_eq!(offset_of!(t1000_pixels, width), 16);
+        assert_eq!(offset_of!(t1000_pixels, height), 20);
+
+        assert_eq!(size_of::<t1000_picture>(), 72);
+        assert_eq!(offset_of!(t1000_picture, time_us), 0);
+        assert_eq!(offset_of!(t1000_picture, page), 8);
+        assert_eq!(offset_of!(t1000_picture, scale), 32);
+        assert_eq!(offset_of!(t1000_picture, list), 40);
+        assert_eq!(offset_of!(t1000_picture, list_x), 64);
+        assert_eq!(offset_of!(t1000_picture, list_y), 68);
+
+        assert_eq!(size_of::<t1000_picture_notice>(), 24);
+        assert_eq!(offset_of!(t1000_picture_notice, kind), 0);
+        assert_eq!(offset_of!(t1000_picture_notice, reserved), 4);
+        assert_eq!(offset_of!(t1000_picture_notice, time_us), 8);
+        assert_eq!(offset_of!(t1000_picture_notice, width), 16);
+        assert_eq!(offset_of!(t1000_picture_notice, height), 20);
+
+        assert_eq!(size_of::<t1000_pictures_api>(), 40);
+        assert_eq!(offset_of!(t1000_pictures_api, struct_size), 0);
+        assert_eq!(offset_of!(t1000_pictures_api, reserved), 4);
+        assert_eq!(offset_of!(t1000_pictures_api, follow), 8);
+        assert_eq!(offset_of!(t1000_pictures_api, unfollow), 16);
+        assert_eq!(offset_of!(t1000_pictures_api, take), 24);
+        assert_eq!(offset_of!(t1000_pictures_api, release), 32);
 
         assert_eq!(size_of::<t1000_entry>(), 56);
         assert_eq!(offset_of!(t1000_entry, struct_size), 0);

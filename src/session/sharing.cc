@@ -99,6 +99,7 @@ std::optional<SharingError> Sharing::TurnBlindfoldOn(
   ++session->period;
   ++changes_;
   session->blindfold_by_person = person;
+  TellOfBlindfold(handle, true);
   journals_->Add(handle, EventBy("blindfold.on", caller));
   return std::nullopt;
 }
@@ -317,7 +318,19 @@ void Sharing::LiftBlindfold(const std::string& handle,
   if (Blindfolded(session)) {
     ++session.period;
     ++changes_;
+    TellOfBlindfold(handle, false);
     journals_->Add(handle, EventBy("blindfold.off", caller));
+  }
+}
+
+void Sharing::ObserveBlindfolds(
+    std::function<void(const std::string&, bool)> observer) {
+  blindfolds_.push_back(std::move(observer));
+}
+
+void Sharing::TellOfBlindfold(const std::string& handle, bool on) const {
+  for (const auto& observer : blindfolds_) {
+    observer(handle, on);
   }
 }
 

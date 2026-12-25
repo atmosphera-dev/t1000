@@ -9,6 +9,8 @@
 #include <memory>
 #include <string>
 
+#include "engine/session_clock.h"
+
 namespace t1000 {
 
 enum class Surface {
@@ -23,7 +25,9 @@ struct PictureInfo {
   uint64_t generation = 0;
   uint64_t sequence = 0;         // Grows with every picture of the surface.
   uint64_t capture_time_us = 0;  // On the session's own clock.
-  int width = 0;                 // In pixels, like the height.
+  // For the same time on this machine's clock. Null if the engine has none.
+  std::shared_ptr<const SessionClock> clock = {};
+  int width = 0;  // In pixels, like the height.
   int height = 0;
   size_t stride = 0;  // Bytes from one row to the next.
   double scale = 1;   // Pixels for each CSS pixel.

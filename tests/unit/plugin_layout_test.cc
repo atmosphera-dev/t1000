@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <type_traits>
 
-#include "t1000/plugin.h"
+#include "t1000/pictures.h"
 
 namespace {
 

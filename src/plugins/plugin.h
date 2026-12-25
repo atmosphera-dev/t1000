@@ -18,6 +18,8 @@
 #include "commands/event_bus.h"
 #include "commands/registry.h"
 #include "plugins/delivery_queue.h"
+#include "plugins/tab_pictures.h"
+#include "t1000/pictures.h"
 #include "t1000/plugin.h"
 
 namespace t1000 {
@@ -56,7 +58,8 @@ class Plugin {
   Plugin(const t1000_entry& entry,
          std::string config,
          std::shared_ptr<CommandRegistry> registry,
-         LogSink log);
+         LogSink log,
+         std::shared_ptr<PictureSource> pictures = nullptr);
   Plugin(const Plugin&) = delete;
   Plugin& operator=(const Plugin&) = delete;
 
@@ -96,6 +99,13 @@ class Plugin {
                     uint64_t* number);
   t1000_status Cancel(uint64_t number);
   t1000_status Reply(uint64_t call, int32_t outcome, std::string_view json);
+  const void* GetApi(std::string_view id) const;
+  t1000_status Follow(std::string_view tab,
+                      t1000_on_picture on_notice,
+                      void* user_data,
+                      uint64_t* follower);
+  void Unfollow(uint64_t follower);
+  const t1000_picture* TakePicture(uint64_t follower);
 
  private:
   enum class State { kStarting, kRunning, kStopping, kStopped };
@@ -111,11 +121,17 @@ class Plugin {
 
   t1000_status Refuse(const std::string& function, const std::string& reason);
   void SetState(State state);
+  // On the core thread.
+  void DeliverNotice(uint64_t follower,
+                     t1000_on_picture on_notice,
+                     void* user_data,
+                     const PictureNotice& notice);
 
   const t1000_entry& entry_;
   const std::string id_;
   const std::string config_;
   const LogSink log_;
+  const bool has_pictures_;
   DeliveryQueue queue_{kMaxWaitingEvents};
   std::thread thread_;
   // Set by create(), before anything else can use them.
@@ -125,10 +141,15 @@ class Plugin {
   std::mutex mutex_;
   // Everything below is guarded by |mutex_|.
   State state_ = State::kStarting;
-  std::shared_ptr<CommandRegistry> registry_;  // Null once stopped.
+  // These are null once stopped, and the second one if there are none.
+  std::shared_ptr<CommandRegistry> registry_;
+  std::shared_ptr<PictureSource> pictures_;
   std::string error_;
   std::vector<std::string> prefixes_;
   std::map<uint64_t, CommandDone> unanswered_;
+  uint64_t last_follower_ = 0;
+  // Until their end has been told.
+  std::map<uint64_t, std::shared_ptr<PictureFollower>> followers_;
 };
 
 }  // namespace t1000

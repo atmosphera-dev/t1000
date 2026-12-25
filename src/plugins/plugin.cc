@@ -3,6 +3,7 @@
 #include "plugins/plugin.h"
 
 #include <algorithm>
+#include <cmath>
 #include <future>
 #include <utility>
 
@@ -26,7 +27,9 @@ const t1000_host_api kHostFunctions = {
     [](t1000_host* host, t1000_string message) noexcept {
       FromHandle(host).SetError(ToView(message));
     },
-    [](t1000_host*, t1000_string) noexcept -> const void* { return nullptr; },
+    [](t1000_host* host, t1000_string id) noexcept {
+      return FromHandle(host).GetApi(ToView(id));
+    },
     [](t1000_host* host, t1000_string prefix) noexcept {
       return FromHandle(host).Subscribe(ToView(prefix));
     },
@@ -58,6 +61,71 @@ const t1000_host_api kHostFunctions = {
       return FromHandle(host).Reply(call, outcome, ToView(json));
     },
 };
+
+// A picture as a plugin gets it, with what keeps its pixels.
+struct GivenPicture {
+  t1000_picture
+      picture;  // The first member, so that its address is this one's.
+  FeedPicture kept;
+};
+
+t1000_pixels PixelsOf(const Picture& picture) {
+  const PictureInfo& info = picture.info();
+  return {picture.pixels(), info.stride, info.width, info.height};
+}
+
+const t1000_picture* MakePicture(TimedPicture taken) {
+  auto given = std::make_unique<GivenPicture>();
+  given->kept = std::move(taken.picture);
+  const FeedPicture& kept = given->kept;
+  const double scale = kept.page->info().scale;
+  given->picture = {taken.time_us, PixelsOf(*kept.page), scale, {}, 0, 0};
+  if (kept.drop_down) {
+    const ViewRect& bounds = kept.drop_down_bounds;
+    given->picture.list = PixelsOf(*kept.drop_down);
+    given->picture.list_x = static_cast<int32_t>(std::lround(bounds.x * scale));
+    given->picture.list_y = static_cast<int32_t>(std::lround(bounds.y * scale));
+  }
+  return &given.release()->picture;
+}
+
+const t1000_pictures_api kPictureFunctions = {
+    sizeof(t1000_pictures_api),
+    0,
+    [](t1000_host* host,
+       t1000_string tab,
+       t1000_on_picture on_notice,
+       void* user_data,
+       uint64_t* follower) noexcept {
+      return FromHandle(host).Follow(ToView(tab), on_notice, user_data,
+                                     follower);
+    },
+    [](t1000_host* host, uint64_t follower) noexcept {
+      FromHandle(host).Unfollow(follower);
+    },
+    [](t1000_host* host, uint64_t follower) noexcept {
+      return FromHandle(host).TakePicture(follower);
+    },
+    [](t1000_host*, const t1000_picture* picture) noexcept {
+      delete reinterpret_cast<const GivenPicture*>(picture);
+    },
+};
+
+int32_t CodeOf(PictureNotice::Kind kind) {
+  switch (kind) {
+    case PictureNotice::Kind::kPicture:
+      return T1000_PICTURE_NEW;
+    case PictureNotice::Kind::kResized:
+      return T1000_PICTURE_RESIZED;
+    case PictureNotice::Kind::kHidden:
+      return T1000_PICTURE_HIDDEN;
+    case PictureNotice::Kind::kShown:
+      return T1000_PICTURE_SHOWN;
+    case PictureNotice::Kind::kEnded:
+      return T1000_PICTURE_ENDED;
+  }
+  return T1000_PICTURE_ENDED;
+}
 
 std::string Quote(std::string_view text) {
   return ToText(Json(std::string(text)));
@@ -148,12 +216,15 @@ std::string LogLine(const std::string& id,
 Plugin::Plugin(const t1000_entry& entry,
                std::string config,
                std::shared_ptr<CommandRegistry> registry,
-               LogSink log)
+               LogSink log,
+               std::shared_ptr<PictureSource> pictures)
     : entry_(entry),
       id_(ToString(entry.id)),
       config_(std::move(config)),
       log_(std::move(log)),
-      registry_(std::move(registry)) {}
+      has_pictures_(!!pictures),
+      registry_(std::move(registry)),
+      pictures_(std::move(pictures)) {}
 
 std::optional<std::string> Plugin::Start() {
   std::promise<std::optional<std::string>> started;
@@ -197,6 +268,14 @@ void Plugin::DeliverEvent(const Event& event) {
 }
 
 void Plugin::BeginStop() {
+  std::map<uint64_t, std::shared_ptr<PictureFollower>> followers;
+  {
+    std::lock_guard lock(mutex_);
+    followers = followers_;
+  }
+  for (const auto& [id, follower] : followers) {
+    follower->End();
+  }
   queue_.PostTask([this] { StopPlugin(); });
   queue_.Close();
 }
@@ -341,6 +420,74 @@ t1000_status Plugin::Reply(uint64_t call,
   return T1000_OK;
 }
 
+const void* Plugin::GetApi(std::string_view id) const {
+  return has_pictures_ && id == T1000_PICTURES ? &kPictureFunctions : nullptr;
+}
+
+t1000_status Plugin::Follow(std::string_view tab,
+                            t1000_on_picture on_notice,
+                            void* user_data,
+                            uint64_t* follower) {
+  if (!on_notice || !follower) {
+    return Refuse("follow()", "on_notice or follower is NULL");
+  }
+  std::shared_ptr<PictureFollower> added;
+  {
+    std::lock_guard lock(mutex_);
+    if (state_ != State::kRunning) {
+      return T1000_E_NOT_RUNNING;
+    }
+    const uint64_t id = ++last_follower_;
+    added = std::make_shared<PictureFollower>(
+        pictures_, std::string(tab),
+        [this, id, on_notice, user_data](const PictureNotice& notice) {
+          DeliverNotice(id, on_notice, user_data, notice);
+        });
+    followers_[id] = added;
+    *follower = id;
+    // Locked until this is posted, so that BeginStop() comes after it.
+    pictures_->core().Post([added] { added->Start(); });
+  }
+  return T1000_OK;
+}
+
+void Plugin::Unfollow(uint64_t follower) {
+  std::lock_guard lock(mutex_);
+  const auto found = followers_.find(follower);
+  if (found != followers_.end()) {
+    pictures_->core().Post([ending = found->second] { ending->End(); });
+  }
+}
+
+const t1000_picture* Plugin::TakePicture(uint64_t follower) {
+  std::shared_ptr<PictureFollower> taker;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = followers_.find(follower);
+    if (found == followers_.end()) {
+      return nullptr;
+    }
+    taker = found->second;
+  }
+  auto taken = taker->Take();
+  return taken ? MakePicture(std::move(*taken)) : nullptr;
+}
+
+void Plugin::DeliverNotice(uint64_t follower,
+                           t1000_on_picture on_notice,
+                           void* user_data,
+                           const PictureNotice& notice) {
+  queue_.PostTask([this, follower, on_notice, user_data, notice] {
+    const t1000_picture_notice told = {CodeOf(notice.kind), 0, notice.time_us,
+                                       notice.width, notice.height};
+    on_notice(user_data, &told);
+    if (notice.kind == PictureNotice::Kind::kEnded) {
+      std::lock_guard lock(mutex_);
+      followers_.erase(follower);
+    }
+  });
+}
+
 std::optional<std::string> Plugin::CreateAndStart() {
   const t1000_plugin_api* functions = nullptr;
   t1000_status status =
@@ -408,11 +555,15 @@ t1000_status Plugin::Refuse(const std::string& function,
 void Plugin::SetState(State state) {
   std::map<uint64_t, CommandDone> dropped;  // Destroyed without the lock.
   std::shared_ptr<CommandRegistry> registry;
+  std::shared_ptr<PictureSource> pictures;
+  std::map<uint64_t, std::shared_ptr<PictureFollower>> followers;
   std::lock_guard lock(mutex_);
   state_ = state;
   if (state == State::kStopped) {
     dropped.swap(unanswered_);
     registry.swap(registry_);
+    pictures.swap(pictures_);
+    followers.swap(followers_);
   }
 }
 

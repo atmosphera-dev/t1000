@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Alex Indigo
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Writes src/bindings.rs from include/t1000/plugin.h. Needs bindgen 0.71 and the
-# Rust version in rust-toolchain.toml. Run it after every change of the header.
+# Writes src/bindings.rs from the headers in include/t1000. Needs bindgen 0.71 and the
+# Rust version in rust-toolchain.toml. Run it after every change of a header.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-bindgen ../../include/t1000/plugin.h \
+bindgen ../../include/t1000/pictures.h \
   --allowlist-item '(t1000|T1000)_.*' \
   --blocklist-item t1000_plugin_entry \
   --default-macro-constant-type signed \
   --rust-edition 2024 --rust-target 1.85 --use-core \
   --raw-line '// SPDX-FileCopyrightText: 2026 Alex Indigo' \
   --raw-line '// SPDX-License-Identifier: AGPL-3.0-or-later' \
-  --output src/bindings.rs -- -std=c11
+  --output src/bindings.rs -- -std=c11 -I../../include
 rustfmt --edition 2024 src/bindings.rs

@@ -64,6 +64,7 @@ add_library(t1000_core STATIC
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/engine/session_clock.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
@@ -92,6 +93,7 @@ add_library(t1000_core STATIC
   src/plugins/host.cc
   src/plugins/loader.cc
   src/plugins/plugin.cc
+  src/plugins/tab_pictures.cc
   src/serve/core_commands.cc
   src/serve/forcible_engine.cc
   src/serve/service.cc

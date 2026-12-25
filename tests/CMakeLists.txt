@@ -77,6 +77,7 @@ add_executable(t1000_core_tests
   unit/plugin_layout.c
   unit/plugin_layout_test.cc
   unit/plugin_loader_test.cc
+  unit/plugin_pictures_test.cc
   unit/plugin_test.cc
   unit/popup_commands_test.cc
   unit/print_types_test.cc
@@ -84,6 +85,7 @@ add_executable(t1000_core_tests
   unit/registry_threads_test.cc
   unit/schema_test.cc
   unit/service_test.cc
+  unit/session_clock_test.cc
   unit/session_commands_test.cc
   unit/session_files_test.cc
   unit/session_guard_test.cc
@@ -96,6 +98,7 @@ add_executable(t1000_core_tests
   unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
+  unit/tab_pictures_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
   unit/utf8_test.cc
@@ -216,6 +219,7 @@ add_executable(t1000_session_tests
   integration/popup_test.cc
   integration/processes.cc
   integration/session_test.cc
+  integration/tab_pictures_test.cc
   integration/waiting_test.cc
 )
 target_include_directories(t1000_session_tests PRIVATE .)
