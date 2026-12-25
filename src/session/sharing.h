@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_SESSION_SHARING_H_
+#define T1000_SESSION_SHARING_H_
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "session/caller.h"
+#include "session/journal.h"
+
+namespace t1000 {
+
+enum class SessionUse {
+  kSee,     // Page content, pictures, clipboard, downloads, a person's input.
+  kAct,     // Send input.
+  kRecord,  // Whoever asked for the recording.
+};
+
+enum class SharingError {
+  kBlindfolded,
+  kHelping,        // A help request is open, so agents hold their input.
+  kSetByPerson,    // Only a person, or giving back, lifts this blindfold.
+  kAlreadyAsked,   // The session has an open help request.
+  kNoHelpRequest,  // None is open.
+  kTakenByOther,   // Another person has the help request.
+  kNotTaken,       // By this caller.
+  kOnlyAgents,
+  kOnlyPeople,
+  kSessionEnded,
+};
+
+enum class HelpState { kNone, kWaiting, kTaken, kGivenBack, kWithdrawn };
+
+// The open help request of a session, or the last one.
+struct HelpInfo {
+  HelpState state = HelpState::kNone;
+  uint64_t number = 0;  // From 1 in each session.
+  std::string reason;
+  std::string asked_by;
+  std::string helper;  // Who has it, or had it at the end.
+  // Once it is over: what happened from the time it was first taken.
+  std::vector<JournalEntry> actions;
+  // How many entries of that time the journal no longer has.
+  uint64_t actions_dropped = 0;
+  // A blindfold hides some of it, or may do so.
+  bool actions_hidden = false;
+};
+
+// How agents and people share the sessions: help requests and the blindfold.
+// Agents drive; a person helps when asked and can act at any time. Used on the
+// core thread only. All methods return at once, and those that return an error
+// have then changed nothing.
+class Sharing {
+ public:
+  explicit Sharing(std::shared_ptr<SessionJournals> journals);
+  Sharing(const Sharing&) = delete;
+  Sharing& operator=(const Sharing&) = delete;
+
+  // Whether |caller| may do this now. Nothing if so.
+  std::optional<SharingError> Check(const Caller& caller,
+                                    const std::string& session,
+                                    SessionUse use) const;
+
+  // Changes whenever a blindfold starts or ends. Note it when something about
+  // the page comes into being or is asked for, and pass it on with that.
+  uint64_t Period(const std::string& session) const;
+  // Whether |caller| may see now what belongs to |period|. For agents, not if
+  // there has been a blindfold since, also after the end of the session.
+  bool MayHandOver(const Caller& caller,
+                   const std::string& session,
+                   uint64_t period) const;
+
+  // The blindfold. Turning it on or off again is fine. One that an agent and a
+  // person have both turned on is the person's.
+  std::optional<SharingError> TurnBlindfoldOn(const Caller& caller,
+                                              const std::string& session);
+  std::optional<SharingError> TurnBlindfoldOff(const Caller& caller,
+                                               const std::string& session);
+
+  // Help. An agent asks, one person takes it and gives the session back, which
+  // also ends any blindfold. An agent can withdraw the request at any time.
+  std::optional<SharingError> AskForHelp(const Caller& caller,
+                                         const std::string& session,
+                                         const std::string& reason);
+  std::optional<SharingError> TakeHelp(const Caller& caller,
+                                       const std::string& session);
+  std::optional<SharingError> GiveBack(const Caller& caller,
+                                       const std::string& session);
+  std::optional<SharingError> WithdrawHelp(const Caller& caller,
+                                           const std::string& session);
+  HelpInfo Help(const Caller& caller, const std::string& session) const;
+
+  // The connection of |caller| is gone. What it had taken waits for somebody
+  // again.
+  void CallerGone(const Caller& caller);
+
+  // The journal. Everything that a blindfold may hide goes in here, and callers
+  // read it here. An event of a blindfolded period is not even written down, so
+  // that nobody has to hide it later.
+  void Note(const std::string& session, uint64_t period, JournalEvent event);
+  JournalPage ReadJournal(const Caller& caller,
+                          const std::string& session,
+                          uint64_t after) const;
+
+  // With the last entry of its journal.
+  void EndSession(const std::string& session, JournalEvent event);
+
+ private:
+  struct Session {
+    uint64_t period = 0;  // Odd while there is a blindfold.
+    bool blindfold_by_person = false;
+
+    HelpState help = HelpState::kNone;
+    uint64_t help_number = 0;
+    std::string reason;
+    std::string asked_by;
+    std::optional<Caller> helper;
+    // When it was first taken and when it ended.
+    std::optional<uint64_t> taken_period;
+    uint64_t taken_entry = 0;
+    uint64_t end_entry = 0;
+    bool hidden = false;
+  };
+
+  static bool Blindfolded(const Session& session);
+  static bool HelpIsOpen(const Session& session);
+
+  // Null if nobody has shared anything in the session yet.
+  const Session* Find(const std::string& session) const;
+  // Null if the session has ended.
+  Session* FindOrAdd(const std::string& session);
+
+  void LiftBlindfold(const std::string& handle,
+                     Session& session,
+                     const Caller& caller);
+  void EndHelp(const std::string& handle,
+               Session& session,
+               HelpState state,
+               JournalEvent event);
+
+  const std::shared_ptr<SessionJournals> journals_;
+  std::map<std::string, Session> sessions_;
+  // The last period of each ended session that had a blindfold.
+  std::map<std::string, uint64_t> ended_periods_;
+};
+
+}  // namespace t1000
+
+#endif  // T1000_SESSION_SHARING_H_

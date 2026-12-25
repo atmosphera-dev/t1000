@@ -44,6 +44,12 @@ bool ElementRefs::StillThere(const PageTree& tree, Element& element) {
   return place.node->incarnation == element.node_incarnation;
 }
 
+ElementRefs::Look ElementRefs::LookOf(const PageNode& node) {
+  return {node.role,    node.level,    node.name,       node.placeholder,
+          node.value,   node.states,   node.checked,    node.restriction,
+          node.invalid, node.selected, node.scrollable, node.number};
+}
+
 void ElementRefs::Follow(const PageTree& tree) {
   if (tree.document() != document_) {
     document_ = tree.document();
@@ -66,7 +72,9 @@ std::string ElementRefs::RefFor(const NodePlace& place) {
   if (number == 0) {
     number = ++last_number_;
     elements_[number] = {key, place.frame->incarnation, place.node->incarnation,
-                         place.node->role};
+                         place.node->role, LookOf(*place.node)};
+  } else {
+    elements_[number].look = LookOf(*place.node);
   }
   return "e" + std::to_string(number);
 }
@@ -83,7 +91,10 @@ RefResult ElementRefs::Resolve(const PageTree& tree,
   }
   const Key& key = found->second.key;
   const NodePlace place = tree.Find(key.first, key.second);
-  return {place ? RefState::kFound : RefState::kStale, place};
+  if (!place) {
+    return {RefState::kStale, {}};
+  }
+  return {RefState::kFound, place, LookOf(*place.node) != found->second.look};
 }
 
 }  // namespace t1000

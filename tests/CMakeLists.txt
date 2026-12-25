@@ -54,10 +54,13 @@ add_executable(t1000_core_tests
   unit/schema_test.cc
   unit/service_test.cc
   unit/session_commands_test.cc
+  unit/session_journal_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
+  unit/sharing_test.cc
   unit/stop_signals_test.cc
   unit/task_queue_test.cc
+  unit/waiting_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
@@ -147,6 +150,7 @@ add_executable(t1000_session_tests
   integration/page_test.cc
   integration/processes.cc
   integration/session_test.cc
+  integration/waiting_test.cc
 )
 target_include_directories(t1000_session_tests PRIVATE .)
 target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)

@@ -253,7 +253,7 @@ TEST_F(SessionTest, AnEmptyAnswerIsAbortedAndLeavesTheTabUsable) {
   const NavigationResult empty = GoTo(tab, "/empty");
   EXPECT_TRUE(EndedAs(empty, NavigationOutcome::kAborted));
   EXPECT_EQ(empty.status, kNavigationAborted);
-  EXPECT_EQ(EventCount(), 0u);
+  EXPECT_EQ(EventCount(), 1u) << "only that the first page has loaded";
   ExpectLoads(tab, "/page/after", "after");
 }
 

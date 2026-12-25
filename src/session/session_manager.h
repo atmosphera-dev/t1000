@@ -62,6 +62,17 @@ class SessionManager {
                      const std::string& ref,
                      std::function<void(const LocateResult&)> done);
 
+  // Shows |follower| the page as it is now and after every change, until it
+  // returns true, on the core thread. There is nothing to show while the tab
+  // has no page. It must not block, but may call or destroy the manager. If
+  // there is no such tab or it ends, |ended| is called instead, for the last
+  // time. Neither is called once the manager is destroyed.
+  PageFollowerId FollowPage(const std::string& tab,
+                            PageFollower follower,
+                            std::function<void(PageError)> ended);
+  // Changes before this call reaches the core thread may still be shown.
+  void StopFollowing(const std::string& tab, PageFollowerId follower);
+
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to
@@ -86,6 +97,11 @@ class SessionManager {
   // RemoveObserver() reaches the core thread.
   ObserverId AddObserver(SessionObserver observer);
   void RemoveObserver(ObserverId observer);
+
+  // Observers are told of an event some time after it has happened. |period| is
+  // asked for SessionEvent::period right then, on the core thread, with the
+  // session. It must not block or call the manager.
+  void StampEvents(std::function<uint64_t(const std::string&)> period);
 
   // Closes all sessions and opens no more. Completes when the engine has let go
   // of all of them.
