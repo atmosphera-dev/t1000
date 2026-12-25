@@ -129,7 +129,7 @@ TEST_F(PluginHostTest, StartsInOrderAndStopsInReverse) {
       journal_.Add("stop " + std::string(name));
     };
   }
-  StartTwo();
+  ASSERT_NO_FATAL_FAILURE(StartTwo());
   host_.Stop();
   EXPECT_EQ(journal_.Lines(),
             (Lines{"create one {\"a\":1}", "start one", "create two {}",
@@ -163,7 +163,7 @@ TEST_F(PluginHostTest, CallsAllFunctionsOnTheDeliveryThread) {
     one_.Reply(call, "{}");
   };
   one_.stop = note;
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   Emit("test.a");
   CallFromOutside("one.run");
   EXPECT_TRUE(journal_.WaitFor("completion"));
@@ -190,12 +190,12 @@ TEST_F(PluginHostTest, OffersOnlySomeFunctionsBeforeStart) {
     one_.Log("hello");
     return T1000_OK;
   };
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   EXPECT_EQ(log_.Lines()[0], "[one] hello");
 }
 
 TEST_F(PluginHostTest, CompletesCallsWithResultsAndErrors) {
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   const auto note = [this](const std::string& answer) { journal_.Add(answer); };
   EXPECT_EQ(one_.Call("core.echo", "{}", note), T1000_OK);
   EXPECT_TRUE(journal_.WaitFor(R"({"caller":"one","plugin":"one"})"));
@@ -249,7 +249,7 @@ TEST_F(PluginHostTest, SaysForWhomAPluginCalls) {
 }
 
 TEST_F(PluginHostTest, RefusesCallsThatAreNotJsonOrHaveNoCompletion) {
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   const auto fail = [](const std::string&) { ADD_FAILURE(); };
   EXPECT_EQ(one_.Call("core.echo", "{", fail), T1000_E_INVALID);
   EXPECT_EQ(one_.Call("core.echo", "", fail), T1000_E_INVALID);
@@ -262,7 +262,7 @@ TEST_F(PluginHostTest, RefusesCallsThatAreNotJsonOrHaveNoCompletion) {
 }
 
 TEST_F(PluginHostTest, ChecksTheCommandsOfAPlugin) {
-  StartTwo();
+  ASSERT_NO_FATAL_FAILURE(StartTwo());
   EXPECT_EQ(one_.Register("one.run"), T1000_OK);
   EXPECT_EQ(one_.Register("one.run"), T1000_E_EXISTS);
   EXPECT_EQ(one_.Register("two.run"), T1000_E_INVALID);
@@ -318,7 +318,7 @@ TEST_F(PluginHostTest, OnePluginCallsTheCommandOfAnother) {
   two_.on_event = [&](const std::string& name, const std::string& json) {
     journal_.Add(name + " " + (*ParseJson(json))["call"].dump());
   };
-  StartTwo();
+  ASSERT_NO_FATAL_FAILURE(StartTwo());
   EXPECT_EQ(two_.Call("one.add", "{\"n\":7}",
                       [&](const std::string& answer) { journal_.Add(answer); }),
             T1000_OK);
@@ -335,7 +335,7 @@ TEST_F(PluginHostTest, TakesOneAnswerFromAnyThread) {
   one_.on_command = [&](uint64_t call, const std::string&, const std::string&) {
     called.set_value(call);
   };
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   CallFromOutside("one.run");
   const uint64_t call = called.get_future().get();
   EXPECT_EQ(one_.Reply(call + 1, "{}"), T1000_E_NO_CALL);
@@ -362,7 +362,7 @@ TEST_F(PluginHostTest, GivesEachEventOnceToThoseWhoSubscribed) {
   two_.on_event = [&](const std::string&, const std::string&) {
     ADD_FAILURE();
   };
-  StartTwo();
+  ASSERT_NO_FATAL_FAILURE(StartTwo());
   Emit("test.a");
   Emit("other.a");
   Emit("test.b");
@@ -389,7 +389,7 @@ TEST_F(PluginHostTest, DropsTheOldestEventsOfAPluginThatIsBusy) {
     journal_.Add("command");
     one_.Reply(call, "{}");
   };
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   Emit("test.first");
   busy.get_future().wait();
   CallFromOutside("one.run");
@@ -433,7 +433,7 @@ TEST_F(PluginHostTest, EndsOpenCallsInBothDirections) {
     });
   };
   two_.stop = [&] { journal_.Add("two stops"); };
-  StartTwo();
+  ASSERT_NO_FATAL_FAILURE(StartTwo());
   EXPECT_TRUE(journal_.WaitFor("one got the call"));
   CallFromOutside("core.never");
   host_.Stop();
@@ -461,7 +461,7 @@ TEST_F(PluginHostTest, MayAnswerInStopButNotAfterIt) {
     EXPECT_EQ(one_.Subscribe(""), T1000_E_NOT_RUNNING);
     EXPECT_EQ(one_.Register("one.new"), T1000_E_NOT_RUNNING);
   };
-  StartOne();
+  ASSERT_NO_FATAL_FAILURE(StartOne());
   CallFromOutside("one.run");
   CallFromOutside("one.run");
   EXPECT_TRUE(journal_.WaitFor("got both"));
@@ -537,7 +537,7 @@ TEST_F(PluginHostTest, CompletesEveryAcceptedCallOnceWhileItStops) {
     }
   };
   two_.stop = [&] { stopped = true; };
-  StartTwo();
+  ASSERT_NO_FATAL_FAILURE(StartTwo());
   std::vector<std::thread> callers;
   for (int i = 0; i < kThreads; ++i) {
     callers.emplace_back([&] {

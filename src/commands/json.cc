@@ -11,6 +11,10 @@ std::string ToText(const Json& json) {
 }
 
 std::optional<Json> ParseJson(std::string_view text) {
+  // The parser would take a NUL byte for the end of the text.
+  if (text.find('\0') != std::string_view::npos) {
+    return std::nullopt;
+  }
   Json json = Json::parse(text, nullptr, false);
   if (json.is_discarded()) {
     return std::nullopt;
