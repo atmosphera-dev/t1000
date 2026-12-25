@@ -1279,6 +1279,33 @@ TEST_F(PageReadingTest, WaitsForAPageThatNobodyAskedFor) {
   EXPECT_TRUE(Shows(*answer, "- button \"Hello\""));
 }
 
+TEST_F(PageReadingTest, KeepsReferencesAndTitleAfterADownload) {
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Files"); });
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  ASSERT_TRUE(Read());
+  const auto locate = [this] {
+    Answer<LocateResult> answer;
+    manager_->LocateElement(tab_, "e1", answer.Function());
+    Run();
+    return answer;
+  };
+  EXPECT_FALSE(locate()->error);
+  // A link leads to a download, for which Alloy gives the page a new number.
+  PageUpdate nothing = WholePage(2, {});
+  nothing.document = 2;
+  Send(nothing);
+  Complete(0, 1, 0, 2, kNavigationAborted);
+  Send(Page(3, 2, "Save"));
+  EXPECT_FALSE(locate()->error);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"Files\""));
+  // The next page is another one.
+  Load(3);
+  Send(Page(4, 3, "Save"));
+  EXPECT_EQ(locate()->error, PageError::kStaleReference);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"\""));
+}
+
 TEST_F(PageReadingTest, AsksForANewStartIfTheEngineFallsSilent) {
   const auto asked = [&] {
     return std::count(fake(0).calls.begin(), fake(0).calls.end(),

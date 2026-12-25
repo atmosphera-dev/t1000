@@ -574,9 +574,11 @@ async fn an_agent_downloads_and_uploads() {
     let report = agent.page("download_read", report).await;
     assert_eq!(report, "month,sum\njune,7\n");
 
-    // Alloy counts the page as a new one after a download, so the references
-    // from before are stale.
-    let page = agent.page("page_read", json!({"tab": tab})).await;
+    // The page is still the same one, with its title and its references.
+    let after = agent.page("page_read", json!({"tab": tab})).await;
+    assert!(after.starts_with("Page: \"Files\""), "{after}");
+    let photo = "button \"Your photo";
+    assert_eq!(reference(&after, photo), reference(&page, photo));
     press(&page, "Your photo").await;
     let opened = json!({"tab": tab, "until": "event", "event": "filepicker.opened"});
     let opened = agent.result("wait", opened).await;

@@ -989,6 +989,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                         uint64_t request,
                         uint64_t document,
                         int status) {
+    if (status == kNavigationAborted) {
+      tab.page.NavigationEndedAs(document);
+    }
     if (status >= 0) {
       tab.loaded_document = std::max(tab.loaded_document, document);
       session.input->Changed(tab.view);
@@ -1226,8 +1229,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Whether the title is that of the page we would tell about, not of one
   // before.
   static bool HasTitle(const Tab& tab) {
-    return tab.title_document ==
-           std::max(tab.page.document(), tab.loaded_document);
+    const uint64_t document =
+        std::max(tab.page.document(), tab.loaded_document);
+    // The engine does not tell the title again when the page only gets another
+    // number.
+    return tab.title_document == document ||
+           (IsPageHere(tab) && tab.title_document < document &&
+            tab.title_document >= tab.page.first_document());
   }
 
   // The root of the page, or nothing if only a page before it is here.

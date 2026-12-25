@@ -48,8 +48,7 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    is once it has reacted.
 4. `session_close` at the end.
 
-A ref means the same element until that is gone from the page. After a download
-read the page again: the browser then counts it as a new one. A result says that
+A ref means the same element until that is gone from the page. A result says that
 the browser has done something, not that the page has reacted to it: use `wait`
 where that takes time.
 
