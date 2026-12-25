@@ -63,6 +63,13 @@ int PositionOf(const NodePlace& box, bool vertical) {
   return range ? range->position : 0;
 }
 
+bool HasReached(const ScrollMove& move, const NodePlace& box) {
+  const int position = PositionOf(box, move.vertical);
+  const bool forward =
+      move.action == "scroll-down" || move.action == "scroll-right";
+  return forward ? position >= move.position : position <= move.position;
+}
+
 SendIt Scroll(const PageTree& tree,
               const NodePlace& box,
               const std::string& action) {
@@ -131,6 +138,10 @@ std::function<StepResult(const PageTree&, NodePlace)> ScrollIntoView() {
   return [progress](const PageTree& tree, NodePlace place) -> StepResult {
     if (progress->moving) {
       const NodePlace box = tree.Find(progress->frame, progress->node);
+      // A script of the page may have gone further than we have asked so far.
+      if (box && HasReached(progress->move, box)) {
+        progress->left = 0;
+      }
       if (box && progress->left > 0) {
         --progress->left;
         if (++progress->sent > kMostMoves) {

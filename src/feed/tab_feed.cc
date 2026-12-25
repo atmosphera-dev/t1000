@@ -62,10 +62,11 @@ TabFeed::News TabFeed::Take(SubscriberId subscriber) {
   }
   Subscriber& taker = found->second;
   news.dropped = taker.dropped;
-  if (page_ && (taker.new_page || taker.new_drop_down)) {
+  if (page_ && HasNews(taker)) {
     news.picture = Latest();
     taker.new_page = false;
     taker.new_drop_down = false;
+    taker.list_closed = false;
   }
   return news;
 }
@@ -105,10 +106,17 @@ void TabFeed::OnGeometry(uint64_t generation, const ViewSize&) {
 
 void TabFeed::OnDropDown(const std::optional<ViewRect>& bounds) {
   std::shared_ptr<const Picture> closed;
-  std::lock_guard lock(mutex_);
-  drop_down_bounds_ = bounds;
-  if (!bounds) {
-    closed.swap(drop_down_);
+  Calls calls;
+  {
+    std::lock_guard lock(mutex_);
+    drop_down_bounds_ = bounds;
+    if (!bounds && drop_down_) {
+      closed.swap(drop_down_);
+      calls = AnnounceClosedList();
+    }
+  }
+  for (const std::function<void()>& call : calls) {
+    call();
   }
 }
 
@@ -157,7 +165,9 @@ std::optional<FeedPicture> TabFeed::Latest() const {
   }
   FeedPicture latest;
   latest.page = page_;
-  latest.drop_down = drop_down_;
+  if (drop_down_ && drop_down_->info().generation >= page_->info().generation) {
+    latest.drop_down = drop_down_;
+  }
   latest.drop_down_bounds = drop_down_bounds_.value_or(ViewRect());
   latest.stale = page_->info().generation < generation_;
   return latest;
@@ -173,11 +183,29 @@ bool TabFeed::Keep(std::shared_ptr<const Picture>& picture) {
   return true;
 }
 
+bool TabFeed::HasNews(const Subscriber& subscriber) {
+  return subscriber.new_page || subscriber.new_drop_down ||
+         subscriber.list_closed;
+}
+
+// The page may not draw anything when that happens. Returns what has to be
+// called.
+TabFeed::Calls TabFeed::AnnounceClosedList() {
+  Calls calls;
+  for (auto& [id, subscriber] : subscribers_) {
+    if (!HasNews(subscriber)) {
+      calls.push_back(subscriber.notify);
+    }
+    subscriber.list_closed = true;
+  }
+  return calls;
+}
+
 // Marks the news for every subscriber. Returns what has to be called.
 TabFeed::Calls TabFeed::Announce(Surface surface) {
   Calls calls;
   for (auto& [id, subscriber] : subscribers_) {
-    if (!subscriber.new_page && !subscriber.new_drop_down) {
+    if (!HasNews(subscriber)) {
       calls.push_back(subscriber.notify);
     }
     bool& is_new = surface == Surface::kPage ? subscriber.new_page

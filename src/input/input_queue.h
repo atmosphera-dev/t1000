@@ -153,6 +153,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     InputError otherwise = InputError::kNoAnswer;
     std::string detail;           // The engine's last word.
     std::vector<Input> releases;  // For what it pressed and still holds.
+    std::set<int> held_before;  // Modifiers it needs, which were down already.
   };
 
   void StartNext();
@@ -162,6 +163,9 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // False if the operation now waits, or has ended.
   bool TakeStep();
   void Send(const SendIt& send);
+  // |input| as it is with what the caller holds, or nothing if a keyboard would
+  // send nothing.
+  std::optional<Input> AsHeld(Operation& operation, const Input& input) const;
   void Finish(std::optional<InputError> error, const std::string& detail = "");
   void Complete(const Operation& operation, const InputResult& result);
 
@@ -173,6 +177,9 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   void StopLimit();
   void LimitPassed(uint64_t number);
 
+  bool Holds(EngineViewId view,
+             const std::string& caller,
+             const Input& input) const;
   uint32_t HeldBy(EngineViewId view, const std::string& caller) const;
   // With what |caller| holds there.
   Input WithHeld(EngineViewId view,

@@ -27,6 +27,11 @@ std::optional<KeyChord> ParseKeys(std::string_view text);
 // kShiftHeld and so on, or 0 if it is not such a key.
 uint32_t ModifierOf(const KeyInput& key);
 
+// What a keyboard sends for |key| while |key.held| is held, whether that
+// belongs to the same chord or not: Shift changes the character, and there is
+// none with Control, Alt or Meta.
+std::optional<KeyInput> WhileHeld(KeyInput key);
+
 enum class KeyStroke { kPress, kDown, kUp };
 
 // What a keyboard sends for it: held keys go down first and up last. The

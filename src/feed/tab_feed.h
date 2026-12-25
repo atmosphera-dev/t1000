@@ -22,7 +22,7 @@ namespace t1000 {
 struct FeedPicture {
   std::shared_ptr<const Picture> page;
   // The open drop-down list and where it is on the page. Null if none is open,
-  // or it has not been drawn yet.
+  // or it has not been drawn yet since the view changed.
   std::shared_ptr<const Picture> drop_down;
   ViewRect drop_down_bounds;
   // The view has changed since the page's picture was made: it got another
@@ -85,6 +85,7 @@ class TabFeed final : public EngineViewStream {
     std::function<void()> notify;
     bool new_page = false;
     bool new_drop_down = false;
+    bool list_closed = false;
     uint64_t dropped = 0;
   };
   using Waiter =
@@ -96,6 +97,8 @@ class TabFeed final : public EngineViewStream {
   std::optional<FeedPicture> Latest() const;
   bool Keep(std::shared_ptr<const Picture>& picture);
   Calls Announce(Surface surface);
+  Calls AnnounceClosedList();
+  static bool HasNews(const Subscriber& subscriber);
 
   mutable std::mutex mutex_;
   // Everything below is guarded by |mutex_|.

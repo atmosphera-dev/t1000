@@ -46,10 +46,27 @@ class Settling final : public std::enable_shared_from_this<Settling> {
       Stop(quiet_);
       quiet_ = core_->PostDelayed(options_.quiet, [weak = weak_from_this()] {
         if (const auto alive = weak.lock()) {
-          alive->Finish();
+          alive->QuietPassed();
         }
       });
     }
+  }
+
+  // If the picture is stale, a new one is on its way, and then we look again.
+  void QuietPassed() {
+    quiet_.reset();
+    if (!IsStale()) {
+      Finish();
+    }
+  }
+
+  // There has been a picture, so this gets its answer at once.
+  bool IsStale() const {
+    bool stale = false;
+    feed_->WhenPicture({}, [&stale](std::optional<FeedPicture> picture) {
+      stale = picture && picture->stale;
+    });
+    return stale;
   }
 
   void Finish() {

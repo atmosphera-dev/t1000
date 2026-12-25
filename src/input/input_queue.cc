@@ -255,7 +255,14 @@ bool InputQueue::TakeStep() {
   } else if (const auto* const failed = std::get_if<InputResult>(&result)) {
     Finish(failed->error, failed->detail);
   } else {
-    Send(std::get<SendIt>(result));
+    SendIt send = std::get<SendIt>(result);
+    const auto input = AsHeld(operation, send.input);
+    if (!input) {
+      ++operation.next;
+      return true;
+    }
+    send.input = *input;
+    Send(send);
   }
   return false;
 }
@@ -271,7 +278,7 @@ void InputQueue::Send(const SendIt& send) {
   }
   StopPause();
   operation.outdated = operation.news = false;
-  operation.sent = WithHeld(operation.view, operation.caller, send.input);
+  operation.sent = send.input;
   operation.sent_geometry = geometry;
   operation.more = send.more;
   operation.otherwise = InputError::kNoAnswer;
@@ -358,9 +365,45 @@ void InputQueue::StopLimit() {
 void InputQueue::LimitPassed(uint64_t number) {
   if (running_ && running_->number == number) {
     timer_.reset();
+    // The page may still get a key or button whose receipt is late, so it is
+    // released like any other.
+    if (running_->receipt != 0 && ReleaseOf(running_->sent)) {
+      NoteHolds(*running_);
+    }
     Finish(running_->otherwise,
            running_->otherwise == InputError::kRefused ? running_->detail : "");
   }
+}
+
+std::optional<Input> InputQueue::AsHeld(Operation& operation,
+                                        const Input& input) const {
+  const auto* const key = std::get_if<KeyInput>(&input);
+  if (key && ModifierOf(*key) != 0) {
+    // One that is down already stays down after this operation.
+    if (key->kind == KeyInput::Kind::kDown &&
+        Holds(operation.view, operation.caller, input)) {
+      operation.held_before.insert(key->native_code);
+      return std::nullopt;
+    }
+    if (key->kind == KeyInput::Kind::kUp &&
+        operation.held_before.erase(key->native_code) > 0) {
+      return std::nullopt;
+    }
+  }
+  const Input held = WithHeld(operation.view, operation.caller, input);
+  if (const auto* const pressed = std::get_if<KeyInput>(&held)) {
+    return WhileHeld(*pressed);
+  }
+  return held;
+}
+
+bool InputQueue::Holds(EngineViewId view,
+                       const std::string& caller,
+                       const Input& input) const {
+  return std::any_of(holds_.begin(), holds_.end(), [&](const Hold& hold) {
+    return hold.view == view && hold.caller == caller &&
+           SameKeyOrButton(hold.release, input);
+  });
 }
 
 uint32_t InputQueue::HeldBy(EngineViewId view,
