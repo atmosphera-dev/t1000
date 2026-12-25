@@ -6,8 +6,10 @@
 #include <sys/stat.h>
 
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -219,6 +221,36 @@ TEST_F(ApiWebSocketTest, SaysThatT1000Stops) {
   server_.Stop();
   EXPECT_EQ(client.Read(), std::nullopt);
   EXPECT_EQ(client.close_code(), 1001);
+}
+
+TEST_F(ApiWebSocketTest, ClosesWebSocketsThatAreStillOpeningWhenItStops) {
+  Start();
+  const UniqueFd stranger = ConnectTo(url_);
+  // They are taken in the order in which they came.
+  WebTestClient client(url_, {{"Authorization", Bearer()}});
+  EXPECT_EQ(Label(client.Ask(Hello())), "web #1");
+  server_.Stop();
+  char byte;
+  EXPECT_EQ(recv(stranger.get(), &byte, 1, 0), 0) << std::strerror(errno);
+}
+
+TEST_F(ApiWebSocketTest, CutsOffWhoDoesNotAnswerPings) {
+  environment_.idle_limit = std::chrono::seconds(4);
+  Start();
+  // The first one would be cut off first if its answers did not count.
+  WebTestClient awake(url_, {{"Authorization", Bearer()}});
+  EXPECT_EQ(Label(awake.Ask(Hello())), "web #1");
+  awake.Ask({{"id", 1},
+             {"method", "events.subscribe"},
+             {"params", {{"prefixes", {"tab."}}}}});
+  WebTestClient asleep(url_, {{"Authorization", Bearer()}});
+  EXPECT_EQ(Label(asleep.Ask(Hello())), "web #2");
+  auto event =
+      std::async(std::launch::async, [&awake] { return awake.Read(); });
+  EXPECT_TRUE(journal_.WaitFor("web #2 left"));
+  core_.queue()->Post([this] { events_->Emit({"tab.ended", {}}); });
+  EXPECT_EQ(event.get().value_or(Json())["params"]["name"], "tab.ended");
+  EXPECT_GT(awake.pings(), 0);
 }
 
 TEST_F(ApiWebSocketTest, UsesTheTokenAndThePortOfItsSettings) {

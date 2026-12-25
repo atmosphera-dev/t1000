@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -17,6 +16,13 @@
 
 namespace t1000 {
 
+struct WebLimits {
+  // For a client that has not said hello: it may be anybody.
+  std::chrono::steady_clock::duration hello;
+  // For one that sends nothing. It gets a ping after half of that.
+  std::chrono::steady_clock::duration idle;
+};
+
 struct TcpListener {
   UniqueFd socket;
   std::string url;    // Where programs on this machine reach the WebSocket.
@@ -26,16 +32,14 @@ struct TcpListener {
 // |name| is an address, or a name for one. |port| can be 0 for any free one.
 TcpListener ListenOnTcp(const std::string& name, uint16_t port);
 
-// Serves a client of such a socket until it leaves. |on_connection| gets the
-// connection once there is a WebSocket. A client that has not said hello after
-// |hello_limit| is cut off: it may be anybody.
-void ServeWebClient(
+// Serves a client of such a socket until it leaves, from its first byte on. It
+// is cut off when it reaches one of the |limits|.
+std::shared_ptr<ApiConnection> ServeWebClient(
     boost::asio::io_context& io,
     UniqueFd client,
     std::shared_ptr<const WebAccess> access,
-    std::chrono::steady_clock::duration hello_limit,
-    ApiHost& host,
-    std::function<void(std::shared_ptr<ApiConnection>)> on_connection);
+    const WebLimits& limits,
+    ApiHost& host);
 
 }  // namespace t1000
 

@@ -153,7 +153,8 @@ class ApiTest(serve_test.ServiceTestCase):
             self.assertFalse(listening & sockets_of(pid), guests[pid])
         self.assert_stops(service)
 
-    @unittest.skipUnless(can_be_root(), "needs sudo without a password")
+    @unittest.skipIf(os.geteuid() == 0, "NOT TESTED: root runs the tests, and is no other user")
+    @unittest.skipUnless(can_be_root(), "NOT TESTED: needs sudo without a password")
     def test_refuses_another_user(self):
         service = self.serve_api()
         example = subprocess.run(

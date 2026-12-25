@@ -76,6 +76,8 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
   // Something came that is no message at all.
   void OnBadMessage(const std::string& problem);
   bool HasSaidHello() const { return greeted_; }
+  // The client has shown the token already, so the hello need not.
+  void OnTokenShown() { token_.clear(); }
   void OnSent();
   // Nothing more goes in or out. Does nothing the second time.
   void OnClosed();
@@ -110,7 +112,7 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
 
   ApiHost& host_;
   ApiCarrier& carrier_;
-  const std::string token_;
+  std::string token_;
   Outbox outbox_;
   State state_ = State::kGreeting;
   bool sending_ = false;

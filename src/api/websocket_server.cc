@@ -92,20 +92,22 @@ std::optional<Response> FindRefusal(const Request& request,
 class WebClient final : public ApiCarrier,
                         public std::enable_shared_from_this<WebClient> {
  public:
-  using OnConnection = std::function<void(std::shared_ptr<ApiConnection>)>;
-
   WebClient(boost::asio::io_context& io,
             tcp::socket client,
             std::shared_ptr<const WebAccess> access,
-            std::chrono::steady_clock::duration hello_limit,
-            ApiHost& host,
-            OnConnection on_connection)
+            const WebLimits& limits,
+            ApiHost& host)
       : socket_(std::move(client)),
         hello_timer_(io),
+        idle_limit_(limits.idle),
         access_(std::move(access)),
-        host_(host),
-        on_connection_(std::move(on_connection)) {
-    hello_timer_.expires_after(hello_limit);
+        connection_(
+            std::make_shared<ApiConnection>(host, *this, access_->token())) {
+    hello_timer_.expires_after(limits.hello);
+  }
+
+  const std::shared_ptr<ApiConnection>& connection() const {
+    return connection_;
   }
 
   void Start() {
@@ -118,7 +120,9 @@ class WebClient final : public ApiCarrier,
     http::async_read_header(
         socket_.next_layer(), input_, parser_,
         [self = shared_from_this()](const error_code& error, size_t) {
-          if (!error) {
+          if (error) {
+            self->Close();
+          } else {
             self->OnRequest();
           }
         });
@@ -137,6 +141,9 @@ class WebClient final : public ApiCarrier,
   }
 
   void Finish() override {
+    if (!is_open_) {
+      return Cut();
+    }
     // Who is refused has not said hello. Everybody else only leaves this way
     // when T1000 stops.
     socket_.async_close(
@@ -158,21 +165,23 @@ class WebClient final : public ApiCarrier,
     if (auto refusal = FindRefusal(request, *access_)) {
       return Refuse(*std::move(refusal));
     }
-    const bool has_token = request.count(http::field::authorization) != 0;
-    connection_ = std::make_shared<ApiConnection>(
-        host_, *this, has_token ? "" : access_->token());
+    if (request.count(http::field::authorization) != 0) {
+      connection_->OnTokenShown();
+    }
     // Sends pings to a silent client, and gives up if nothing comes back.
-    socket_.set_option(
-        websocket::stream_base::timeout::suggested(beast::role_type::server));
+    auto timeouts =
+        websocket::stream_base::timeout::suggested(beast::role_type::server);
+    timeouts.idle_timeout = idle_limit_;
+    socket_.set_option(timeouts);
     // One frame for each message.
     socket_.auto_fragment(false);
     socket_.text(true);
     socket_.async_accept(request,
                          [self = shared_from_this()](const error_code& error) {
                            if (error) {
-                             return;  // There is no connection yet.
+                             return self->Close();
                            }
-                           self->on_connection_(self->connection_);
+                           self->is_open_ = true;
                            self->ReadNext();
                          });
   }
@@ -185,6 +194,7 @@ class WebClient final : public ApiCarrier,
           error_code ignored;
           self->socket_.next_layer().shutdown(tcp::socket::shutdown_send,
                                               ignored);
+          self->Close();
         });
   }
 
@@ -215,7 +225,7 @@ class WebClient final : public ApiCarrier,
   }
 
   void OnHelloLimit() {
-    if (!connection_ || !connection_->HasSaidHello()) {
+    if (!connection_->HasSaidHello()) {
       Close();
     }
   }
@@ -223,19 +233,18 @@ class WebClient final : public ApiCarrier,
   void Close() {
     error_code ignored;
     socket_.next_layer().close(ignored);
-    if (connection_) {
-      connection_->OnClosed();
-    }
+    connection_->OnClosed();
   }
 
   websocket::stream<tcp::socket> socket_;
   boost::asio::steady_timer hello_timer_;
+  const std::chrono::steady_clock::duration idle_limit_;
   const std::shared_ptr<const WebAccess> access_;
-  ApiHost& host_;
-  const OnConnection on_connection_;
+
   beast::flat_buffer input_;
   http::request_parser<http::empty_body> parser_;
-  std::shared_ptr<ApiConnection> connection_;  // Once the request is fine.
+  const std::shared_ptr<ApiConnection> connection_;
+  bool is_open_ = false;  // There is a WebSocket.
 };
 
 struct FreeAddresses {
@@ -317,13 +326,12 @@ TcpListener ListenOnTcp(const std::string& name, uint16_t port) {
   return listener;
 }
 
-void ServeWebClient(
+std::shared_ptr<ApiConnection> ServeWebClient(
     boost::asio::io_context& io,
     UniqueFd client,
     std::shared_ptr<const WebAccess> access,
-    std::chrono::steady_clock::duration hello_limit,
-    ApiHost& host,
-    std::function<void(std::shared_ptr<ApiConnection>)> on_connection) {
+    const WebLimits& limits,
+    ApiHost& host) {
   sockaddr_storage peer = {};
   socklen_t size = sizeof(peer);
   const bool is_v6 =
@@ -331,9 +339,10 @@ void ServeWebClient(
           0 &&
       peer.ss_family == AF_INET6;
   tcp::socket socket(io, is_v6 ? tcp::v6() : tcp::v4(), client.Release());
-  std::make_shared<WebClient>(io, std::move(socket), std::move(access),
-                              hello_limit, host, std::move(on_connection))
-      ->Start();
+  const auto carrier = std::make_shared<WebClient>(
+      io, std::move(socket), std::move(access), limits, host);
+  carrier->Start();
+  return carrier->connection();
 }
 
 }  // namespace t1000

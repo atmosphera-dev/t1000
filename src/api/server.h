@@ -26,6 +26,9 @@ struct ApiEnvironment {
   uid_t user = geteuid();  // Who may use the socket.
   // How long a WebSocket stays open for somebody who does not say hello.
   std::chrono::steady_clock::duration hello_limit = std::chrono::seconds(30);
+  // How long a client on a WebSocket may be silent. It gets a ping after half
+  // of that.
+  std::chrono::steady_clock::duration idle_limit = std::chrono::minutes(5);
 };
 
 // Offers the commands and events to other programs, as docs/PUBLIC-API.md

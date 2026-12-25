@@ -20,6 +20,14 @@
 
 namespace t1000 {
 
+// A message as it came. A wrong one must not look like the end of the
+// connection.
+inline Json ReadTestMessage(const std::string& text) {
+  const auto json = ParseJson(text);
+  EXPECT_TRUE(json) << "not JSON: \"" << text << "\"";
+  return json.value_or(Json());
+}
+
 // A client of the local socket that waits for everything it does.
 class UnixTestClient {
  public:
@@ -58,7 +66,7 @@ class UnixTestClient {
   std::optional<Json> Read() {
     while (true) {
       if (const auto message = reader_.Take()) {
-        return ParseJson(*message);
+        return ReadTestMessage(*message);
       }
       char bytes[65536];
       const ssize_t size = recv(socket_.get(), bytes, sizeof(bytes), 0);

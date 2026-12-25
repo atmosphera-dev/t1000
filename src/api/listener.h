@@ -28,7 +28,7 @@ class Listener {
 
  private:
   void Wait();
-  void AcceptAll();
+  void Accept();
 
   boost::asio::posix::stream_descriptor socket_;
   boost::asio::steady_timer pause_;

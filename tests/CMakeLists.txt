@@ -31,8 +31,10 @@ endforeach()
 
 add_executable(t1000_core_tests
   unit/api_access_test.cc
+  unit/api_client_test.cc
   unit/api_connection_test.cc
   unit/api_frames_test.cc
+  unit/api_listener_test.cc
   unit/api_outbox_test.cc
   unit/api_protocol_test.cc
   unit/api_server_test.cc
@@ -67,7 +69,8 @@ add_executable(t1000_core_tests
   unit/task_queue_test.cc
 )
 target_include_directories(t1000_core_tests PRIVATE .)
-target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
+target_link_libraries(t1000_core_tests PRIVATE
+  t1000_core Boost::headers GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
 add_dependencies(t1000_core_tests
   visit_c visit_cpp broken_start broken_version broken_entry)

@@ -77,7 +77,7 @@ if(T1000_SANITIZE)
   if(T1000_SANITIZE STREQUAL "thread")
     # The thread sanitizer does not know fences, and GCC warns of them. Asio also
     # has locks where it hands work from one thread to another.
-    target_compile_definitions(t1000_core PRIVATE BOOST_ASIO_DISABLE_FENCED_BLOCK)
+    target_compile_definitions(t1000_core PUBLIC BOOST_ASIO_DISABLE_FENCED_BLOCK)
   endif()
   if(BUILD_TESTING)
     add_subdirectory(tests)

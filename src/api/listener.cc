@@ -39,31 +39,31 @@ void Listener::Wait() {
   socket_.async_wait(boost::asio::posix::stream_descriptor::wait_read,
                      [this](const error_code& error) {
                        if (!error && socket_.is_open()) {
-                         AcceptAll();
+                         Accept();
                        }
                      });
 }
 
-void Listener::AcceptAll() {
+void Listener::Accept() {
   // Not with Asio's accept(), which lets browser guests inherit the client.
-  while (true) {
-    UniqueFd client(accept4(socket_.native_handle(), nullptr, nullptr,
-                            SOCK_CLOEXEC | SOCK_NONBLOCK));
-    if (client) {
-      on_client_(std::move(client));
-    } else if (errno == EAGAIN) {
-      return Wait();
-    } else if (!IsAboutTheClient(errno)) {
-      // Usually too many open files. The client still waits, so without a pause
-      // this would spin.
-      pause_.expires_after(std::chrono::milliseconds(100));
-      return pause_.async_wait([this](const error_code& error) {
-        if (!error && socket_.is_open()) {
-          Wait();
-        }
-      });
-    }
+  UniqueFd client(accept4(socket_.native_handle(), nullptr, nullptr,
+                          SOCK_CLOEXEC | SOCK_NONBLOCK));
+  const int error = client ? 0 : errno;
+  if (client) {
+    on_client_(std::move(client));
   }
+  if (error == 0 || error == EAGAIN || IsAboutTheClient(error)) {
+    // Only one at a time, so that many of them do not hold up everything else.
+    return Wait();
+  }
+  // Usually too many open files. The client still waits, so without a pause
+  // this would spin.
+  pause_.expires_after(std::chrono::milliseconds(100));
+  pause_.async_wait([this](const error_code& stopped) {
+    if (!stopped && socket_.is_open()) {
+      Wait();
+    }
+  });
 }
 
 }  // namespace t1000

@@ -74,7 +74,8 @@ class ApiServer::State final : private ApiHost {
       problem = OpenSocket(environment.user);
     }
     if (place_ && problem.empty() && options.websocket) {
-      problem = OpenWebSocket(*options.websocket, environment.hello_limit);
+      problem = OpenWebSocket(*options.websocket, {environment.hello_limit,
+                                                   environment.idle_limit});
     }
     if (!problem.empty()) {
       listeners_.clear();
@@ -121,7 +122,8 @@ class ApiServer::State final : private ApiHost {
     UniqueFd socket = ListenOnUnixSocket(place_->socket(), problem);
     if (socket) {
       Listen(std::move(socket), [this, user](UniqueFd client) {
-        Add(ServeUnixClient(loop_->io, std::move(client), user, *this));
+        connections_.push_back(
+            ServeUnixClient(loop_->io, std::move(client), user, *this));
       });
       Log("programs of this user can connect to " + place_->socket().string());
     }
@@ -129,7 +131,7 @@ class ApiServer::State final : private ApiHost {
   }
 
   std::string OpenWebSocket(const WebSocketOptions& options,
-                            std::chrono::steady_clock::duration hello_limit) {
+                            const WebLimits& limits) {
     std::string problem;
     std::string token = options.token_file
                             ? ReadApiToken(*options.token_file, problem)
@@ -146,11 +148,9 @@ class ApiServer::State final : private ApiHost {
     }
     const auto access =
         std::make_shared<const WebAccess>(options, std::move(token));
-    Listen(std::move(tcp.socket), [this, access, hello_limit](UniqueFd client) {
-      ServeWebClient(loop_->io, std::move(client), access, hello_limit, *this,
-                     [this](std::shared_ptr<ApiConnection> connection) {
-                       Add(std::move(connection));
-                     });
+    Listen(std::move(tcp.socket), [this, access, limits](UniqueFd client) {
+      connections_.push_back(
+          ServeWebClient(loop_->io, std::move(client), access, limits, *this));
     });
     Log("programs can connect to " + tcp.url + ", with the token in " +
         place_->access_file().string());
@@ -160,13 +160,6 @@ class ApiServer::State final : private ApiHost {
   void Listen(UniqueFd socket, Listener::OnClient on_client) {
     listeners_.push_back(std::make_unique<Listener>(
         loop_->io, std::move(socket), std::move(on_client)));
-  }
-
-  void Add(std::shared_ptr<ApiConnection> connection) {
-    connections_.push_back(connection);
-    if (stopping_) {
-      connection->Finish();
-    }
   }
 
   void Run() {
