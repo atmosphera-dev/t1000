@@ -54,7 +54,7 @@ bool SeesChange(Wait& wait, const PageView& page) {
     return false;  // The element may just not be described yet.
   }
   const std::string& ref = wait.options.ref;
-  const RefResult found = page.refs.Resolve(page.tree, ref);
+  const RefResult found = page.resolve(ref);
   if (found.state != RefState::kFound) {
     if (!wait.before) {
       wait.result.outcome = WaitOutcome::kPageError;

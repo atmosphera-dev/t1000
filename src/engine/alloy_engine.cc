@@ -181,7 +181,7 @@ class AlloySession final : public EngineSession,
 
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
     const auto found = views_.find(view);
-    return found != views_.end() && found->second.view
+    return found != views_.end() && found->second.ready
                ? found->second.view->Navigate(url)
                : 0;
   }
@@ -246,16 +246,20 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  // Alloy tells of the page and of the end of the view on different threads, so
+  // these may come after the end. Then nobody wants to know.
   void PageUpdated(EngineViewId id, PageUpdate update) {
     PageAnswered(id);
-    if (const auto receiver = events()) {
+    const auto receiver = events();
+    if (receiver && views_.contains(id)) {
       receiver->OnPageUpdate(id, std::move(update));
     }
   }
 
   void PageUpdateLost(EngineViewId id) {
     PageAnswered(id);
-    if (const auto receiver = events()) {
+    const auto receiver = events();
+    if (receiver && views_.contains(id)) {
       receiver->OnPageUpdateLost(id);
     }
   }

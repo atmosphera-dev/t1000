@@ -141,7 +141,9 @@ struct LocateResult {
 // Valid for the length of a call.
 struct PageView {
   const PageTree& tree;  // Not stale, and has a root.
-  ElementRefs& refs;
+  ElementRefs& refs;     // To tell somebody about elements.
+  // What a reference stands for now.
+  std::function<RefResult(const std::string& ref)> resolve;
   // All of the page is here, as far as the engine tells. Otherwise something
   // may be missing that is on the page.
   bool known = false;

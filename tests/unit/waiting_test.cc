@@ -397,6 +397,18 @@ TEST_F(WaitingTest, AnElementThatGoesAwayHasChanged) {
   EXPECT_FALSE((*answer)->element);
 }
 
+TEST_F(WaitingTest, AnElementOfThePageBeforeIsGone) {
+  Read();
+  const auto before = WaitForChange("e1");
+  Load(2);
+  const auto after = WaitForChange("e1");
+  Show({Make(2, "button", "Save")});
+  EXPECT_EQ(OutcomeOf(before), WaitOutcome::kFound);
+  EXPECT_FALSE((*before)->element);
+  EXPECT_EQ(OutcomeOf(after), WaitOutcome::kPageError);
+  EXPECT_EQ((*after)->page_error, PageError::kStaleReference);
+}
+
 TEST_F(WaitingTest, RefusesReferencesThatLeadNowhere) {
   Read();
   const auto unknown = WaitForChange("e7");

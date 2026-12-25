@@ -252,7 +252,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     WithPage(
         handle,
         [this, ref, done](Session&, Tab& tab) {
-          const RefResult found = tab.refs.Resolve(tab.page, ref);
+          const RefResult found = Resolve(tab, ref);
           LocateResult result;
           result.error = ErrorOf(found.state);
           if (!result.error) {
@@ -583,8 +583,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   static bool IsLoading(const Tab& tab) {
-    return !tab.requests.empty() ||
-           (tab.page.Root() && !tab.page.Root().frame->loaded);
+    return !tab.requests.empty() || (!IsPageBefore(tab) && tab.page.Root() &&
+                                     !tab.page.Root().frame->loaded);
   }
 
   // Shows the page to those who follow it, unless what is here is about an
@@ -594,9 +594,11 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return;
     }
     const bool known = IsPageKnown(tab);
-    if (!tab.page.stale() && tab.page.Root() &&
-        tab.page.document() >= tab.loaded_document) {
-      const PageView view{tab.page, tab.refs, known, IsLoading(tab)};
+    if (IsPageHere(tab)) {
+      const PageView view{
+          tab.page, tab.refs,
+          [&tab](const std::string& ref) { return Resolve(tab, ref); }, known,
+          IsLoading(tab)};
       std::erase_if(tab.followers, [&view](const auto& follower) {
         return follower.second.follow(view);
       });
@@ -625,8 +627,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                      Tab& same = found->second;
                      same.follow_timer.reset();
                      // Another page gets the whole time again.
-                     if (same.page.Root() && same.page.document() == document) {
-                       same.incomplete_document = document;
+                     if (same.page.document() == document) {
+                       MakeDo(same);
                      }
                      state.ShowPage(late, same);
                    });
@@ -650,6 +652,23 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     return PageError::kClosed;
   }
 
+  // Whether all we know is still about a page before the one that has loaded.
+  static bool IsPageBefore(const Tab& tab) {
+    return tab.page.document() < tab.loaded_document;
+  }
+
+  // Whether at least some of the page is here, as it is now.
+  static bool IsPageHere(const Tab& tab) {
+    return tab.page.Root() && !tab.page.stale() && !IsPageBefore(tab);
+  }
+
+  // From now on, what is here counts as all of the page.
+  static void MakeDo(Tab& tab) {
+    if (IsPageHere(tab)) {
+      tab.incomplete_document = tab.page.document();
+    }
+  }
+
   // Whether what the engine has told about the page is all of it, as far as we
   // can tell. It describes a page some time after it has loaded, its frames
   // even later, and both again after a change of the view's size.
@@ -658,8 +677,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return true;  // A new tab. There is nothing to describe.
     }
     const uint64_t document = tab.page.document();
-    if (tab.page.stale() || !tab.page.Root() ||
-        document < tab.loaded_document) {
+    if (!IsPageHere(tab)) {
       return false;
     }
     // An early description of the page has only the start of it.
@@ -704,9 +722,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (found == tab.readers.end()) {
       return;
     }
-    if (tab.page.Root()) {
-      tab.incomplete_document = tab.page.document();
-    }
+    MakeDo(tab);
     const PageReader late = std::move(found->second);
     tab.readers.erase(found);
     late.read(session, tab);
@@ -724,24 +740,35 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     return PageError::kUnknownReference;
   }
 
+  // An element of the page before is gone, even if the engine has not told so.
+  static RefResult Resolve(const Tab& tab, const std::string& ref) {
+    const RefResult found = tab.refs.Resolve(tab.page, ref);
+    return found.state == RefState::kFound && IsPageBefore(tab)
+               ? RefResult{RefState::kStale, {}}
+               : found;
+  }
+
   static ReadPageResult DescribeTab(Tab& tab, const ReadPageOptions& options) {
     NodePlace root;
     if (!options.root.empty()) {
-      const RefResult found = tab.refs.Resolve(tab.page, options.root);
+      const RefResult found = Resolve(tab, options.root);
       if (const auto error = ErrorOf(found.state)) {
         return {error, "", 0};
       }
       root = found.place;
     }
+    // Rather nothing than the page before.
+    static const PageTree kNothing;
+    const PageTree& page = IsPageBefore(tab) ? kNothing : tab.page;
     SnapshotHeader header;
-    if (tab.title_document == tab.page.document()) {
+    if (tab.title_document ==
+        std::max(tab.page.document(), tab.loaded_document)) {
       header.title = tab.title;
     }
     header.tab = tab.handle;
     header.loading = IsLoading(tab);
-    return {std::nullopt,
-            DescribePage(tab.page, root, header, options, tab.refs),
-            tab.page.sequence()};
+    return {std::nullopt, DescribePage(page, root, header, options, tab.refs),
+            page.sequence()};
   }
 
   // Asks once. If the answer is no good either, somebody who wants to read the
