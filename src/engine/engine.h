@@ -149,6 +149,9 @@ class EngineSession {
 
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
+  // Makes the engine look at the page anew, for when it has stopped telling
+  // about it. The view changes its generation, but not its size.
+  virtual void DescribeAgain(EngineViewId view) = 0;
 };
 
 class Engine {

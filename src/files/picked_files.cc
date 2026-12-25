@@ -79,6 +79,10 @@ std::optional<PickerError> AddFile(Folder& root, UploadFile file) {
   if (path.size() < 2) {
     return PickerError::kBadName;
   }
+  // A folder is built, handed over and freed recursively.
+  if (path.size() > kMaxFolderDepth + 1) {
+    return PickerError::kTooDeep;
+  }
   for (const std::string& part : path) {
     if (!IsGoodName(part)) {
       return PickerError::kBadName;

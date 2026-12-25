@@ -53,6 +53,7 @@ struct Tab {
   bool page_requested = false;  // A complete update is on its way.
   ElementRefs refs;
   std::map<uint64_t, PageReader> readers;
+  std::optional<TaskQueue::TaskId> silence_timer;  // While there are readers.
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   // A page of which not all was described in time, so nobody waits for the rest
   // again.
@@ -620,11 +621,42 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     if (outcome == PageTree::Outcome::kApplied) {
       tab.refs.Follow(tab.page);
-      if (IsPageKnown(tab)) {
-        for (auto& [id, reader] : std::exchange(tab.readers, {})) {
-          StopTimer(reader.timer);
-          reader.read(session, tab);
-        }
+      WakeReaders(session, tab);
+    }
+    WatchForSilence(session, tab);
+  }
+
+  // Alloy sometimes stops telling about a page before it has told what is on
+  // it. If somebody waits for a page that has loaded, and nothing comes for a
+  // while, asks for a new start. Call this again after each update.
+  void WatchForSilence(Session& session, Tab& tab) {
+    constexpr TaskQueue::Duration kSilence = std::chrono::seconds(2);
+    StopTimer(tab.silence_timer);
+    if (tab.readers.empty()) {
+      return;
+    }
+    tab.silence_timer =
+        StartTimer(kSilence, session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found == late.tabs.end()) {
+                       return;
+                     }
+                     found->second.silence_timer.reset();
+                     if (found->second.loaded_document != 0 &&
+                         found->second.requests.empty()) {
+                       late.engine->DescribeAgain(view);
+                     }
+                     state.WatchForSilence(late, found->second);
+                   });
+  }
+
+  // Lets everybody read who waits for the page, if it is known now.
+  void WakeReaders(Session& session, Tab& tab) {
+    if (IsPageKnown(tab)) {
+      for (auto& [id, reader] : std::exchange(tab.readers, {})) {
+        StopTimer(reader.timer);
+        reader.read(session, tab);
       }
     }
   }
@@ -684,6 +716,9 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
                        state.StopWaiting(late, found->second, id);
                      }
                    });
+    if (!tab->silence_timer) {
+      WatchForSilence(*session, *tab);
+    }
   }
 
   // Makes do with what is known.
@@ -698,6 +733,10 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     const PageReader late = std::move(found->second);
     tab.readers.erase(found);
     late.read(session, tab);
+    WakeReaders(session, tab);
+    if (tab.readers.empty()) {
+      StopTimer(tab.silence_timer);
+    }
   }
 
   static std::optional<PageError> ErrorOf(RefState state) {
@@ -799,6 +838,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     for (const auto& [request, done] : std::exchange(tab.requests, {})) {
       Report(done, Unfinished(navigation));
     }
+    StopTimer(tab.silence_timer);
     for (auto& [id, reader] : std::exchange(tab.readers, {})) {
       StopTimer(reader.timer);
       reader.refuse(PageError::kClosed);

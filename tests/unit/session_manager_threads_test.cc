@@ -71,6 +71,7 @@ class QuickSession final : public EngineSession {
   void HandlePageRequests(std::weak_ptr<PageRequests>) override {}
   void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
+  void DescribeAgain(EngineViewId) override {}
 
  private:
   void Send(std::function<void(EngineSessionEvents&)> event) {

@@ -450,14 +450,17 @@ TEST_F(SnapshotTest, BoxesOneCanActOnHaveReferences) {
       "- textbox [ref=e6]: Write here\n");
 }
 
-TEST_F(SnapshotTest, AnEmptyBoxIsOnlyToldIfAClickDoesSomething) {
+TEST_F(SnapshotTest, AnEmptyBoxIsOnlyToldIfOneCanActOnIt) {
   const auto click = [](PageNode& node) { node.clickable = true; };
   EXPECT_EQ(
-      BodyOf({WithStates(New("genericContainer"), {"focusable"}),
+      BodyOf({New("genericContainer"),
+              WithStates(New("genericContainer"), {"focusable"}),
               New("genericContainer").With(click),
               New("treeItem", "Home", {New("genericContainer").With(click)})}),
       "- generic [ref=e1]\n"
-      "- treeitem \"Home\" [ref=e2]\n");
+      "- generic [ref=e2]\n"
+      "- treeitem \"Home\" [ref=e3]\n"
+      "  - generic [ref=e4]\n");
 }
 
 TEST_F(SnapshotTest, JoinsTheTextsInsideOfAControl) {

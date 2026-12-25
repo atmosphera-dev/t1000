@@ -497,8 +497,10 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
   void OnClipboardRequest(
       CefRefPtr<AlloyGuestClipboardRequest> request) override {
     if (request->IsPermissionQuery()) {
-      request->CompletePermission(true);
-      TellAnswered(kClipboardAllowed);
+      link_.Post([view = view_, request](PageRequests& requests) {
+        request->CompletePermission(true);
+        requests.OnAnswered(view, kClipboardAllowed);
+      });
     } else if (request->IsWrite()) {
       TakeClipboard(request);
     } else {
@@ -522,8 +524,10 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
   // The tab keeps its size, so the page fills that.
   void OnFullscreenRequest(
       CefRefPtr<AlloyGuestFullscreenRequest> request) override {
-    request->Decide(true, kSource, NowUs());
-    TellAnswered(kFullscreenAllowed);
+    link_.Post([view = view_, request](PageRequests& requests) {
+      request->Decide(true, kSource, NowUs());
+      requests.OnAnswered(view, kFullscreenAllowed);
+    });
   }
 
   void OnRequestEnded(uint64_t request, const CefString&) override {

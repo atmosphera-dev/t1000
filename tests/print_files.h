@@ -50,7 +50,7 @@ inline void PrintTo(PickerKind kind, std::ostream* out) {
 inline void PrintTo(PickerError error, std::ostream* out) {
   PrintName(error,
             std::array{"kUnknownPicker", "kNoFiles", "kTooManyFiles",
-                       "kBadName", "kSameName", "kSeveralFolders"},
+                       "kBadName", "kSameName", "kSeveralFolders", "kTooDeep"},
             out);
 }
 

@@ -96,6 +96,16 @@ TEST(PickedFilesTest, BuildsAFolder) {
   EXPECT_EQ(result.files[0]->children[1]->content, "z");
 }
 
+TEST(PickedFilesTest, RefusesFoldersThatAreTooDeep) {
+  std::string path = "a";
+  for (size_t depth = 0; depth < kMaxFolderDepth; ++depth) {
+    path = "f/" + path;
+  }
+  EXPECT_FALSE(ErrorFor(PickerKind::kFolder, {File(path)}));
+  EXPECT_EQ(ErrorFor(PickerKind::kFolder, {File("f/" + path)}),
+            PickerError::kTooDeep);
+}
+
 TEST(PickedFilesTest, RefusesFoldersThatDoNotFit) {
   const auto error = [](const std::vector<UploadFile>& files) {
     return ErrorFor(PickerKind::kFolder, files);

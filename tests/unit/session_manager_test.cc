@@ -1139,6 +1139,21 @@ TEST_F(PageReadingTest, WaitsForFramesOncePerPage) {
   EXPECT_TRUE(Shows(*Read(), "- button \"Buy\""));
 }
 
+TEST_F(PageReadingTest, NobodyWaitsLongerThanTheFirstForTheSamePage) {
+  Load(1);
+  Element host = Make(3, "iframe", "Ad");
+  host.node.child_frame = "ad";
+  Send(WholePage(1, {MakeFrame("main", Make(1, "rootWebArea", "", {host}))}));
+  const auto first = Read();
+  Pass(seconds(3));
+  const auto second = Read();
+  EXPECT_FALSE(second);
+  Pass(seconds(2));
+  EXPECT_TRUE(first);
+  ASSERT_TRUE(second);
+  EXPECT_TRUE(Shows(*second, "- iframe \"Ad\" [not loaded]"));
+}
+
 TEST_F(PageReadingTest, WaitsForAllOfALoadedPageOnce) {
   Load(1);
   PageUpdate early = Page(1, 1, "Start");
@@ -1158,6 +1173,40 @@ TEST_F(PageReadingTest, WaitsForAllOfALoadedPageOnce) {
   ASSERT_TRUE(second);
   EXPECT_TRUE(Shows(*second, "Still loading."));
   EXPECT_TRUE(Read()) << "nobody waits for the same page twice";
+}
+
+TEST_F(PageReadingTest, AsksForANewStartIfTheEngineFallsSilent) {
+  const auto asked = [&] {
+    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
+                      "describe again");
+  };
+  Load(1);
+  Pass(seconds(4));
+  EXPECT_EQ(asked(), 0) << "nobody waits";
+  const auto answer = Read();
+  Pass(seconds(1));
+  Send(WholePage(1, {}));
+  Pass(seconds(1));
+  EXPECT_EQ(asked(), 0) << "it still tells something";
+  Pass(seconds(1));
+  EXPECT_EQ(asked(), 1);
+  EXPECT_FALSE(answer);
+  Send(Page(2, 1, "Save"));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Save\""));
+  Pass(seconds(10));
+  EXPECT_EQ(asked(), 1);
+}
+
+TEST_F(PageReadingTest, DoesNotAskForANewStartWhileAPageLoads) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  GoTo(tab_);
+  Send(WholePage(2, {}));
+  const auto answer = Read();
+  Pass(seconds(5));
+  EXPECT_TRUE(answer);
+  EXPECT_FALSE(Asked(0, "describe again"));
 }
 
 TEST_F(PageReadingTest, DoesNotWaitForAPageThatIsStillLoading) {

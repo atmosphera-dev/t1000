@@ -3,6 +3,7 @@
 #ifndef T1000_FILES_PICKED_FILES_H_
 #define T1000_FILES_PICKED_FILES_H_
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,7 +28,10 @@ enum class PickerError {
   kBadName,        // Empty, not UTF-8, a path where a name is due, or the like.
   kSameName,       // Two in one folder, or a file and a folder.
   kSeveralFolders,
+  kTooDeep,  // More than kMaxFolderDepth folders in each other.
 };
+
+inline constexpr size_t kMaxFolderDepth = 100;
 
 struct PickedFilesResult {
   std::optional<PickerError> error;

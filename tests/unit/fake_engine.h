@@ -49,6 +49,9 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("clipboard changed");
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
+  void DescribeAgain(EngineViewId) override {
+    calls.push_back("describe again");
+  }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
   std::shared_ptr<PageRequests> requests() const {

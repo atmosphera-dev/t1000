@@ -92,9 +92,11 @@ class FilesClient {
   std::string Read(const std::string& session, DownloadId download) {
     std::string content;
     while (true) {
-      const DownloadChunk chunk = With(session, [&](SessionFiles& files) {
-        return files.ReadDownload(download, content.size(), 1'000'000);
-      });
+      // Copies, in case that comes after a wait in vain.
+      const DownloadChunk chunk = With(
+          session, [download, offset = content.size()](SessionFiles& files) {
+            return files.ReadDownload(download, offset, 1'000'000);
+          });
       EXPECT_FALSE(chunk.error);
       if (chunk.error || chunk.bytes.empty()) {
         return content;
