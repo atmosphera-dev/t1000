@@ -17,6 +17,10 @@ struct Process {
   std::string command;  // With its arguments; empty for a zombie.
 };
 
+// The text of a file, or as much of it as can be read: a process may end while
+// its files in /proc are read.
+std::string ReadFile(const std::string& path);
+
 // Every process below |ancestor|, zombies included.
 std::vector<Process> Descendants(pid_t ancestor);
 

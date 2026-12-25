@@ -20,14 +20,17 @@ endif()
 find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
 add_executable(t1000_unit_tests
+  integration/processes.cc
   unit/abi_check_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
+  unit/processes_test.cc
   unit/report_test.cc
   unit/result_test.cc
 )
+target_include_directories(t1000_unit_tests PRIVATE integration)
 target_link_libraries(t1000_unit_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_unit_tests)
 gtest_discover_tests(t1000_unit_tests DISCOVERY_TIMEOUT 60)
