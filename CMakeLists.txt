@@ -16,9 +16,12 @@ set(T1000_SANITIZE "" CACHE STRING
 option(T1000_RUST "Build the Rust workspace in rust/" ON)
 option(T1000_RECORDER "Build the recorder, which needs FFmpeg" ON)
 
+find_package(PNG REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)
 find_package(Boost 1.83 CONFIG REQUIRED)
+find_library(T1000_TURBOJPEG_LIBRARY turbojpeg REQUIRED)
+find_path(T1000_TURBOJPEG_INCLUDE turbojpeg.h REQUIRED)
 
 function(t1000_enable_warnings target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Werror)
@@ -47,9 +50,27 @@ add_library(t1000_core STATIC
   src/commands/session_commands.cc
   src/config/config.cc
   src/core/task_queue.cc
+  src/core/utf8.cc
+  src/engine/stream_start.cc
+  src/engine/view_geometry.cc
+  src/feed/compose.cc
+  src/feed/encode.cc
+  src/feed/picture.cc
+  src/feed/settled.cc
+  src/feed/tab_feed.cc
+  src/files/byte_store.cc
+  src/files/downloads.cc
+  src/files/picked_files.cc
+  src/files/session_files.cc
+  src/input/gestures.cc
+  src/input/input_queue.cc
+  src/input/keys.cc
+  src/input/tab_input.cc
+  src/page/actions.cc
   src/page/bounds.cc
   src/page/refs.cc
   src/page/roles.cc
+  src/page/scrolling.cc
   src/page/snapshot.cc
   src/page/text.cc
   src/page/tree.cc
@@ -67,9 +88,10 @@ add_library(t1000_core STATIC
   src/session/sharing.cc
   src/session/waiting.cc
 )
-target_include_directories(t1000_core PUBLIC src)
+target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
 target_link_libraries(t1000_core PUBLIC
-  t1000_plugin_interface nlohmann_json::nlohmann_json Threads::Threads
+  t1000_plugin_interface nlohmann_json::nlohmann_json PNG::PNG
+  Threads::Threads "${T1000_TURBOJPEG_LIBRARY}"
   ${CMAKE_DL_LIBS})
 target_link_libraries(t1000_core PRIVATE Boost::headers)
 target_compile_definitions(t1000_core PRIVATE T1000_VERSION="${PROJECT_VERSION}")
@@ -102,10 +124,14 @@ add_library(t1000_app STATIC
   src/check/guest_check.cc
   src/check/report.cc
   src/check/result.cc
+  src/check/screenshot.cc
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/alloy_input.cc
+  src/engine/alloy_page_requests.cc
   src/engine/alloy_page_update.cc
+  src/engine/cursor_name.cc
   src/engine/landlock.cc
   src/serve/serve.cc
 )

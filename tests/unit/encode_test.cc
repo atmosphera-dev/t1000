@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "feed/encode.h"
+
+#include <gtest/gtest.h>
+#include <turbojpeg.h>
+
+#include <cstdlib>
+#include <memory>
+#include <vector>
+
+#include "read_png.h"
+
+namespace t1000 {
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+// Every pixel has a color of its own. The odd width needs unaligned rows.
+Image Colorful() {
+  Image image;
+  image.width = 101;
+  image.height = 67;
+  for (int y = 0; y < image.height; ++y) {
+    for (int x = 0; x < image.width; ++x) {
+      for (const int part : {x * 2, y * 3, (x + y) % 256, 255}) {
+        image.pixels.push_back(static_cast<uint8_t>(part));
+      }
+    }
+  }
+  return image;
+}
+
+TEST(EncodePngTest, KeepsEveryColor) {
+  const Image image = Colorful();
+  const Image read = ReadPng(EncodePng(image));
+  EXPECT_EQ(read.width, image.width);
+  EXPECT_EQ(read.height, image.height);
+  EXPECT_EQ(read.pixels, image.pixels);
+}
+
+TEST(EncodePngTest, PutsTransparentPagesOnWhite) {
+  Image image;
+  image.width = 3;
+  image.height = 1;
+  image.pixels = {0, 0, 0, 0, 0, 0, 128, 128, 1, 2, 3, 255};
+  EXPECT_EQ(ReadPng(EncodePng(image)).pixels,
+            (Bytes{255, 255, 255, 255, 127, 127, 255, 255, 1, 2, 3, 255}));
+}
+
+TEST(EncodeJpegTest, KeepsTheSizeAndNearlyTheColors) {
+  Image image;
+  image.width = 101;
+  image.height = 67;
+  for (int i = 0; i < image.width * image.height; ++i) {
+    for (const int part : {220, 80, 40, 255}) {
+      image.pixels.push_back(static_cast<uint8_t>(part));
+    }
+  }
+  const Bytes file = EncodeJpeg(image, 90);
+  const std::unique_ptr<void, decltype(&tjDestroy)> decoder(tjInitDecompress(),
+                                                            &tjDestroy);
+  int width = 0;
+  int height = 0;
+  int sampling = 0;
+  int space = 0;
+  ASSERT_EQ(tjDecompressHeader3(decoder.get(), file.data(), file.size(), &width,
+                                &height, &sampling, &space),
+            0);
+  EXPECT_EQ(width, 101);
+  EXPECT_EQ(height, 67);
+  Bytes colors(size_t{4} * width * height);
+  ASSERT_EQ(tjDecompress2(decoder.get(), file.data(), file.size(),
+                          colors.data(), width, 0, height, TJPF_BGRA, 0),
+            0);
+  for (size_t i = 0; i < colors.size(); ++i) {
+    ASSERT_LE(std::abs(colors[i] - image.pixels[i]), 3) << i;
+  }
+}
+
+TEST(EncodeJpegTest, IsSmallerWithLessQuality) {
+  const Image image = Colorful();
+  const size_t good = EncodeJpeg(image, 95).size();
+  const size_t bad = EncodeJpeg(image, 20).size();
+  EXPECT_GT(bad, 0u);
+  EXPECT_LT(bad, good);
+  EXPECT_GT(EncodeJpeg(image, 1000).size(), good) << "taken as 100";
+}
+
+TEST(EncodeTest, MakesNoFileOfWhatIsNoImage) {
+  EXPECT_TRUE(EncodePng(Image()).empty());
+  EXPECT_TRUE(EncodeJpeg(Image()).empty());
+  Image cut = Colorful();
+  cut.pixels.pop_back();
+  EXPECT_TRUE(EncodePng(cut).empty());
+  EXPECT_TRUE(EncodeJpeg(cut).empty());
+}
+
+}  // namespace
+}  // namespace t1000

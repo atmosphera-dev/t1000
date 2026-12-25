@@ -1,0 +1,575 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "input/input_queue.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "fake_clock.h"
+#include "input/gestures.h"
+#include "input/keys.h"
+#include "print_input.h"
+
+namespace t1000 {
+namespace {
+
+using std::chrono::seconds;
+using Texts = std::vector<std::string>;
+
+constexpr EngineViewId kView = 1;
+constexpr EngineViewId kOther = 2;
+
+struct FakeTab {
+  uint64_t document = 1;
+  uint64_t geometry = 1;
+};
+
+// What the queue sees and does. Outlives the queue's own host.
+struct World {
+  std::map<EngineViewId, FakeTab> tabs = {{kView, {}}, {kOther, {}}};
+  std::vector<std::pair<EngineViewId, uint64_t>> asked;
+  Texts sent;  // "view caller@document/geometry: input"
+  uint64_t last = 0;
+  bool takes = true;
+};
+
+class FakeHost final : public InputQueue::Host {
+ public:
+  explicit FakeHost(std::shared_ptr<World> world) : world_(std::move(world)) {}
+
+  uint64_t DocumentOf(EngineViewId view) override {
+    return world_->tabs.at(view).document;
+  }
+  uint64_t GeometryOf(EngineViewId view) override {
+    return world_->tabs.at(view).geometry;
+  }
+  void AskForPicture(EngineViewId view, uint64_t document) override {
+    world_->asked.push_back({view, document});
+  }
+  uint64_t Send(EngineViewId view,
+                const std::string& caller,
+                uint64_t document,
+                uint64_t geometry,
+                const Input& input) override {
+    world_->sent.push_back(std::to_string(view) + " " + caller + "@" +
+                           std::to_string(document) + "/" +
+                           std::to_string(geometry) + ": " + Describe(input));
+    return world_->takes ? ++world_->last : 0;
+  }
+
+ private:
+  const std::shared_ptr<World> world_;
+};
+
+using Answer = std::shared_ptr<std::optional<InputResult>>;
+
+class InputQueueTest : public testing::Test {
+ protected:
+  Answer Add(std::vector<InputStep> steps,
+             const std::string& caller = "a",
+             EngineViewId view = kView) {
+    const auto answer = std::make_shared<std::optional<InputResult>>();
+    input_->Add(view, caller, std::move(steps),
+                [answer](const InputResult& result) {
+                  EXPECT_FALSE(*answer) << "completed twice";
+                  *answer = result;
+                });
+    return answer;
+  }
+
+  Answer Press(const std::string& keys,
+               KeyStroke stroke = KeyStroke::kPress,
+               const std::string& caller = "a",
+               EngineViewId view = kView) {
+    return Add(MakeSteps(MakeKeyInput(*ParseKeys(keys), stroke)), caller, view);
+  }
+
+  Answer Click(const std::string& caller = "a") {
+    return Add(MakeSteps(MakeClick({3, 4}, MouseButton::kLeft, 1)), caller);
+  }
+
+  void Draw(EngineViewId view = kView) {
+    input_->Drawn(view, world_->tabs.at(view).document);
+    queue_->RunDue();
+  }
+
+  // The engine's answer to what was sent last.
+  void Reply(const std::string& outcome = "accepted",
+             EngineViewId view = kView) {
+    input_->Receipt(view, world_->last, outcome);
+    queue_->RunDue();
+  }
+
+  // Draws whatever is asked for and accepts everything, until nothing happens
+  // any more.
+  void AcceptAll() {
+    size_t asked;
+    size_t sent;
+    do {
+      asked = world_->asked.size();
+      sent = world_->sent.size();
+      for (const EngineViewId view : {kView, kOther}) {
+        Draw(view);
+        Reply("accepted", view);
+      }
+    } while (asked != world_->asked.size() || sent != world_->sent.size());
+  }
+
+  void Pass(TaskQueue::Duration duration) {
+    clock_.Advance(duration);
+    queue_->RunDue();
+  }
+
+  // What was sent since the last call, without who and where.
+  Texts Sent() {
+    Texts inputs;
+    for (; seen_ < world_->sent.size(); ++seen_) {
+      const std::string& text = world_->sent[seen_];
+      inputs.push_back(text.substr(text.find(": ") + 2));
+    }
+    return inputs;
+  }
+
+  static void ExpectOk(const Answer& answer) {
+    ASSERT_TRUE(*answer);
+    EXPECT_FALSE((*answer)->error) << testing::PrintToString(**answer);
+  }
+  static void ExpectError(const Answer& answer, InputError error) {
+    ASSERT_TRUE(*answer);
+    EXPECT_EQ((*answer)->error, error);
+  }
+
+  FakeClock clock_;
+  std::shared_ptr<TaskQueue> queue_ =
+      std::make_shared<TaskQueue>(clock_.AsClock());
+  std::shared_ptr<World> world_ = std::make_shared<World>();
+  size_t seen_ = 0;
+  std::shared_ptr<InputQueue> input_ =
+      std::make_shared<InputQueue>(queue_,
+                                   std::make_unique<FakeHost>(world_),
+                                   seconds(5));
+};
+
+TEST_F(InputQueueTest, SendsNothingBeforeThePageHasDrawnSomething) {
+  const Answer answer = Click();
+  EXPECT_EQ(world_->asked.size(), 1u);
+  EXPECT_TRUE(Sent().empty());
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"focus"});
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"move 3,4"});
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"down 3,4 left x1 l"});
+  Reply();
+  EXPECT_FALSE(*answer);
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
+  Reply();
+  ExpectOk(answer);
+}
+
+TEST_F(InputQueueTest, SaysThatThereWasNoPicture) {
+  const Answer answer = Click();
+  Pass(seconds(5) - std::chrono::milliseconds(1));
+  EXPECT_FALSE(*answer);
+  Pass(std::chrono::milliseconds(1));
+  ExpectError(answer, InputError::kNoPicture);
+  EXPECT_TRUE(world_->sent.empty());
+}
+
+TEST_F(InputQueueTest, IgnoresAPictureOfAnotherPageOrTab) {
+  const Answer answer = Click();
+  input_->Drawn(kView, 7);
+  input_->Drawn(kOther, 1);
+  EXPECT_TRUE(world_->sent.empty());
+  Draw();
+  EXPECT_FALSE(world_->sent.empty());
+}
+
+TEST_F(InputQueueTest, FocusesEachPageOnce) {
+  Click();
+  Click();
+  AcceptAll();
+  const Texts sent = Sent();
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), "focus"), 1);
+  world_->tabs[kView].document = 2;
+  Click();
+  AcceptAll();
+  EXPECT_EQ(Sent()[0], "focus");
+}
+
+TEST_F(InputQueueTest, NeverMixesTwoOperations) {
+  const Answer first = Press("Shift+a", KeyStroke::kPress, "a");
+  const Answer second = Press("b", KeyStroke::kPress, "b");
+  const Answer third = Press("c", KeyStroke::kPress, "b", kOther);
+  AcceptAll();
+  EXPECT_EQ(world_->sent, (Texts{"1 a@1/1: focus", "1 a@1/1: key down 16 S",
+                                 "1 a@1/1: key down 65 S", "1 a@1/1: char 65 S",
+                                 "1 a@1/1: key up 65 S", "1 a@1/1: key up 16",
+                                 "1 b@1/1: key down 66", "1 b@1/1: char 98",
+                                 "1 b@1/1: key up 66", "2 b@1/1: focus",
+                                 "2 b@1/1: key down 67", "2 b@1/1: char 99",
+                                 "2 b@1/1: key up 67"}));
+  ExpectOk(first);
+  ExpectOk(second);
+  ExpectOk(third);
+}
+
+TEST_F(InputQueueTest, SendsAgainWhatTheViewDroppedBecauseItChanged) {
+  const Answer answer = Click();
+  Draw();
+  Reply();  // The focus.
+  Reply();  // The move.
+  Reply();  // The button is down, and a list opens.
+  Sent();
+  world_->tabs[kView].geometry = 2;
+  input_->Changed(kView);
+  Reply("retired");
+  EXPECT_EQ(world_->sent.back(), "1 a@1/2: up 3,4 left x1");
+  Reply();
+  ExpectOk(answer);
+}
+
+TEST_F(InputQueueTest, WaitsForTheChangeIfTheRefusalComesFirst) {
+  const Answer answer = Click();
+  Draw();
+  Reply("rejected:stale-generation");
+  EXPECT_EQ(world_->sent.size(), 1u) << "the same again would not help";
+  world_->tabs[kView].geometry = 2;
+  input_->Changed(kView);
+  EXPECT_EQ(world_->sent.back(), "1 a@1/2: focus");
+}
+
+TEST_F(InputQueueTest, GivesUpIfNothingChanges) {
+  const Answer answer = Click();
+  Draw();
+  Reply("retired");
+  Pass(seconds(5));
+  ExpectError(answer, InputError::kRefused);
+  EXPECT_EQ((*answer)->detail, "retired");
+}
+
+TEST_F(InputQueueTest, TellsWhyTheEngineRefused) {
+  const Answer answer = Click();
+  Draw();
+  Reply();
+  Reply("rejected:coordinates");
+  ExpectError(answer, InputError::kRefused);
+  EXPECT_EQ((*answer)->detail, "rejected:coordinates");
+}
+
+TEST_F(InputQueueTest, TellsIfTheEngineDoesNotTakeOrAnswer) {
+  Answer answer = Click();
+  Draw();
+  Pass(seconds(5));
+  ExpectError(answer, InputError::kNoAnswer);
+  world_->takes = false;
+  answer = Click();
+  Draw();
+  ExpectError(answer, InputError::kRefused);
+}
+
+TEST_F(InputQueueTest, TheLimitIsForGettingNoFurther) {
+  const Answer answer = Click();
+  Pass(seconds(4));
+  Draw();
+  for (int i = 0; i < 4; ++i) {
+    Pass(seconds(4));
+    EXPECT_FALSE(*answer);
+    Reply();
+  }
+  ExpectOk(answer);
+}
+
+TEST_F(InputQueueTest, EndsWhenThePageChangesUnderIt) {
+  const Answer waiting = Click();
+  world_->tabs[kView].document = 2;
+  input_->Changed(kView);
+  queue_->RunDue();
+  ExpectError(waiting, InputError::kPageChanged);
+  EXPECT_TRUE(world_->sent.empty());
+
+  const Answer clicking = Click();
+  Draw();
+  Reply();
+  Reply();
+  Reply();
+  Sent();
+  world_->tabs[kView].document = 3;
+  input_->Changed(kView);
+  Reply("retired");
+  ExpectError(clicking, InputError::kPageChanged);
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"}) << "nothing stays pressed";
+}
+
+TEST_F(InputQueueTest, ALastClickMayLeaveThePage) {
+  const Answer answer = Click();
+  Draw();
+  Reply();
+  Reply();
+  Reply();
+  world_->tabs[kView].document = 2;
+  Reply();
+  ExpectOk(answer);
+}
+
+TEST_F(InputQueueTest, ReleasesWhatAFailedOperationHolds) {
+  Press("Control+Shift+a");
+  const Answer next = Press("b", KeyStroke::kPress, "b");
+  Draw();
+  Reply();
+  Reply();
+  Reply();
+  Sent();
+  Reply("rejected:invalid");
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"key up 17"});
+  Reply();
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"key down 66"}) << "only now the next one";
+  AcceptAll();
+  ExpectOk(next);
+}
+
+TEST_F(InputQueueTest, WhatACallerHoldsIsHeldForItsOwnInput) {
+  Press("Shift", KeyStroke::kDown);
+  AcceptAll();
+  Sent();
+  Click("a");
+  Click("b");
+  AcceptAll();
+  EXPECT_EQ(Sent(),
+            (Texts{"move 3,4 S", "down 3,4 left x1 Sl", "up 3,4 left x1 S",
+                   "move 3,4", "down 3,4 left x1 l", "up 3,4 left x1"}));
+  Press("Shift", KeyStroke::kUp);
+  Click();
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key up 16", "move 3,4", "down 3,4 left x1 l",
+                           "up 3,4 left x1"}));
+}
+
+TEST_F(InputQueueTest, ReleasesWhatACallerHeldWhenItGoesAway) {
+  Press("Shift", KeyStroke::kDown);
+  PointerInput down;
+  down.kind = PointerInput::Kind::kDown;
+  Add(MakeSteps({down}));
+  PointerInput move;
+  move.x = 50;
+  Add(MakeSteps({move}));
+  Press("Alt", KeyStroke::kDown, "b");
+  AcceptAll();
+  Sent();
+  input_->ReleaseCaller("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"up 50,0 left x1", "key up 16"}));
+  input_->ReleaseCaller("a");
+  AcceptAll();
+  EXPECT_TRUE(Sent().empty());
+}
+
+TEST_F(InputQueueTest, ACallerThatGoesAwayGetsNothingMoreDone) {
+  const Answer running = Press("Shift", KeyStroke::kDown);
+  const Answer waiting = Click();
+  const Answer other = Press("b", KeyStroke::kPress, "b");
+  Draw();
+  Reply();
+  Sent();
+  input_->ReleaseCaller("a");
+  queue_->RunDue();
+  ExpectError(waiting, InputError::kCallerGone);
+  EXPECT_FALSE(*running);
+  Reply();
+  ExpectOk(running);
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  AcceptAll();
+  ExpectOk(other);
+}
+
+TEST_F(InputQueueTest, AStepMayWaitForThePage) {
+  int asked = 0;
+  bool there = false;
+  const Answer answer = Add({[&]() -> StepResult {
+    ++asked;
+    return there ? StepResult(SendIt{TextInput{"x"}, 9})
+                 : AskAgain{InputError::kNotOnScreen};
+  }});
+  Draw();
+  Reply();
+  EXPECT_EQ(asked, 1);
+  input_->Changed(kOther);
+  EXPECT_EQ(asked, 1);
+  there = true;
+  input_->Changed(kView);
+  EXPECT_EQ(world_->sent.back(), "1 a@1/9: text x");
+
+  there = false;
+  Reply();
+  ExpectOk(answer);
+  const Answer late =
+      Add({[]() -> StepResult { return AskAgain{InputError::kNotOnScreen}; }});
+  Draw();
+  Pass(seconds(5));
+  ExpectError(late, InputError::kNotOnScreen);
+}
+
+TEST_F(InputQueueTest, WhatIsHeldByItselfCountsForTheNextKeys) {
+  Press("Shift", KeyStroke::kDown);
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"focus", "key down 16 S", "key down 65 S",
+                           "char 65 S", "key up 65 S"}));
+  Press("a", KeyStroke::kPress, "b");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key down 65", "char 97", "key up 65"}))
+      << "somebody else holds nothing";
+  Press("Shift", KeyStroke::kUp);
+  Press("Control", KeyStroke::kDown);
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key up 16", "key down 17 C", "key down 65 C",
+                           "key up 65 C"}))
+      << "a command has no character";
+}
+
+TEST_F(InputQueueTest, AKeyThatNeedsShiftLeavesItAsItWas) {
+  Press("Shift", KeyStroke::kDown);
+  Press("A");
+  Press("b");
+  Press("Shift", KeyStroke::kUp);
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"focus", "key down 16 S", "key down 65 S",
+                           "char 65 S", "key up 65 S", "key down 66 S",
+                           "char 66 S", "key up 66 S", "key up 16"}));
+}
+
+TEST_F(InputQueueTest, ReleasesWhatWasNeverConfirmed) {
+  const Answer lost = Press("Shift", KeyStroke::kDown);
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent(), (Texts{"focus", "key down 16 S"}));
+  const uint64_t late = world_->last;
+  Pass(seconds(5));
+  ExpectError(lost, InputError::kNoAnswer);
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  input_->Receipt(kView, late, "accepted");
+  Reply();
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key down 65", "char 97", "key up 65"}));
+}
+
+TEST_F(InputQueueTest, TriesAReleaseAgainThatWasNeverConfirmed) {
+  const Answer click = Click();
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  Sent();
+  Pass(seconds(5));
+  ExpectError(click, InputError::kNoAnswer);
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
+}
+
+TEST_F(InputQueueTest, AStepMayBeAskedAgainAfterAPause) {
+  bool restart = true;
+  bool quiet = false;
+  const Answer answer = Add({[&]() -> StepResult {
+    if (quiet) {
+      return NothingToDo();
+    }
+    return AskAgain{InputError::kNotOnScreen, seconds(1), restart,
+                    [&] { quiet = true; }};
+  }});
+  Draw();
+  Reply();
+  Pass(std::chrono::milliseconds(900));
+  input_->Changed(kView);
+  Pass(std::chrono::milliseconds(900));
+  EXPECT_FALSE(quiet) << "it started anew";
+  restart = false;
+  input_->Changed(kView);
+  Pass(std::chrono::milliseconds(100));
+  EXPECT_TRUE(quiet) << "other news do not matter";
+  ExpectOk(answer);
+}
+
+TEST_F(InputQueueTest, AStepMaySendSeveralTimes) {
+  int left = 3;
+  const Answer answer = Add({[&]() -> StepResult {
+    if (left == 0) {
+      return NothingToDo();
+    }
+    --left;
+    return SendIt{TextInput{"x"}, 0, /*more=*/true};
+  }});
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"focus", "text x", "text x", "text x"}));
+  ExpectOk(answer);
+}
+
+TEST_F(InputQueueTest, AStepMayFailOrHaveNothingToDo) {
+  const Answer answer =
+      Add({[]() -> StepResult { return NothingToDo(); },
+           []() -> StepResult {
+             return InputResult{InputError::kUnsupported, "why"};
+           },
+           []() -> StepResult {
+             ADD_FAILURE() << "after the end";
+             return NothingToDo();
+           }});
+  Draw();
+  Reply();
+  ExpectError(answer, InputError::kUnsupported);
+  EXPECT_EQ((*answer)->detail, "why");
+}
+
+TEST_F(InputQueueTest, EndsWithItsTab) {
+  const Answer running = Click();
+  const Answer waiting = Click();
+  const Answer other = Press("b", KeyStroke::kPress, "b", kOther);
+  Draw();
+  Reply();
+  Reply();
+  Reply();
+  Sent();
+  input_->EndView(kView);
+  world_->tabs.erase(kView);
+  queue_->RunDue();
+  ExpectError(running, InputError::kClosed);
+  ExpectError(waiting, InputError::kClosed);
+  EXPECT_TRUE(Sent().empty()) << "there is nothing to release it in";
+  Draw(kOther);
+  EXPECT_EQ(Sent(), Texts{"focus"});
+  EXPECT_FALSE(*other);
+}
+
+TEST_F(InputQueueTest, EndsWithItsSession) {
+  const Answer running = Click();
+  const Answer waiting = Press("b", KeyStroke::kPress, "b", kOther);
+  Draw();
+  input_->End();
+  queue_->RunDue();
+  ExpectError(running, InputError::kClosed);
+  ExpectError(waiting, InputError::kClosed);
+  EXPECT_EQ(world_->sent.size(), 1u);
+}
+
+TEST_F(InputQueueTest, ALongQueueIsNoDeepStack) {
+  constexpr int kOperations = 100'000;
+  int done = 0;
+  for (int i = 0; i < kOperations; ++i) {
+    input_->Add(kView, "a", {}, [&](const InputResult&) { ++done; });
+  }
+  queue_->RunDue();
+  EXPECT_EQ(done, kOperations);
+}
+
+}  // namespace
+}  // namespace t1000

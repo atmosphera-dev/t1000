@@ -266,12 +266,18 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
   switch (error) {
     case OpenTabError::kUnknownSession:
       return UnknownSession();
+    case OpenTabError::kUnknownPopup:
+      return Failed("unknown-popup", "There is no such popup.");
     case OpenTabError::kNotReady:
       return Failed("not-ready",
                     "The session is still starting. Wait until session.open "
                     "has returned.");
     case OpenTabError::kBadSize:
-      return Failed("bad-parameters", "Width and height must be at least 1.");
+      return Failed("bad-parameters",
+                    "Width and height must be at least 1 and at most " +
+                        std::to_string(kMaxPictureSide) +
+                        ", and the tab may have at most " +
+                        std::to_string(kMaxPicturePixels) + " pixels.");
     case OpenTabError::kFailed:
       return Failed("tab-failed",
                     "The session could not open a tab. Try again, or open a "
@@ -376,13 +382,27 @@ Event DescribeSessionEvent(const SessionEvent& event) {
   if (event.kind != SessionEvent::Kind::kSessionEnded) {
     data["tab"] = event.tab;
   }
-  if (event.kind == SessionEvent::Kind::kTabCrashed) {
-    return {"tab.crashed", std::move(data)};
-  }
-  if (event.kind == SessionEvent::Kind::kPageLoaded) {
-    const bool failed = event.status < 0;
-    data[failed ? "error" : "status"] = event.status;
-    return {failed ? "page.failed" : "page.loaded", std::move(data)};
+  switch (event.kind) {
+    case SessionEvent::Kind::kTabCrashed:
+      return {"tab.crashed", std::move(data)};
+    case SessionEvent::Kind::kCursorChanged:
+      data["cursor"] = event.cursor;
+      return {"tab.cursor", std::move(data)};
+    case SessionEvent::Kind::kPopupOffered:
+      data["popup"] = event.popup;
+      data["url"] = event.url;
+      return {"popup.offered", std::move(data)};
+    case SessionEvent::Kind::kPopupEnded:
+      data["popup"] = event.popup;
+      return {"popup.ended", std::move(data)};
+    case SessionEvent::Kind::kPageLoaded: {
+      const bool failed = event.status < 0;
+      data[failed ? "error" : "status"] = event.status;
+      return {failed ? "page.failed" : "page.loaded", std::move(data)};
+    }
+    case SessionEvent::Kind::kTabEnded:
+    case SessionEvent::Kind::kSessionEnded:
+      break;
   }
   data["reason"] = ReasonName(event.reason);
   data["engine_reason"] = event.engine_reason;

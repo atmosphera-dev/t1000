@@ -6,15 +6,20 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
+import zlib
 
 T1000 = os.environ["T1000"]
 GUEST_PROGRAMS = ("alloy_guest_host", "alloy_guest_engine")
 TITLE = 'T1000 "check" caf\u00e9'
 PAGE = f"<!doctype html><meta charset=utf-8><title>{TITLE}</title><p>Hello"
+COLOR = (200, 30, 60)
+COLOR_PAGE = f"<!doctype html><title>color</title><style>body{{background:rgb{COLOR}}}</style>"
 # Only a stuck run gets this far; t1000's own timeout is 60 seconds.
 HANG_SECONDS = 150
 
@@ -43,13 +48,38 @@ def guest_processes():
     return found
 
 
+def read_png(path):
+    """The width, height and first row of colors of an RGB PNG file."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("no PNG")
+    chunks, position = {}, 8
+    while position < len(data):
+        size, kind = struct.unpack_from(">I4s", data, position)
+        body = data[position + 8:position + 8 + size]
+        if zlib.crc32(kind + body) != struct.unpack_from(">I", data, position + 8 + size)[0]:
+            raise ValueError(f"damaged {kind}")
+        chunks[kind] = chunks.get(kind, b"") + body
+        position += size + 12
+    width, height, *form = struct.unpack(">IIBBBBB", chunks[b"IHDR"])
+    rows = zlib.decompress(chunks[b"IDAT"])
+    if form != [8, 2, 0, 0, 0] or len(rows) != height * (3 * width + 1) or b"IEND" not in chunks:
+        raise ValueError("no complete RGB picture")
+    # There is nothing above the first row, so the filters only look left.
+    row = bytearray(rows[1:3 * width + 1])
+    for i in range(3, len(row)):
+        left = {0: 0, 1: row[i - 3], 2: 0, 3: row[i - 3] // 2, 4: row[i - 3]}[rows[0]]
+        row[i] = (row[i] + left) % 256
+    return width, height, [tuple(row[i:i + 3]) for i in range(0, len(row), 3)]
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append(self.path)
         if self.path == "/held":
             self.server.held.set()
             self.server.release.wait(HANG_SECONDS)
-        body = PAGE.encode()
+        body = (COLOR_PAGE if self.path == "/color" else PAGE).encode()
         try:
             self.send_response(404 if self.path == "/missing" else 200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -157,6 +187,22 @@ class CheckTest(unittest.TestCase):
         self.assert_failed(code, report, "timeout")
         self.assertIsNone(report["navigation"]["status"])
         self.assertIsNotNone(report["session"]["close_reason"])
+
+    def test_takes_a_screenshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory, "color.png")
+            code, report = self.check("--url", self.server.url("/color"),
+                                      "--screenshot", str(file))
+            self.assert_worked(code, report)
+            width, height, first_row = read_png(file)
+        self.assertEqual((width, height), (1280, 800))
+        self.assertEqual(set(first_row), {COLOR})
+
+    def test_reports_a_screenshot_that_cannot_be_written(self):
+        code, report = self.check("--url", self.server.url("/color"),
+                                  "--screenshot", "/nowhere/color.png")
+        self.assert_failed(code, report, "screenshot-failed")
+        self.assertIn("No such file or directory", report["failure"]["message"])
 
     def test_guest_processes_are_visible_while_running(self):
         """Without this, tearDown could pass because it never sees anything."""

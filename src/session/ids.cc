@@ -46,4 +46,8 @@ std::string NewTabHandle() {
   return FormatHandle("t-", RandomBytes());
 }
 
+std::string NewPopupHandle() {
+  return FormatHandle("p-", RandomBytes());
+}
+
 }  // namespace t1000

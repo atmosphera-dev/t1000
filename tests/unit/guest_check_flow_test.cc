@@ -35,6 +35,26 @@ class GuestCheckFlowTest : public testing::Test {
     Start(options);
   }
 
+  void StartWithScreenshot() {
+    GuestCheckOptions options;
+    options.url = kUrl;
+    options.screenshot = "a.png";
+    Start(options);
+  }
+
+  void BringPicture(uint64_t generation) {
+    session().streams.at(0)->OnGeometry(generation, {1, 1});
+    PictureInfo info;
+    info.document = 7;
+    info.generation = generation;
+    info.width = 1;
+    info.height = 1;
+    info.stride = 4;
+    session().streams.at(0)->OnPicture(info,
+                                       [](uint8_t*, size_t) { return true; });
+    queue_->RunDue();
+  }
+
   FakeEngineSession& session() { return *engine_.sessions.at(0); }
 
   void Prepare() { session().events()->OnPrepared({}, {"stream"}); }
@@ -94,6 +114,52 @@ TEST_F(GuestCheckFlowTest, OpensAPageAndReportsItsTitle) {
   EXPECT_EQ(result_->navigation->title, "Title");
   EXPECT_EQ(session().calls, (Calls{"accept", "create 1280x800",
                                     "go http://localhost/", "close"}));
+}
+
+TEST_F(GuestCheckFlowTest, TakesAPictureOnceTheLoadedPageHasSettled) {
+  StartWithScreenshot();
+  OpenView();
+  BringPicture(1);
+  Pass(seconds(10));
+  EXPECT_EQ(session().calls.back(), "go http://localhost/");
+  session().events()->OnNavigationComplete(1, 1, 7, 200);
+  BringPicture(2);
+  EXPECT_EQ(session().calls.back(), "go http://localhost/");
+  Pass(seconds(1));
+  EXPECT_EQ(session().calls.back(), "close");
+  session().events()->OnClosed("closed");
+  ASSERT_TRUE(result_);
+  EXPECT_FALSE(result_->failure);
+  ASSERT_TRUE(result_->picture);
+  EXPECT_EQ(result_->picture->page->info().generation, 2u);
+}
+
+TEST_F(GuestCheckFlowTest, TakesNoPictureOfAPageThatDidNotLoad) {
+  StartWithScreenshot();
+  OpenView();
+  session().events()->OnNavigationComplete(1, 1, 7, -102);
+  EXPECT_EQ(session().calls.back(), "close");
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(failure(), FailureReason::kNetworkError);
+  EXPECT_FALSE(result_->picture);
+}
+
+TEST_F(GuestCheckFlowTest, WaitsForAPictureOnlyUntilTheTimeout) {
+  StartWithScreenshot();
+  OpenView();
+  session().events()->OnNavigationComplete(1, 1, 7, 200);
+  Pass(seconds(60));
+  EXPECT_EQ(session().calls.back(), "terminate");
+  BringPicture(1);
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(failure(), FailureReason::kTimeout);
+  EXPECT_FALSE(result_->picture);
+}
+
+TEST_F(GuestCheckFlowTest, MakesNoPicturesWithoutAScreenshot) {
+  StartWithUrl();
+  Activate();
+  EXPECT_FALSE(session().streams.at(0));
 }
 
 TEST_F(GuestCheckFlowTest, ReportsAnEngineThatStartsNothing) {

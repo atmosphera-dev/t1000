@@ -184,6 +184,7 @@ TEST(DescribeOpenedSessionTest, GivesTheReasonOfTheEngine) {
 TEST(DescribeOpenedTabTest, HasACodeForEveryError) {
   const std::vector<std::pair<OpenTabError, std::string>> codes = {
       {OpenTabError::kUnknownSession, "unknown-session"},
+      {OpenTabError::kUnknownPopup, "unknown-popup"},
       {OpenTabError::kNotReady, "not-ready"},
       {OpenTabError::kBadSize, "bad-parameters"},
       {OpenTabError::kFailed, "tab-failed"},
@@ -250,6 +251,29 @@ TEST(DescribeSessionEventTest, SaysWhatHappenedAndWhy) {
     EXPECT_EQ(described.data["reason"], name);
     EXPECT_FALSE(described.data.contains("tab"));
   }
+}
+
+TEST(DescribeSessionEventTest, TellsOfPopupsAndTheCursor) {
+  SessionEvent event;
+  event.session = "s-1";
+  event.tab = "t-1";
+  event.kind = SessionEvent::Kind::kCursorChanged;
+  event.cursor = "pointer";
+  EXPECT_EQ(DescribeSessionEvent(event).name, "tab.cursor");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
+            Json({{"session", "s-1"}, {"tab", "t-1"}, {"cursor", "pointer"}}));
+  event.popup = "p-1";
+  event.url = "http://a/";
+  event.kind = SessionEvent::Kind::kPopupOffered;
+  EXPECT_EQ(DescribeSessionEvent(event).name, "popup.offered");
+  EXPECT_EQ(DescribeSessionEvent(event).data, Json({{"session", "s-1"},
+                                                    {"tab", "t-1"},
+                                                    {"popup", "p-1"},
+                                                    {"url", "http://a/"}}));
+  event.kind = SessionEvent::Kind::kPopupEnded;
+  EXPECT_EQ(DescribeSessionEvent(event).name, "popup.ended");
+  EXPECT_EQ(DescribeSessionEvent(event).data,
+            Json({{"session", "s-1"}, {"tab", "t-1"}, {"popup", "p-1"}}));
 }
 
 TEST(DescribeSessionEventTest, SaysHowALoadEnded) {

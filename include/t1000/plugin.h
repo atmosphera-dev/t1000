@@ -226,6 +226,11 @@ typedef struct t1000_host_api {
    *   tab.ended       {session, tab, reason, engine_reason}: a tab is gone,
    *                   and its session goes on.
    *   tab.crashed     {session, tab}: the page crashed. The tab is still there.
+   *   tab.cursor      {session, tab, cursor}: the mouse cursor over the tab
+   *                   changed. It is a CSS name like "pointer", or "custom".
+   *   popup.offered   {session, tab, popup, url}: the page in that tab opened a
+   *                   window, which waits to be accepted or refused.
+   *   popup.ended     {session, tab, popup}: it is gone before anybody decided.
    *   page.loaded     {session, tab, status}: a page has loaded, also one that
    *                   nobody asked for. The status is that of HTTP, or 0.
    *   page.failed     {session, tab, error}: a page could not be loaded. The

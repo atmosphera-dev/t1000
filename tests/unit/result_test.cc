@@ -205,6 +205,18 @@ TEST(DescribeFailureTest, SessionFailures) {
   EXPECT_TRUE(Contains(MessageFor(result), "unexpectedly"));
 }
 
+TEST(ChooseFailureTest, AScreenshotThatCannotBeWritten) {
+  GuestCheckResult result = LoadedPage(200);
+  result.options.screenshot = "/nowhere/a.png";
+  result.screenshot_error = "No such file or directory";
+  EXPECT_EQ(ChooseFailure(result), FailureReason::kScreenshotFailed);
+  EXPECT_EQ(DescribeFailure(FailureReason::kScreenshotFailed, result),
+            "Cannot write the screenshot to /nowhere/a.png: No such file or "
+            "directory.");
+  result.navigation->status = 404;
+  EXPECT_EQ(ChooseFailure(result), FailureReason::kHttpError);
+}
+
 TEST(FailureNameTest, NamesAreStable) {
   EXPECT_EQ(FailureName(FailureReason::kWrongAlloyBuild), "wrong-alloy-build");
   EXPECT_EQ(FailureName(FailureReason::kStartRejected), "start-rejected");
@@ -218,6 +230,7 @@ TEST(FailureNameTest, NamesAreStable) {
   EXPECT_EQ(FailureName(FailureReason::kRendererCrashed), "renderer-crashed");
   EXPECT_EQ(FailureName(FailureReason::kNetworkError), "network-error");
   EXPECT_EQ(FailureName(FailureReason::kHttpError), "http-error");
+  EXPECT_EQ(FailureName(FailureReason::kScreenshotFailed), "screenshot-failed");
   EXPECT_EQ(FailureName(FailureReason::kTimeout), "timeout");
 }
 
