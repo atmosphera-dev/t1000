@@ -71,6 +71,13 @@ TEST(ReadAudienceTest, KnowsThree) {
   EXPECT_EQ(ReadAudience(3), std::nullopt);
 }
 
+TEST(ReadPageUseTest, KnowsThree) {
+  EXPECT_EQ(ReadPageUse(T1000_PAGE_NONE), PageUse::kNone);
+  EXPECT_EQ(ReadPageUse(T1000_PAGE_SEE), PageUse::kSee);
+  EXPECT_EQ(ReadPageUse(T1000_PAGE_ACT), PageUse::kAct);
+  EXPECT_EQ(ReadPageUse(3), std::nullopt);
+}
+
 TEST(LogLineTest, NamesThePluginAndTheLevel) {
   EXPECT_EQ(LogLine("a", T1000_LOG_ERROR, "text"), "[a] error: text");
   EXPECT_EQ(LogLine("a", T1000_LOG_WARNING, "text"), "[a] warning: text");

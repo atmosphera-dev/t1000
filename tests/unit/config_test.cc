@@ -43,6 +43,16 @@ TEST(ParseConfigTest, GivesTheMcpPluginItsSettings) {
                                               {"origins", Json::array()}}));
 }
 
+TEST(ParseConfigTest, GivesTheRecorderItsFolder) {
+  const ConfigResult result = ParseConfig(
+      R"({"recorder": {"enabled": false, "folder": "films"}})", "/etc/t1000");
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.config.recorder.enabled, false);
+  EXPECT_EQ(result.config.recorder.settings,
+            Json({{"folder", "/etc/t1000/films"}}));
+  EXPECT_EQ(ParseConfig("{}", "/etc").config.recorder.settings, Json::object());
+}
+
 TEST(ParseConfigTest, ReadsThePublicApi) {
   for (const char* text : {R"({"api": {}})", R"({"api": {"socket": {}}})",
                            R"({"api": {"socket": {"enabled": true}}})"}) {
@@ -127,6 +137,11 @@ TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
       {R"({"mcp": {"token_file": 1}})", "mcp.token_file must be a text"},
       {R"({"mcp": {"hosts": "a"}})", "mcp.hosts must be a list"},
       {R"({"mcp": {"origins": ["a", 1]}})", "mcp.origins[1] must be a text"},
+      {R"({"recorder": 1})", "recorder must be an object"},
+      {R"({"recorder": {"path": "a"}})", "unknown key \"recorder.path\""},
+      {R"({"recorder": {"folder": ""}})", "recorder.folder must be a text"},
+      {R"({"recorder": {"enabled": 0}})",
+       "recorder.enabled must be true or false"},
       {R"({"api": []})", "api must be an object"},
       {R"({"api": {"sockets": {}}})", "unknown key \"api.sockets\""},
       {R"({"api": {"socket": false}})", "api.socket must be an object"},

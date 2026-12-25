@@ -1,0 +1,256 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "session_recording.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "png.h"
+#include "read_video.h"
+#include "samples.h"
+#include "store.h"
+
+namespace t1000::recorder {
+namespace {
+
+using When = HistoryReader::When;
+
+constexpr int64_t kStart = 1'000'000'000;
+constexpr uint32_t kRed = 0xc02010;
+constexpr uint32_t kGreen = 0x10a030;
+constexpr uint32_t kBlue = 0x2030d0;
+
+int64_t At(int ms) {
+  return kStart + int64_t{1000} * ms;
+}
+
+class RecorderSessionTest : public testing::Test {
+ protected:
+  RecorderSessionTest() {
+    RecordingOptions options;
+    options.start_us = kStart;
+    options.video = true;
+    auto recording = store_.Start(options).recording;
+    id_ = recording->id();
+    session_.emplace(std::move(recording), [this](const std::string& tab) {
+      followed_.push_back(tab);
+    });
+  }
+
+  void Start(uint64_t id,
+             int ms,
+             const std::string& command,
+             bool acts = true,
+             const std::string& tab = "t-1",
+             Json params = Json::object()) {
+    StartedCall call;
+    call.id = id;
+    call.time_us = At(ms);
+    call.command = command;
+    call.params = std::move(params);
+    call.tab = tab;
+    call.acts = acts;
+    session_->StartCall(std::move(call));
+  }
+  void Finish(uint64_t id, int ms, Json result = Json::object()) {
+    session_->FinishCall({id, At(ms), std::move(result), Json(), false});
+  }
+  void Show(int ms, uint32_t color, const std::string& tab = "t-1") {
+    session_->ShowPicture(tab, At(ms), Paint(color));
+  }
+
+  HistoryReader End(int ms) {
+    session_->Finish(At(ms));  // Destroys what it returns, which waits.
+    return *store_.Read(id_);
+  }
+
+  ReadVideo Video() {
+    return ReadVideoFile(store_.folder() + "/" + id_ + "/video-1.webm");
+  }
+
+  static void ExpectPicture(const HistoryReader& history,
+                            uint64_t step,
+                            When when,
+                            std::optional<uint32_t> color) {
+    EXPECT_EQ(history.ReadPicture(step, when),
+              color ? EncodePng(Paint(*color)) : std::nullopt)
+        << step;
+  }
+
+  static std::string Commands(const HistoryReader& history) {
+    std::string text;
+    for (const Json& line : history.FindSteps({})) {
+      text += line.value("command", line.value("type", "")) +
+              (line["kind"] == "step" || line["kind"] == "event"
+                   ? ""
+                   : line["kind"].get<std::string>()) +
+              " ";
+    }
+    return text;
+  }
+
+  TemporaryFolder folder_;
+  const Store store_{folder_.path()};
+  std::string id_;
+  std::vector<std::string> followed_;
+  std::optional<SessionRecording> session_;
+};
+
+TEST_F(RecorderSessionTest, TakesPicturesBeforeAndAfterWhatActs) {
+  session_->SetActiveTab("t-1", At(0));
+  Show(10, kRed);
+  Start(1, 100, "page.act");
+  Finish(1, 110);
+  // The page reacts a moment later, and in two steps.
+  Show(200, kGreen);
+  session_->Tick(At(420));
+  EXPECT_EQ(session_->NextTick(), At(500));
+  Show(450, kBlue);
+  session_->Tick(At(740));
+  EXPECT_EQ(session_->NextTick(), At(750));
+  session_->Tick(At(750));
+  EXPECT_FALSE(session_->NextTick());
+  Show(800, kRed);
+  Start(2, 900, "page.read", false);
+  Finish(2, 910);
+  EXPECT_FALSE(session_->NextTick());
+  const HistoryReader history = End(1000);
+  EXPECT_EQ(Commands(history), "page.act page.read ");
+  ExpectPicture(history, 1, When::kBefore, kRed);
+  ExpectPicture(history, 1, When::kAfter, kBlue);
+  ExpectPicture(history, 2, When::kBefore, std::nullopt);
+  ExpectPicture(history, 2, When::kAfter, std::nullopt);
+}
+
+TEST_F(RecorderSessionTest, WaitsOnlySoLongForAPageThatNeverStops) {
+  session_->SetActiveTab("t-1", At(0));
+  Start(1, 100, "page.act");
+  Finish(1, 110);
+  for (int ms = 200; ms < 3000; ms += 100) {
+    Show(ms, kGreen);
+    if (session_->NextTick()) {
+      EXPECT_LE(*session_->NextTick(), At(2110));
+    }
+    session_->Tick(At(ms));
+  }
+  EXPECT_FALSE(session_->NextTick());
+}
+
+TEST_F(RecorderSessionTest, TheNextStepEndsTheWait) {
+  session_->SetActiveTab("t-1", At(0));
+  Start(1, 100, "page.act");
+  Finish(1, 110);
+  Show(150, kGreen);
+  Start(2, 160, "page.act");
+  Show(170, kBlue);
+  Finish(2, 180);
+  // A step that is over sooner keeps its place.
+  Start(3, 190, "page.act");
+  Start(4, 191, "page.read", false);
+  Finish(3, 200);
+  Finish(4, 201);
+  const HistoryReader history = End(300);
+  ExpectPicture(history, 1, When::kAfter, kGreen);
+  ExpectPicture(history, 2, When::kBefore, kGreen);
+  ExpectPicture(history, 2, When::kAfter, kBlue);
+  EXPECT_EQ(Commands(history), "page.act page.act page.act page.read ");
+}
+
+TEST_F(RecorderSessionTest, TheVideoShowsTheTabLastActedInOrOpened) {
+  session_->AddTab("t-1");
+  session_->SetActiveTab("t-1", At(0));
+  Show(10, kRed);
+  Start(1, 1000, "tab.open", false, "");
+  Finish(1, 1100, {{"tab", "t-2"}});
+  EXPECT_EQ(followed_, (std::vector<std::string>{"t-1", "t-2"}));
+  Show(1200, kGreen, "t-2");
+  Show(1300, kBlue);  // Not active any more.
+  Start(2, 2000, "page.read", false);
+  Finish(2, 2010);
+  Start(3, 3000, "page.act");
+  Finish(3, 3010);
+  End(4000);
+  const ReadVideo video = Video();
+  EXPECT_EQ(video.Times(), (std::vector<int64_t>{0, 1190, 2990, 3990}));
+  EXPECT_LE(Difference(video.pictures[1].ColorAt(9, 9), kGreen), 6);
+  EXPECT_LE(Difference(video.pictures[2].ColorAt(9, 9), kBlue), 6);
+}
+
+TEST_F(RecorderSessionTest, KnowsThePageFromGoingThere) {
+  const auto go = [this](uint64_t id, int ms, const std::string& url) {
+    Start(id, ms, "tab.goto", true, "t-1", {{"url", url}});
+  };
+  const auto loaded = [this](int ms) {
+    session_->AddEvent(At(ms), "page.loaded", {{"tab", "t-1"}});
+  };
+  go(1, 0, "http://a/");
+  loaded(10);
+  Finish(1, 11, {{"title", "A"}});
+  Start(2, 20, "page.act");
+  Finish(2, 21);
+  // The event may also come after the answer.
+  go(3, 30, "http://b/");
+  Finish(3, 40, {{"title", "B"}});
+  loaded(41);
+  Start(4, 50, "page.act");
+  Finish(4, 51);
+  // The page has gone somewhere else by itself.
+  loaded(60);
+  Start(5, 70, "page.act");
+  Finish(5, 71);
+  const HistoryReader history = End(100);
+  const auto page = [&](uint64_t step) {
+    return (*history.ReadStep(step)).value("page", Json());
+  };
+  EXPECT_EQ(page(1), (Json{{"url", "http://a/"}, {"title", "A"}}));
+  EXPECT_EQ(page(2), page(1));
+  EXPECT_EQ(page(3), (Json{{"url", "http://b/"}, {"title", "B"}}));
+  EXPECT_EQ(page(4), page(3));
+  EXPECT_EQ(page(5), Json());
+}
+
+TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
+  session_->SetActiveTab("t-1", At(0));
+  Show(10, kRed);
+  Start(1, 100, "page.act");
+  Finish(1, 110);
+  Start(2, 200, "help.ask", false, "");
+  // The order in which T1000 tells.
+  session_->HidePicture("t-1");
+  session_->FinishCall({2, At(300), Json(), Json(), true});
+  session_->SetBlindfold(At(301), true);
+  session_->AddEvent(At(400), "help.taken", {{"by", "Ann"}});
+  Show(990, kBlue);  // After it, but the event is still on its way.
+  session_->SetBlindfold(At(1000), false);
+  const HistoryReader history = End(2000);
+  EXPECT_EQ(Commands(history), "page.act help.ask paused resumed ");
+  ExpectPicture(history, 1, When::kAfter, kRed);
+  const Json hidden = *history.ReadStep(2);
+  EXPECT_EQ(hidden["withheld"], true);
+  EXPECT_EQ(hidden["result"], nullptr);
+  const ReadVideo video = Video();
+  EXPECT_EQ(video.Times(), (std::vector<int64_t>{0, 291, 990, 1990}));
+  EXPECT_LE(Difference(video.pictures[0].ColorAt(9, 9), kRed), 6);
+  EXPECT_LE(Difference(video.pictures[2].ColorAt(9, 9), kBlue), 6);
+}
+
+TEST_F(RecorderSessionTest, IgnoresWhatItDoesNotKnow) {
+  Finish(7, 10);
+  Show(20, kRed, "t-9");
+  session_->HidePicture("t-9");
+  session_->EndTab("t-9");
+  Start(1, 30, "page.act", true, "t-1");
+  session_->EndTab("t-1");
+  Finish(1, 40);
+  EXPECT_TRUE(session_->WaitsFor(1) == false);
+  EXPECT_EQ(Commands(End(50)), "page.act ");
+}
+
+}  // namespace
+}  // namespace t1000::recorder

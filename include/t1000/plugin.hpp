@@ -117,9 +117,10 @@ class Host {
       std::string_view name,
       std::string_view description,
       std::string_view schema,
-      int32_t audience = T1000_FOR_AGENTS) const noexcept {
+      int32_t audience = T1000_FOR_AGENTS,
+      int32_t page_use = T1000_PAGE_NONE) const noexcept {
     return api_->register_command(host_, Borrow(name), Borrow(description),
-                                  Borrow(schema), audience);
+                                  Borrow(schema), audience, page_use);
   }
 
   // |done| must not be empty. It is destroyed after it has run, or here if this

@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::{Audience, CallerKind, HostError, error_json};
+use crate::{Audience, CallerKind, HostError, PageUse, error_json};
 
 type Completion = (sys::t1000_completion, usize);
 
@@ -62,10 +62,11 @@ unsafe extern "C" fn register_command(
     description: sys::t1000_string,
     schema: sys::t1000_string,
     audience: i32,
+    page_use: i32,
 ) -> i32 {
     let line = unsafe {
         format!(
-            "register {} {} {} {audience}",
+            "register {} {} {} {audience} {page_use}",
             view(name),
             view(description),
             view(schema)
@@ -427,7 +428,7 @@ fn the_host_passes_everything_on() {
     host.log_warning("b");
     assert_eq!(host.subscribe("tab."), Ok(()));
     assert_eq!(
-        host.register_command("test.a", "Text.", "{}", Audience::People),
+        host.register_command("test.a", "Text.", "{}", Audience::People, PageUse::See),
         Err(HostError::Exists)
     );
     assert_eq!(
@@ -436,7 +437,7 @@ fn the_host_passes_everything_on() {
             "log 1 a",
             "log 2 b",
             "subscribe tab.",
-            "register test.a Text. {} 1"
+            "register test.a Text. {} 1 1"
         ]
     );
     let ann = Caller {

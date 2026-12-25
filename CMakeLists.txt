@@ -157,7 +157,8 @@ target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
 
 target_compile_definitions(t1000_app PRIVATE
-  T1000_WITH_MCP=$<BOOL:${T1000_RUST}>)
+  T1000_WITH_MCP=$<BOOL:${T1000_RUST}>
+  T1000_WITH_RECORDER=$<BOOL:${T1000_RECORDER}>)
 
 if(T1000_RUST)
   include(cmake/Rust.cmake)

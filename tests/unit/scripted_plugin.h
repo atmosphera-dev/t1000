@@ -44,9 +44,10 @@ struct ScriptedPlugin {
                         std::string_view schema =
                             R"({"type":"object","properties":{},)"
                             R"("additionalProperties":false})",
-                        int32_t audience = T1000_FOR_AGENTS) const {
+                        int32_t audience = T1000_FOR_AGENTS,
+                        int32_t page_use = T1000_PAGE_NONE) const {
     return api->register_command(host, Borrow(name), Borrow("For the test."),
-                                 Borrow(schema), audience);
+                                 Borrow(schema), audience, page_use);
   }
   t1000_status Reply(uint64_t call,
                      std::string_view json,

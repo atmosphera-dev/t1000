@@ -129,6 +129,25 @@ TEST_F(RecorderHistoryTest, KeepsAnErrorAndLeavesOutWhatIsNotKnown) {
   EXPECT_FALSE(read.ReadPicture(1, When::kBefore));
 }
 
+TEST_F(RecorderHistoryTest, LeavesOutFilesInBase64) {
+  Start();
+  Step step = MakeStep(1, "page.screenshot");
+  step.params = {
+      {"files", {{{"name", "a"}, {"base64", "QUJD"}}, {{"text", "data"}}}}};
+  step.result = {{"image", {{"mime", "image/png"}, {"data", "QUJDRA=="}}},
+                 {"data", "kept"}};
+  history_->AddStep(step);
+  const Json json = *Read().ReadStep(1);
+  EXPECT_EQ(json["params"]["files"],
+            (Json{{{"name", "a"}, {"base64", "(4 characters left out)"}},
+                  {{"text", "data"}}}));
+  EXPECT_EQ(
+      json["result"],
+      (Json{{"image",
+             {{"mime", "image/png"}, {"data", "(8 characters left out)"}}},
+            {"data", "kept"}}));
+}
+
 TEST_F(RecorderHistoryTest, IsForTheUserOnly) {
   Start();
   Step step = MakeStep(1, "a");

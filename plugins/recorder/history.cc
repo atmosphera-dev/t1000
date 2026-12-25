@@ -75,6 +75,31 @@ bool StepContains(const Json& step, const std::string& text) {
   });
 }
 
+// Pictures and files in base64 are of no use to those who read the history, and
+// large. In their place it says how large.
+Json WithoutBase64(Json json) {
+  const auto leave_out = [](Json& text) {
+    text = "(" + std::to_string(text.get_ref<const std::string&>().size()) +
+           " characters left out)";
+  };
+  if (json.is_object()) {
+    // An image is {mime, data}.
+    const char* const encoded = json.contains("mime") ? "data" : "base64";
+    for (auto& [key, value] : json.items()) {
+      if (key == encoded && value.is_string()) {
+        leave_out(value);
+      } else {
+        value = WithoutBase64(std::move(value));
+      }
+    }
+  } else if (json.is_array()) {
+    for (Json& value : json) {
+      value = WithoutBase64(std::move(value));
+    }
+  }
+  return json;
+}
+
 Json ToJson(const Step& step, uint64_t number) {
   Json json = {{"kind", "step"},
                {"number", number},
@@ -82,14 +107,17 @@ Json ToJson(const Step& step, uint64_t number) {
                {"end_us", step.end_us},
                {"caller", step.caller},
                {"command", step.command},
-               {"params", step.params}};
+               {"params", WithoutBase64(step.params)}};
   if (step.error.is_null()) {
-    json["result"] = step.result;
+    json["result"] = WithoutBase64(step.result);
   } else {
     json["error"] = step.error;
   }
-  if (!step.url.empty() || !step.title.empty()) {
-    json["page"] = {{"url", step.url}, {"title", step.title}};
+  if (!step.url.empty()) {
+    json["page"]["url"] = step.url;
+  }
+  if (!step.title.empty()) {
+    json["page"]["title"] = step.title;
   }
   if (step.video) {
     json["video"] = {{"file", step.video->file}, {"at_us", step.video->at_us}};
@@ -116,7 +144,7 @@ uint64_t HistoryWriter::AddStep(Step step) {
   }
   Entry entry;
   entry.is_step = true;
-  const bool withheld = IsInBreak(step.end_us);
+  const bool withheld = step.withheld || IsInBreak(step.end_us);
   if (withheld) {
     step.result = step.error = nullptr;
     step.url.clear();

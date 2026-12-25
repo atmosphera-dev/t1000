@@ -89,6 +89,9 @@ enum class PageUse {
   kAct,
 };
 
+// "none", "filter", "see" or "act".
+const char* NameOf(PageUse use);
+
 struct CommandDefinition {
   std::string name;  // Words joined by ".": "session.open".
   std::string description;

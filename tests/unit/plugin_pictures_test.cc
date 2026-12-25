@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/session_guard.h"
 #include "commands/session_services.h"
 #include "fake_engine.h"
 #include "journal.h"
@@ -49,6 +50,22 @@ class PluginPicturesTest : public testing::Test {
  protected:
   void SetUp() override {
     ScriptedEntry<1>::plugin = &plugin_;
+    plugin_.start = [this] {
+      plugin_.Subscribe("call.started");
+      const char* const schema =
+          R"({"type":"object","properties":{"tab":{"type":"string"}},)"
+          R"("additionalProperties":false})";
+      EXPECT_EQ(
+          plugin_.Register("one.see", schema, T1000_FOR_AGENTS, T1000_PAGE_SEE),
+          T1000_OK);
+      EXPECT_EQ(plugin_.Register("one.no", schema, T1000_FOR_AGENTS, 3),
+                T1000_E_INVALID);
+      return T1000_OK;
+    };
+    plugin_.on_command = [this](uint64_t call, const std::string&,
+                                const std::string&) {
+      plugin_.Reply(call, "{}");
+    };
     plugin_.stop = [this] { journal_.Add("stop"); };
     ASSERT_EQ(host_.Start({{"/one.so", &ScriptedEntry<1>::kEntry, Json()}}),
               std::nullopt);
@@ -127,7 +144,10 @@ class PluginPicturesTest : public testing::Test {
   const std::shared_ptr<EventBus> events_ =
       std::make_shared<EventBus>(core_.queue());
   const std::shared_ptr<CommandRegistry> registry_ =
-      std::make_shared<CommandRegistry>(core_.queue(), events_);
+      std::make_shared<CommandRegistry>(
+          core_.queue(),
+          events_,
+          std::make_shared<SessionGuard>(services_));
   PluginHost host_{core_.queue(), registry_, events_, [](const std::string&) {},
                    MakePictureSource(services_)};
   const t1000_pictures_api* pictures_ = nullptr;
@@ -209,6 +229,31 @@ TEST_F(PluginPicturesTest, TellsOfBlindfoldsAndEnds) {
   ASSERT_EQ(Follow("t-none", &nobody), T1000_OK);
   EXPECT_NE(nobody, follower);
   OnCore([] {});
+}
+
+TEST_F(PluginPicturesTest, CommandsOfPluginsRespectTheBlindfold) {
+  std::promise<Json> event;
+  plugin_.on_event = [&](const std::string&, const std::string& json) {
+    event.set_value(Json::parse(json));
+  };
+  const Caller agent{"claude", CallerKind::kAgent};
+  const auto see = [&] {
+    std::promise<std::string> code;
+    registry_->Call("mcp", agent, "one.see", {{"tab", tab_}},
+                    [&](const CommandResult& result) {
+                      code.set_value(result.error ? result.error->code : "");
+                    });
+    return code.get_future().get();
+  };
+  EXPECT_EQ(see(), "");
+  const Json started = event.get_future().get();
+  EXPECT_EQ(started["session"], session_);
+  EXPECT_EQ(started["page_use"], "see");
+  EXPECT_EQ(started["parameters"], Json({{"tab", tab_}}));
+  event = {};
+  OnCore([&] { services_.sharing->TurnBlindfoldOn(agent, session_); });
+  EXPECT_EQ(see(), "blindfolded");
+  EXPECT_EQ(event.get_future().get()["hidden"], true);
 }
 
 TEST_F(PluginPicturesTest, EndsBeforeThePluginStops) {

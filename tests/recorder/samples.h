@@ -70,6 +70,9 @@ inline Picture PaintNoise(uint32_t seed, int width, int height) {
     state = state * 1664525 + 1013904223;
     byte = state >> 24;
   }
+  for (size_t alpha = 3; alpha < pixels->size(); alpha += 4) {
+    (*pixels)[alpha] = 0xff;
+  }
   return {std::shared_ptr<const uint8_t>(pixels, pixels->data()), width, height,
           width * 4};
 }

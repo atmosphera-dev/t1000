@@ -18,6 +18,9 @@ pub const T1000_PERSON: i32 = 1;
 pub const T1000_FOR_AGENTS: i32 = 0;
 pub const T1000_FOR_PEOPLE: i32 = 1;
 pub const T1000_FOR_PLUGINS: i32 = 2;
+pub const T1000_PAGE_NONE: i32 = 0;
+pub const T1000_PAGE_SEE: i32 = 1;
+pub const T1000_PAGE_ACT: i32 = 2;
 pub const T1000_RESULT: i32 = 0;
 pub const T1000_ERROR: i32 = 1;
 pub const T1000_PICTURES: &[u8; 17] = b"t1000.pictures/0\0";
@@ -87,6 +90,7 @@ pub struct t1000_host_api {
             description: t1000_string,
             schema: t1000_string,
             audience: i32,
+            page_use: i32,
         ) -> t1000_status,
     >,
     pub call: ::core::option::Option<

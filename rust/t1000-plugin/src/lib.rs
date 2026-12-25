@@ -43,7 +43,7 @@ mod pictures;
 mod text;
 
 pub use call::Call;
-pub use caller::{Audience, Caller, CallerKind};
+pub use caller::{Audience, Caller, CallerKind, PageUse};
 #[doc(hidden)]
 pub use glue::{Entry, entry};
 pub use host::{Host, HostError, Outcome};

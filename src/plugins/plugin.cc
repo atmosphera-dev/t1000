@@ -3,6 +3,7 @@
 #include "plugins/plugin.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <future>
 #include <utility>
@@ -37,9 +38,11 @@ const t1000_host_api kHostFunctions = {
        t1000_string name,
        t1000_string description,
        t1000_string schema,
-       int32_t audience) noexcept {
+       int32_t audience,
+       int32_t page_use) noexcept {
       return FromHandle(host).RegisterCommand(ToView(name), ToView(description),
-                                              ToView(schema), audience);
+                                              ToView(schema), audience,
+                                              page_use);
     },
     [](t1000_host* host,
        t1000_string command,
@@ -201,6 +204,18 @@ std::optional<Audience> ReadAudience(int32_t audience) {
   return std::nullopt;
 }
 
+std::optional<PageUse> ReadPageUse(int32_t page_use) {
+  switch (page_use) {
+    case T1000_PAGE_NONE:
+      return PageUse::kNone;
+    case T1000_PAGE_SEE:
+      return PageUse::kSee;
+    case T1000_PAGE_ACT:
+      return PageUse::kAct;
+  }
+  return std::nullopt;
+}
+
 std::string LogLine(const std::string& id,
                     int32_t level,
                     std::string_view message) {
@@ -264,7 +279,17 @@ void Plugin::DeliverEvent(const Event& event) {
       return;
     }
   }
-  queue_.PostEvent({event.name, ToText(event.data)});
+  Json data = event.data;
+  data["time_us"] = std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+  EventText text{event.name, ToText(data)};
+  if (event.name == "blindfold.on" || event.name == "blindfold.off") {
+    // As a task, because those are never dropped.
+    queue_.PostTask([this, text = std::move(text)] { DeliverText(text); });
+  } else {
+    queue_.PostEvent(std::move(text));
+  }
 }
 
 void Plugin::BeginStop() {
@@ -305,7 +330,8 @@ t1000_status Plugin::Subscribe(std::string_view prefix) {
 t1000_status Plugin::RegisterCommand(std::string_view name,
                                      std::string_view description,
                                      std::string_view schema,
-                                     int32_t audience) {
+                                     int32_t audience,
+                                     int32_t page_use) {
   const std::string function = "register_command() for " + Quote(name);
   auto parsed = ParseJson(schema);
   if (!parsed) {
@@ -317,6 +343,10 @@ t1000_status Plugin::RegisterCommand(std::string_view name,
   const auto readers = ReadAudience(audience);
   if (!readers) {
     return Refuse(function, "the audience is not one of T1000_FOR_*");
+  }
+  const auto use = ReadPageUse(page_use);
+  if (!use) {
+    return Refuse(function, "the page use is not one of T1000_PAGE_*");
   }
   std::unique_lock lock(mutex_);
   if (state_ != State::kRunning) {
@@ -331,7 +361,7 @@ t1000_status Plugin::RegisterCommand(std::string_view name,
        [this](const CommandCall& call, CommandDone reply) {
          DeliverCommand(call, std::move(reply));
        },
-       *readers});
+       *readers, *use});
   lock.unlock();
   if (!error) {
     return T1000_OK;
@@ -519,10 +549,13 @@ void Plugin::DeliverAll() {
     if (const auto* const task = std::get_if<DeliveryQueue::Task>(&*item)) {
       (*task)();
     } else {
-      const EventText& event = std::get<EventText>(*item);
-      functions_->on_event(self_, Borrow(event.name), Borrow(event.json));
+      DeliverText(std::get<EventText>(*item));
     }
   }
+}
+
+void Plugin::DeliverText(const EventText& event) {
+  functions_->on_event(self_, Borrow(event.name), Borrow(event.json));
 }
 
 void Plugin::StopPlugin() {

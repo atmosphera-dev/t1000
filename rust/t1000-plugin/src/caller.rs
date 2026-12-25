@@ -34,6 +34,17 @@ pub enum Audience {
     Plugins,
 }
 
+/// What a command has to do with a page, see `T1000_PAGE_NONE` in `plugin.h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageUse {
+    /// Its results never tell of a page.
+    None,
+    /// Its results tell of a page.
+    See,
+    /// It does something to a page.
+    Act,
+}
+
 impl Caller {
     /// # Safety
     ///
@@ -73,6 +84,16 @@ impl Audience {
     }
 }
 
+impl PageUse {
+    pub(crate) fn code(self) -> i32 {
+        match self {
+            Self::None => sys::T1000_PAGE_NONE,
+            Self::See => sys::T1000_PAGE_SEE,
+            Self::Act => sys::T1000_PAGE_ACT,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +113,8 @@ mod tests {
     #[test]
     fn audiences_have_the_codes_of_the_header() {
         let codes = [Audience::Agents, Audience::People, Audience::Plugins].map(Audience::code);
+        assert_eq!(codes, [0, 1, 2]);
+        let codes = [PageUse::None, PageUse::See, PageUse::Act].map(PageUse::code);
         assert_eq!(codes, [0, 1, 2]);
     }
 }

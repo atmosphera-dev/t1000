@@ -22,10 +22,17 @@ struct McpConfig {
   Json settings = Json::object();  // What the plugin gets.
 };
 
+// The recorder that comes with T1000.
+struct RecorderConfig {
+  std::optional<bool> enabled;     // As above.
+  Json settings = Json::object();  // The same.
+};
+
 struct Config {
   std::chrono::minutes idle_timeout{480};  // Zero: never.
   uint64_t max_sessions = 0;               // Zero: no limit.
   McpConfig mcp;
+  RecorderConfig recorder;
   ApiOptions api;
   std::vector<PluginFile> plugins;
 };

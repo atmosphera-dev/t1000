@@ -69,6 +69,10 @@ are allowed:
     "socket": {"enabled": true},    // false: no socket for other programs
     "websocket": {"enabled": false} // See "Use it from other programs"
   },
+  "recorder": {
+    "enabled": true,             // false: no commands for recording
+    "folder": "/srv/recordings"  // Else ~/.local/share/t1000/recordings
+  },
   "plugins": [
     // Started in this order. A relative path starts at this file.
     {"path": "/opt/t1000/example.so", "config": {"what": "the plugin needs"}}

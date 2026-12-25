@@ -44,6 +44,9 @@ std::optional<Caller> ReadCaller(const t1000_caller& caller,
 // Nothing if it is not one of T1000_FOR_*.
 std::optional<Audience> ReadAudience(int32_t audience);
 
+// Nothing if it is not one of T1000_PAGE_*.
+std::optional<PageUse> ReadPageUse(int32_t page_use);
+
 // One line of the log: "[ID] message", with the level if it is not information.
 std::string LogLine(const std::string& id,
                     int32_t level,
@@ -90,7 +93,8 @@ class Plugin {
   t1000_status RegisterCommand(std::string_view name,
                                std::string_view description,
                                std::string_view schema,
-                               int32_t audience);
+                               int32_t audience,
+                               int32_t page_use);
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
                     const t1000_caller* caller,
@@ -114,6 +118,7 @@ class Plugin {
   std::optional<std::string> CreateAndStart();
   std::string TakeError(const char* function, t1000_status status);
   void DeliverAll();
+  void DeliverText(const EventText& event);
   void StopPlugin();
 
   // On the core thread, by the registry.

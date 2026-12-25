@@ -141,6 +141,21 @@ typedef struct t1000_caller {
 #define T1000_FOR_PLUGINS 2
 
 /*
+ * What a command has to do with a page. While a session has a blindfold, agents
+ * get nothing of its pages. T1000 applies this to calls whose parameters name
+ * the session, one of its tabs or a popup as "session", "tab" or "popup".
+ */
+/* Nothing: its results never tell of a page. */
+#define T1000_PAGE_NONE 0
+/* Its results tell of a page. Agents cannot call it under a blindfold. */
+#define T1000_PAGE_SEE 1
+/*
+ * It does something to a page. Agents cannot call it while a person helps, and
+ * under a blindfold they are not told what came of it.
+ */
+#define T1000_PAGE_ACT 2
+
+/*
  * How a call to a command ended, and what its JSON text is then:
  *
  *   T1000_RESULT  an object, the command's result.
@@ -239,15 +254,21 @@ typedef struct t1000_host_api {
    *   popup.offered   {session, tab, popup, url}: the page in that tab opened a
    *                   window, which waits to be accepted or refused.
    *   popup.ended     {session, tab, popup}: it is gone before anybody decided.
-   *   call.started    {call, plugin, caller, command, parameters}: somebody
-   *                   called a command, through the plugin with this ID. The
-   *                   caller is {label, kind}, with the kind "agent" or
-   *                   "person".
+   *   call.started    {call, plugin, caller, command, session, page_use,
+   *                   parameters}: somebody called a command, through the
+   *                   plugin with this ID. The caller is {label, kind}, with
+   *                   the kind "agent" or "person". The session is the one that
+   *                   the parameters name, by itself or through a tab, and is
+   *                   missing if they name none. The use is "none", "filter"
+   *                   (some of its results tell of a page), "see" or "act", as
+   *                   at T1000_PAGE_NONE.
    *   call.finished   {call, result or error, duration_ms}: that call ended.
    *                   The error is as described at T1000_ERROR.
    *   events.dropped  {count}: see on_event().
    *
-   * All but the last three also have a "number", which counts the events of
+   * All but "events.dropped" also have "time_us", when it happened, in
+   * microseconds on the clock CLOCK_MONOTONIC. All but the last three have a
+   * "number", which counts the events of
    * their session. While a session has a blindfold, there are no events about
    * its pages, and "call.started" and "call.finished" have "hidden": true
    * instead of the parameters and of the result or error. So has a call that
@@ -272,7 +293,7 @@ typedef struct t1000_host_api {
    * |name| is the plugin's ID, "." and one or more words joined by ".", each of
    * lower-case letters, digits and "-", starting with a letter:
    * "recorder.start". |description| tells people and agents what the command
-   * does. |audience| is one of T1000_FOR_*.
+   * does. |audience| is one of T1000_FOR_*, and |page_use| one of T1000_PAGE_*.
    *
    * |schema| is a JSON Schema for the parameters. T1000 checks every call
    * against it, so on_command() only gets parameters that fit. For that, it may
@@ -298,7 +319,8 @@ typedef struct t1000_host_api {
                                    t1000_string name,
                                    t1000_string description,
                                    t1000_string schema,
-                                   int32_t audience);
+                                   int32_t audience,
+                                   int32_t page_use);
 
   /*
    * Calls a command of T1000 or of any plugin, also one of the plugin's own.
@@ -423,7 +445,8 @@ typedef struct t1000_plugin_api {
    * At most 1000 events wait for a plugin. If more come while it is busy, the
    * oldest are dropped, and the plugin gets one "events.dropped" with their
    * count in the place where they are missing, whatever it has subscribed to.
-   * Commands and completions are never dropped.
+   * The events "blindfold.on" and "blindfold.off", commands and completions are
+   * never dropped.
    *
    * May be NULL if the plugin does not subscribe.
    */

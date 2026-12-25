@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_RECORDER_SESSION_RECORDING_H_
+#define T1000_RECORDER_SESSION_RECORDING_H_
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "history.h"
+#include "index.h"
+#include "picture.h"
+#include "store.h"
+
+namespace t1000::recorder {
+
+// The start of a call that names the session or one of its tabs.
+struct StartedCall {
+  uint64_t id = 0;
+  int64_t time_us = 0;
+  Json caller;
+  std::string command;
+  Json params;
+  std::string tab;    // Empty if it names none.
+  bool acts = false;  // It does something to the page.
+};
+
+struct FinishedCall {
+  uint64_t id = 0;
+  int64_t time_us = 0;
+  Json result;          // Null if it failed.
+  Json error;           // Null if it did not.
+  bool hidden = false;  // By a blindfold: neither is known.
+};
+
+// Decides what of a session gets into its recording, from what the plugin hears
+// in the order in which it happened. Not for several threads at a time.
+//
+// The video follows the active tab: the one last acted in or opened. A step
+// that acts gets a picture from before it, and one from when the page has stood
+// still for a moment afterwards, or something else happens.
+class SessionRecording {
+ public:
+  // |follow| is called once for each tab of which there should be pictures.
+  SessionRecording(std::unique_ptr<Recording> recording,
+                   std::function<void(const std::string& tab)> follow);
+
+  const Recording& recording() const { return *recording_; }
+
+  void AddTab(const std::string& tab);
+  void SetActiveTab(const std::string& tab, int64_t time_us);
+  void EndTab(const std::string& tab);
+
+  void StartCall(StartedCall call);
+  // Whether FinishCall() is needed for this call.
+  bool WaitsFor(uint64_t call) const { return open_.contains(call); }
+  bool HasOpenCalls() const { return !open_.empty(); }
+  void FinishCall(FinishedCall call);
+  void AddEvent(int64_t time_us, const std::string& name, const Json& data);
+  void AddGap(int64_t time_us, const std::string& what);
+
+  // What a tab shows from now on. Must not be from a time with a blindfold.
+  void ShowPicture(const std::string& tab, int64_t time_us, Picture picture);
+  // A blindfold is on, so what the tab showed until now is no more.
+  void HidePicture(const std::string& tab);
+  void SetBlindfold(int64_t time_us, bool on);
+
+  // Does what is due. NextTick() tells when that is, if ever.
+  void Tick(int64_t now_us);
+  std::optional<int64_t> NextTick() const;
+
+  // Ends it. Recording::Finish() has been called on what this returns.
+  std::unique_ptr<Recording> Finish(int64_t time_us);
+
+ private:
+  struct Tab {
+    Picture picture;  // The newest. Without pixels if it is not known.
+    int64_t picture_us = 0;
+    // Its page, as far as the calls tell.
+    std::string url;
+    std::string title;
+    int open_gotos = 0;
+    bool loaded_meanwhile = false;
+    bool own_load_follows = false;
+  };
+  struct OpenCall {
+    StartedCall call;
+    Picture before;
+  };
+  // A step that has ended, but may still get its last picture.
+  struct EndedStep {
+    Step step;
+    std::string tab;       // Whose picture it waits for. Empty: for none.
+    int64_t ready_us = 0;  // When it need not wait any more.
+    int64_t limit_us = 0;
+  };
+
+  void NoteLoad(const std::string& tab);
+  void NoteGoto(Tab& tab, const StartedCall& call, const FinishedCall& end);
+  void Write(EndedStep ended);
+  void WriteAll();
+  void ShowInVideo(int64_t time_us);
+
+  std::unique_ptr<Recording> recording_;
+  const std::function<void(const std::string&)> follow_;
+  std::map<std::string, Tab> tabs_;
+  std::string active_;
+  std::map<uint64_t, OpenCall> open_;
+  std::deque<EndedStep> ended_;  // In the order they ended.
+  int64_t last_video_us_;
+};
+
+}  // namespace t1000::recorder
+
+#endif  // T1000_RECORDER_SESSION_RECORDING_H_

@@ -5,7 +5,7 @@ use std::fmt;
 
 use t1000_plugin_sys as sys;
 
-use crate::caller::{Audience, Caller};
+use crate::caller::{Audience, Caller, PageUse};
 use crate::glue::contain;
 use crate::text::{borrow, view};
 
@@ -128,6 +128,7 @@ impl Host {
         description: &str,
         schema: &str,
         audience: Audience,
+        page_use: PageUse,
     ) -> Result<(), HostError> {
         HostError::check(host_call!(
             self,
@@ -135,7 +136,8 @@ impl Host {
             borrow(name),
             borrow(description),
             borrow(schema),
-            audience.code()
+            audience.code(),
+            page_use.code()
         ))
     }
 
