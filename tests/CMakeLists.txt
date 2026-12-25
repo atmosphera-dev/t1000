@@ -6,12 +6,14 @@ include(GoogleTest)
 add_executable(t1000_core_tests
   unit/ids_test.cc
   unit/picture_test.cc
+  unit/print_types_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/tab_feed_test.cc
   unit/task_queue_test.cc
   unit/view_geometry_test.cc
 )
+target_include_directories(t1000_core_tests PRIVATE .)
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
@@ -23,14 +25,18 @@ endif()
 find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
 add_executable(t1000_unit_tests
+  integration/processes.cc
   unit/abi_check_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
+  unit/processes_test.cc
+  unit/renderer_crash_test.cc
   unit/report_test.cc
   unit/result_test.cc
 )
+target_include_directories(t1000_unit_tests PRIVATE . integration)
 target_link_libraries(t1000_unit_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_unit_tests)
 gtest_discover_tests(t1000_unit_tests DISCOVERY_TIMEOUT 60)
@@ -65,6 +71,7 @@ add_executable(t1000_session_tests
   integration/processes.cc
   integration/session_test.cc
 )
+target_include_directories(t1000_session_tests PRIVATE .)
 target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_session_tests)
 t1000_use_runtime_layout(t1000_session_tests)

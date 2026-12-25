@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/task_queue.h"
+#include "print_types.h"
 #include "session/session_manager.h"
 
 namespace t1000 {
@@ -143,7 +144,7 @@ TEST(SessionManagerThreadsTest, ServesSeveralCallersAtOnce) {
         EXPECT_FALSE(tab.error);
         const auto page = Wait<NavigationResult>(
             manager, &SessionManager::GoToUrl, tab.tab, "http://a/");
-        EXPECT_EQ(page.outcome, NavigationOutcome::kLoaded);
+        EXPECT_TRUE(EndedAs(page, NavigationOutcome::kLoaded));
         EXPECT_EQ(page.title, "Title");
         PictureWish wish;
         wish.document = page.document;

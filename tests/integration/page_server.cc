@@ -83,6 +83,8 @@ std::string Response(const std::string& path, const std::string& request) {
                 "let n=0;const step=()=>{n=(n+1)%200;document.documentElement"
                 ".style.background=`rgb(${n},0,0)`;requestAnimationFrame(step)"
                 "};step()");
+  } else if (path == "/empty") {
+    status = "204 No Content";
   } else if (path == "/held") {
     body = Page("held");
   } else if (path == "/set-cookie") {

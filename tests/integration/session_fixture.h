@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <functional>
 #include <future>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,7 +23,9 @@
 #include "core/task_queue.h"
 #include "engine/alloy_engine.h"
 #include "page_server.h"
+#include "print_types.h"
 #include "processes.h"
+#include "renderer_crash.h"
 #include "session/session_manager.h"
 
 namespace t1000 {
@@ -188,7 +191,7 @@ class SessionTest : public testing::Test {
     return std::string(IsKnownStartFailure(result)
                            ? "KNOWN ALLOY START FAILURE"
                            : "the session did not start") +
-           ": error " + std::to_string(static_cast<int>(*result.error)) +
+           ": error " + testing::PrintToString(*result.error) +
            ", engine reason \"" + result.engine_reason + "\", protection \"" +
            result.protection.filesystem + "\"";
   }
@@ -216,10 +219,23 @@ class SessionTest : public testing::Test {
                    const std::string& path,
                    const std::string& title) {
     const NavigationResult result = GoTo(tab, path);
-    EXPECT_EQ(result.outcome, NavigationOutcome::kLoaded) << path;
+    EXPECT_TRUE(EndedAs(result, NavigationOutcome::kLoaded)) << path;
     EXPECT_EQ(result.status, 200) << path;
     EXPECT_EQ(result.title, title) << path;
     EXPECT_NE(result.document, 0u) << path;
+  }
+
+  // |result| is that of a request in |tab| that met the end of the renderer.
+  void ExpectCrash(const std::string& tab,
+                   const NavigationResult& result,
+                   bool may_load) {
+    std::cout << "at the crash: " << testing::PrintToString(result)
+              << std::endl;
+    EXPECT_TRUE(EndedAsOneOf(
+        result, OutcomesAtRendererCrash(CheckAlloyAbi().actual, may_load)));
+    if (result.outcome == NavigationOutcome::kCrashed) {
+      EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
+    }
   }
 
   std::shared_ptr<TabFeed> FeedOf(const std::string& tab) {

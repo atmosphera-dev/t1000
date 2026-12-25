@@ -18,6 +18,7 @@ namespace t1000 {
 //   /animated    a page that changes its color all the time
 //   /quarters    four areas: rgb(200,30,60) and rgb(20,160,70), and below them
 //                rgb(40,80,220) and rgb(250,210,10)
+//   /empty       no page: status 204
 //   /missing     the same with status 404
 //   /set-cookie  sets a cookie
 //   /cookie      a page titled with the cookies the browser sent, or "none"

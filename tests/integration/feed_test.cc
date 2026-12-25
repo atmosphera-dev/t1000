@@ -91,8 +91,8 @@ TEST_F(FeedTest, NeverMixesThePicturesOfTwoTabs) {
   const std::string blue = OpenTab(session);
   Pending<NavigationResult> red_page = StartGoingTo(red, "/color/red");
   Pending<NavigationResult> blue_page = StartGoingTo(blue, "/color/blue");
-  EXPECT_EQ(red_page.Get().outcome, NavigationOutcome::kLoaded);
-  EXPECT_EQ(blue_page.Get().outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(red_page.Get(), NavigationOutcome::kLoaded));
+  EXPECT_TRUE(EndedAs(blue_page.Get(), NavigationOutcome::kLoaded));
   Follower red_follower(FeedOf(red));
   Follower blue_follower(FeedOf(blue));
   const auto check = [](const std::string& tab, const Color& other) {

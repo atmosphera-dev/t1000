@@ -33,16 +33,28 @@ TEST_F(SessionTest, ReportsAnHttpErrorAndANetworkError) {
   ASSERT_NE(session, "");
   const std::string tab = OpenTab(session);
   const NavigationResult missing = GoTo(tab, "/missing");
-  EXPECT_EQ(missing.outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(missing, NavigationOutcome::kLoaded));
   EXPECT_EQ(missing.status, 404);
   Pending<NavigationResult> refused;
   manager_->GoToUrl(tab, "http://localhost:1/", refused.Function());
   const NavigationResult result = refused.Get();
-  EXPECT_EQ(result.outcome, NavigationOutcome::kNetworkError);
+  EXPECT_TRUE(EndedAs(result, NavigationOutcome::kNetworkError));
   EXPECT_LT(result.status, 0);
   Pending<NavigationResult> rejected;
   manager_->GoToUrl(tab, "http://", rejected.Function());
-  EXPECT_EQ(rejected.Get().outcome, NavigationOutcome::kRejected);
+  EXPECT_TRUE(EndedAs(rejected.Get(), NavigationOutcome::kRejected));
+}
+
+TEST_F(SessionTest, AnEmptyAnswerIsAbortedAndLeavesTheTabUsable) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/page/before", "before");
+  const NavigationResult empty = GoTo(tab, "/empty");
+  EXPECT_TRUE(EndedAs(empty, NavigationOutcome::kAborted));
+  EXPECT_EQ(empty.status, kNavigationAborted);
+  EXPECT_EQ(EventCount(), 0u);
+  ExpectLoads(tab, "/page/after", "after");
 }
 
 TEST_F(SessionTest, TabsOfOneSessionShareCookiesAndSessionsDoNot) {
@@ -62,7 +74,7 @@ TEST_F(SessionTest, ANewerRequestSupersedesTheOneBeforeIt) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   ExpectLoads(tab, "/page/next", "next");
-  EXPECT_EQ(held.Get().outcome, NavigationOutcome::kSuperseded);
+  EXPECT_TRUE(EndedAs(held.Get(), NavigationOutcome::kSuperseded));
 }
 
 TEST_F(SessionTest, ATabSurvivesTheEndOfItsRenderer) {
@@ -73,8 +85,7 @@ TEST_F(SessionTest, ATabSurvivesTheEndOfItsRenderer) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  EXPECT_EQ(held.Get().outcome, NavigationOutcome::kCrashed);
-  EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
+  ExpectCrash(tab, held.Get(), /*may_load=*/false);
   ExpectLoads(tab, "/page/after", "after");
 }
 
@@ -84,12 +95,7 @@ TEST_F(SessionTest, ATabWithoutARequestSurvivesTheEndOfItsRenderer) {
   const std::string tab = OpenTab(session);
   ExpectLoads(tab, "/page/before", "before");
   EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  // Alloy lets a request that meets the end of the renderer either load or
-  // complete as crashed.
-  const NavigationResult next = GoTo(tab, "/page/next");
-  if (next.outcome != NavigationOutcome::kCrashed) {
-    EXPECT_EQ(next.outcome, NavigationOutcome::kLoaded);
-  }
+  ExpectCrash(tab, GoTo(tab, "/page/next"), /*may_load=*/true);
   ExpectLoads(tab, "/page/after", "after");
 }
 
@@ -104,7 +110,7 @@ TEST_F(SessionTest, ASessionCrashLeavesTheOtherSessionAlone) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   EXPECT_EQ(KillEngine(process), 1u);
-  EXPECT_EQ(held.Get().outcome, NavigationOutcome::kCrashed);
+  EXPECT_TRUE(EndedAs(held.Get(), NavigationOutcome::kCrashed));
   const SessionEvent event = WaitForEvent(SessionEvent::Kind::kSessionEnded);
   EXPECT_EQ(event.session, session);
   EXPECT_EQ(event.reason, EndReason::kFailed);

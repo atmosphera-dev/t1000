@@ -83,9 +83,11 @@ NavigationOutcome ChooseOutcome(int status, bool superseded) {
   if (status == kNavigationCrashed) {
     return NavigationOutcome::kCrashed;
   }
-  return superseded && status == kNavigationAborted
-             ? NavigationOutcome::kSuperseded
-             : NavigationOutcome::kNetworkError;
+  if (status == kNavigationAborted) {
+    return superseded ? NavigationOutcome::kSuperseded
+                      : NavigationOutcome::kAborted;
+  }
+  return NavigationOutcome::kNetworkError;
 }
 
 NavigationResult Unfinished(NavigationOutcome outcome) {
