@@ -6,9 +6,10 @@
 set -euo pipefail
 
 tar --no-same-owner -xf -
-mapfile -d '' sources < <(find . -type f \( -name '*.cc' -o -name '*.h' \) -print0)
+mapfile -d '' sources < <(find . -type f \
+  \( -name '*.c' -o -name '*.cc' -o -name '*.h' -o -name '*.hpp' \) -print0)
 if ((${#sources[@]} == 0)); then
-  echo 'check-tree: no C++ sources in the tree' >&2
+  echo 'check-tree: no C or C++ sources in the tree' >&2
   exit 1
 fi
 

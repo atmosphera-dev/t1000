@@ -127,7 +127,7 @@ Every source file starts with SPDX copyright and license lines, like the
 existing ones. Format with clang-format 19, the version in the container:
 
 ```sh
-clang-format -i $(git ls-files '*.cc' '*.h')
+clang-format -i $(git ls-files '*.c' '*.cc' '*.h' '*.hpp')
 ```
 
 Logic goes into small named functions with unit tests in `tests/unit/`. Code
