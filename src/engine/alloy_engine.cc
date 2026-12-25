@@ -4,9 +4,12 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <utility>
 
+#include "engine/alloy_page_update.h"
 #include "engine/landlock.h"
+#include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/internal/cef_types.h"
 
@@ -117,6 +120,25 @@ class ViewBridge final : public AlloyGuestViewHandler {
   IMPLEMENT_REFCOUNTING(ViewBridge);
 };
 
+// Alloy calls this one on a thread of its own.
+class PageBridge final : public AlloyGuestAccessibilityHandler {
+ public:
+  PageBridge(Bridge bridge, EngineViewId id)
+      : bridge_(std::move(bridge)), id_(id) {}
+  PageBridge(const PageBridge&) = delete;
+  PageBridge& operator=(const PageBridge&) = delete;
+
+  void OnUpdate(CefRefPtr<CefDictionaryValue> update) override;
+  void OnUnavailable() override;
+  void OnClosed() override {}
+
+ private:
+  const Bridge bridge_;
+  const EngineViewId id_;
+
+  IMPLEMENT_REFCOUNTING(PageBridge);
+};
+
 // Used on the core thread only, except that it may be destroyed elsewhere once
 // that thread has ended. Holds its Alloy references until the final callback.
 class AlloySession final : public EngineSession,
@@ -187,6 +209,15 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  void RequestPage(EngineViewId view) override {
+    const auto found = views_.find(view);
+    if (found != views_.end() && found->second.view) {
+      if (const auto page = found->second.view->GetAccessibility()) {
+        page->Resync();
+      }
+    }
+  }
+
   // For the bridges:
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
 
@@ -200,6 +231,18 @@ class AlloySession final : public EngineSession,
       view->Close();
     } else if (const auto receiver = events()) {
       receiver->OnViewReady(id);
+    }
+  }
+
+  void PageUpdated(EngineViewId id, PageUpdate update) {
+    if (const auto receiver = events()) {
+      receiver->OnPageUpdate(id, std::move(update));
+    }
+  }
+
+  void PageUpdateLost(EngineViewId id) {
+    if (const auto receiver = events()) {
+      receiver->OnPageUpdateLost(id);
     }
   }
 
@@ -263,6 +306,29 @@ void SessionBridge::OnClosed(CefRefPtr<AlloyGuestSession>,
 void ViewBridge::OnReady(CefRefPtr<AlloyGuestView> view) {
   bridge_.Post(
       [id = id_, view](AlloySession& session) { session.ViewReady(id, view); });
+  const CefRefPtr<PageBridge> page = new PageBridge(bridge_, id_);
+  const CefRefPtr<AlloyGuestAccessibility> accessibility =
+      view->GetAccessibility();
+  if (!accessibility || !accessibility->Start(page)) {
+    page->OnUnavailable();
+  }
+}
+
+void PageBridge::OnUpdate(CefRefPtr<CefDictionaryValue> update) {
+  std::optional<PageUpdate> read = ReadPageUpdate(*update);
+  if (!read) {
+    return OnUnavailable();
+  }
+  // Shared, because an action has to be copyable. It runs once.
+  bridge_.Post([id = id_, page = std::make_shared<PageUpdate>(
+                              std::move(*read))](AlloySession& session) {
+    session.PageUpdated(id, std::move(*page));
+  });
+}
+
+void PageBridge::OnUnavailable() {
+  bridge_.Post(
+      [id = id_](AlloySession& session) { session.PageUpdateLost(id); });
 }
 
 void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView>,

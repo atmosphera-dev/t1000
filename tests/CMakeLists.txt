@@ -5,6 +5,7 @@ include(GoogleTest)
 
 add_executable(t1000_core_tests
   unit/ids_test.cc
+  unit/page_tree_test.cc
   unit/print_types_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
@@ -24,6 +25,7 @@ find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 add_executable(t1000_unit_tests
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_page_update_test.cc
   unit/arguments_test.cc
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc

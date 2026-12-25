@@ -10,6 +10,7 @@
 #include <set>
 #include <utility>
 
+#include "page/tree.h"
 #include "session/ids.h"
 
 namespace t1000 {
@@ -31,6 +32,8 @@ struct Tab {
   uint64_t title_document = 0;
   std::string title;
   std::vector<CloseDone> closers;
+  PageTree page;
+  bool page_requested = false;  // A complete update is on its way.
 };
 
 struct Session {
@@ -325,6 +328,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         state.RequestCompleted(session, tab, request, document, status);
       });
     }
+    void OnPageUpdate(EngineViewId view, PageUpdate update) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.PageUpdated(session, tab, std::move(update));
+      });
+    }
+    void OnPageUpdateLost(EngineViewId view) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.PageUpdateLost(session, tab);
+      });
+    }
 
    private:
     template <typename Action>
@@ -459,6 +472,32 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       event.tab = tab.handle;
       Announce(std::move(event));
     }
+  }
+
+  void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
+    const bool complete = update.complete;
+    const PageTree::Outcome outcome = tab.page.Apply(std::move(update));
+    if (outcome == PageTree::Outcome::kDoesNotFit) {
+      PageUpdateLost(session, tab);
+    } else if (complete) {
+      tab.page_requested = false;
+    }
+  }
+
+  // Asks once. If the answer is no good either, somebody who wants to read the
+  // page asks again; asking right away could go on forever.
+  void PageUpdateLost(Session& session, Tab& tab) {
+    tab.page.MarkStale();
+    if (tab.page_requested) {
+      tab.page_requested = false;
+    } else {
+      RequestPage(session, tab);
+    }
+  }
+
+  void RequestPage(Session& session, Tab& tab) {
+    tab.page_requested = true;
+    session.engine->RequestPage(tab.view);
   }
 
   // Ending things:

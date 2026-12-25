@@ -13,6 +13,7 @@
 
 #include "fake_clock.h"
 #include "fake_engine.h"
+#include "page_builder.h"
 #include "print_types.h"
 
 namespace t1000 {
@@ -884,6 +885,37 @@ TEST_F(SessionManagerTest, ShutdownWaitsForASessionThatIsClosingAlready) {
   EndSession(0);
   EXPECT_EQ(done, 1);
   EXPECT_EQ(events_.at(0).reason, EndReason::kClosed);
+}
+
+// Following the page.
+
+TEST_F(SessionManagerTest, AsksForTheWholePageOnceWhenAnUpdateIsLost) {
+  OpenTab(OpenSession());
+  const Calls before = fake(0).calls;
+  const auto asked = [&] { return fake(0).calls.size() - before.size(); };
+  const auto send = [&](PageUpdate update) {
+    Engine(0, [&](auto& events) { events.OnPageUpdate(1, update); });
+  };
+  const auto lose = [&] {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  };
+  const PageFrame page = MakeFrame("main", Make(1, "rootWebArea"));
+  send(WholePage(1, {page}));
+  send(PageChange(2, {page}));
+  EXPECT_EQ(asked(), 0u);
+  send(PageChange(4, {page}));
+  EXPECT_EQ(asked(), 1u) << "there was a gap";
+  EXPECT_EQ(fake(0).calls.back(), "request page");
+  send(PageChange(5, {page}));
+  EXPECT_EQ(asked(), 1u) << "the answer is still to come";
+  send(WholePage(6, {page}));
+  lose();
+  EXPECT_EQ(asked(), 2u);
+  lose();
+  EXPECT_EQ(asked(), 2u) << "asking on and on would not help";
+  send(WholePage(7, {page}));
+  send(PageChange(9, {page}));
+  EXPECT_EQ(asked(), 3u) << "it works again, so it is worth asking again";
 }
 
 TEST_F(SessionManagerTest, LetsGoOfTheEngineSessionAtItsEnd) {
