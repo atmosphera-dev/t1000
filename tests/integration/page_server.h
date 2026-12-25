@@ -21,6 +21,12 @@ namespace t1000 {
 //                the page sees, like "1280x800@1"
 //   /select      a select box in the middle of an rgb(200,30,60) page. Its list
 //                is rgb(20,160,70)
+//   /opener      opens /child when clicked, and is then titled "has child", or
+//                "child closed" once that is gone
+//   /writer      opens a window without an address when clicked, and writes a
+//                blue page titled "written" into it
+//   /blank-opener  opens a window without an address when clicked
+//   /child       a blue page titled "child of " and its opener's title
 //   /link        one link that fills the page
 //   /empty       no page: status 204
 //   /missing     the same with status 404

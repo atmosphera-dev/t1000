@@ -55,6 +55,10 @@ struct ProtectionReached {
 // Chosen by the caller, unique in its session.
 using EngineViewId = uint64_t;
 
+// A window that a page opened and that waits for a decision. Chosen by the
+// engine, unique in its session, and unrelated to view IDs.
+using EnginePopupId = uint64_t;
+
 // The left mouse button, or the mouse without one.
 enum class PointerAction { kMove, kDown, kUp };
 
@@ -126,6 +130,14 @@ class EngineSessionEvents {
 
   // A ready view has the size asked for last. May come more than once.
   virtual void OnViewResized(EngineViewId, const ViewSize&) {}
+  // The page in |opener| opened a window. It waits for AcceptPopup() or
+  // RefusePopup(), and its page may already run.
+  virtual void OnPopupOffered(EngineViewId /*opener*/,
+                              EnginePopupId,
+                              const std::string& /*url*/) {}
+  // The popup went away before it was decided about: it closed itself, or the
+  // page that opened it is gone.
+  virtual void OnPopupEnded(EnginePopupId) {}
   // The mouse cursor over the view, as its CSS name or "custom".
   virtual void OnCursorChanged(EngineViewId, const std::string&) {}
   // What became of input: "accepted" if the browser took it, which does not say
@@ -157,6 +169,14 @@ class EngineSession {
   // OnViewResized() follows. If the size is changed again before that, only the
   // last one counts. Asking for the size the view has makes a new picture.
   virtual void ResizeView(EngineViewId view, const ViewSize& size) = 0;
+  // Makes the popup a view, like CreateView(). It keeps its page and its
+  // opener. It is ready only when the address it was opened with has
+  // answered. False if the popup is gone.
+  virtual bool AcceptPopup(EnginePopupId popup,
+                           EngineViewId view,
+                           const ViewSize& size,
+                           std::shared_ptr<EngineViewStream> stream) = 0;
+  virtual void RefusePopup(EnginePopupId popup) = 0;
   // An ID that grows with every input in this view, for OnInputDone(), or 0 if
   // the engine did not take it.
   virtual uint64_t SendPointer(EngineViewId view,

@@ -64,6 +64,13 @@ class QuickSession final : public EngineSession {
   void ResizeView(EngineViewId view, const ViewSize& size) override {
     Send([view, size](auto& receiver) { receiver.OnViewResized(view, size); });
   }
+  bool AcceptPopup(EnginePopupId,
+                   EngineViewId,
+                   const ViewSize&,
+                   std::shared_ptr<EngineViewStream>) override {
+    return false;
+  }
+  void RefusePopup(EnginePopupId) override {}
   uint64_t SendPointer(EngineViewId, const PointerInput&) override { return 0; }
   void CloseView(EngineViewId view) override {
     Send([view](auto& receiver) { receiver.OnViewClosed(view, "closed"); });

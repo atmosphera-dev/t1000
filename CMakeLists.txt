@@ -25,6 +25,7 @@ endfunction()
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
   src/core/task_queue.cc
+  src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
   src/feed/encode.cc

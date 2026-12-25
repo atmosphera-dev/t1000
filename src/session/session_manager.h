@@ -51,6 +51,14 @@ class SessionManager {
                  const ViewSize& size,
                  std::function<void(const ResizeTabResult&)> done);
 
+  // Makes a tab of a popup, with the page it already has. Its page still knows
+  // the one that opened it. Completes when the popup's address has answered.
+  void AcceptPopup(const std::string& popup,
+                   const TabOptions& options,
+                   std::function<void(const OpenTabResult&)> done);
+  void RefusePopup(const std::string& popup,
+                   std::function<void(const CloseResult&)> done);
+
   // Completes once the page has loaded or failed.
   void GoToUrl(const std::string& tab,
                const std::string& url,

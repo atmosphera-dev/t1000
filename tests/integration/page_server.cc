@@ -89,6 +89,20 @@ std::string SelectPage() {
          options + "</select>";
 }
 
+std::string OpenerPage() {
+  return Page("opener",
+              "let child;onclick=()=>{child=open('/child')};setInterval(()=>{"
+              "if(child&&child.closed)document.title='child closed'},20)");
+}
+
+std::string ChildPage() {
+  return Page(
+             "child",
+             "document.title='child of '+(opener?opener.document.title:'none');"
+             "if(opener)opener.document.title='has child'") +
+         "<style>body{background:blue}</style>";
+}
+
 std::string Response(const std::string& path, const std::string& request) {
   std::string status = "200 OK";
   std::string headers;
@@ -108,6 +122,17 @@ std::string Response(const std::string& path, const std::string& request) {
     status = "204 No Content";
   } else if (path == "/select") {
     body = SelectPage();
+  } else if (path == "/opener") {
+    body = OpenerPage();
+  } else if (path == "/writer") {
+    body = Page("writer",
+                "onclick=()=>{const page=open('').document;page.write('<title>"
+                "written</title><style>body{background:blue}</style>');page"
+                ".close()}");
+  } else if (path == "/blank-opener") {
+    body = Page("blank-opener", "onclick=()=>open('')");
+  } else if (path == "/child") {
+    body = ChildPage();
   } else if (path == "/link") {
     body = Page("link") + "<a href=/page/next style='position:fixed;inset:0'>";
   } else if (path == "/held") {

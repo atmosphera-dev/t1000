@@ -39,6 +39,12 @@ struct Tab {
   std::vector<CloseDone> closers;
 };
 
+// Undecided.
+struct Popup {
+  std::string handle;
+  EngineViewId opener = 0;
+};
+
 struct Session {
   std::string handle;
   uint64_t number = 0;  // Grows with every session.
@@ -53,6 +59,7 @@ struct Session {
   std::shared_ptr<EngineSessionEvents> events;
   std::map<EngineViewId, Tab> tabs;  // View IDs grow, so this is in order.
   EngineViewId last_view = 0;
+  std::map<EnginePopupId, Popup> popups;
   TaskQueue::TimePoint last_use;
   std::set<WatcherId> watchers;
   std::optional<TaskQueue::TaskId> idle_timer;
@@ -180,18 +187,47 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return RefuseTab(OpenTabError::kBadSize, std::move(done));
     }
     session->last_use = core_->Now();
-    const EngineViewId view = ++session->last_view;
-    const std::string tab_handle = NewTabHandle();
-    auto feed = std::make_shared<TabFeed>(tab_handle);
-    if (!session->engine->CreateView(view, size, feed)) {
-      return RefuseTab(OpenTabError::kFailed, std::move(done));
+    StartTab(*session, OpenTabError::kFailed, std::move(done),
+             [&](EngineViewId view, std::shared_ptr<TabFeed> feed) {
+               return session->engine->CreateView(view, size, std::move(feed));
+             });
+  }
+
+  void AcceptPopup(const std::string& handle,
+                   const TabOptions& options,
+                   OpenTabDone done) {
+    const auto found = popups_.find(handle);
+    if (found == popups_.end()) {
+      return RefuseTab(ended_.contains(handle) ? OpenTabError::kClosed
+                                               : OpenTabError::kUnknownPopup,
+                       std::move(done));
     }
-    Tab& tab = session->tabs[view];
-    tab.handle = tab_handle;
-    tab.view = view;
-    tab.feed = std::move(feed);
-    tab.opened = std::move(done);
-    tabs_[tab.handle] = {handle, view};
+    const ViewSize size = SizeOf(options);
+    if (!PixelsOf(size)) {
+      return RefuseTab(OpenTabError::kBadSize, std::move(done));
+    }
+    const auto [session_handle, popup] = found->second;
+    Session& session = sessions_.at(session_handle);
+    session.last_use = core_->Now();
+    ForgetPopup(session, popup);
+    StartTab(session, OpenTabError::kClosed, std::move(done),
+             [&, id = popup](EngineViewId view, std::shared_ptr<TabFeed> feed) {
+               return session.engine->AcceptPopup(id, view, size,
+                                                  std::move(feed));
+             });
+  }
+
+  void RefusePopup(const std::string& handle, const CloseDone& done) {
+    const auto found = popups_.find(handle);
+    if (found == popups_.end()) {
+      return Report(done, CloseResult{ended_.contains(handle), false});
+    }
+    const auto [session_handle, popup] = found->second;
+    Session& session = sessions_.at(session_handle);
+    session.last_use = core_->Now();
+    ForgetPopup(session, popup);
+    session.engine->RefusePopup(popup);
+    Report(done, CloseResult{true, false});
   }
 
   void ResizeTab(const std::string& handle,
@@ -283,7 +319,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return;
     }
     session->last_use = core_->Now();
-    FinishWork(*tab, OpenTabError::kClosed, NavigationOutcome::kClosed);
+    FinishWork(*session, *tab, OpenTabError::kClosed,
+               NavigationOutcome::kClosed);
     session->engine->CloseView(tab->view);
   }
 
@@ -400,6 +437,18 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
         state.TabResized(tab, size);
       });
     }
+    void OnPopupOffered(EngineViewId opener,
+                        EnginePopupId popup,
+                        const std::string& url) override {
+      ForTab(opener, [&](State& state, Session& session, Tab& tab) {
+        state.PopupOffered(session, tab, popup, url);
+      });
+    }
+    void OnPopupEnded(EnginePopupId popup) override {
+      ForSession([&](State& state, Session& session) {
+        state.EndPopup(session, popup);
+      });
+    }
     void OnCursorChanged(EngineViewId view, const std::string& name) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.CursorChanged(session, tab, name);
@@ -501,7 +550,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void TabClosed(Session& session, Tab& tab, const std::string& reason) {
     const bool asked = tab.state == LifeState::kClosing;
-    FinishWork(tab, OpenTabError::kFailed, NavigationOutcome::kClosed);
+    FinishWork(session, tab, OpenTabError::kFailed, NavigationOutcome::kClosed);
     if (tab.was_open && session.state != LifeState::kClosing) {
       SessionEvent event;
       event.kind = SessionEvent::Kind::kTabEnded;
@@ -551,6 +600,25 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
   }
 
+  void PopupOffered(Session& session,
+                    const Tab& tab,
+                    EnginePopupId id,
+                    const std::string& url) {
+    if (tab.state != LifeState::kOpen) {
+      session.engine->RefusePopup(id);
+      return;
+    }
+    Popup& popup = session.popups[id];
+    popup.handle = NewPopupHandle();
+    popup.opener = tab.view;
+    popups_[popup.handle] = {session.handle, id};
+    SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
+    event.tab = tab.handle;
+    event.popup = popup.handle;
+    event.url = url;
+    Announce(std::move(event));
+  }
+
   void CursorChanged(const Session& session,
                      const Tab& tab,
                      const std::string& name) {
@@ -561,6 +629,27 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     event.tab = tab.handle;
     event.cursor = name;
     Announce(std::move(event));
+  }
+
+  // Opens a tab in the view that |create| makes. If that is false, the tab
+  // fails with |error|.
+  template <typename Create>
+  void StartTab(Session& session,
+                OpenTabError error,
+                OpenTabDone done,
+                const Create& create) {
+    const EngineViewId view = ++session.last_view;
+    const std::string handle = NewTabHandle();
+    auto feed = std::make_shared<TabFeed>(handle);
+    if (!create(view, feed)) {
+      return RefuseTab(error, std::move(done));
+    }
+    Tab& tab = session.tabs[view];
+    tab.handle = handle;
+    tab.view = view;
+    tab.feed = std::move(feed);
+    tab.opened = std::move(done);
+    tabs_[handle] = {session.handle, view};
   }
 
   // Ending things:
@@ -581,7 +670,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     }
     for (auto& [view, tab] : session.tabs) {
       FinishWork(
-          tab, failed ? OpenTabError::kFailed : OpenTabError::kClosed,
+          session, tab, failed ? OpenTabError::kFailed : OpenTabError::kClosed,
           failed ? NavigationOutcome::kCrashed : NavigationOutcome::kClosed);
     }
     session.engine->Close();
@@ -594,8 +683,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   }
 
   // Completes what is going on in a tab that ends.
-  void FinishWork(Tab& tab, OpenTabError open, NavigationOutcome navigation) {
+  void FinishWork(Session& session,
+                  Tab& tab,
+                  OpenTabError open,
+                  NavigationOutcome navigation) {
     tab.state = LifeState::kClosing;
+    RefusePopupsOf(session, tab);
     if (tab.opened) {
       RefuseTab(open, std::exchange(tab.opened, nullptr));
     }
@@ -606,6 +699,42 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       Report(done, ResizeTabResult{ResizeTabError::kClosed});
     }
     tab.feed->End();
+  }
+
+  void RefusePopupsOf(Session& session, const Tab& opener) {
+    std::vector<EnginePopupId> refused;
+    for (const auto& [id, popup] : session.popups) {
+      if (popup.opener == opener.view) {
+        refused.push_back(id);
+      }
+    }
+    for (const EnginePopupId id : refused) {
+      session.engine->RefusePopup(id);
+      EndPopup(session, id);
+    }
+  }
+
+  // Ends a popup that nobody decided about.
+  void EndPopup(Session& session, EnginePopupId id) {
+    const auto found = session.popups.find(id);
+    if (found == session.popups.end()) {
+      return;
+    }
+    if (session.state != LifeState::kClosing) {
+      SessionEvent event = EventOf(SessionEvent::Kind::kPopupEnded, session);
+      event.tab = session.tabs.at(found->second.opener).handle;
+      event.popup = found->second.handle;
+      Announce(std::move(event));
+    }
+    ForgetPopup(session, id);
+  }
+
+  // Forgets the popup, except that it existed.
+  void ForgetPopup(Session& session, EnginePopupId id) {
+    const std::string handle = session.popups.at(id).handle;
+    ended_.insert(handle);
+    popups_.erase(handle);
+    session.popups.erase(id);
   }
 
   // Forgets the tab, except that it existed.
@@ -766,6 +895,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   std::map<std::string, Session> sessions_;
   // Where a tab is: its session and view.
   std::map<std::string, std::pair<std::string, EngineViewId>> tabs_;
+  // Where an undecided popup is: its session and the engine's ID.
+  std::map<std::string, std::pair<std::string, EnginePopupId>> popups_;
   // Handles that existed, to tell them from unknown ones.
   std::set<std::string> ended_;
   std::map<ObserverId, SessionObserver> observers_;
@@ -807,6 +938,20 @@ void SessionManager::ResizeTab(const std::string& tab,
                                ResizeDone done) {
   core_->Post([state = state_, tab, size, done = std::move(done)] {
     state->ResizeTab(tab, size, done);
+  });
+}
+
+void SessionManager::AcceptPopup(const std::string& popup,
+                                 const TabOptions& options,
+                                 OpenTabDone done) {
+  core_->Post([state = state_, popup, options, done = std::move(done)] {
+    state->AcceptPopup(popup, options, done);
+  });
+}
+
+void SessionManager::RefusePopup(const std::string& popup, CloseDone done) {
+  core_->Post([state = state_, popup, done = std::move(done)] {
+    state->RefusePopup(popup, done);
   });
 }
 

@@ -204,6 +204,41 @@ class SessionManagerTest : public testing::Test {
     Engine(0, [&](auto& events) { events.OnViewResized(view, size); });
   }
 
+  // The handle of a popup that |view| of the first session opened.
+  std::string OfferPopup(EnginePopupId popup, EngineViewId view = 1) {
+    Engine(0, [&](auto& events) {
+      events.OnPopupOffered(view, popup, "http://b/");
+    });
+    return events_.empty() ? "" : events_.back().popup;
+  }
+
+  void EndPopup(EnginePopupId popup) {
+    Engine(0, [&](auto& events) { events.OnPopupEnded(popup); });
+  }
+
+  Answer<OpenTabResult> Accept(const std::string& popup,
+                               const TabOptions& options = {}) {
+    Answer<OpenTabResult> answer;
+    manager_->AcceptPopup(popup, options, answer.Function());
+    Run();
+    return answer;
+  }
+
+  Answer<CloseResult> Refuse(const std::string& popup) {
+    Answer<CloseResult> answer;
+    manager_->RefusePopup(popup, answer.Function());
+    Run();
+    return answer;
+  }
+
+  std::vector<SessionEvent::Kind> Kinds() const {
+    std::vector<SessionEvent::Kind> kinds;
+    for (const SessionEvent& event : events_) {
+      kinds.push_back(event.kind);
+    }
+    return kinds;
+  }
+
   std::vector<SessionInfo> List() {
     Answer<std::vector<SessionInfo>> answer;
     manager_->ListSessions(answer.Function());
@@ -1058,6 +1093,114 @@ TEST_F(SessionManagerTest, ResizesOnlyAnOpenTab) {
   EXPECT_EQ(Resize(tab, {800, 600})->error, ResizeTabError::kClosed);
   EndView(0, 2);
   EXPECT_EQ(Resize(tab, {800, 600})->error, ResizeTabError::kClosed);
+}
+
+// Popups.
+
+TEST_F(SessionManagerTest, OffersAPopupAndMakesItATab) {
+  const std::string session = OpenSession();
+  const std::string opener = OpenTab(session);
+  const std::string popup = OfferPopup(7);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kPopupOffered);
+  EXPECT_EQ(events_[0].session, session);
+  EXPECT_EQ(events_[0].tab, opener);
+  EXPECT_EQ(events_[0].url, "http://b/");
+  EXPECT_TRUE(popup.starts_with("p-"));
+  EXPECT_EQ(List().at(0).tabs.size(), 1u) << "it is no tab yet";
+
+  const auto accepted = Accept(popup);
+  EXPECT_TRUE(Asked(0, "accept popup 7"));
+  EXPECT_FALSE(accepted);
+  EXPECT_NE(fake(0).views.at(1), fake(0).views.at(0));
+  Engine(0, [&](auto& events) { events.OnViewReady(fake(0).views.at(1)); });
+  ASSERT_TRUE(accepted);
+  EXPECT_FALSE(accepted->error);
+  EXPECT_EQ(List().at(0).tabs.at(1).tab, accepted->tab);
+  GoTo(accepted->tab);
+  EXPECT_TRUE(Asked(0, "go http://a/"));
+
+  EXPECT_EQ(Accept(popup)->error, OpenTabError::kClosed) << "decided";
+  EXPECT_TRUE(Refuse(popup)->known);
+  EXPECT_FALSE(Asked(0, "refuse popup 7"));
+  CloseTab(opener);
+  EXPECT_FALSE(Asked(0, "refuse popup 7"));
+  EXPECT_EQ(events_.size(), 1u);
+}
+
+TEST_F(SessionManagerTest, RefusesAPopup) {
+  OpenTab(OpenSession());
+  const std::string popup = OfferPopup(7);
+  EXPECT_TRUE(Refuse(popup)->known);
+  EXPECT_TRUE(Asked(0, "refuse popup 7"));
+  EXPECT_EQ(Accept(popup)->error, OpenTabError::kClosed);
+  EXPECT_FALSE(Asked(0, "accept popup 7"));
+  EndPopup(7);
+  EXPECT_EQ(events_.size(), 1u) << "nothing left to end";
+  EXPECT_FALSE(Refuse("p-none")->known);
+  EXPECT_EQ(Accept("p-none")->error, OpenTabError::kUnknownPopup);
+}
+
+TEST_F(SessionManagerTest, APopupMayGoAwayBeforeItIsDecidedAbout) {
+  const std::string opener = OpenTab(OpenSession());
+  const std::string popup = OfferPopup(7);
+  EndPopup(7);
+  ASSERT_EQ(events_.size(), 2u);
+  EXPECT_EQ(events_[1].kind, SessionEvent::Kind::kPopupEnded);
+  EXPECT_EQ(events_[1].popup, popup);
+  EXPECT_EQ(events_[1].tab, opener);
+  EXPECT_EQ(Accept(popup)->error, OpenTabError::kClosed);
+  EXPECT_TRUE(Refuse(popup)->known);
+  EXPECT_NE(fake(0).calls.back(), "refuse popup 7");
+}
+
+TEST_F(SessionManagerTest, APopupMayGoAwayWhileItIsAccepted) {
+  OpenTab(OpenSession());
+  const std::string popup = OfferPopup(7);
+  fake(0).accepts_popups = false;
+  EXPECT_EQ(Accept(popup)->error, OpenTabError::kClosed);
+  EXPECT_EQ(List().at(0).tabs.size(), 1u);
+}
+
+TEST_F(SessionManagerTest, ABadSizeLeavesThePopupUndecided) {
+  OpenTab(OpenSession());
+  const std::string popup = OfferPopup(7);
+  EXPECT_EQ(Accept(popup, {0, 0})->error, OpenTabError::kBadSize);
+  EXPECT_FALSE(Accept(popup));
+  EXPECT_TRUE(Asked(0, "accept popup 7"));
+}
+
+TEST_F(SessionManagerTest, ClosingATabRefusesItsUndecidedPopups) {
+  const std::string session = OpenSession();
+  const std::string opener = OpenTab(session);
+  OpenTab(session);
+  const std::string mine = OfferPopup(7, 1);
+  const std::string other = OfferPopup(8, 2);
+  CloseTab(opener);
+  EXPECT_EQ(fake(0).calls.at(fake(0).calls.size() - 2), "refuse popup 7");
+  EXPECT_TRUE(Asked(0, "close view"));
+  EXPECT_EQ(events_.back().kind, SessionEvent::Kind::kPopupEnded);
+  EXPECT_EQ(events_.back().popup, mine);
+  EXPECT_EQ(Accept(mine)->error, OpenTabError::kClosed);
+  EXPECT_FALSE(Accept(other)) << "this one opens";
+}
+
+TEST_F(SessionManagerTest, RefusesAPopupOfAClosingTabUnseen) {
+  const std::string tab = OpenTab(OpenSession());
+  CloseTab(tab);
+  EXPECT_EQ(OfferPopup(7), "");
+  EXPECT_TRUE(Asked(0, "refuse popup 7"));
+}
+
+TEST_F(SessionManagerTest, PopupsEndSilentlyWithTheirSession) {
+  const std::string session = OpenSession();
+  OpenTab(session);
+  const std::string popup = OfferPopup(7);
+  CloseSession(session);
+  EXPECT_EQ(Accept(popup)->error, OpenTabError::kClosed);
+  EndSession(0);
+  EXPECT_EQ(Kinds(), (std::vector{SessionEvent::Kind::kPopupOffered,
+                                  SessionEvent::Kind::kSessionEnded}));
 }
 
 TEST_F(SessionManagerTest, PassesTheCursorOn) {

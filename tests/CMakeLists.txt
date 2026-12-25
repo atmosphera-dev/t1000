@@ -12,6 +12,7 @@ add_executable(t1000_core_tests
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/settled_test.cc
+  unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/task_queue_test.cc
   unit/view_geometry_test.cc
@@ -73,6 +74,7 @@ add_executable(t1000_session_tests
   integration/engine_test.cc
   integration/feed_test.cc
   integration/page_server.cc
+  integration/popup_test.cc
   integration/processes.cc
   integration/session_test.cc
 )

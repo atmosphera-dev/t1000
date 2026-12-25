@@ -10,6 +10,7 @@
 
 #include "engine/cursor_name.h"
 #include "engine/landlock.h"
+#include "engine/stream_start.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/alloy/alloy_guest_stream.h"
 #include "include/internal/cef_types.h"
@@ -146,6 +147,13 @@ class StreamBridge final : public AlloyGuestStreamHandler {
                uint64_t generation) override;
   void OnUnavailable() override;
   void OnInteraction(CefRefPtr<AlloyGuestInteraction> interaction) override;
+  void OnWindowOpen(CefRefPtr<AlloyGuestPopup> popup,
+                    const CefString& url,
+                    const CefString& name,
+                    int disposition,
+                    bool user_gesture,
+                    const CefRect& bounds) override;
+  void OnWindowRetired(uint64_t popup, const CefString& reason) override;
   void OnCursor(int type,
                 CefRefPtr<CefBinaryValue> pixels,
                 int width,
@@ -155,16 +163,7 @@ class StreamBridge final : public AlloyGuestStreamHandler {
                 double image_scale,
                 uint64_t generation) override;
 
-  // Not used yet:
-  void OnWindowOpen(CefRefPtr<AlloyGuestPopup> popup,
-                    const CefString&,
-                    const CefString&,
-                    int,
-                    bool,
-                    const CefRect&) override {
-    popup->Deny();
-  }
-  void OnWindowRetired(uint64_t, const CefString&) override {}
+  // Not used:
   void OnImeBounds(const CefRange&,
                    const std::vector<CefRect>&,
                    uint64_t) override {}
@@ -184,8 +183,12 @@ class ViewBridge final : public AlloyGuestViewHandler {
   // |stream| may be null.
   ViewBridge(Bridge bridge,
              EngineViewId id,
-             std::shared_ptr<EngineViewStream> stream)
-      : bridge_(std::move(bridge)), id_(id), stream_(std::move(stream)) {}
+             std::shared_ptr<EngineViewStream> stream,
+             StreamStart::View kind = StreamStart::View::kOrdinary)
+      : bridge_(std::move(bridge)),
+        id_(id),
+        stream_(std::move(stream)),
+        start_(kind) {}
   ViewBridge(const ViewBridge&) = delete;
   ViewBridge& operator=(const ViewBridge&) = delete;
 
@@ -201,9 +204,12 @@ class ViewBridge final : public AlloyGuestViewHandler {
                 const CefString& reason) override;
 
  private:
+  void StartStream(AlloyGuestView& view);
+
   const Bridge bridge_;
   const EngineViewId id_;
   const std::shared_ptr<EngineViewStream> stream_;
+  StreamStart start_;  // Used on the session's own thread only.
 
   IMPLEMENT_REFCOUNTING(ViewBridge);
 };
@@ -264,6 +270,29 @@ class AlloySession final : public EngineSession,
     if (found != views_.end() && found->second.ready &&
         found->second.geometry.Want(size)) {
       Configure(found->second);
+    }
+  }
+
+  bool AcceptPopup(EnginePopupId id,
+                   EngineViewId view,
+                   const ViewSize& size,
+                   std::shared_ptr<EngineViewStream> stream) override {
+    const auto popup = popups_.extract(id);
+    const bool streams = !!stream;
+    if (popup.empty() || !popup.mapped().popup->Attach(
+                             size.width, size.height, size.scale,
+                             new ViewBridge(Link(), view, std::move(stream),
+                                            StreamStart::View::kPopup))) {
+      return false;
+    }
+    views_.emplace(view, View(size, streams));
+    return true;
+  }
+
+  void RefusePopup(EnginePopupId id) override {
+    const auto popup = popups_.extract(id);
+    if (!popup.empty()) {
+      popup.mapped().popup->Deny();
     }
   }
 
@@ -340,6 +369,38 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  // A popup's page may go on to another one just when the stream starts, and
+  // the start is lost then: see StreamStart. Asking for the size once a page
+  // has loaded tells: either it is reported, or StreamUnavailable() comes.
+  void CheckStart(EngineViewId id) {
+    const auto found = views_.find(id);
+    if (found != views_.end() && found->second.view && found->second.streams &&
+        !found->second.ready && !found->second.closing) {
+      Configure(found->second);
+    }
+  }
+
+  void PopupOffered(EngineViewId opener,
+                    EnginePopupId id,
+                    const CefRefPtr<AlloyGuestPopup>& popup,
+                    const std::string& url) {
+    const auto found = views_.find(opener);
+    const auto receiver = events();
+    if (found == views_.end() || found->second.closing || !receiver) {
+      popup->Deny();
+      return;
+    }
+    popups_.emplace(id, Popup{popup, opener});
+    receiver->OnPopupOffered(opener, id, url);
+  }
+
+  void PopupEnded(EnginePopupId id) {
+    const auto receiver = events();
+    if (popups_.erase(id) > 0 && receiver) {
+      receiver->OnPopupEnded(id);
+    }
+  }
+
   // Alloy could not do something. Before the view is ready, that was starting
   // its stream, and such a view is of no use. Nothing asked for later depends
   // on this.
@@ -351,6 +412,16 @@ class AlloySession final : public EngineSession,
   }
 
   void ViewClosed(EngineViewId id, const std::string& reason) {
+    // Alloy ends these without telling when it closes their opener.
+    std::vector<EnginePopupId> orphans;
+    for (const auto& [popup, offered] : popups_) {
+      if (offered.opener == id) {
+        orphans.push_back(popup);
+      }
+    }
+    for (const EnginePopupId popup : orphans) {
+      PopupEnded(popup);
+    }
     views_.erase(id);
     if (const auto receiver = events()) {
       receiver->OnViewClosed(id, reason);
@@ -359,6 +430,7 @@ class AlloySession final : public EngineSession,
 
   void Closed(const std::string& reason) {
     views_.clear();
+    popups_.clear();
     session_ = nullptr;
     if (const auto receiver = events()) {
       receiver->OnClosed(reason);
@@ -375,6 +447,11 @@ class AlloySession final : public EngineSession,
     bool streams;
     bool ready = false;
     bool closing = false;
+  };
+
+  struct Popup {
+    CefRefPtr<AlloyGuestPopup> popup;
+    EngineViewId opener;
   };
 
   void ReportReady(EngineViewId id, View& view) {
@@ -397,6 +474,7 @@ class AlloySession final : public EngineSession,
   const std::weak_ptr<EngineSessionEvents> events_;
   CefRefPtr<AlloyGuestSession> session_;
   std::map<EngineViewId, View> views_;
+  std::map<EnginePopupId, Popup> popups_;  // Those not decided about.
 };
 
 void SessionBridge::OnPrepared(CefRefPtr<AlloyGuestSession>,
@@ -431,10 +509,16 @@ void ViewBridge::OnReady(CefRefPtr<AlloyGuestView> view) {
   bridge_.Post([id = id_, view](AlloySession& session) {
     session.ViewCreated(id, view);
   });
+  if (start_.Created()) {
+    StartStream(*view);
+  }
+}
+
+void ViewBridge::StartStream(AlloyGuestView& view) {
   if (!stream_) {
     return;
   }
-  const CefRefPtr<AlloyGuestStream> stream = view->GetStream();
+  const CefRefPtr<AlloyGuestStream> stream = view.GetStream();
   if (!stream || !stream->Start(new StreamBridge(bridge_, id_, stream_),
                                 kPictureSlots, kPictureBudget)) {
     bridge_.Post(
@@ -442,9 +526,12 @@ void ViewBridge::OnReady(CefRefPtr<AlloyGuestView> view) {
   }
 }
 
-void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView>,
+void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView> view,
                                 uint64_t document,
                                 const CefString& title) {
+  if (start_.TitleChanged(document, title.ToString())) {
+    StartStream(*view);
+  }
   bridge_.Post(
       [id = id_, document, text = title.ToString()](AlloySession& session) {
         if (const auto events = session.events()) {
@@ -453,11 +540,15 @@ void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView>,
       });
 }
 
-void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView>,
+void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView> view,
                                       uint64_t request,
                                       uint64_t document,
                                       int status) {
+  if (start_.Loaded(document, status)) {
+    StartStream(*view);
+  }
   bridge_.Post([id = id_, request, document, status](AlloySession& session) {
+    session.CheckStart(id);
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
     }
@@ -509,6 +600,22 @@ void StreamBridge::OnInteraction(CefRefPtr<AlloyGuestInteraction> interaction) {
           events->OnInputDone(id, input, outcome);
         }
       });
+}
+
+void StreamBridge::OnWindowOpen(CefRefPtr<AlloyGuestPopup> popup,
+                                const CefString& url,
+                                const CefString&,
+                                int,
+                                bool,
+                                const CefRect&) {
+  bridge_.Post([opener = id_, id = popup->GetId(), popup,
+                address = url.ToString()](AlloySession& session) {
+    session.PopupOffered(opener, id, popup, address);
+  });
+}
+
+void StreamBridge::OnWindowRetired(uint64_t popup, const CefString&) {
+  bridge_.Post([popup](AlloySession& session) { session.PopupEnded(popup); });
 }
 
 void StreamBridge::OnCursor(int type,
