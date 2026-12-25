@@ -64,6 +64,14 @@ the tests again. A failure that looks different, or this one twice in a row, is
 something else and needs a look. T1000 does not retry by itself. A later Alloy
 release will fix this.
 
+### Known problem: a crash can look like an aborted load
+
+When a page's process dies during a request, Alloy 0.1.0 sometimes reports the
+request as aborted (-3) instead of crashed. T1000 then completes it as `kAborted`
+and sends no `kTabCrashed` event; the next request works. The session tests accept
+this only when built with the API hash of Alloy 0.1.0. Alloy has fixed it after
+that release.
+
 ## Ubuntu and AppArmor
 
 Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile

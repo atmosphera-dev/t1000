@@ -14,6 +14,7 @@ namespace t1000 {
 
 // A web server on localhost for the tests:
 //   /page/NAME   a page titled NAME
+//   /empty       no page: status 204
 //   /missing     the same with status 404
 //   /set-cookie  sets a cookie
 //   /cookie      a page titled with the cookies the browser sent, or "none"

@@ -525,10 +525,12 @@ TEST_F(SessionManagerTest, ReportsANetworkError) {
   EXPECT_EQ(answer->status, -102);
 }
 
-TEST_F(SessionManagerTest, DoesNotCallAnAbortedLoadSuperseded) {
+TEST_F(SessionManagerTest, TellsAnAbortedLoadFromANetworkError) {
   const auto answer = GoTo(OpenTab(OpenSession()));
   Complete(0, 1, 1, 3, kNavigationAborted);  // For example a download.
-  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kNetworkError));
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kAborted));
+  EXPECT_EQ(answer->status, kNavigationAborted);
+  EXPECT_TRUE(events_.empty()) << "nobody knows that anything crashed";
 }
 
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {

@@ -80,11 +80,15 @@ struct OpenTabResult {
 enum class NavigationOutcome {
   kLoaded,        // |status| is the HTTP status, or 0 if the page has none.
   kNetworkError,  // |status| is the browser's error, a negative number.
-  kCrashed,       // The page's process or the whole session crashed.
-  kSuperseded,    // By a newer request in the same tab.
-  kClosed,        // The session or the tab was closed.
-  kRejected,      // The engine did not take the request, usually a bad URL.
-  kNotReady,      // The tab is still opening.
+  // The request ended without a page, and no newer request or close caused it:
+  // a download, an empty answer (204) or, with Alloy 0.1.0, sometimes a crash.
+  // |status| is kNavigationAborted.
+  kAborted,
+  kCrashed,     // The page's process or the whole session crashed.
+  kSuperseded,  // By a newer request in the same tab.
+  kClosed,      // The session or the tab was closed.
+  kRejected,    // The engine did not take the request, usually a bad URL.
+  kNotReady,    // The tab is still opening.
   kUnknownTab,
 };
 
