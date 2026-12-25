@@ -306,7 +306,9 @@ export class PersonInput {
       method === "input.failed" &&
       subscription === this.#picture()?.subscription
     ) {
-      this.#forgetHeld();
+      if (code !== "page-changed") {
+        this.#forgetHeld(); // Otherwise the new page still gets what is held.
+      }
       this.#onFailed({ code, message, lost });
     }
   }

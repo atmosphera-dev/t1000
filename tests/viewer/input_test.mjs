@@ -335,6 +335,21 @@ test("says what did not reach the page", async () => {
   });
 });
 
+test("goes on holding when only the page has changed", () => {
+  const person = new Person();
+  person.key("keydown", "Shift", "ShiftLeft");
+  person.sent();
+  person.connection.tell("message", "input.failed", {
+    subscription: 3,
+    code: "page-changed",
+    message: "Gone.",
+    lost: 1,
+  });
+  assert.equal(person.failures.length, 1);
+  person.key("keyup", "Shift", "ShiftLeft");
+  assert.deepEqual(person.sent(), ["key up Shift ShiftLeft"]);
+});
+
 test("holds nothing any more after the connection was lost", async () => {
   const person = new Person();
   person.key("keydown", "a", "KeyA");
