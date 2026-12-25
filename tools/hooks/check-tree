@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Runs in the hook container: checks the source tree that arrives as a tar
+# stream on standard input.
+set -euo pipefail
+
+tar --no-same-owner -xf -
+mapfile -d '' sources < <(find . -type f \( -name '*.cc' -o -name '*.h' \) -print0)
+if ((${#sources[@]} == 0)); then
+  echo 'check-tree: no C++ sources in the tree' >&2
+  exit 1
+fi
+
+status=0
+clang-format --dry-run -Werror "${sources[@]}" || status=1
+reuse lint || status=1
+exit "$status"

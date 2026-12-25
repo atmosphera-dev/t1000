@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Download, verify and unpack the Alloy SDK pinned in alloy-sdk.json."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+# Inside an unpacked SDK, the sha256 of the archive it came from. CMake reads it.
+ARCHIVE_RECORD = "ARCHIVE.sha256"
+CHUNK = 1024 * 1024
+NETWORK_TIMEOUT_SECONDS = 60
+
+
+class FetchError(Exception):
+    """A problem to report to the user without a traceback."""
+
+
+def read_pin(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def sdk_name(pin):
+    return f"alloy-{pin['version']}-linux-x64"
+
+
+def is_pinned_sdk(directory, pin):
+    try:
+        version = json.loads((directory / "VERSION.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        version.get("alloy") == pin["version"]
+        and version.get("linux_x64_experimental_api_hash") == pin["api_hash"]
+    )
+
+
+def record_archive(directory, sha256):
+    (directory / ARCHIVE_RECORD).write_text(sha256 + "\n", encoding="ascii")
+
+
+def is_from_archive(directory, sha256):
+    try:
+        return (directory / ARCHIVE_RECORD).read_text(encoding="ascii").strip() == sha256
+    except (OSError, ValueError):
+        return False
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def require_sha256(path, expected):
+    actual = file_sha256(path)
+    if actual != expected:
+        raise FetchError(f"{path} has sha256 {actual}, expected {expected}")
+
+
+def download(url, target):
+    with urllib.request.urlopen(url, timeout=NETWORK_TIMEOUT_SECONDS) as response:
+        with target.open("wb") as stream:
+            shutil.copyfileobj(response, stream, CHUNK)
+
+
+def unpack(archive, destination):
+    if not shutil.which("zstd"):
+        raise FetchError("the zstd program is needed to unpack the SDK")
+    with subprocess.Popen(["zstd", "-dc", "--", archive], stdout=subprocess.PIPE) as zstd:
+        with tarfile.open(fileobj=zstd.stdout, mode="r|") as tar:
+            tar.extractall(destination, filter="data")
+        # Padding after the last member; zstd fails if its reader leaves early.
+        while zstd.stdout.read(CHUNK):
+            pass
+    if zstd.returncode:
+        raise FetchError(f"zstd failed on {archive} with status {zstd.returncode}")
+
+
+def put_in_place(source, target, work):
+    """Move |source| to |target|. What was there goes to |work|, to be deleted.
+
+    If the move fails, the old |target| is put back.
+    """
+    replaced = work / "replaced"
+    if target.exists() or target.is_symlink():
+        target.rename(replaced)
+    try:
+        source.rename(target)
+    except OSError:
+        if replaced.exists() or replaced.is_symlink():
+            replaced.rename(target)
+        raise
+
+
+def install(pin, destination, archive=None):
+    """Return the SDK directory in |destination|.
+
+    It is reused if it came from the pinned archive, and replaced otherwise.
+    """
+    target = destination / sdk_name(pin)
+    if is_pinned_sdk(target, pin) and is_from_archive(target, pin["sha256"]):
+        return target
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".fetch-", dir=destination) as directory:
+        work = Path(directory)
+        if archive is None:
+            archive = work / "sdk.tar.zst"
+            download(pin["url"], archive)
+        require_sha256(archive, pin["sha256"])
+        unpacked = work / "unpacked"
+        unpacked.mkdir()
+        unpack(archive, unpacked)
+        sdk = unpacked / target.name
+        if not is_pinned_sdk(sdk, pin):
+            raise FetchError(f"the archive does not hold {target.name}")
+        record_archive(sdk, pin["sha256"])
+        put_in_place(sdk, target, work)
+    return target
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", type=Path, metavar="FILE",
+                        help="use this archive instead of downloading")
+    parser.add_argument("destination", nargs="?", type=Path, default=ROOT / "sdk",
+                        metavar="DEST", help="where to unpack (default: sdk/)")
+    arguments = parser.parse_args()
+    try:
+        print(install(read_pin(ROOT / "alloy-sdk.json"),
+                      arguments.destination, arguments.archive))
+    except (FetchError, OSError, tarfile.TarError) as error:
+        sys.exit(f"{parser.prog}: {error}")
+
+
+if __name__ == "__main__":
+    main()

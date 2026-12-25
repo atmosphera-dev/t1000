@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "cli/arguments.h"
+
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <system_error>
+#include <utility>
+
+namespace t1000 {
+namespace {
+
+ParsedArguments ParseError(std::string message) {
+  ParsedArguments parsed;
+  parsed.error = std::move(message);
+  return parsed;
+}
+
+ParsedArguments ParseCheckArguments(
+    const std::vector<std::string_view>& words) {
+  Arguments arguments;
+  arguments.command = Command::kCheck;
+  for (size_t i = 1; i < words.size(); ++i) {
+    const std::string_view word = words[i];
+    if (word == "--allow-unprotected") {
+      arguments.check.allow_unprotected = true;
+    } else if (word == "--json") {
+      arguments.json = true;
+    } else if (word == "--url" || word == "--timeout") {
+      if (++i == words.size() || words[i].empty()) {
+        return ParseError(std::string(word) + " needs a value");
+      }
+      if (word == "--url") {
+        arguments.check.url = words[i];
+        continue;
+      }
+      const auto timeout = ParseTimeout(words[i]);
+      if (!timeout) {
+        return ParseError("--timeout needs a whole number of seconds above 0");
+      }
+      arguments.check.timeout = *timeout;
+    } else {
+      return ParseError("unknown argument: " + std::string(word));
+    }
+  }
+  ParsedArguments parsed;
+  parsed.arguments = std::move(arguments);
+  return parsed;
+}
+
+}  // namespace
+
+std::optional<std::chrono::seconds> ParseTimeout(std::string_view text) {
+  uint32_t value = 0;
+  const char* end = text.data() + text.size();
+  const auto [parsed_to, error] = std::from_chars(text.data(), end, value);
+  if (error != std::errc() || parsed_to != end || value == 0) {
+    return std::nullopt;
+  }
+  return std::chrono::seconds(value);
+}
+
+ParsedArguments ParseArguments(const std::vector<std::string_view>& words) {
+  if (words.empty()) {
+    return ParseError("no command given");
+  }
+  if (words[0] == "check") {
+    return ParseCheckArguments(words);
+  }
+  if (words[0] != "--version") {
+    return ParseError("unknown command: " + std::string(words[0]));
+  }
+  if (words.size() > 1) {
+    return ParseError("--version takes no arguments");
+  }
+  ParsedArguments parsed;
+  parsed.arguments = Arguments();
+  return parsed;
+}
+
+std::string UsageText() {
+  return "usage: t1000 --version\n"
+         "       t1000 check [--url URL] [--allow-unprotected] [--json]\n"
+         "                   [--timeout SECONDS]\n";
+}
+
+}  // namespace t1000

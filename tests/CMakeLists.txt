@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+find_package(GTest REQUIRED)
+find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+include(GoogleTest)
+
+add_executable(t1000_unit_tests
+  unit/abi_check_test.cc
+  unit/arguments_test.cc
+  unit/exit_codes_test.cc
+  unit/guest_check_test.cc
+  unit/report_test.cc
+  unit/result_test.cc
+)
+target_link_libraries(t1000_unit_tests PRIVATE t1000_core GTest::gtest_main)
+t1000_enable_warnings(t1000_unit_tests)
+gtest_discover_tests(t1000_unit_tests DISCOVERY_TIMEOUT 60)
+
+add_test(NAME fetch_alloy_sdk
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/fetch_alloy_sdk_test.py")
+
+add_test(NAME alloy_sdk_cmake
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/alloy_sdk_cmake_test.py")
+set_tests_properties(alloy_sdk_cmake PROPERTIES
+  ENVIRONMENT "CMAKE=${CMAKE_COMMAND};GENERATOR=${CMAKE_GENERATOR}")
+
+add_test(NAME version COMMAND t1000 --version)
+set_tests_properties(version PROPERTIES
+  PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")
+
+add_test(NAME integration.check
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/check_test.py" -v)
+set_tests_properties(integration.check PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
