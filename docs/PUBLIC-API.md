@@ -213,7 +213,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
 
-These come with the recorder, which is a plugin and can be turned off. A
+These come with the recorder, which is a plugin and can be turned off.
+[RECORDING.md](RECORDING.md) says what a recording has in it. A
 `recording` is a text that names it, `step` a number from 1, and times are in seconds
 from the start of the recording.
 

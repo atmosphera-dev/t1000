@@ -44,7 +44,8 @@ Without Rust, pass `-DT1000_RUST=OFF`; that T1000 has no MCP server. The one fro
 `rust/t1000-mcp` goes to `build/dist/lib/plugins/`, where `t1000 serve` finds it.
 
 The recorder in `plugins/recorder/` uses the FFmpeg libraries of your system. Without
-them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record.
+them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record. To look at what the tests
+with guests record, set `T1000_KEEP_RECORDING` to a folder for them.
 
 ## Test
 

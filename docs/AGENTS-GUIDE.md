@@ -73,7 +73,7 @@ where that takes time.
 | `clipboard_read`, `clipboard_write` | The session's clipboard |
 | `help_ask`, `help_status`, `help_withdraw` | A person's help |
 | `blindfold_on`, `blindfold_off` | Hides the session from agents |
-| `recording_start`, `recording_stop` | A video of a session, and all steps with pictures |
+| `recording_start`, `recording_stop` | A video of a session, and all steps with pictures. See [RECORDING.md](RECORDING.md) |
 | `recording_list`, `recording_steps`, `recording_step`, `recording_picture`, `recording_compare`, `recording_delete` | What was recorded |
 
 Results also have `events`: what happened in the session since this agent's last
