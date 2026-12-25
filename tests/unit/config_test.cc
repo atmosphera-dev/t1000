@@ -36,7 +36,7 @@ TEST(ParseConfigTest, GivesTheMcpPluginItsSettings) {
   EXPECT_EQ(result.config.mcp.enabled, true);
   EXPECT_EQ(result.config.mcp.settings, Json({{"listen", "box.lan"},
                                               {"port", 65535},
-                                              {"token_file", "/etc/t"},
+                                              {"token_file", "/etc/t1000/../t"},
                                               {"hosts", {"a"}},
                                               {"origins", Json::array()}}));
 }
