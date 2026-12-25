@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "t1000-mcp"
+version = "0.1.0"
+description = "The T1000 plugin that offers the commands to agents over MCP"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+t1000-plugin = { path = "../t1000-plugin" }
+tokio = { version = "1.55", features = ["net", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+rmcp = { version = "=3.17.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+tempfile = "3"
+tokio = { version = "1.55", features = ["io-util", "macros", "process"] }

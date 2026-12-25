@@ -26,3 +26,15 @@ function(t1000_add_rust_workspace)
     VERBATIM)
   set(T1000_RUST_OUTPUT "${output}" PARENT_SCOPE)
 endfunction()
+
+# Puts the MCP plugin where t1000 looks for it.
+function(t1000_stage_mcp_plugin)
+  add_custom_target(mcp_plugin ALL
+    COMMAND "${CMAKE_COMMAND}" -E make_directory
+      "${PROJECT_BINARY_DIR}/dist/lib/plugins"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${T1000_RUST_OUTPUT}/libt1000_mcp.so"
+      "${PROJECT_BINARY_DIR}/dist/lib/plugins/t1000-mcp.so"
+    VERBATIM)
+  add_dependencies(mcp_plugin rust_workspace)
+endfunction()

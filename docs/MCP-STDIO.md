@@ -20,7 +20,8 @@ cargo build --release --locked
 cargo test --locked
 ```
 
-The program is `rust/target/release/t1000-mcp-stdio`. You can copy it anywhere.
+The program is `rust/target/release/t1000-mcp-stdio`. A build of T1000 with CMake
+makes it too, as `build/rust/release/t1000-mcp-stdio`. You can copy it anywhere.
 
 ## Set up a client
 

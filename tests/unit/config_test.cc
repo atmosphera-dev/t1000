@@ -21,7 +21,24 @@ TEST(ParseConfigTest, HasDefaults) {
   EXPECT_EQ(result.error, "");
   EXPECT_EQ(result.config.idle_timeout, minutes(480));
   EXPECT_EQ(result.config.max_sessions, 0u);
+  EXPECT_EQ(result.config.mcp.enabled, std::nullopt);
+  EXPECT_EQ(result.config.mcp.settings, Json::object());
   EXPECT_TRUE(result.config.plugins.empty());
+}
+
+TEST(ParseConfigTest, GivesTheMcpPluginItsSettings) {
+  const ConfigResult result = ParseConfig(R"({"mcp": {
+    "enabled": true, "listen": "box.lan", "port": 65535, "token_file": "../t",
+    "hosts": ["a"], "origins": []
+  }})",
+                                          "/etc/t1000");
+  EXPECT_EQ(result.error, "");
+  EXPECT_EQ(result.config.mcp.enabled, true);
+  EXPECT_EQ(result.config.mcp.settings, Json({{"listen", "box.lan"},
+                                              {"port", 65535},
+                                              {"token_file", "/etc/t"},
+                                              {"hosts", {"a"}},
+                                              {"origins", Json::array()}}));
 }
 
 TEST(ParseConfigTest, ReadsEveryKey) {
@@ -60,6 +77,15 @@ TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
        "52560000"},
       {R"({"sessions": {"idle_timeout_minutes": 52560001}})",
        "sessions.idle_timeout_minutes must be"},
+      {R"({"mcp": true})", "mcp must be an object"},
+      {R"({"mcp": {"address": "a"}})", "unknown key \"mcp.address\""},
+      {R"({"mcp": {"enabled": 1}})", "mcp.enabled must be true or false"},
+      {R"({"mcp": {"listen": ""}})", "mcp.listen must be a text"},
+      {R"({"mcp": {"port": 65536}})",
+       "mcp.port must be a whole number from 0 to 65535"},
+      {R"({"mcp": {"token_file": 1}})", "mcp.token_file must be a text"},
+      {R"({"mcp": {"hosts": "a"}})", "mcp.hosts must be a list"},
+      {R"({"mcp": {"origins": ["a", 1]}})", "mcp.origins[1] must be a text"},
       {R"({"plugins": {}})", "plugins must be a list"},
       {R"({"plugins": ["a.so"]})", "plugins[0] must be an object"},
       {R"({"plugins": [{"path": "a"}, {}]})", "plugins[1].path must be"},

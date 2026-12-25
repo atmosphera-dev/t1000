@@ -28,6 +28,12 @@ int Fail(const std::string& message, int exit_code) {
   return exit_code;
 }
 
+// Where this program is, with the libraries it came with.
+std::filesystem::path OwnDirectory() {
+  std::error_code error;
+  return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
+}
+
 // Stops the service. A signal that comes meanwhile ends the sessions by force.
 void StopService(Service& service, StopSignals& signals) {
   std::thread watcher([&] {
@@ -56,6 +62,18 @@ std::optional<std::filesystem::path> ChooseConfigFile(
              : std::nullopt;
 }
 
+std::vector<PluginFile> ChoosePlugins(
+    const Config& config,
+    const std::filesystem::path& own_directory,
+    bool built) {
+  std::vector<PluginFile> plugins = config.plugins;
+  if (config.mcp.enabled.value_or(built)) {
+    plugins.push_back(
+        {own_directory / "plugins/t1000-mcp.so", config.mcp.settings});
+  }
+  return plugins;
+}
+
 std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
                       size_t plugins) {
   return "t1000 is ready (plugins: " + std::to_string(plugins) +
@@ -76,7 +94,8 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
   }
   // From here on, a signal waits until the start is over.
   StopSignals signals;
-  const LoadedSources plugins = LoadPlugins(read.config.plugins);
+  const LoadedSources plugins =
+      LoadPlugins(ChoosePlugins(read.config, OwnDirectory(), T1000_WITH_MCP));
   if (!plugins.error.empty()) {
     return Fail(plugins.error, kExitNotStarted);
   }
