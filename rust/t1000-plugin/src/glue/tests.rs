@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::{HostError, error_json};
+use crate::{Audience, CallerKind, HostError, error_json};
 
 type Completion = (sys::t1000_completion, usize);
 
@@ -61,10 +61,11 @@ unsafe extern "C" fn register_command(
     name: sys::t1000_string,
     description: sys::t1000_string,
     schema: sys::t1000_string,
+    audience: i32,
 ) -> i32 {
     let line = unsafe {
         format!(
-            "register {} {} {}",
+            "register {} {} {} {audience}",
             view(name),
             view(description),
             view(schema)
@@ -79,6 +80,7 @@ unsafe extern "C" fn call(
     host: *mut sys::t1000_host,
     command: sys::t1000_string,
     parameters: sys::t1000_string,
+    caller: *const sys::t1000_caller,
     done: sys::t1000_completion,
     user_data: *mut c_void,
 ) -> i32 {
@@ -87,7 +89,13 @@ unsafe extern "C" fn call(
         return sys::T1000_E_NOT_RUNNING;
     }
     let host = unsafe { fake(host) };
-    host.add(format!("call {command} {parameters}"));
+    // SAFETY: null or valid during the call.
+    let caller = unsafe { caller.as_ref() }.map(|caller| {
+        let label = unsafe { view(caller.label) };
+        format!(" for {} {label}", caller.kind)
+    });
+    let caller = caller.unwrap_or_default();
+    host.add(format!("call {command} {parameters}{caller}"));
     host.calls.lock().unwrap().push((done, user_data as usize));
     sys::T1000_OK
 }
@@ -175,6 +183,8 @@ impl Plugin for TestPlugin {
             "test.invalid" => assert_eq!(call.reply(Ok("[]")), Err(HostError::Invalid)),
             "test.number" => {
                 assert_eq!(call.number(), 7);
+                assert_eq!(call.caller().label, "Ann");
+                assert_eq!(call.caller().kind, CallerKind::Person);
                 std::thread::spawn(move || call.reply(Ok("{}")))
                     .join()
                     .unwrap()
@@ -237,7 +247,13 @@ impl Running {
 
     fn command(&self, name: &str) -> Vec<String> {
         let parameters = borrow("{\"a\":1}");
-        unsafe { self.functions().on_command.unwrap()(self.this, 7, borrow(name), parameters) };
+        let caller = sys::t1000_caller {
+            label: borrow("Ann"),
+            kind: sys::T1000_PERSON,
+            reserved: 0,
+        };
+        let on_command = self.functions().on_command.unwrap();
+        unsafe { on_command(self.this, 7, borrow(name), parameters, &caller) };
         self.host.take()
     }
 
@@ -336,7 +352,7 @@ fn the_host_passes_everything_on() {
     host.log_warning("b");
     assert_eq!(host.subscribe("tab."), Ok(()));
     assert_eq!(
-        host.register_command("test.a", "Text.", "{}"),
+        host.register_command("test.a", "Text.", "{}", Audience::People),
         Err(HostError::Exists)
     );
     assert_eq!(
@@ -345,9 +361,21 @@ fn the_host_passes_everything_on() {
             "log 1 a",
             "log 2 b",
             "subscribe tab.",
-            "register test.a Text. {}"
+            "register test.a Text. {} 1"
         ]
     );
+    let ann = Caller {
+        label: "Ann".to_owned(),
+        kind: CallerKind::Person,
+    };
+    host.call("tab.open", "{}", |_| {}).unwrap();
+    host.call_for(&ann, "tab.close", "{}", |_| {}).unwrap();
+    assert_eq!(
+        running.host.take(),
+        ["call tab.open {}", "call tab.close {} for 1 Ann"]
+    );
+    running.host.complete(sys::T1000_RESULT, "{}");
+    running.host.complete(sys::T1000_RESULT, "{}");
 }
 
 /// Counts how often it is dropped.

@@ -25,6 +25,11 @@ mod tests {
         assert_eq!(offset_of!(t1000_string, data), 0);
         assert_eq!(offset_of!(t1000_string, size), 8);
 
+        assert_eq!(size_of::<t1000_caller>(), 24);
+        assert_eq!(offset_of!(t1000_caller, label), 0);
+        assert_eq!(offset_of!(t1000_caller, kind), 16);
+        assert_eq!(offset_of!(t1000_caller, reserved), 20);
+
         assert_eq!(size_of::<t1000_host_api>(), 64);
         assert_eq!(offset_of!(t1000_host_api, struct_size), 0);
         assert_eq!(offset_of!(t1000_host_api, interface_version), 4);

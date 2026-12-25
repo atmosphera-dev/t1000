@@ -15,7 +15,7 @@ namespace t1000 {
 namespace {
 
 struct OpenCall {
-  std::string caller;
+  std::string plugin;
   CommandDone done;
   TaskQueue::TimePoint started;
 };
@@ -35,6 +35,11 @@ bool IsCommandName(std::string_view name) {
     ++words;
   }
   return words > 1 && IsWord(name);
+}
+
+Json CallerJson(const Caller& caller) {
+  return {{"label", caller.label},
+          {"kind", caller.kind == CallerKind::kPerson ? "person" : "agent"}};
 }
 
 CommandResult ShuttingDown() {
@@ -103,14 +108,24 @@ class CommandRegistry::State final
     return std::nullopt;
   }
 
+  std::vector<std::shared_ptr<const CommandDefinition>> List() {
+    std::vector<std::shared_ptr<const CommandDefinition>> commands;
+    std::lock_guard lock(mutex_);
+    for (const auto& [name, command] : commands_) {
+      commands.push_back(command);
+    }
+    return commands;
+  }
+
   // On the core thread:
 
   void Start(CommandCall call, CommandDone done) {
     call.id = ++last_id_;
-    open_[call.id] = {call.caller, std::move(done), core_->Now()};
+    open_[call.id] = {call.plugin, std::move(done), core_->Now()};
     events_->Emit({"call.started",
                    {{"call", call.id},
-                    {"caller", call.caller},
+                    {"plugin", call.plugin},
+                    {"caller", CallerJson(call.caller)},
                     {"command", call.command},
                     {"parameters", call.parameters}}});
     if (refusing_) {
@@ -154,11 +169,11 @@ class CommandRegistry::State final
 
   void RefuseNewCalls() { refusing_ = true; }
 
-  // All calls if there is no |caller|.
-  void EndCalls(const std::optional<std::string>& caller) {
+  // All calls if there is no |plugin|.
+  void EndCalls(const std::optional<std::string>& plugin) {
     std::vector<uint64_t> ending;
     for (const auto& [id, call] : open_) {
-      if (!caller || call.caller == *caller) {
+      if (!plugin || call.plugin == *plugin) {
         ending.push_back(id);
       }
     }
@@ -208,11 +223,18 @@ std::optional<RegisterError> CommandRegistry::Register(
   return state_->Register(std::move(command));
 }
 
-void CommandRegistry::Call(const std::string& caller,
+std::vector<std::shared_ptr<const CommandDefinition>> CommandRegistry::List()
+    const {
+  return state_->List();
+}
+
+void CommandRegistry::Call(const std::string& plugin,
+                           const Caller& caller,
                            const std::string& command,
                            Json parameters,
                            CommandDone done) {
   CommandCall call;
+  call.plugin = plugin;
   call.caller = caller;
   call.command = command;
   call.parameters = std::move(parameters);
@@ -225,8 +247,8 @@ void CommandRegistry::RefuseNewCalls() {
   core_->Post([state = state_] { state->RefuseNewCalls(); });
 }
 
-void CommandRegistry::EndCallsOf(const std::string& caller) {
-  core_->Post([state = state_, caller] { state->EndCalls(caller); });
+void CommandRegistry::EndCallsOf(const std::string& plugin) {
+  core_->Post([state = state_, plugin] { state->EndCalls(plugin); });
 }
 
 void CommandRegistry::EndAllCalls() {

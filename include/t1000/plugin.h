@@ -113,6 +113,34 @@ typedef int32_t t1000_status;
 #define T1000_LOG_INFO 3
 
 /*
+ * For whom a command is called. Two callers with the same label and kind are
+ * the same one: what one of them may do or see, so may the other.
+ */
+typedef struct t1000_caller {
+  /* A name for people to read, like that of an MCP client. Not empty. */
+  t1000_string label;
+  /* T1000_AGENT or T1000_PERSON. */
+  int32_t kind;
+  /* Must be 0. */
+  uint32_t reserved;
+} t1000_caller;
+
+#define T1000_AGENT 0
+#define T1000_PERSON 1
+
+/*
+ * Who a command is for. T1000 does not refuse calls of the others: this tells
+ * those who offer commands to somebody, like the MCP plugin, which ones to
+ * show.
+ */
+/* Agents, and people as well. */
+#define T1000_FOR_AGENTS 0
+/* People only. */
+#define T1000_FOR_PEOPLE 1
+/* Plugins and other programs. */
+#define T1000_FOR_PLUGINS 2
+
+/*
  * How a call to a command ended, and what its JSON text is then:
  *
  *   T1000_RESULT  an object, the command's result.
@@ -198,8 +226,10 @@ typedef struct t1000_host_api {
    *   tab.ended       {session, tab, reason, engine_reason}: a tab is gone,
    *                   and its session goes on.
    *   tab.crashed     {session, tab}: the page crashed. The tab is still there.
-   *   call.started    {call, caller, command, parameters}: somebody called a
-   *                   command. The caller is the ID of a plugin.
+   *   call.started    {call, plugin, caller, command, parameters}: somebody
+   *                   called a command, through the plugin with this ID. The
+   *                   caller is {label, kind}, with the kind "agent" or
+   *                   "person".
    *   call.finished   {call, result or error, duration_ms}: that call ended.
    *                   The error is as described at T1000_ERROR.
    *   events.dropped  {count}: see on_event().
@@ -221,7 +251,7 @@ typedef struct t1000_host_api {
    * |name| is the plugin's ID, "." and one or more words joined by ".", each of
    * lower-case letters, digits and "-", starting with a letter:
    * "recorder.start". |description| tells people and agents what the command
-   * does.
+   * does. |audience| is one of T1000_FOR_*.
    *
    * |schema| is a JSON Schema for the parameters. T1000 checks every call
    * against it, so on_command() only gets parameters that fit. For that, it may
@@ -238,19 +268,23 @@ typedef struct t1000_host_api {
    * "enum", "minimum", "maximum", "description" and "required" may be left out.
    *
    * When: from start() on, until T1000 shuts down.
-   * Returns: T1000_OK; T1000_E_INVALID if the name or the schema is not as
-   * described, or the plugin has no on_command(); T1000_E_EXISTS;
-   * T1000_E_NOT_RUNNING.
+   * Returns: T1000_OK; T1000_E_INVALID if an argument is not as described, or
+   * the plugin has no on_command(); T1000_E_EXISTS; T1000_E_NOT_RUNNING.
    */
   t1000_status (*register_command)(t1000_host* host,
                                    t1000_string name,
                                    t1000_string description,
-                                   t1000_string schema);
+                                   t1000_string schema,
+                                   int32_t audience);
 
   /*
    * Calls a command of T1000 or of any plugin, also one of the plugin's own.
    * |parameters| is a JSON object, "{}" if there are none. Returns at once; the
-   * command runs meanwhile, and several calls run at the same time.
+   * command runs meanwhile, and several calls run at the same time. The
+   * command "command.list" returns all commands with their schemas.
+   *
+   * |caller| is for whom the plugin calls. NULL: for itself, as an agent whose
+   * label is the plugin's ID.
    *
    * If this returns T1000_OK, T1000 calls |done| exactly once with |user_data|:
    * on the delivery thread, and before stop(). When T1000 shuts down, a call
@@ -266,12 +300,13 @@ typedef struct t1000_host_api {
    * valid until |done| has run, and |done| is the place to free it.
    *
    * When: from start() on, until T1000 shuts down.
-   * Returns: T1000_OK; T1000_E_INVALID if |parameters| is not JSON or |done| is
-   * NULL; T1000_E_NOT_RUNNING.
+   * Returns: T1000_OK; T1000_E_INVALID if |parameters| is not JSON, |caller| is
+   * not as described or |done| is NULL; T1000_E_NOT_RUNNING.
    */
   t1000_status (*call)(t1000_host* host,
                        t1000_string command,
                        t1000_string parameters,
+                       const t1000_caller* caller,
                        t1000_completion done,
                        void* user_data);
 
@@ -354,14 +389,16 @@ typedef struct t1000_plugin_api {
    * |call| is the number to answer to. It is not 0, is never used again, and is
    * the same as in the events "call.started" and "call.finished". |command| is
    * the full name. |parameters| is a JSON object that fits the command's
-   * schema. Both texts are valid until this returns.
+   * schema. |caller| is for whom the command is called, never NULL. All of
+   * these are valid until this returns.
    *
    * May be NULL if the plugin registers no command.
    */
   void (*on_command)(void* self,
                      uint64_t call,
                      t1000_string command,
-                     t1000_string parameters);
+                     t1000_string parameters,
+                     const t1000_caller* caller);
 
   /*
    * Returns the table of an additional part of the plugin, or NULL if it does
@@ -393,8 +430,8 @@ typedef struct t1000_entry {
   /*
    * Names the plugin in the log, as a caller, and in front of its commands. A
    * word of lower-case letters, digits and "-", starting with a letter:
-   * "recorder". Not "call", "events", "session", "t1000" or "tab". Two plugins
-   * with the same ID cannot run together.
+   * "recorder". Not "call", "command", "events", "session", "t1000" or
+   * "tab". Two plugins with the same ID cannot run together.
    */
   t1000_string id;
 

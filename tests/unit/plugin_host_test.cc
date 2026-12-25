@@ -48,7 +48,7 @@ class PluginHostTest : public testing::Test {
     // "core.echo" answers at once, "core.never" not at all.
     AddCommand("core.echo", [](const CommandCall& call, CommandDone reply) {
       CommandResult result;
-      result.value = {{"caller", call.caller}};
+      result.value = {{"plugin", call.plugin}, {"caller", call.caller.label}};
       reply(result);
     });
     AddCommand("core.never", [](const CommandCall&, CommandDone) {});
@@ -88,7 +88,8 @@ class PluginHostTest : public testing::Test {
 
   // Calls a command from outside of any plugin, and writes the answer.
   void CallFromOutside(const std::string& command) {
-    registry_->Call("outside", command, Json::object(),
+    registry_->Call("outside", {"Ann", CallerKind::kPerson}, command,
+                    Json::object(),
                     [this, command](const CommandResult& result) {
                       journal_.Add(command + " " +
                                    (result.error ? result.error->code
@@ -197,7 +198,7 @@ TEST_F(PluginHostTest, CompletesCallsWithResultsAndErrors) {
   StartOne();
   const auto note = [this](const std::string& answer) { journal_.Add(answer); };
   EXPECT_EQ(one_.Call("core.echo", "{}", note), T1000_OK);
-  EXPECT_TRUE(journal_.WaitFor("{\"caller\":\"one\"}"));
+  EXPECT_TRUE(journal_.WaitFor(R"({"caller":"one","plugin":"one"})"));
   const auto note_code = [this](const std::string& answer) {
     journal_.Add(CodeOf(answer));
   };
@@ -207,13 +208,30 @@ TEST_F(PluginHostTest, CompletesCallsWithResultsAndErrors) {
   EXPECT_TRUE(journal_.WaitFor("bad-parameters"));
 }
 
+TEST_F(PluginHostTest, SaysForWhomAPluginCalls) {
+  one_.start = [&] { return one_.Register("one.run"); };
+  one_.on_command = [&](uint64_t call, const std::string&, const std::string&) {
+    journal_.Add(one_.last_caller);
+    one_.Reply(call, "{}");
+  };
+  StartOne();
+  const auto ignore = [](const std::string&) {};
+  const t1000_caller person = {T1000_STRING("Ann"), T1000_PERSON, 0};
+  EXPECT_EQ(one_.Call("one.run", "{}", ignore, &person), T1000_OK);
+  EXPECT_TRUE(journal_.WaitFor("person Ann"));
+  EXPECT_EQ(one_.Call("one.run", "{}", ignore), T1000_OK);
+  EXPECT_TRUE(journal_.WaitFor("agent one"));
+  const t1000_caller nobody = {{nullptr, 0}, T1000_AGENT, 0};
+  EXPECT_EQ(one_.Call("one.run", "{}", ignore, &nobody), T1000_E_INVALID);
+}
+
 TEST_F(PluginHostTest, RefusesCallsThatAreNotJsonOrHaveNoCompletion) {
   StartOne();
   const auto fail = [](const std::string&) { ADD_FAILURE(); };
   EXPECT_EQ(one_.Call("core.echo", "{", fail), T1000_E_INVALID);
   EXPECT_EQ(one_.Call("core.echo", "", fail), T1000_E_INVALID);
   EXPECT_EQ(one_.api->call(one_.host, Borrow("core.echo"), Borrow("{}"),
-                           nullptr, nullptr),
+                           nullptr, nullptr, nullptr),
             T1000_E_INVALID);
   EXPECT_TRUE(
       log_.WaitFor("[one] warning: call() of \"core.echo\" refused: the "
@@ -230,6 +248,15 @@ TEST_F(PluginHostTest, ChecksTheCommandsOfAPlugin) {
   EXPECT_EQ(one_.Register("one.Run"), T1000_E_INVALID);
   EXPECT_EQ(one_.Register("one.other", "{}"), T1000_E_INVALID);
   EXPECT_EQ(one_.Register("one.other", "{"), T1000_E_INVALID);
+  const char* const schema =
+      R"({"type":"object","properties":{},"additionalProperties":false})";
+  EXPECT_EQ(one_.Register("one.other", schema, 3), T1000_E_INVALID);
+  EXPECT_EQ(one_.Register("one.other", schema, T1000_FOR_PEOPLE), T1000_OK);
+  const auto commands = registry_->List();
+  ASSERT_EQ(commands.size(), 4u);
+  EXPECT_EQ(commands[2]->name, "one.other");
+  EXPECT_EQ(commands[2]->audience, Audience::kPerson);
+  EXPECT_EQ(commands[3]->audience, Audience::kAgent);
   EXPECT_EQ(two_.Register("two.run"), T1000_OK);
 }
 
@@ -298,6 +325,7 @@ TEST_F(PluginHostTest, TakesOneAnswerFromAnyThread) {
             T1000_OK);
   EXPECT_EQ(one_.Reply(call, "{}"), T1000_E_NO_CALL);
   EXPECT_TRUE(journal_.WaitFor("one.run no-disk"));
+  EXPECT_EQ(one_.last_caller, "person Ann");
 }
 
 TEST_F(PluginHostTest, GivesEachEventOnceToThoseWhoSubscribed) {
@@ -546,7 +574,7 @@ TEST_F(PluginHostTest, RunsARealPluginWrittenInC) {
   EXPECT_TRUE(log_.WaitFor("[visit-c] visited: result {\"title\":\"A page\"}"));
   Emit("tab.test");
   EXPECT_TRUE(log_.WaitFor("[visit-c] event: tab.test {}"));
-  registry_->Call("outside", "visit-c.run", {{"url", "http://b/"}},
+  registry_->Call("outside", {"Ann"}, "visit-c.run", {{"url", "http://b/"}},
                   [this](const CommandResult& result) {
                     journal_.Add("answer " + ToText(result.value));
                   });

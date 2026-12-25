@@ -30,6 +30,7 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 add_library(t1000_core STATIC
   src/commands/event_bus.cc
   src/commands/json.cc
+  src/commands/list_command.cc
   src/commands/registry.cc
   src/commands/schema.cc
   src/commands/session_commands.cc

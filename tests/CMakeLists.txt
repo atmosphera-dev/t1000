@@ -36,6 +36,7 @@ add_executable(t1000_core_tests
   unit/forcible_engine_test.cc
   unit/ids_test.cc
   unit/json_test.cc
+  unit/list_command_test.cc
   unit/plugin_host_test.cc
   unit/plugin_hpp_test.cc
   unit/plugin_layout.c

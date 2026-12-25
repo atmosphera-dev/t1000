@@ -16,8 +16,8 @@ namespace t1000 {
 namespace {
 
 // The first words of the core's own commands and events, and of the log.
-constexpr std::string_view kReservedIds[] = {"call", "events", "session",
-                                             "t1000", "tab"};
+constexpr std::string_view kReservedIds[] = {"call",    "command", "events",
+                                             "session", "t1000",   "tab"};
 
 bool WorksWith(const t1000_entry& entry, uint32_t version) {
   return entry.interface_min <= version && version <= entry.interface_max;

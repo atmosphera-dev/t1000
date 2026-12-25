@@ -111,18 +111,22 @@ class Host {
     return api_->subscribe(host_, Borrow(prefix));
   }
 
-  t1000_status RegisterCommand(std::string_view name,
-                               std::string_view description,
-                               std::string_view schema) const noexcept {
+  t1000_status RegisterCommand(
+      std::string_view name,
+      std::string_view description,
+      std::string_view schema,
+      int32_t audience = T1000_FOR_AGENTS) const noexcept {
     return api_->register_command(host_, Borrow(name), Borrow(description),
-                                  Borrow(schema));
+                                  Borrow(schema), audience);
   }
 
   // |done| must not be empty. It is destroyed after it has run, or here if this
-  // returns a failure. If start fails, neither happens.
+  // returns a failure. If start fails, neither happens. Without |caller|, the
+  // plugin calls for itself.
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
-                    Completion done) const;
+                    Completion done,
+                    const t1000_caller* caller = nullptr) const;
 
   t1000_status Reply(uint64_t call, std::string_view result) const noexcept {
     return api_->reply(host_, call, T1000_RESULT, Borrow(result));
@@ -157,10 +161,12 @@ struct Host::Pending {
 
 inline t1000_status Host::Call(std::string_view command,
                                std::string_view parameters,
-                               Completion done) const {
+                               Completion done,
+                               const t1000_caller* caller) const {
   auto pending = std::make_unique<Pending>(Pending{*this, std::move(done)});
-  const t1000_status status = api_->call(
-      host_, Borrow(command), Borrow(parameters), Complete, pending.get());
+  const t1000_status status =
+      api_->call(host_, Borrow(command), Borrow(parameters), caller, Complete,
+                 pending.get());
   if (status == T1000_OK) {
     // Complete() owns it, and may have deleted it already.
     static_cast<void>(pending.release());
@@ -212,7 +218,8 @@ class Plugin {
   // answer: the error "failed".
   virtual void OnCommand(uint64_t /*call*/,
                          std::string_view /*command*/,
-                         std::string_view /*parameters*/) {}
+                         std::string_view /*parameters*/,
+                         const t1000_caller& /*caller*/) {}
 };
 
 // The functions T1000 calls, for the plugin class |Type|.
@@ -264,11 +271,13 @@ class Glue {
   static void OnCommand(void* self,
                         uint64_t call,
                         t1000_string command,
-                        t1000_string parameters) {
+                        t1000_string parameters,
+                        const t1000_caller* caller) {
     Glue* const glue = static_cast<Glue*>(self);
     Guard(
         [&] {
-          glue->plugin_->OnCommand(call, View(command), View(parameters));
+          glue->plugin_->OnCommand(call, View(command), View(parameters),
+                                   *caller);
         },
         [&](const char* reason) {
           glue->LogThrow("OnCommand()", reason);

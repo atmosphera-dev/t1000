@@ -5,6 +5,7 @@
 #include <future>
 #include <utility>
 
+#include "commands/list_command.h"
 #include "commands/session_commands.h"
 
 namespace t1000 {
@@ -25,6 +26,7 @@ Service::Service(const MakeEngine& make_engine,
       events_(std::make_shared<EventBus>(core_.queue())),
       registry_(std::make_shared<CommandRegistry>(core_.queue(), events_)),
       plugins_(core_.queue(), registry_, events_, std::move(log)) {
+  RegisterListCommand(registry_);
   RegisterSessionCommands(*registry_, manager_);
   ForwardSessionEvents(*manager_, events_);
 }

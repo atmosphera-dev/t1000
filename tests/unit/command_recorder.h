@@ -53,9 +53,9 @@ class CommandTest : public testing::Test {
 
   CallAnswer Call(const std::string& command,
                   const Json& parameters = Json::object(),
-                  const std::string& caller = "test") {
+                  const std::string& plugin = "test") {
     CallAnswer answer;
-    registry_->Call(caller, command, parameters, answer.Function());
+    registry_->Call(plugin, {plugin}, command, parameters, answer.Function());
     Run();
     return answer;
   }
