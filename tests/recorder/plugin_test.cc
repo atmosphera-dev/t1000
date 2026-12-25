@@ -77,10 +77,12 @@ class RecorderPluginTest : public testing::Test {
 
   using Pending = std::shared_ptr<std::promise<Json>>;
 
-  Pending Begin(const std::string& command, const Json& parameters) {
+  Pending Begin(const std::string& command,
+                const Json& parameters,
+                const Caller& caller = {"claude", CallerKind::kAgent}) {
     auto answer = std::make_shared<std::promise<Json>>();
     registry_->Call(
-        "mcp", Caller{"claude", CallerKind::kAgent}, command, parameters,
+        "mcp", caller, command, parameters,
         [answer](const CommandResult& result) {
           answer->set_value(result.error
                                 ? Json{{"error", ErrorJson(*result.error)}}
@@ -94,6 +96,9 @@ class RecorderPluginTest : public testing::Test {
   }
   Json Call(const std::string& command, const Json& parameters) {
     return Get(Begin(command, parameters));
+  }
+  Json CallAsPerson(const std::string& command, const Json& parameters) {
+    return Get(Begin(command, parameters, {"Ann", CallerKind::kPerson}));
   }
   std::string CodeOf(const std::string& command, const Json& parameters) {
     const Json answer = Call(command, parameters);
@@ -456,6 +461,34 @@ TEST_F(RecorderPluginTest, KeepsNothingOfAStepAroundABlindfold) {
   EXPECT_EQ(History(recording), (std::vector<std::string>{
                                     "paused", "blindfold.on withheld",
                                     "resumed", "tab.goto withheld", "event"}));
+}
+
+// A person may look at it when the blindfold is over.
+TEST_F(RecorderPluginTest, KeepsNothingThatAPersonFindsLater) {
+  GoTo("http://a/", "Shop", kRed);
+  const std::string recording = StartRecording();
+  Blindfold(true);
+  const auto page = engine_->sessions.back()->requests();
+  OnCore([&] {
+    page->OnDownload(1, "d", {kSecret, "text/plain", "http://bank/"});
+    page->OnDownloadBytes("d", 0, kSecret);
+  });
+  Blindfold(false);
+  OnCore([&] { page->OnDownloadComplete("d"); });
+  const Json session = {{"session", session_}};
+  const Json list = CallAsPerson("download.list", session)["downloads"];
+  ASSERT_EQ(list.size(), 1U);
+  EXPECT_EQ(list[0]["name"], kSecret);
+  const Json read =
+      CallAsPerson("download.read",
+                   {{"session", session_}, {"download", list[0]["download"]}});
+  EXPECT_EQ(read["text"], kSecret);
+  CallAsPerson("events.read", session);
+  StopRecording();
+  EXPECT_FALSE(IsAnywhere(kSecret));
+  const std::vector<std::string> history = History(recording);
+  EXPECT_EQ(
+      std::count(history.begin(), history.end(), "download.read withheld"), 1);
 }
 
 TEST_F(RecorderPluginTest, HoldsWhatIsAskedFor) {
