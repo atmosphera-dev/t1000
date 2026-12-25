@@ -11,6 +11,7 @@
 #include "check/result.h"
 #include "cli/arguments.h"
 #include "cli/exit_codes.h"
+#include "serve/serve.h"
 
 namespace {
 
@@ -47,6 +48,8 @@ int main(int argc, char** argv) {
       return PrintVersion(abi);
     case t1000::Command::kCheck:
       return RunCheck(*parsed.arguments, abi);
+    case t1000::Command::kServe:
+      return t1000::Serve(parsed.arguments->serve, abi);
   }
   return t1000::kExitWrongArguments;
 }

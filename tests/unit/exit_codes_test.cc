@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include "check/result.h"
+
 namespace t1000 {
 namespace {
 

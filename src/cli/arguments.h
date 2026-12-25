@@ -10,14 +10,16 @@
 #include <vector>
 
 #include "check/result.h"
+#include "serve/options.h"
 
 namespace t1000 {
 
-enum class Command { kVersion, kCheck };
+enum class Command { kVersion, kCheck, kServe };
 
 struct Arguments {
   Command command = Command::kVersion;
   GuestCheckOptions check;
+  ServeOptions serve;
   bool json = false;
 };
 
