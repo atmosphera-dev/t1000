@@ -34,6 +34,15 @@ bool IsUser(int client, uid_t user) {
          peer.uid == user;
 }
 
+// |client| as a socket of |io|. Throws if that does not work, and |client| is
+// closed then.
+Protocol::socket Adopt(boost::asio::io_context& io, UniqueFd client) {
+  Protocol::socket socket(io);
+  socket.assign(Protocol(), client.get());
+  client.Release();
+  return socket;
+}
+
 // Sends what it can of |parts|, with |file|. Returns how much, or -1.
 ssize_t SendFile(int client,
                  const std::array<boost::asio::const_buffer, 2>& parts,
@@ -61,7 +70,7 @@ class UnixClient final : public ApiCarrier,
                          public std::enable_shared_from_this<UnixClient> {
  public:
   UnixClient(boost::asio::io_context& io, UniqueFd client, ApiHost& host)
-      : socket_(io, Protocol(), client.Release()),
+      : socket_(Adopt(io, std::move(client))),
         connection_(std::make_shared<ApiConnection>(host, *this)) {}
 
   ApiConnection& connection() const { return *connection_; }

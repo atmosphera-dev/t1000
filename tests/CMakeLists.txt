@@ -45,6 +45,7 @@ add_executable(t1000_core_tests
   unit/api_pictures_test.cc
   unit/api_protocol_test.cc
   unit/api_server_test.cc
+  unit/api_unix_server_test.cc
   unit/api_websocket_test.cc
   unit/base64_test.cc
   unit/byte_store_test.cc
@@ -171,6 +172,10 @@ set_tests_properties(alloy_sdk_cmake PROPERTIES
 add_test(NAME apparmor_commands
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/apparmor_commands_test.py")
+
+add_test(NAME t1000_client
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/t1000_client_test.py")
 
 add_test(NAME rust_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
