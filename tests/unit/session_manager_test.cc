@@ -1776,5 +1776,16 @@ TEST_F(PageInputTest, EndsWithTheTabAndTheSession) {
   EXPECT_EQ(second->error, InputError::kClosed);
 }
 
+TEST_F(PageInputTest, EndsWithATabThatEndsByItself) {
+  LoadWith({});
+  const auto sent = SendTo(tab_, ClickAt{{5, 6}});
+  const auto waiting = SendTo(tab_, ClickAt{{5, 6}});
+  EndView(0, 1);
+  ASSERT_TRUE(sent);
+  EXPECT_EQ(sent->error, InputError::kClosed);
+  ASSERT_TRUE(waiting);
+  EXPECT_EQ(waiting->error, InputError::kClosed);
+}
+
 }  // namespace
 }  // namespace t1000
