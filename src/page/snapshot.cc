@@ -131,6 +131,26 @@ void TidyTexts(Items& items) {
   });
 }
 
+// There is nothing to tell what it is.
+bool IsEmptyBox(const Item& item) {
+  return item.role.kind == RoleKind::kStructure && item.name.empty() &&
+         item.text.empty() && item.inside.empty() &&
+         !item.place.node->scrollable;
+}
+
+// Puts texts on one line if there is nothing else.
+void JoinLines(Items& items) {
+  if (items.empty() ||
+      !std::all_of(items.begin(), items.end(),
+                   [](const Item& item) { return item.is_text; })) {
+    return;
+  }
+  for (size_t i = 1; i < items.size(); ++i) {
+    items[0].text += " " + items[i].text;
+  }
+  items.resize(1);
+}
+
 // What is left to tell about the contents of a control whose name is |name|:
 // text that is not in the name, and other controls with the groups they are in.
 Items LeftToTell(Items items, const std::string& name) {
@@ -140,6 +160,9 @@ Items LeftToTell(Items items, const std::string& name) {
       if (!HasWords(name, Squeeze(item.text))) {
         left.push_back(std::move(item));
       }
+      continue;
+    }
+    if (IsEmptyBox(item)) {
       continue;
     }
     if (item.acts || (item.holds_acts && !item.name.empty())) {
@@ -410,12 +433,15 @@ class Teller {
       if (item.value) {
         item.inside = LeftToTell(std::move(item.inside), Squeeze(*item.value));
       }
+      JoinLines(item.inside);
     }
     if (item.inside.size() == 1 && item.inside[0].is_text) {
       item.text = std::move(item.inside[0].text);
       item.inside.clear();
     }
-    if (IsNeedless(item) && !asked) {
+    if ((IsNeedless(item) ||
+         (IsEmptyBox(item) && !item.place.node->clickable)) &&
+        !asked) {
       return;
     }
     // A list is made of items and a row of cells, so there is no need to say it

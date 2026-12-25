@@ -50,9 +50,9 @@ struct Tab {
   ElementRefs refs;
   std::map<uint64_t, PageReader> readers;
   uint64_t loaded_document = 0;  // The latest one that has loaded.
-  // A page whose frames did not all come in time, so nobody waits for them
+  // A page of which not all was described in time, so nobody waits for the rest
   // again.
-  uint64_t document_without_frames = 0;
+  uint64_t incomplete_document = 0;
 };
 
 struct Session {
@@ -555,10 +555,16 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (tab.loaded_document == 0 && tab.requests.empty()) {
       return true;  // A new tab. There is nothing to describe.
     }
-    return !tab.page.stale() && tab.page.Root() &&
-           tab.page.document() >= tab.loaded_document &&
-           (tab.page.document() == tab.document_without_frames ||
-            tab.page.HasAllFrames());
+    const uint64_t document = tab.page.document();
+    if (tab.page.stale() || !tab.page.Root() ||
+        document < tab.loaded_document) {
+      return false;
+    }
+    // An early description of the page has only the start of it.
+    const bool lags_behind =
+        document == tab.loaded_document && !tab.page.Root().frame->loaded;
+    return document == tab.incomplete_document ||
+           (!lags_behind && tab.page.HasAllFrames());
   }
 
   // Calls |read| once the page is known, or |page_limit| has passed.
@@ -602,7 +608,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return;
     }
     if (tab.page.Root()) {
-      tab.document_without_frames = tab.page.document();
+      tab.incomplete_document = tab.page.document();
     }
     const PageReader late = std::move(found->second);
     tab.readers.erase(found);

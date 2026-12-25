@@ -1021,6 +1021,37 @@ TEST_F(PageReadingTest, WaitsForFramesOncePerPage) {
   EXPECT_TRUE(Shows(*Read(), "- button \"Buy\""));
 }
 
+TEST_F(PageReadingTest, WaitsForAllOfALoadedPageOnce) {
+  Load(1);
+  PageUpdate early = Page(1, 1, "Start");
+  early.frames[0].loaded = false;
+  Send(early);
+  const auto first = Read();
+  EXPECT_FALSE(first) << "that is not all of the page yet";
+  Send(Page(2, 1, "All"));
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(Shows(*first, "- button \"All\""));
+  Load(2);
+  early.sequence = 3;
+  early.document = 2;
+  Send(early);
+  const auto second = Read();
+  Pass(seconds(5));
+  ASSERT_TRUE(second);
+  EXPECT_TRUE(Shows(*second, "Still loading."));
+  EXPECT_TRUE(Read()) << "nobody waits for the same page twice";
+}
+
+TEST_F(PageReadingTest, DoesNotWaitForAPageThatIsStillLoading) {
+  GoTo(tab_);
+  PageUpdate early = Page(1, 1, "Start");
+  early.frames[0].loaded = false;
+  Send(early);
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "Still loading."));
+}
+
 TEST_F(PageReadingTest, MakesDoWithWhatThereIsAfterAWhile) {
   Load(1);
   const auto answer = Read();
