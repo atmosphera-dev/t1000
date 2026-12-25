@@ -7,11 +7,13 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <vector>
 
 #include "fake_clock.h"
 #include "fake_engine.h"
+#include "print_types.h"
 
 namespace t1000 {
 namespace {
@@ -263,11 +265,17 @@ TEST_F(SessionManagerTest, ASessionThatDiesBeforeItIsAcceptedHasFailed) {
 }
 
 struct FailedOpen {
+  std::string name;
   std::string reason;
   bool allow_unprotected;
   bool offers_write_protection;
   OpenSessionError error;
 };
+
+// Without this, CTest shows the bytes of the structure.
+void PrintTo(const FailedOpen& failure, std::ostream* out) {
+  *out << failure.name;
+}
 
 class FailedOpenTest : public SessionManagerTest,
                        public testing::WithParamInterface<FailedOpen> {};
@@ -290,15 +298,19 @@ TEST_P(FailedOpenTest, SaysWhyAndDoesNotTryAgain) {
 INSTANTIATE_TEST_SUITE_P(
     All,
     FailedOpenTest,
-    testing::Values(
-        FailedOpen{"refused", false, true,
-                   OpenSessionError::kProtectionRefused},
-        FailedOpen{"failed", false, false,
-                   OpenSessionError::kProtectionRefused},
-        FailedOpen{"failed", true, false, OpenSessionError::kFailed},
-        FailedOpen{"failed", false, true, OpenSessionError::kFailed},
-        FailedOpen{"incompatible", false, true,
-                   OpenSessionError::kWrongEngineBuild}));
+    testing::Values(FailedOpen{"Refused", "refused", false, true,
+                               OpenSessionError::kProtectionRefused},
+                    FailedOpen{"NoLandlock", "failed", false, false,
+                               OpenSessionError::kProtectionRefused},
+                    FailedOpen{"UnprotectedWithoutLandlock", "failed", true,
+                               false, OpenSessionError::kFailed},
+                    FailedOpen{"Failed", "failed", false, true,
+                               OpenSessionError::kFailed},
+                    FailedOpen{"WrongEngineBuild", "incompatible", false, true,
+                               OpenSessionError::kWrongEngineBuild}),
+    [](const testing::TestParamInfo<FailedOpen>& test) {
+      return test.param.name;
+    });
 
 TEST_F(SessionManagerTest, HasNoSessionLimitUnlessAsked) {
   for (int i = 0; i < 100; ++i) {
@@ -444,8 +456,8 @@ TEST_F(SessionManagerTest, ClosingATabIsIdempotentAndEndsOnlyThatTab) {
   const auto request = GoTo(tab);
   const auto first = CloseTab(tab);
   const auto second = CloseTab(tab);
-  EXPECT_EQ(request->outcome, NavigationOutcome::kClosed);
-  EXPECT_EQ(GoTo(tab)->outcome, NavigationOutcome::kClosed);
+  EXPECT_TRUE(EndedAs(*request, NavigationOutcome::kClosed));
+  EXPECT_TRUE(EndedAs(*GoTo(tab), NavigationOutcome::kClosed));
   EXPECT_FALSE(first);
   Complete(0, 1, 1, 0, kNavigationAborted);  // The engine's word comes late.
   EndView(0, 1);
@@ -453,7 +465,7 @@ TEST_F(SessionManagerTest, ClosingATabIsIdempotentAndEndsOnlyThatTab) {
   EXPECT_FALSE(first->forced);
   EXPECT_TRUE(second->known);
   EXPECT_TRUE(CloseTab(tab)->known);
-  EXPECT_EQ(GoTo(tab)->outcome, NavigationOutcome::kClosed);
+  EXPECT_TRUE(EndedAs(*GoTo(tab), NavigationOutcome::kClosed));
   EXPECT_FALSE(CloseTab("t-made-up")->known);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabEnded);
@@ -492,7 +504,7 @@ TEST_F(SessionManagerTest, GoesToAUrl) {
   EXPECT_FALSE(answer);
   Complete(0, 1, 1, 7, 404);
   ASSERT_TRUE(answer);
-  EXPECT_EQ(answer->outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
   EXPECT_EQ(answer->status, 404);
   EXPECT_EQ(answer->document, 7u);
   EXPECT_EQ(answer->title, "Title");
@@ -509,14 +521,14 @@ TEST_F(SessionManagerTest, DoesNotReportTheTitleOfAnotherDocument) {
 TEST_F(SessionManagerTest, ReportsANetworkError) {
   const auto answer = GoTo(OpenTab(OpenSession()));
   Complete(0, 1, 1, 3, -102);
-  EXPECT_EQ(answer->outcome, NavigationOutcome::kNetworkError);
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kNetworkError));
   EXPECT_EQ(answer->status, -102);
 }
 
 TEST_F(SessionManagerTest, DoesNotCallAnAbortedLoadSuperseded) {
   const auto answer = GoTo(OpenTab(OpenSession()));
   Complete(0, 1, 1, 3, kNavigationAborted);  // For example a download.
-  EXPECT_EQ(answer->outcome, NavigationOutcome::kNetworkError);
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kNetworkError));
 }
 
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
@@ -524,10 +536,10 @@ TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
   const auto first = GoTo(tab, "http://a/");
   const auto second = GoTo(tab, "http://b/");
   Complete(0, 1, 1, 0, kNavigationAborted);
-  EXPECT_EQ(first->outcome, NavigationOutcome::kSuperseded);
+  EXPECT_TRUE(EndedAs(*first, NavigationOutcome::kSuperseded));
   EXPECT_FALSE(second);
   Complete(0, 1, 2, 4, 200);
-  EXPECT_EQ(second->outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(*second, NavigationOutcome::kLoaded));
 }
 
 TEST_F(SessionManagerTest, KeepsTheResultOfALoadThatFinishedFirstAfterAll) {
@@ -535,7 +547,7 @@ TEST_F(SessionManagerTest, KeepsTheResultOfALoadThatFinishedFirstAfterAll) {
   const auto first = GoTo(tab, "http://a/");
   const auto second = GoTo(tab, "http://b/");
   Complete(0, 1, 1, 3, 200);
-  EXPECT_EQ(first->outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(*first, NavigationOutcome::kLoaded));
   EXPECT_FALSE(second);
 }
 
@@ -543,10 +555,10 @@ TEST_F(SessionManagerTest, ARejectedUrlLeavesTheRunningRequestAlone) {
   const std::string tab = OpenTab(OpenSession());
   const auto first = GoTo(tab, "http://a/");
   fake(0).accepts_urls = false;
-  EXPECT_EQ(GoTo(tab, "nonsense:")->outcome, NavigationOutcome::kRejected);
+  EXPECT_TRUE(EndedAs(*GoTo(tab, "nonsense:"), NavigationOutcome::kRejected));
   EXPECT_FALSE(first);
   Complete(0, 1, 1, 3, 200);
-  EXPECT_EQ(first->outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(*first, NavigationOutcome::kLoaded));
 }
 
 TEST_F(SessionManagerTest, KeepsTheRequestsOfTabsApart) {
@@ -563,10 +575,10 @@ TEST_F(SessionManagerTest, KeepsTheRequestsOfTabsApart) {
 TEST_F(SessionManagerTest, RefusesAUrlForATabThatIsNotThere) {
   const std::string session = OpenSession();
   StartTab(session);
-  EXPECT_EQ(GoTo(List().at(0).tabs.at(0).tab)->outcome,
-            NavigationOutcome::kNotReady);
-  EXPECT_EQ(GoTo("t-made-up")->outcome, NavigationOutcome::kUnknownTab);
-  EXPECT_EQ(GoTo(session)->outcome, NavigationOutcome::kUnknownTab);
+  EXPECT_TRUE(EndedAs(*GoTo(List().at(0).tabs.at(0).tab),
+                      NavigationOutcome::kNotReady));
+  EXPECT_TRUE(EndedAs(*GoTo("t-made-up"), NavigationOutcome::kUnknownTab));
+  EXPECT_TRUE(EndedAs(*GoTo(session), NavigationOutcome::kUnknownTab));
 }
 
 // Crashes.
@@ -576,14 +588,14 @@ TEST_F(SessionManagerTest, ATabSurvivesAPageCrash) {
   const std::string tab = OpenTab(session);
   const auto crashed = GoTo(tab);
   Complete(0, 1, 1, 3, kNavigationCrashed);
-  EXPECT_EQ(crashed->outcome, NavigationOutcome::kCrashed);
+  EXPECT_TRUE(EndedAs(*crashed, NavigationOutcome::kCrashed));
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
   EXPECT_EQ(events_[0].session, session);
   EXPECT_EQ(events_[0].tab, tab);
   const auto next = GoTo(tab);
   Complete(0, 1, 2, 4, 200);
-  EXPECT_EQ(next->outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(*next, NavigationOutcome::kLoaded));
 }
 
 TEST_F(SessionManagerTest, TellsOfACrashWithoutARequest) {
@@ -614,8 +626,8 @@ TEST_F(SessionManagerTest, ASessionCrashEndsEverythingInItAndNothingElse) {
   EXPECT_TRUE(events_.empty());
   EndSession(0, "failed");
 
-  EXPECT_EQ(request1->outcome, NavigationOutcome::kCrashed);
-  EXPECT_EQ(request2->outcome, NavigationOutcome::kClosed);
+  EXPECT_TRUE(EndedAs(*request1, NavigationOutcome::kCrashed));
+  EXPECT_TRUE(EndedAs(*request2, NavigationOutcome::kClosed));
   EXPECT_EQ(opening->error, OpenTabError::kFailed);
   EXPECT_TRUE(closing->known);
   ASSERT_EQ(events_.size(), 1u);
@@ -623,10 +635,10 @@ TEST_F(SessionManagerTest, ASessionCrashEndsEverythingInItAndNothingElse) {
   EXPECT_EQ(events_[0].session, session);
   EXPECT_EQ(events_[0].reason, EndReason::kFailed);
   EXPECT_EQ(events_[0].engine_reason, "failed");
-  EXPECT_EQ(GoTo(tab1)->outcome, NavigationOutcome::kClosed);
+  EXPECT_TRUE(EndedAs(*GoTo(tab1), NavigationOutcome::kClosed));
   EXPECT_FALSE(other_request);
   Complete(1, 1, 1, 3, 200);
-  EXPECT_EQ(other_request->outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(*other_request, NavigationOutcome::kLoaded));
   ASSERT_EQ(List().size(), 1u);
   EXPECT_EQ(List()[0].session, other);
 }
@@ -635,7 +647,7 @@ TEST_F(SessionManagerTest, ASessionCrashWithoutAnyWarningEndsEverythingToo) {
   const std::string tab = OpenTab(OpenSession());
   const auto request = GoTo(tab);
   EndSession(0, "failed");
-  EXPECT_EQ(request->outcome, NavigationOutcome::kCrashed);
+  EXPECT_TRUE(EndedAs(*request, NavigationOutcome::kCrashed));
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].reason, EndReason::kFailed);
 }
@@ -649,7 +661,7 @@ TEST_F(SessionManagerTest, ClosesASessionOnceTheEngineHasLetGo) {
   const auto tab_closed = CloseTab(tab);
   const auto first = CloseSession(session);
   const auto second = CloseSession(session);
-  EXPECT_EQ(request->outcome, NavigationOutcome::kClosed);
+  EXPECT_TRUE(EndedAs(*request, NavigationOutcome::kClosed));
   EXPECT_FALSE(first);
   EXPECT_FALSE(second);
   EndSession(0);
@@ -836,7 +848,7 @@ TEST_F(SessionManagerTest, ShutdownClosesAllSessionsAtTheSameTime) {
   int done = 0;
   manager_->Shutdown([&] { ++done; });
   Run();
-  EXPECT_EQ(request->outcome, NavigationOutcome::kClosed);
+  EXPECT_TRUE(EndedAs(*request, NavigationOutcome::kClosed));
   EXPECT_EQ(starting->error, OpenSessionError::kClosed);
   EXPECT_TRUE(Asked(0, "close"));
   EXPECT_TRUE(Asked(1, "close"));

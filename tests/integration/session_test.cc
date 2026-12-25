@@ -20,6 +20,7 @@
 #include "core/task_queue.h"
 #include "engine/alloy_engine.h"
 #include "page_server.h"
+#include "print_types.h"
 #include "processes.h"
 #include "session/session_manager.h"
 
@@ -124,7 +125,7 @@ class SessionTest : public testing::Test {
     return std::string(IsKnownStartFailure(result)
                            ? "KNOWN ALLOY START FAILURE"
                            : "the session did not start") +
-           ": error " + std::to_string(static_cast<int>(*result.error)) +
+           ": error " + testing::PrintToString(*result.error) +
            ", engine reason \"" + result.engine_reason + "\", protection \"" +
            result.protection.filesystem + "\"";
   }
@@ -152,7 +153,7 @@ class SessionTest : public testing::Test {
                    const std::string& path,
                    const std::string& title) {
     const NavigationResult result = GoTo(tab, path);
-    EXPECT_EQ(result.outcome, NavigationOutcome::kLoaded) << path;
+    EXPECT_TRUE(EndedAs(result, NavigationOutcome::kLoaded)) << path;
     EXPECT_EQ(result.status, 200) << path;
     EXPECT_EQ(result.title, title) << path;
     EXPECT_NE(result.document, 0u) << path;
@@ -218,16 +219,16 @@ TEST_F(SessionTest, ReportsAnHttpErrorAndANetworkError) {
   ASSERT_NE(session, "");
   const std::string tab = OpenTab(session);
   const NavigationResult missing = GoTo(tab, "/missing");
-  EXPECT_EQ(missing.outcome, NavigationOutcome::kLoaded);
+  EXPECT_TRUE(EndedAs(missing, NavigationOutcome::kLoaded));
   EXPECT_EQ(missing.status, 404);
   Pending<NavigationResult> refused;
   manager_->GoToUrl(tab, "http://localhost:1/", refused.Function());
   const NavigationResult result = refused.Get();
-  EXPECT_EQ(result.outcome, NavigationOutcome::kNetworkError);
+  EXPECT_TRUE(EndedAs(result, NavigationOutcome::kNetworkError));
   EXPECT_LT(result.status, 0);
   Pending<NavigationResult> rejected;
   manager_->GoToUrl(tab, "http://", rejected.Function());
-  EXPECT_EQ(rejected.Get().outcome, NavigationOutcome::kRejected);
+  EXPECT_TRUE(EndedAs(rejected.Get(), NavigationOutcome::kRejected));
 }
 
 TEST_F(SessionTest, TabsOfOneSessionShareCookiesAndSessionsDoNot) {
@@ -247,7 +248,7 @@ TEST_F(SessionTest, ANewerRequestSupersedesTheOneBeforeIt) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   ExpectLoads(tab, "/page/next", "next");
-  EXPECT_EQ(held.Get().outcome, NavigationOutcome::kSuperseded);
+  EXPECT_TRUE(EndedAs(held.Get(), NavigationOutcome::kSuperseded));
 }
 
 TEST_F(SessionTest, ATabSurvivesTheEndOfItsRenderer) {
@@ -258,7 +259,7 @@ TEST_F(SessionTest, ATabSurvivesTheEndOfItsRenderer) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  EXPECT_EQ(held.Get().outcome, NavigationOutcome::kCrashed);
+  EXPECT_TRUE(EndedAs(held.Get(), NavigationOutcome::kCrashed));
   EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
   ExpectLoads(tab, "/page/after", "after");
 }
@@ -273,7 +274,7 @@ TEST_F(SessionTest, ATabWithoutARequestSurvivesTheEndOfItsRenderer) {
   // complete as crashed.
   const NavigationResult next = GoTo(tab, "/page/next");
   if (next.outcome != NavigationOutcome::kCrashed) {
-    EXPECT_EQ(next.outcome, NavigationOutcome::kLoaded);
+    EXPECT_TRUE(EndedAs(next, NavigationOutcome::kLoaded));
   }
   ExpectLoads(tab, "/page/after", "after");
 }
@@ -289,7 +290,7 @@ TEST_F(SessionTest, ASessionCrashLeavesTheOtherSessionAlone) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   EXPECT_EQ(KillEngine(process), 1u);
-  EXPECT_EQ(held.Get().outcome, NavigationOutcome::kCrashed);
+  EXPECT_TRUE(EndedAs(held.Get(), NavigationOutcome::kCrashed));
   const SessionEvent event = WaitForEvent(SessionEvent::Kind::kSessionEnded);
   EXPECT_EQ(event.session, session);
   EXPECT_EQ(event.reason, EndReason::kFailed);

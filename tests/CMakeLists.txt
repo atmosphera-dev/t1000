@@ -5,10 +5,12 @@ include(GoogleTest)
 
 add_executable(t1000_core_tests
   unit/ids_test.cc
+  unit/print_types_test.cc
   unit/session_manager_test.cc
   unit/session_manager_threads_test.cc
   unit/task_queue_test.cc
 )
+target_include_directories(t1000_core_tests PRIVATE .)
 target_link_libraries(t1000_core_tests PRIVATE t1000_core GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
@@ -63,6 +65,7 @@ add_executable(t1000_session_tests
   integration/processes.cc
   integration/session_test.cc
 )
+target_include_directories(t1000_session_tests PRIVATE .)
 target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_session_tests)
 t1000_use_runtime_layout(t1000_session_tests)
