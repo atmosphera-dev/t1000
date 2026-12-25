@@ -58,6 +58,12 @@ std::string Page(const std::string& title, const std::string& script = "") {
          "</script><p>Hello";
 }
 
+// The color comes first: a page may be drawn before all of it has arrived.
+std::string ColorPage(const std::string& color) {
+  return "<!doctype html><title>" + color +
+         "</title><style>body{background:" + color + "}</style>";
+}
+
 std::string QuartersPage() {
   return "<!doctype html><title>quarters</title><style>"
          "body{margin:0;display:grid;grid:50vh 50vh/50vw 50vw}</style>"
@@ -76,8 +82,7 @@ std::string Response(const std::string& path, const std::string& request) {
   } else if (path == "/quarters") {
     body = QuartersPage();
   } else if (path.starts_with("/color/")) {
-    body = Page(path.substr(7)) + "<style>body{background:" + path.substr(7) +
-           "}</style>";
+    body = ColorPage(path.substr(7));
   } else if (path == "/animated") {
     body = Page("animated",
                 "let n=0;const step=()=>{n=(n+1)%200;document.documentElement"
