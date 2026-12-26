@@ -112,16 +112,6 @@ curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public
 run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 `bindgen`).
 
-### Known problem: a session sometimes does not start
-
-Alloy has a race that makes roughly 1 in 470 guest sessions fail to start,
-so an integration test fails now and then. The report `t1000 check` prints then
-has exit code 1, `"protection":null`, `"close_reason":"failed"` and the failure
-reason `session-failed`; the session tests print `KNOWN ALLOY START FAILURE`. Run
-the tests again. A failure that looks different, or this one twice in a row, is
-something else and needs a look. T1000 does not retry by itself. A later Alloy
-release will fix this.
-
 ## Ubuntu and AppArmor
 
 Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile

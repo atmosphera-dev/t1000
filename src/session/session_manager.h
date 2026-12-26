@@ -31,20 +31,12 @@ class SessionActions {
  public:
   virtual ~SessionActions() = default;
 
-  // The browser may drop the request before it has started, when its own error
-  // page loads again. Then |may_go_again| is asked, in the task in which that
-  // happens, and the request is sent once more if it says yes. Without it, or
-  // if it says no, the request ends as kAborted.
-  using MayGoAgain = std::function<bool(SessionActions&)>;
   virtual void GoToUrl(const std::string& tab,
                        const std::string& url,
-                       std::function<void(const NavigationResult&)> done,
-                       MayGoAgain may_go_again) = 0;
-  // Like GoToUrl(). Only a reload may go again.
+                       std::function<void(const NavigationResult&)> done) = 0;
   virtual void MovePage(const std::string& tab,
                         PageMove move,
-                        std::function<void(const NavigationResult&)> done,
-                        MayGoAgain may_go_again) = 0;
+                        std::function<void(const NavigationResult&)> done) = 0;
   // Stops whatever is loading, also what others have asked for, and completes
   // when the page has stopped.
   virtual void StopLoading(const std::string& tab,

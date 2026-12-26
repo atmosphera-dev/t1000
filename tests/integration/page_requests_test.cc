@@ -399,8 +399,7 @@ class PageRequestsTest : public testing::Test {
     if (guests_.back()->Open()) {
       return guests_.back();
     }
-    ADD_FAILURE() << "KNOWN ALLOY START FAILURE, if nothing else failed: the "
-                     "session did not start";
+    ADD_FAILURE() << "the session did not start";
     return nullptr;
   }
 

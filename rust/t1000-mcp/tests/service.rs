@@ -713,7 +713,7 @@ async fn an_agent_starts_the_server_after_the_page_was_refused() {
         let refused = agent.error("tab_goto", page.clone()).await;
         assert!(refused.ends_with("(error: network-error)"), "{refused}");
         let pages = Pages::start_at(port).await;
-        // About now the browser loads its error page again by itself.
+        // Alloy 0.2.0 loaded its error page again about now, and dropped our request.
         tokio::time::sleep(std::time::Duration::from_millis(970 + 3 * round)).await;
         assert_eq!(page["url"], pages.url("/"));
         let loaded = agent.call("tab_goto", page).await;

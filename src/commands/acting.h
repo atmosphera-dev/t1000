@@ -4,7 +4,6 @@
 #define T1000_COMMANDS_ACTING_H_
 
 #include <functional>
-#include <optional>
 #include <string>
 
 #include "commands/command.h"
@@ -28,14 +27,6 @@ void Act(const SessionServices& services,
          const CommandDone& reply,
          std::function<void(SessionActions&)> act,
          std::function<std::string(SessionActions&)> tab_of = nullptr);
-
-// The check that Act() makes, for what takes effect on a session later than
-// |act|, without another task: call it right before that. It returns the answer
-// if the caller may not act there any more. Otherwise it counts as acting.
-using ActingCheck =
-    std::function<std::optional<CommandResult>(SessionActions&)>;
-ActingCheck CheckOfActing(const SessionServices& services,
-                          const CommandCall& call);
 
 }  // namespace t1000
 

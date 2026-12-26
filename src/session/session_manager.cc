@@ -80,13 +80,7 @@ using AskForPage = std::function<uint64_t(EngineSession&, EngineViewId)>;
 
 struct Request {
   NavigationDone done;
-  // For a request that may be sent again. A move in the history may not: it
-  // could have been counted.
-  AskForPage again;
   std::optional<PageMove> move;
-  SessionActions::MayGoAgain may_go_again;  // May be null.
-  bool over_error_page = false;
-  bool sent_again = false;
   bool stopped = false;
 };
 
@@ -424,8 +418,7 @@ class SessionManager::State final : public SessionActions,
 
   void GoToUrl(const std::string& handle,
                const std::string& url,
-               NavigationDone done,
-               MayGoAgain may_go_again) override {
+               NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done);
     if (!tab) {
       return;
@@ -435,8 +428,6 @@ class SessionManager::State final : public SessionActions,
     };
     Request request;
     request.done = std::move(done);
-    request.again = ask;
-    request.may_go_again = std::move(may_go_again);
     if (!SendRequest(*session, *tab, ask, std::move(request))) {
       return;
     }
@@ -449,8 +440,7 @@ class SessionManager::State final : public SessionActions,
 
   void MovePage(const std::string& handle,
                 PageMove move,
-                NavigationDone done,
-                MayGoAgain may_go_again) override {
+                NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done, move);
     if (!tab) {
       return;
@@ -463,8 +453,6 @@ class SessionManager::State final : public SessionActions,
       session->last_use = core_->Now();
       return Report(done, Unfinished(NavigationOutcome::kNowhere, move));
     }
-    const bool is_reload =
-        move == PageMove::kReload || move == PageMove::kReloadWithoutCache;
     const AskForPage ask = [move](EngineSession& engine, EngineViewId view) {
       switch (move) {
         case PageMove::kBack:
@@ -479,8 +467,6 @@ class SessionManager::State final : public SessionActions,
     };
     Request request;
     request.done = std::move(done);
-    request.again = is_reload ? ask : nullptr;
-    request.may_go_again = std::move(may_go_again);
     request.move = move;
     SendRequest(*session, *tab, ask, std::move(request));
   }
@@ -1420,7 +1406,6 @@ class SessionManager::State final : public SessionActions,
                         request.move));
       return false;
     }
-    request.over_error_page = tab.shows_error;
     tab.latest_request = id;
     tab.requests[id] = std::move(request);
     return true;
@@ -1524,37 +1509,6 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // For a request that was aborted without a document: it had not started yet,
-  // and nothing of it has left the browser. Some seconds after an error the
-  // browser loads the page again by itself, and that drops a request which
-  // comes at the same moment. Alloy 0.2.0 cannot turn that off. True if the
-  // request is on its way again.
-  bool SendAgain(Session& session, Tab& tab, uint64_t id) {
-    const auto found = tab.requests.find(id);
-    if (found == tab.requests.end() || id < tab.latest_request ||
-        !found->second.over_error_page || found->second.sent_again ||
-        found->second.stopped || !found->second.again) {
-      return false;
-    }
-    const MayGoAgain& may_go_again = found->second.may_go_again;
-    if (!may_go_again || !may_go_again(*this)) {
-      return false;
-    }
-    const uint64_t next = found->second.again(*session.engine, tab.view);
-    if (next == 0) {
-      return false;
-    }
-    Request request = std::move(found->second);
-    tab.requests.erase(found);
-    request.sent_again = true;
-    if (tab.aftermath && id <= tab.aftermath->last_request) {
-      tab.aftermath->last_request = next;  // Still what was asked for then.
-    }
-    tab.latest_request = next;
-    tab.requests[next] = std::move(request);
-    return true;
-  }
-
   void RequestCompleted(Session& session,
                         Tab& tab,
                         uint64_t request,
@@ -1563,9 +1517,6 @@ class SessionManager::State final : public SessionActions,
     tab.navigation_is_behind = true;
     bool wakes_readers = false;
     if (status == kNavigationAborted) {
-      if (document == 0 && SendAgain(session, tab, request)) {
-        return;
-      }
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
       wakes_readers = document != 0;
@@ -2739,7 +2690,7 @@ void SessionManager::GoToUrl(const std::string& tab,
                              const std::string& url,
                              NavigationDone done) {
   core_->Post([state = state_, tab, url, done = std::move(done)] {
-    state->GoToUrl(tab, url, done, nullptr);
+    state->GoToUrl(tab, url, done);
   });
 }
 

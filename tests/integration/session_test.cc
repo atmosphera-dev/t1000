@@ -353,22 +353,14 @@ TEST_F(SessionTest, ShutsDownWithSessionsOpenAndOneStarting) {
 TEST_F(SessionTest, LeavesNothingBehindAfterTwentyRounds) {
   constexpr int kRounds = 20;
   const size_t files = OpenFileCount();
-  int known_failures = 0;
   for (int round = 0; round < kRounds; ++round) {
-    const OpenSessionResult result = StartSession().Get();
-    if (result.error) {
-      std::cout << "round " << round << ": " << DescribeFailure(result)
-                << std::endl;
-      ASSERT_TRUE(IsKnownStartFailure(result));
-      ++known_failures;
-    } else {
-      EXPECT_EQ(Children().size(), 1u);
-      ExpectLoads(OpenTab(result.session), "/page/round", "round");
-      EXPECT_FALSE(CloseSession(result.session).forced);
-    }
+    const std::string session = OpenSession();
+    ASSERT_NE(session, "") << "round " << round;
+    EXPECT_EQ(Children().size(), 1u);
+    ExpectLoads(OpenTab(session), "/page/round", "round");
+    EXPECT_FALSE(CloseSession(session).forced);
     EXPECT_TRUE(Children().empty()) << "round " << round;
   }
-  EXPECT_LE(known_failures, 1);
   EXPECT_TRUE(OpenFilesReturnTo(files))
       << "files before " << files << ", after " << OpenFileCount();
 }
