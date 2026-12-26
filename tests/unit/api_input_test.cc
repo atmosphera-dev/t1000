@@ -542,6 +542,32 @@ TEST_F(LiveInputTest, AnswersIfAsked) {
       Do(ann_, "input.text", {{"subscription", id_}, {"text", ""}}).code(), "");
 }
 
+TEST_F(LiveInputTest, SaysWhatIsLostWhenTheTabIsGone) {
+  Pointer("move", 1);
+  AcceptInput();
+  Ask("tab.close", {{"tab", tab_}});
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  failures_.clear();
+  // The person has not seen it yet.
+  Pointer("move", 2);
+  EXPECT_EQ(failures_.size(), 0u) << "nobody misses that";
+  Pointer("down", 2);
+  Key("down", "a", "KeyA");
+  ASSERT_EQ(failures_.size(), 2u);
+  for (const Json& failure : failures_) {
+    EXPECT_EQ(failure["code"], "unknown-subscription");
+    EXPECT_EQ(failure["subscription"], id_);
+    EXPECT_EQ(failure["lost"], 1);
+    EXPECT_FALSE(failure["message"].empty());
+  }
+  // Also to somebody who has never watched anything.
+  const Caller other{"Ben", CallerKind::kPerson};
+  live_->Handle(Client(other), "input.key",
+                {{"subscription", 7}, {"action", "down"}, {"key", "a"}}, {});
+  EXPECT_EQ(failures_.size(), 3u);
+}
+
 TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
   Pointer("down", 1);
   AcceptInput();

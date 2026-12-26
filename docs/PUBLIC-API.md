@@ -214,10 +214,10 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
 | `help.ask` | `session`, `reason` | As `help.status`. For agents |
-| `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |
+| `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `request` (its number in this session), `reason`, `asked_by`, `helper`, `actions`, `note` |
 | `help.withdraw` | `session` | `state`. For agents |
 | `help.take` | `session` | As `help.status`. For people |
-| `help.give-back` | `session` | `state`. For people |
+| `help.give-back` | `session`, `request`? | `state`. For people |
 | `blindfold.on` | `session` | `blindfold`: `true` |
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
@@ -242,6 +242,8 @@ from the start of the recording.
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
 of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
 or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
+`document` is the number of the page that came of it, as in the description of a live picture.
+It is left out until that page is there.
 For an agent, an address from under a blindfold is left out, also when that is over.
 A person also gets what the events have told before: `cursor`; and `crashed` (`true`) and
 `load_error` (Chromium's number) if that is how the page is now. A
@@ -260,6 +262,10 @@ not end with your connection.
 
 A person helps an agent that has asked: `help.take`, then the commands above, then
 `help.give-back`. Until then agents get the error `helping` when they act.
+
+Name the `request` when you give back. An agent can withdraw it and ask for something else
+before your `help.give-back` arrives. That then fails as `other-request`, and neither the new
+request nor its blindfold ends.
 
 While a session has a blindfold, agents get nothing of its pages, and nothing of that time
 afterwards. Commands that show something end as `blindfolded`; those that do something
@@ -290,7 +296,7 @@ connection gets no events.
 | `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
 | `tab.opened` | `session`, `tab` |
-| `tab.address` | `session`, `tab`, `url`: somebody has asked for this address |
+| `tab.address` | `session`, `tab`, `url`: somebody has asked for this address. Comes again with the `document` when its page has loaded or failed, and when that page gets another number |
 | `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
@@ -301,7 +307,7 @@ connection gets no events.
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
-| `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
+| `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and for `help.` the number of the `request`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
@@ -428,6 +434,7 @@ This also works after the subscription has ended.
 |---|---|
 | `subscription` | The number from the result of `pictures.subscribe` |
 | `picture` | The number of the picture, from 1 in each subscription |
+| `document` | The number of the page it shows. If it is not that of the tab's address in `session.list` or `tab.address`, the page may be at another one: tell the person before they type something private |
 | `format` | As above |
 | `size` | How many bytes the picture has |
 | `width`, `height` | Of the picture, in pixels |
@@ -500,6 +507,8 @@ If something could not be passed on, this comes, because there is no answer that
             "lost": 4}}
 ```
 
+It also comes if the `subscription` is over, for example because the tab has just closed: a
+click that nobody hears of could be the one that mattered. Only a lost `move` is not worth it.
 A message with wrong parameters is not told about in this way. While you write a client,
 send an `id`: then you get an answer, once the browser has taken the input.
 
@@ -529,7 +538,7 @@ letters come together as one text, and the steps of a moving mouse are left out.
 4. `pictures.subscribe` for the tab the person chooses, and draw what comes.
 5. `help.take`. Now the agent waits. Pass on what the person does as `input.`.
 6. `blindfold.on` hides the session from agents while the person types something private.
-7. `help.give-back`. This also ends the blindfold.
+7. `help.give-back` with the `request`. This also ends the blindfold.
 
 [examples/t1000_client.py](examples/t1000_client.py) can take pictures on the Unix socket.
 
@@ -591,7 +600,7 @@ Commands have more codes. Those of the commands above:
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
-| `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `set-by-person`, `only-agents`, `only-people` |
+| `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
 | `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `url-rejected` |
 
 ## The end

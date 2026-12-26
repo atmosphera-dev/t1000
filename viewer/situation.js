@@ -180,11 +180,20 @@ export function describeSituation(state, entry) {
   const now = { ...NOTHING, ...describeSession(entry.session, entry.tab) };
   return {
     ...now,
-    isActing: now.action !== null && isPending(METHODS[now.action]),
+    // Who still gives back one request does not take the next.
+    isActing:
+      now.action !== null &&
+      (isPending(METHODS[now.action]) || isPending("help.give-back")),
     isTurning:
       now.blindfold !== null &&
       isPending(now.blindfold ? "blindfold.off" : "blindfold.on"),
   };
+}
+
+// Whether the address of |tab| may be another one than that of the page on the
+// screen. |picture| shows it, or is null.
+export function isAddressChanging({ isBehind }, tab, picture) {
+  return isBehind || (picture !== null && picture.document !== tab.document);
 }
 
 // Whether what the person does goes to the page. Not while they let the agent see

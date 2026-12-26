@@ -67,6 +67,33 @@ TEST_F(HelpCommandsTest, UnderABlindfoldTheAgentHearsOnlyThatItIsOver) {
   EXPECT_EQ(services.sharing->HasBlindfold(session_), false);
 }
 
+TEST_F(HelpCommandsTest, NamesTheRequestThatIsGivenBack) {
+  AskForHelp();
+  Ask("help.withdraw", InSession());
+  EXPECT_EQ(AskForHelp().value()["request"], 2);
+  EXPECT_EQ(CallAs(kPerson, "help.take", InSession()).value()["request"], 2);
+  EXPECT_EQ(
+      CallAs(kPerson, "session.list").value()["sessions"][0]["help"]["request"],
+      2);
+  const auto give_back = [this](const Json& request) {
+    return CallAs(kPerson, "help.give-back",
+                  {{"session", session_}, {"request", request}})
+        .code();
+  };
+  EXPECT_EQ(give_back(1), "other-request");
+  EXPECT_EQ(give_back("2"), "bad-parameters");
+  EXPECT_EQ(Ask("help.status", InSession()).value()["state"], "taken");
+  EXPECT_EQ(give_back(2), "");
+  // All events of a request have its number, too.
+  std::vector<int> numbers;
+  for (const Event& event : emitted_) {
+    if (event.name.starts_with("help.")) {
+      numbers.push_back(event.data["request"]);
+    }
+  }
+  EXPECT_EQ(numbers, (std::vector<int>{1, 1, 2, 2, 2}));
+}
+
 TEST_F(HelpCommandsTest, AnAgentCanGoOnWithoutHelp) {
   AskForHelp();
   EXPECT_EQ(AskForHelp().code(), "already-asked");
@@ -103,11 +130,13 @@ TEST(HelpJsonTest, SaysWhatIsMissing) {
   EXPECT_EQ(HelpJson({}), Json({{"state", "none"}}));
   HelpInfo help;
   help.state = HelpState::kWithdrawn;
+  help.number = 1;
   help.reason = "x";
   help.asked_by = "claude";
-  EXPECT_EQ(
-      HelpJson(help),
-      Json({{"state", "withdrawn"}, {"reason", "x"}, {"asked_by", "claude"}}));
+  EXPECT_EQ(HelpJson(help), Json({{"state", "withdrawn"},
+                                  {"request", 1},
+                                  {"reason", "x"},
+                                  {"asked_by", "claude"}}));
   help.actions_dropped = 3;
   EXPECT_EQ(HelpJson(help)["note"], "The first 3 of their actions are lost.");
 }

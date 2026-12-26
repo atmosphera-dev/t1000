@@ -47,6 +47,7 @@ void Show(TabFeed& feed,
           double scale = 1) {
   PictureInfo info;
   info.sequence = sequence;
+  info.document = 9;
   info.width = width;
   info.height = height;
   info.stride = size_t{4} * width;
@@ -131,6 +132,7 @@ TEST(MakePictureTest, PutsPixelsIntoAFileThatNobodyCanChange) {
   EXPECT_EQ(message["method"], "picture");
   EXPECT_EQ(message["params"], Json({{"subscription", 7},
                                      {"picture", 3},
+                                     {"document", 9},
                                      {"format", "bgra"},
                                      {"size", 800},
                                      {"width", 20},

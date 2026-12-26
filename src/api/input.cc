@@ -244,6 +244,15 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
   return ReadText(parameters, method == "input.paste");
 }
 
+ApiMessage InputFailed(uint64_t subscription,
+                       const CommandError& error,
+                       int lost) {
+  return ApiNotification("input.failed", {{"subscription", subscription},
+                                          {"code", error.code},
+                                          {"message", error.message},
+                                          {"lost", lost}});
+}
+
 void InputNotes::Add(uint64_t period,
                      const std::string& tab,
                      const LiveAction& action) {
@@ -684,10 +693,7 @@ void LiveInput::Fail(const Item& item,
   RefuseTasks(problem);
   // The next move is as good as one for a page that has gone.
   if (lost > 0 && (drops_others || !is_move)) {
-    send_(ApiNotification("input.failed", {{"subscription", item.subscription},
-                                           {"code", problem.error->code},
-                                           {"message", problem.error->message},
-                                           {"lost", lost}}));
+    send_(InputFailed(item.subscription, *problem.error, lost));
   }
 }
 

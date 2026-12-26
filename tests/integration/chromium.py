@@ -33,11 +33,11 @@ class Chromium:
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.lines = queue.Queue()
         self.reader = threading.Thread(target=self.read_lines, daemon=True)
-        self.reader.start()
         self.socket = None
         self.last_id = 0
         self.errors = []  # Of the page.
         try:
+            self.reader.start()
             self.connect(timeout)
         except BaseException:
             self.close()  # Nobody else can.
@@ -136,8 +136,9 @@ class Chromium:
             self.socket.close()
         self.process.terminate()
         self.process.wait()
-        # Ends with the last process that has the pipe. Until then they may still write
-        # to the directory.
-        self.reader.join()
+        if self.reader.ident is not None:  # Or there was no thread to be had.
+            # Ends with the last process that has the pipe. Until then they may still
+            # write to the directory.
+            self.reader.join()
         self.process.stderr.close()
         self.directory.cleanup()

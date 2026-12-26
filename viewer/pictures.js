@@ -25,6 +25,7 @@ function describePicture(about, image) {
     image,
     subscription: about.subscription,
     picture: about.picture,
+    document: about.document,
     width: about.width,
     height: about.height,
     pageWidth: about.page_width,
@@ -223,15 +224,18 @@ export class TabPictures {
     const before = this.#shown;
     this.#shown = picture;
     this.#shownIn = run;
-    if (SIZES.some((name) => before?.[name] !== picture[name])) {
-      this.#on.size(
-        Object.fromEntries(SIZES.map((name) => [name, picture[name]])),
-      );
+    try {
+      if (SIZES.some((name) => before?.[name] !== picture[name])) {
+        this.#on.size(
+          Object.fromEntries(SIZES.map((name) => [name, picture[name]])),
+        );
+      }
+      if (picture === this.#shown) {
+        this.#on.picture(picture);
+      } // Or it was stopped just now.
+    } finally {
+      before?.image.close();
     }
-    if (picture === this.#shown) {
-      this.#on.picture(picture);
-    } // Or it was stopped just now.
-    before?.image.close();
   }
 
   #onMessage(method, params) {

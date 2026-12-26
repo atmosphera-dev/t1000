@@ -286,6 +286,10 @@ button.help {
   font-family: var(--sans);
 }
 
+#address.changing > p {
+  color: var(--ask);
+}
+
 dl {
   display: grid;
   grid-template-columns: 62px minmax(0, 1fr);

@@ -7,6 +7,7 @@ import { TabPictures, readFrame } from "../../viewer/pictures.js";
 import { FakeConnection, settle } from "./fake_connection.mjs";
 
 const SIZE = { width: 640, height: 400, page_width: 1280, page_height: 800 };
+const DOCUMENT = 7;
 
 function frame(about, bytes) {
   const text = new TextEncoder().encode(JSON.stringify(about));
@@ -48,7 +49,14 @@ class Watcher {
   }
 
   receive(picture, about = {}) {
-    const all = { subscription: 1, picture, format: "jpeg", ...SIZE, ...about };
+    const all = {
+      subscription: 1,
+      picture,
+      document: DOCUMENT,
+      format: "jpeg",
+      ...SIZE,
+      ...about,
+    };
     this.connection.tell("binary", frame(all, [picture]));
   }
 
@@ -111,7 +119,12 @@ test("gives decoded pictures, and closes the one before", async () => {
   await watcher.decode();
   assert.deepEqual(watcher.heard, [size, 1]);
   const { image, ...current } = watcher.pictures.current;
-  assert.deepEqual(current, { subscription: 1, picture: 1, ...size });
+  assert.deepEqual(current, {
+    subscription: 1,
+    picture: 1,
+    document: DOCUMENT,
+    ...size,
+  });
   assert.deepEqual(watcher.closed, []);
   watcher.receive(2);
   await watcher.decode();
@@ -168,18 +181,19 @@ test("goes on after a picture that cannot be drawn", async () => {
   const watcher = new Watcher({
     onPicture({ picture }) {
       drawn.push(picture);
-      if (picture === 1) {
+      if (picture === 2) {
         throw new Error("no memory");
       }
     },
   });
   await watcher.start();
-  watcher.receive(1);
-  watcher.receive(2);
-  await watcher.decode();
-  await watcher.decode();
-  assert.deepEqual(drawn, [1, 2]);
+  for (const picture of [1, 2, 3]) {
+    watcher.receive(picture);
+    await watcher.decode();
+  }
+  assert.deepEqual(drawn, [1, 2, 3]);
   assert.ok(watcher.heard.includes("no memory"));
+  assert.deepEqual(watcher.closed, [1, 2]); // Each when the next one came.
 });
 
 test("does not mind pictures of others", async () => {

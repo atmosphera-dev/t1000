@@ -30,6 +30,7 @@ void PrintTo(SharingError error, std::ostream* out) {
     T1000_PRINT_NAME(SharingError, kNoHelpRequest);
     T1000_PRINT_NAME(SharingError, kTakenByOther);
     T1000_PRINT_NAME(SharingError, kNotTaken);
+    T1000_PRINT_NAME(SharingError, kOtherRequest);
     T1000_PRINT_NAME(SharingError, kOnlyAgents);
     T1000_PRINT_NAME(SharingError, kOnlyPeople);
     T1000_PRINT_NAME(SharingError, kSessionEnded);
@@ -421,6 +422,24 @@ TEST_F(SharingTest, AnAgentCanWithdrawTheRequestAtAnyTime) {
   EXPECT_EQ(Act(kAgent), std::nullopt);
   EXPECT_EQ(KindsOf(Help().actions), Kinds{"clicked"});
   EXPECT_EQ(sharing_.GiveBack(kPerson, kSession), kNoHelpRequest);
+}
+
+TEST_F(SharingTest, GivingBackOneRequestDoesNotEndTheNext) {
+  Ask();
+  Take();
+  Withdraw();
+  Ask();
+  On(kPerson);
+  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 1), kOtherRequest);
+  // The same person has taken it already.
+  Take();
+  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 1), kOtherRequest);
+  EXPECT_EQ(Help().state, HelpState::kTaken);
+  EXPECT_EQ(See(kAgent), kBlindfolded);
+  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 2), std::nullopt);
+  EXPECT_EQ(Help().state, HelpState::kGivenBack);
+  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 2), kNoHelpRequest);
+  EXPECT_EQ(See(kAgent), std::nullopt);
 }
 
 TEST_F(SharingTest, WithdrawingIsNotGivingBackSoABlindfoldStays) {

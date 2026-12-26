@@ -98,6 +98,7 @@ struct Tab {
   std::string title;
   std::string url;          // See TabInfo.
   uint64_t url_period = 0;  // In which somebody asked for it.
+  uint64_t url_document = 0;
   std::string cursor;
   uint64_t cursor_period = 0;
   Trouble trouble;
@@ -373,8 +374,8 @@ class SessionManager::State final : public SessionActions,
     tab->url = url;
     tab->url_period = PeriodOf(session->handle);
     tab->trouble = Trouble();
-    AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
-                 tab->url_period);
+    tab->url_document = 0;
+    AnnounceAddress(*session, *tab, tab->url_period);
   }
 
   void AgentActs(const std::string& handle) override {
@@ -1167,10 +1168,7 @@ class SessionManager::State final : public SessionActions,
     AnnounceNews(SessionNews::Kind::kTabOpened, session, tab.handle, "",
                  PeriodOf(session.handle));
     if (!tab.url.empty()) {
-      AnnounceNews(SessionNews::Kind::kAddressAsked, session, tab.handle,
-                   tab.url,
-                   PeriodToTell({tab.url_period, tab.url_period},
-                                PeriodOf(session.handle)));
+      AnnounceAddress(session, tab, PeriodOf(session.handle));
     }
     if (tab.aftermath) {
       AskForAftermath(session, tab);
@@ -1223,15 +1221,43 @@ class SessionManager::State final : public SessionActions,
     return true;
   }
 
+  // Whether |document|, about which RequestCompleted() hears, is the page at
+  // Tab::url, as far as we can tell. Not if a link may have led there.
+  static bool IsAtAddress(const Tab& tab,
+                          uint64_t request,
+                          uint64_t document,
+                          int status) {
+    if (document == 0 || tab.url.empty() || status == kNavigationCrashed) {
+      return false;
+    }
+    const uint64_t described = tab.page.document();
+    if (status == kNavigationAborted) {
+      // The page that was there goes on with this number.
+      return tab.url_document != 0 && LatestPage(tab) == tab.url_document &&
+             (described <= tab.url_document || described == document);
+    }
+    if (request != 0) {
+      return request == tab.latest_request;
+    }
+    if (tab.latest_request == 0 && tab.url_document == 0) {
+      // A popup, which can begin with an empty document.
+      return status != 0 || !tab.url.starts_with("http");
+    }
+    // The browser tries again by itself after an error.
+    return tab.shows_error && tab.requests.empty() && tab.url_document != 0;
+  }
+
   void RequestCompleted(Session& session,
                         Tab& tab,
                         uint64_t request,
                         uint64_t document,
                         int status) {
+    if (status == kNavigationAborted && document == 0 &&
+        SendAgain(session, tab, request)) {
+      return;
+    }
+    const bool is_at_address = IsAtAddress(tab, request, document, status);
     if (status == kNavigationAborted) {
-      if (document == 0 && SendAgain(session, tab, request)) {
-        return;
-      }
       tab.page.NavigationEndedAs(document);
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
@@ -1262,6 +1288,12 @@ class SessionManager::State final : public SessionActions,
     const uint64_t period =
         is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
     NoteTrouble(tab, status, period);
+    if (is_at_address && tab.url_document != document) {
+      tab.url_document = document;
+      if (tab.state == LifeState::kOpen) {
+        AnnounceAddress(session, tab, period);
+      }
+    }
     if (is_told) {
       SessionEvent event;
       event.kind = status == kNavigationCrashed
@@ -2013,12 +2045,22 @@ class SessionManager::State final : public SessionActions,
     });
   }
 
+  // Only people hear it if somebody has asked for it under a blindfold.
+  void AnnounceAddress(const Session& session,
+                       const Tab& tab,
+                       uint64_t period) {
+    AnnounceNews(SessionNews::Kind::kAddressAsked, session, tab.handle, tab.url,
+                 PeriodToTell({tab.url_period, tab.url_period}, period),
+                 tab.url_document);
+  }
+
   void AnnounceNews(SessionNews::Kind kind,
                     const Session& session,
                     const std::string& tab,
                     const std::string& text,
-                    uint64_t period) {
-    SessionNews news{kind, session.handle, tab, text, period};
+                    uint64_t period,
+                    uint64_t document = 0) {
+    SessionNews news{kind, session.handle, tab, text, period, document};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->news_observers_) {
@@ -2085,7 +2127,7 @@ class SessionManager::State final : public SessionActions,
       info.tabs.push_back(
           {tab.handle, tab.state, tab.title,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
-           tab.url, IsBlindfolded(tab.url_period), tab.cursor,
+           tab.url, IsBlindfolded(tab.url_period), tab.url_document, tab.cursor,
            IsBlindfolded(tab.cursor_period), tab.trouble.crashed,
            tab.trouble.load_error, IsPrivate(tab.trouble)});
     }

@@ -79,7 +79,8 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   EXPECT_EQ(list[0]["tabs"], Json::array({{{"tab", tab},
                                            {"state", "open"},
                                            {"title", "A page"},
-                                           {"url", "http://a/"}}}));
+                                           {"url", "http://a/"},
+                                           {"document", 5}}}));
 
   const CallAnswer closed_tab = Call("tab.close", {{"tab", tab}});
   Engine(0).OnViewClosed(1, "closed");
@@ -90,9 +91,9 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   Run();
   EXPECT_EQ(closed.value(), Json({{"forced", false}}));
   EXPECT_EQ(EventNames(),
-            (std::vector<std::string>{"session.opened", "tab.opened",
-                                      "tab.address", "tab.title", "page.loaded",
-                                      "tab.ended", "session.ended"}));
+            (std::vector<std::string>{
+                "session.opened", "tab.opened", "tab.address", "tab.title",
+                "tab.address", "page.loaded", "tab.ended", "session.ended"}));
   EXPECT_EQ(Call("session.close", {{"session", session}}).code(), "");
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
 }
@@ -354,8 +355,12 @@ class ViewerNewsTest : public SessionCommandTest {
       for (const char* name : {"name", "url", "title"}) {
         if (event.data.contains(name) && event.data.contains("session") &&
             !event.name.starts_with("popup.")) {
-          lines.push_back(event.name + " " +
-                          event.data[name].get<std::string>());
+          std::string line =
+              event.name + " " + event.data[name].get<std::string>();
+          if (event.data.contains("document")) {
+            line += " is " + ToText(event.data["document"]);
+          }
+          lines.push_back(std::move(line));
         }
       }
       if (event.name == "tab.opened") {
@@ -373,10 +378,12 @@ TEST_F(ViewerNewsTest, TellsWhatThereIsToWatch) {
   OpenTab({{"name", "shopping"}});
   EXPECT_FALSE(List()["tabs"][0].contains("url"));
   GoTo("Shop");
-  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
-                                "session.opened shopping", "tab.opened",
-                                "tab.address http://a/", "tab.title Shop"}));
+  EXPECT_EQ(News(emitted_),
+            (std::vector<std::string>{"session.opened shopping", "tab.opened",
+                                      "tab.address http://a/", "tab.title Shop",
+                                      "tab.address http://a/ is 1"}));
   EXPECT_EQ(List()["tabs"][0]["url"], "http://a/");
+  EXPECT_EQ(List()["tabs"][0]["document"], 1);
   EXPECT_EQ(List()["name"], "shopping");
 }
 
@@ -391,9 +398,86 @@ TEST_F(ViewerNewsTest, HidesAddressAndTitleFromAgentsUnderABlindfold) {
   EXPECT_EQ(News(emitted_), std::vector<std::string>{});
   EXPECT_EQ(
       News(people_heard_),
-      (std::vector<std::string>{"tab.address http://bank/", "tab.title Bank"}));
+      (std::vector<std::string>{"tab.address http://bank/", "tab.title Bank",
+                                "tab.address http://bank/ is 2"}));
   EXPECT_FALSE(List(kAgent)["tabs"][0].contains("url"));
+  EXPECT_FALSE(List(kAgent)["tabs"][0].contains("document"));
   EXPECT_EQ(List(kPerson)["tabs"][0]["url"], "http://bank/");
+}
+
+TEST_F(ViewerNewsTest, SaysWhichPageIsAtTheAddress) {
+  const auto document = [this] {
+    return List()["tabs"][0].value("document", 0);
+  };
+  const auto ended = [this](uint64_t request, uint64_t page, int status) {
+    Engine().OnNavigationComplete(1, request, page, status);
+    Run();
+  };
+  const auto go_to = [this](const std::string& url) {
+    Ask("tab.goto", {{"tab", tab_}, {"url", url}});
+    ++request_;
+  };
+  OpenTab();
+  GoTo("Shop");
+  EXPECT_EQ(document(), 1);
+  // A download: the page goes on with another number.
+  ended(0, 2, kNavigationAborted);
+  EXPECT_EQ(document(), 2);
+  // A link.
+  ended(0, 3, 200);
+  EXPECT_EQ(document(), 2);
+  // A download from there.
+  ended(0, 4, kNavigationAborted);
+  EXPECT_EQ(document(), 2);
+  // While somebody asks for another address, a link still leads somewhere.
+  go_to("http://b/");
+  EXPECT_EQ(document(), 0);
+  ended(0, 5, 200);
+  EXPECT_EQ(document(), 0);
+  ended(request_, 6, 200);
+  EXPECT_EQ(document(), 6);
+  // One that is replaced before it is there.
+  go_to("http://c/");
+  go_to("http://d/");
+  ended(request_ - 1, 7, 200);
+  EXPECT_EQ(document(), 0);
+  // The browser shows a page about the error, and tries again by itself.
+  ended(request_, 8, -105);
+  EXPECT_EQ(document(), 8);
+  ended(0, 9, -105);
+  EXPECT_EQ(document(), 9);
+  ended(0, 10, 200);
+  EXPECT_EQ(document(), 10);
+  ended(0, 11, 200);
+  EXPECT_EQ(document(), 10);
+  // One that becomes a download, so the page before stays.
+  go_to("http://e/");
+  ended(request_, 12, kNavigationAborted);
+  EXPECT_EQ(document(), 0);
+}
+
+TEST_F(ViewerNewsTest, KnowsWhichPageAPopupBeginsWith) {
+  OpenTab();
+  GoTo("Shop");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  const std::string popup = services.journals->Read(session_, 0)
+                                .entries.back()
+                                .event.details.at("popup");
+  Ask("popup.accept", {{"popup", popup}});
+  const auto loaded = [this](uint64_t page, int status) {
+    Engine().OnNavigationComplete(2, 0, page, status);
+    Run();
+  };
+  loaded(1, 0);  // The empty one that it is created with.
+  emitted_.clear();
+  loaded(2, 200);
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
+                                "tab.opened", "tab.address http://pay/ is 2"}));
+  loaded(3, 200);  // A link.
+  EXPECT_EQ(List()["tabs"][1]["document"], 2);
 }
 
 TEST_F(ViewerNewsTest, KnowsTheAddressOfAPopup) {
@@ -539,6 +623,7 @@ TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   EXPECT_FALSE(List().contains("help"));
   Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
   EXPECT_EQ(List()["help"], Json({{"state", "waiting"},
+                                  {"request", 1},
                                   {"reason", "Log in."},
                                   {"asked_by", "claude"}}));
   CallAs(kPerson, "help.take", {{"session", session_}});
