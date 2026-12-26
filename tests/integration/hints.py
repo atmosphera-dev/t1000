@@ -19,12 +19,12 @@ OTHERS = {"schema.cc", "registry.cc"}
 # In quotes, but no names of ours.
 EXAMPLES = {
     # Keys, and texts on pages.
-    "ArrowDown", "Control", "Control+Shift", "Control+Shift+ArrowLeft", "Control+a", "Copy",
-    "Enter", "Escape", "F5", "Tab", "button", "e12",
+    "ArrowDown", "Control", "Control+Shift", "Control+Shift+ArrowLeft", "Control+a",
+    "Control+c", "Control+x", "Copy", "Enter", "Escape", "F5", "Tab", "button", "e12",
     # Files.
     "/", "photo.png", "photos/2026/photo.png", "photos/a.png", "photos/b.png",
     # What an answer says.
-    "Done", "events", "file", "given-back", "withdrawn",
+    "Done", "copied", "events", "file", "given-back", "withdrawn",
 }
 NO_COMMANDS = {"a.png", "b.png", "photo.png", "libcef.so", "sessions.max"}
 

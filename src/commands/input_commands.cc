@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/input_commands.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
+#include "input/keys.h"
 #include "input/tab_input.h"
 #include "page/actions.h"
 
@@ -28,6 +30,14 @@ using SendAction = std::function<void(const SessionServices& services,
                                       const CommandCall& call,
                                       const CommandDone& reply,
                                       const InputDone& done)>;
+
+// What else there is to say about input that has arrived, for the result.
+using TellMore = std::function<void(Json more)>;
+// Finds that out. |before| is the last event of the session before the input.
+using LookAfter = std::function<void(const SessionServices& services,
+                                     const CommandCall& call,
+                                     uint64_t before,
+                                     const TellMore& tell)>;
 
 struct NamedAction {
   const char* name;
@@ -82,12 +92,34 @@ std::string EventName(const std::string& command) {
   return "input" + command.substr(command.find('.'));
 }
 
+// |reply| for a result to which |more| belongs as well.
+CommandDone WithMore(const CommandDone& reply, const Json& more) {
+  return [reply, more](CommandResult result) {
+    if (!result.error) {
+      result.value.update(more);
+    }
+    reply(result);
+  };
+}
+
+void ReplyToInput(const SessionServices& services,
+                  const CommandCall& call,
+                  const CommandDone& reply) {
+  if (!call.parameters.value("read", false)) {
+    return reply(DescribeInput({}));
+  }
+  ReadSettledPage(
+      services, call.parameters["tab"],
+      [reply](const ReadPageResult& read) { reply(DescribePage(read)); });
+}
+
 CommandDefinition InputCommand(const char* name,
                                const char* description,
                                const SessionServices& services,
                                Json properties,
                                Json required,
-                               SendAction send) {
+                               SendAction send,
+                               LookAfter look = nullptr) {
   CommandDefinition command;
   command.name = name;
   command.description = description;
@@ -97,11 +129,13 @@ CommandDefinition InputCommand(const char* name,
   required.push_back("tab");
   command.schema = ObjectSchema(std::move(properties), std::move(required));
   command.page_use = PageUse::kAct;
-  command.handler = [services, send = std::move(send)](
+  command.handler = [services, send = std::move(send), look = std::move(look)](
                         const CommandCall& call, const CommandDone& reply) {
     const uint64_t period = services.sharing->Period(call.session);
+    const uint64_t before = services.journals->Last(call.session);
     send(services, call, reply,
-         [services, call, reply, period](const InputResult& result) {
+         [services, call, reply, period, before,
+          look](const InputResult& result) {
            if (result.error) {
              return reply(DescribeInput(result));
            }
@@ -110,13 +144,13 @@ CommandDefinition InputCommand(const char* name,
                                     {EventName(call.command),
                                      call.parameters["tab"], DetailsOf(call)});
            }
-           if (call.parameters.value("read", false)) {
-             return ReadSettledPage(services, call.parameters["tab"],
-                                    [reply](const ReadPageResult& read) {
-                                      reply(DescribePage(read));
-                                    });
+           if (!look) {
+             return ReplyToInput(services, call, reply);
            }
-           reply(DescribeInput(result));
+           look(services, call, before,
+                [services, call, reply](const Json& more) {
+                  ReplyToInput(services, call, WithMore(reply, more));
+                });
          });
   };
   return command;
@@ -241,18 +275,63 @@ CommandDefinition TypeCommand(const SessionServices& services) {
       }));
 }
 
+bool IsForCopying(const std::string& keys) {
+  const auto chord = ParseKeys(keys);
+  return chord && chord->modifiers.size() == 1 &&
+         ModifierOf(chord->modifiers[0]) == kControlHeld &&
+         (chord->key.plain_character == 'c' ||
+          chord->key.plain_character == 'x');
+}
+
+// The copy comes to the clipboard a little after the page has got the keys. A
+// caller who read the clipboard before would take the old content for the new.
+void WaitForCopy(const SessionServices& services,
+                 const CommandCall& call,
+                 uint64_t before,
+                 const TellMore& tell) {
+  // What is copied under a blindfold is not told in the journal.
+  if (!IsForCopying(call.parameters["keys"]) ||
+      services.sharing->HasBlindfold(call.session)) {
+    return tell(Json::object());
+  }
+  WaitOptions options;
+  options.what = WaitFor::kEvent;
+  options.session = call.session;
+  options.tab = call.parameters["tab"];
+  options.kinds = {"clipboard.written", "clipboard.refused"};
+  options.after = before;
+  options.time_limit = std::chrono::seconds(1);
+  const WaitId wait = services.waits->Start(
+      call.caller, options,
+      [tell, sharing = services.sharing,
+       session = call.session](const WaitResult& result) {
+        if (result.outcome == WaitOutcome::kFound) {
+          return tell(
+              {{"copied", result.event->event.kind == "clipboard.written"}});
+        }
+        tell(result.outcome == WaitOutcome::kTimeout &&
+                     !sharing->HasBlindfold(session)
+                 ? Json({{"copied", false}})
+                 : Json::object());
+      });
+  call.at_end([waits = services.waits, wait] { waits->Stop(wait); });
+}
+
 CommandDefinition PressCommand(const SessionServices& services) {
   return InputCommand(
       "page.press",
       "Presses a key or a combination, like \"Enter\", \"Tab\", \"Escape\", "
       "\"ArrowDown\" or \"Control+a\". It goes to the element that has the "
-      "focus.",
+      "focus. For \"Control+c\" and \"Control+x\" the result says as "
+      "\"copied\" whether the page copied anything; clipboard.read returns it. "
+      "Under a blindfold \"copied\" is left out.",
       services,
       {{"keys", TextProperty("The key, with those held for it in front: "
                              "\"Control+Shift+ArrowLeft\".")}},
       {"keys"}, Sending([](const Json& given) -> TabInput {
         return PressKeys{given["keys"]};
-      }));
+      }),
+      WaitForCopy);
 }
 
 // Turns the wheel over the middle of |area|.
@@ -377,6 +456,11 @@ CommandResult DescribeInput(const InputResult& result) {
                     "whether this arrived, before you try again.");
     case InputError::kCallerGone:
       return Failed("cancelled", "The caller went away.");
+    case InputError::kBlindfoldChanged:
+      return Failed("blindfold-changed",
+                    "Somebody turned a blindfold on or off before all of this "
+                    "had reached the page, so the rest was not passed on. Look "
+                    "at the page, and do it again.");
     case InputError::kExcluded:
       return AlwaysVisible(Failed(
           "helping",

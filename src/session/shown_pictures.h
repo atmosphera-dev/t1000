@@ -40,6 +40,10 @@ class ShownPictures {
   // To be told at once when a blindfold of |session| is over.
   void BlindfoldEnded(const std::string& session, TaskQueue::TimePoint now);
 
+  // Whether |time| is after all blindfolds that |session| has had.
+  bool IsAfterBlindfolds(const std::string& session,
+                         TaskQueue::TimePoint time) const;
+
   // Whether |caller| may have this picture of |tab|.
   PictureAnswer Ask(const Caller& caller,
                     const std::string& session,

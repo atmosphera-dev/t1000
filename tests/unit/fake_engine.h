@@ -83,10 +83,14 @@ class FakeEngineSession final : public EngineSession {
     return true;
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
-  void DescribeAgain(EngineViewId) override {
+  void DescribeAgain(EngineViewId view) override {
     calls.push_back("describe again");
+    if (describe) {
+      describe(view);
+    }
   }
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
+  void StartSound(EngineViewId) override { calls.push_back("start sound"); }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
   std::shared_ptr<PageRequests> requests() const {
@@ -107,6 +111,7 @@ class FakeEngineSession final : public EngineSession {
   std::vector<SentInput> inputs;  // The number of the first one is 1.
   bool accepts_popups = true;
   std::vector<std::string> calls;
+  std::function<void(EngineViewId view)> describe;  // Or empty.
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
   // For each view, those that were opened one after the other, and all that was

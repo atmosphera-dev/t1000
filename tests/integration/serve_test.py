@@ -18,6 +18,8 @@ from check_test import HANG_SECONDS, Server, T1000, TITLE, guest_processes
 
 PLUGINS = Path(os.environ["T1000_TEST_PLUGINS"])
 WITH_RUST = os.environ["T1000_RUST"] == "1"
+WITH_RECORDER = os.environ["T1000_RECORDER"] == "1"
+OWN_PLUGINS = WITH_RUST + WITH_RECORDER
 READY = "t1000 is ready"
 
 
@@ -82,6 +84,7 @@ class ServiceTestCase(unittest.TestCase):
         self.runtime = self.home / "run"
         self.runtime.mkdir()
         self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.home),
+                            "XDG_DATA_HOME": str(self.home),
                             "XDG_RUNTIME_DIR": str(self.runtime)}
         self.server = Server()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -146,15 +149,21 @@ class ServeTest(ServiceTestCase):
     def test_runs_without_a_configuration(self):
         service = self.serve()
         self.assertEqual(service.wait_for(READY),
-                         f"{READY} (plugins: {int(WITH_RUST)}, configuration: none)")
+                         f"{READY} (plugins: {OWN_PLUGINS}, configuration: none)")
         self.assertEqual(self.access_file().exists(), WITH_RUST)
         self.assert_stops(service, signal.SIGINT)
         self.assertFalse(self.access_file().exists())
 
     def test_mcp_can_be_turned_off(self):
         service = self.serve("--config", self.write_config({"mcp": {"enabled": False}}))
-        self.assertIn("(plugins: 0,", service.wait_for(READY))
+        self.assertIn(f"(plugins: {int(WITH_RECORDER)},", service.wait_for(READY))
         self.assertFalse(self.access_file().exists())
+        self.assert_stops(service)
+
+    def test_the_recorder_can_be_turned_off(self):
+        service = self.serve("--config",
+                             self.write_config({"recorder": {"enabled": False}}))
+        self.assertIn(f"(plugins: {int(WITH_RUST)},", service.wait_for(READY))
         self.assert_stops(service)
 
     @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
@@ -180,7 +189,7 @@ class ServeTest(ServiceTestCase):
             "t1000/config.json")
         service = self.serve()
         self.assertEqual(service.wait_for(READY),
-                         f"{READY} (plugins: {1 + WITH_RUST}, configuration: {file})")
+                         f"{READY} (plugins: {1 + OWN_PLUGINS}, configuration: {file})")
         self.assert_stops(service)
         self.assertIn("[visit-c] stopped", service.lines)
 

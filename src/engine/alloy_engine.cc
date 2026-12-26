@@ -272,16 +272,22 @@ class PageBridge final : public AlloyGuestAccessibilityHandler {
 // Alloy calls this one on another thread of its own.
 class MediaBridge final : public AlloyGuestMediaHandler {
  public:
-  MediaBridge(Bridge bridge, EngineViewId id)
-      : bridge_(std::move(bridge)), id_(id) {}
+  // |stream| may be null.
+  MediaBridge(Bridge bridge,
+              EngineViewId id,
+              std::shared_ptr<EngineViewStream> stream,
+              std::shared_ptr<const SessionClock> clock)
+      : bridge_(std::move(bridge)),
+        id_(id),
+        stream_(std::move(stream)),
+        clock_(std::move(clock)) {}
   MediaBridge(const MediaBridge&) = delete;
   MediaBridge& operator=(const MediaBridge&) = delete;
 
   void OnClockSample(int64_t offset_us,
                      uint64_t uncertainty_us,
                      uint64_t generation) override;
-  // Nobody listens.
-  void OnAudioPacket(CefRefPtr<AlloyGuestAudioPacket>) override {}
+  void OnAudioPacket(CefRefPtr<AlloyGuestAudioPacket> packet) override;
   void OnStreamState(const CefString&, uint64_t) override {}
   void OnUnavailable() override {}
   void OnClosed() override {}
@@ -289,6 +295,8 @@ class MediaBridge final : public AlloyGuestMediaHandler {
  private:
   const Bridge bridge_;
   const EngineViewId id_;
+  const std::shared_ptr<EngineViewStream> stream_;
+  const std::shared_ptr<const SessionClock> clock_;
 
   IMPLEMENT_REFCOUNTING(MediaBridge);
 };
@@ -347,14 +355,13 @@ class AlloySession final : public EngineSession,
   bool CreateView(EngineViewId view,
                   const ViewSize& size,
                   std::shared_ptr<EngineViewStream> stream) override {
-    const bool streams = !!stream;
     if (!session_ ||
-        !session_->CreateView(size.width, size.height,
-                              new ViewBridge(Link(), view, Preparation(view),
-                                             std::move(stream), clock_))) {
+        !session_->CreateView(
+            size.width, size.height,
+            new ViewBridge(Link(), view, Preparation(view), stream, clock_))) {
       return false;
     }
-    views_.emplace(view, View(size, streams));
+    views_.emplace(view, View(size, std::move(stream)));
     return true;
   }
 
@@ -378,15 +385,14 @@ class AlloySession final : public EngineSession,
                    const ViewSize& size,
                    std::shared_ptr<EngineViewStream> stream) override {
     const auto popup = popups_.extract(id);
-    const bool streams = !!stream;
     if (popup.empty() ||
         !popup.mapped().popup->Attach(
             size.width, size.height, size.scale,
-            new ViewBridge(Link(), view, Preparation(view), std::move(stream),
-                           clock_, StreamStart::View::kPopup))) {
+            new ViewBridge(Link(), view, Preparation(view), stream, clock_,
+                           StreamStart::View::kPopup))) {
       return false;
     }
-    views_.emplace(view, View(size, streams));
+    views_.emplace(view, View(size, std::move(stream)));
     return true;
   }
 
@@ -499,6 +505,13 @@ class AlloySession final : public EngineSession,
     }
     comparisons_ = 0;
     CompareClocks(id);
+  }
+
+  void StartSound(EngineViewId id) override {
+    const auto found = views_.find(id);
+    if (found != views_.end()) {
+      StartMedia(id, found->second);
+    }
   }
 
   void RequestPage(EngineViewId view) override {
@@ -633,6 +646,7 @@ class AlloySession final : public EngineSession,
     PageAnswered(id);
     const auto receiver = events();
     if (receiver && views_.contains(id)) {
+      update.clock = clock_;
       receiver->OnPageUpdate(id, std::move(update));
     }
   }
@@ -673,11 +687,12 @@ class AlloySession final : public EngineSession,
 
  private:
   struct View {
-    View(const ViewSize& size, bool has_stream)
-        : geometry(size), configured(!has_stream) {}
+    View(const ViewSize& size, std::shared_ptr<EngineViewStream> to)
+        : geometry(size), stream(std::move(to)), configured(!stream) {}
 
     CefRefPtr<AlloyGuestView> view;  // Null until Alloy has created it.
     ViewGeometry geometry;
+    std::shared_ptr<EngineViewStream> stream;
     std::optional<ViewRect> drop_down;
     CefRefPtr<AlloyGuestDevTools> tools;  // Null until they have started.
     std::shared_ptr<EngineToolsReceiver> tools_receiver;  // Until then.
@@ -714,9 +729,9 @@ class AlloySession final : public EngineSession,
     }
     const auto media = view.view ? view.view->GetMedia() : nullptr;
     view.has_media =
-        media && media->Start(new MediaBridge(Link(), id), kSoundRate,
-                              CEF_CHANNEL_LAYOUT_STEREO, kSoundFrames,
-                              kSoundSlots, kSoundBudget);
+        media && media->Start(new MediaBridge(Link(), id, view.stream, clock_),
+                              kSoundRate, CEF_CHANNEL_LAYOUT_STEREO,
+                              kSoundFrames, kSoundSlots, kSoundBudget);
     return view.has_media;
   }
 
@@ -819,6 +834,23 @@ void PageBridge::OnUpdate(CefRefPtr<CefDictionaryValue> update) {
 void PageBridge::OnUnavailable() {
   bridge_.Post(
       [id = id_](AlloySession& session) { session.PageUpdateLost(id); });
+}
+
+void MediaBridge::OnAudioPacket(CefRefPtr<AlloyGuestAudioPacket> packet) {
+  if (!stream_) {
+    return;
+  }
+  SoundInfo info;
+  info.time_us = packet->GetReferenceTimeUs();
+  info.clock = clock_;
+  info.rate = packet->GetSampleRate();
+  info.channels = packet->GetChannels();
+  info.frames = packet->GetFrames();
+  stream_->OnSound(info, [&packet](std::vector<float>& samples) {
+    const size_t size = samples.size() * sizeof(float);
+    return packet->GetByteSize() == size &&
+           packet->ReadSamples(samples.data(), size, 0) == size;
+  });
 }
 
 void MediaBridge::OnClockSample(int64_t offset_us,

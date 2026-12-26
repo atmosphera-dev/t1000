@@ -69,6 +69,10 @@ are allowed:
     "socket": {"enabled": true},    // false: no socket for other programs
     "websocket": {"enabled": false} // See "Use it from other programs"
   },
+  "recorder": {
+    "enabled": true,             // false: no commands for recording
+    "folder": "/srv/recordings"  // Else ~/.local/share/t1000/recordings
+  },
   "plugins": [
     // Started in this order. A relative path starts at this file.
     {"path": "/opt/t1000/example.so", "config": {"what": "the plugin needs"}}
@@ -136,11 +140,17 @@ set `api.websocket.enabled`. T1000 then writes its address and an access token t
 `listen`, `port`, `token_file`, `hosts` and `origins`, with the meaning described under
 "Use it from other machines" above. It has no TLS either.
 
+## Record what happens
+
+An agent, or any other program, can record a session: a video with sound, and all steps
+with pictures. [docs/RECORDING.md](docs/RECORDING.md) says how, and what is in it.
+
 ## Write a plugin
 
 A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
-describes the interface, and is all a plugin in C needs. The interface is version
-0: it may change with every release.
+describes the interface, and is all a plugin in C needs. `pictures.h` and `sound.h`
+beside it are for plugins that want to know what tabs show and play. The interface is
+version 0: it may change with every release.
 
 | Language | Use | Example |
 |---|---|---|

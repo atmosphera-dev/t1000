@@ -7,7 +7,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <future>
 #include <memory>
 #include <optional>
@@ -37,6 +40,19 @@ std::string CodeOf(const std::string& answer) {
     return answer;
   }
   return (*ParseJson(answer.substr(error.size())))["code"];
+}
+
+int64_t MachineTime() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+std::string WithoutTime(const std::string& event) {
+  Json json = Json::parse(event);
+  EXPECT_TRUE(json["time_us"].is_number_integer()) << event;
+  json.erase("time_us");
+  return ToText(json);
 }
 
 class PluginHostTest : public testing::Test {
@@ -357,7 +373,7 @@ TEST_F(PluginHostTest, GivesEachEventOnceToThoseWhoSubscribed) {
     return one_.Subscribe("test.");
   };
   one_.on_event = [&](const std::string& name, const std::string& json) {
-    journal_.Add("one " + name + json);
+    journal_.Add("one " + name + WithoutTime(json));
   };
   two_.on_event = [&](const std::string&, const std::string&) {
     ADD_FAILURE();
@@ -379,7 +395,7 @@ TEST_F(PluginHostTest, DropsTheOldestEventsOfAPluginThatIsBusy) {
     return one_.Subscribe("test.");
   };
   one_.on_event = [&](const std::string& name, const std::string& json) {
-    journal_.Add(name + json);
+    journal_.Add(name + (name == "events.dropped" ? json : WithoutTime(json)));
     if (name == "test.first") {
       busy.set_value();
       go_on.get_future().wait();
@@ -413,6 +429,43 @@ TEST_F(PluginHostTest, DropsTheOldestEventsOfAPluginThatIsBusy) {
   EXPECT_EQ(seen[3], "test.3{}");
   EXPECT_EQ(seen.back(),
             "test." + std::to_string(kMaxWaitingEvents + 2) + "{}");
+}
+
+TEST_F(PluginHostTest, TellsWhenAnEventHappenedAndDropsNoBlindfold) {
+  std::promise<void> busy;
+  std::promise<void> go_on;
+  one_.start = [&] { return one_.Subscribe(""); };
+  std::vector<int64_t> times;
+  one_.on_event = [&](const std::string& name, const std::string& json) {
+    if (name == "events.dropped" || name.starts_with("blindfold.")) {
+      journal_.Add(name);
+    } else {
+      times.push_back(Json::parse(json)["time_us"]);
+    }
+    if (name == "test.first") {
+      busy.set_value();
+      go_on.get_future().wait();
+    }
+  };
+  ASSERT_NO_FATAL_FAILURE(StartOne());
+  const int64_t before = MachineTime();
+  Emit("test.first");
+  busy.get_future().wait();
+  Emit("blindfold.on");
+  for (size_t i = 0; i < kMaxWaitingEvents + 3; ++i) {
+    Emit("test.more");
+  }
+  Emit("blindfold.off");
+  WaitForCore();
+  const int64_t after = MachineTime();
+  go_on.set_value();
+  host_.Stop();
+  EXPECT_EQ(journal_.Lines(),
+            (Lines{"blindfold.on", "events.dropped", "blindfold.off"}));
+  ASSERT_EQ(times.size(), kMaxWaitingEvents + 1);
+  EXPECT_LE(before, times.front());
+  EXPECT_TRUE(std::is_sorted(times.begin(), times.end()));
+  EXPECT_LE(times.back(), after);
 }
 
 TEST_F(PluginHostTest, EndsOpenCallsInBothDirections) {
@@ -596,7 +649,7 @@ TEST_F(PluginHostTest, RunsARealPluginWrittenInC) {
   ASSERT_EQ(Start(loaded.sources), "");
   EXPECT_TRUE(log_.WaitFor("[visit-c] visited: result {\"title\":\"A page\"}"));
   Emit("tab.test");
-  EXPECT_TRUE(log_.WaitFor("[visit-c] event: tab.test {}"));
+  EXPECT_TRUE(log_.WaitForStart("[visit-c] event: tab.test {\"time_us\":"));
   registry_->Call("outside", Caller{"Ann"}, "visit-c.run",
                   {{"url", "http://b/"}}, [this](const CommandResult& result) {
                     journal_.Add("answer " + ToText(result.value));

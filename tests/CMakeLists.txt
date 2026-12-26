@@ -66,6 +66,7 @@ add_executable(t1000_core_tests
   unit/input_queue_test.cc
   unit/json_test.cc
   unit/keys_test.cc
+  unit/late_news_test.cc
   unit/list_command_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
@@ -83,6 +84,7 @@ add_executable(t1000_core_tests
   unit/plugin_layout.c
   unit/plugin_layout_test.cc
   unit/plugin_loader_test.cc
+  unit/plugin_pictures_test.cc
   unit/plugin_test.cc
   unit/popup_commands_test.cc
   unit/print_types_test.cc
@@ -104,6 +106,8 @@ add_executable(t1000_core_tests
   unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
+  unit/tab_pictures_test.cc
+  unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
   unit/tools_channel_test.cc
@@ -200,7 +204,8 @@ set_tests_properties(integration.serve PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
-T1000_RUST=$<BOOL:${T1000_RUST}>"
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
@@ -211,7 +216,8 @@ set_tests_properties(integration.api PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
-T1000_RUST=$<BOOL:${T1000_RUST}>"
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
@@ -222,7 +228,8 @@ set_tests_properties(integration.viewer PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
-T1000_RUST=$<BOOL:${T1000_RUST}>"
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
@@ -237,6 +244,7 @@ add_executable(t1000_session_tests
   integration/popup_test.cc
   integration/processes.cc
   integration/session_test.cc
+  integration/tab_pictures_test.cc
   integration/waiting_test.cc
 )
 target_include_directories(t1000_session_tests PRIVATE .)
@@ -259,13 +267,17 @@ if(T1000_RUST)
     COMMENT "Building the MCP test"
     VERBATIM)
   add_dependencies(mcp_test rust_workspace)
+  set(read_video)
+  if(T1000_RECORDER)
+    set(read_video ";T1000_READ_VIDEO=$<TARGET_FILE:t1000_read_video>")
+  endif()
   add_test(NAME integration.mcp
     COMMAND ${mcp_test} -- --ignored --test-threads=1 --nocapture)
   set_tests_properties(integration.mcp PROPERTIES
     LABELS integration
     ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio;\
-T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:person>"
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:person>${read_video}"
     RUN_SERIAL ON
     TIMEOUT 900)
 endif()

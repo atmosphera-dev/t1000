@@ -142,6 +142,21 @@ NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place) {
   return above;
 }
 
+bool PreparesForKeys(const NodePlace& place, ElementAction action) {
+  return action == ElementAction::kFocus ||
+         action == ElementAction::kSelectText ||
+         (action == ElementAction::kPress &&
+          Has(place.node->states, "editable"));
+}
+
+bool HasFocus(const PageTree& tree, const NodePlace& place) {
+  NodePlace focused = tree.Focused();
+  while (focused && focused.node != place.node) {
+    focused = tree.ParentOf(focused);
+  }
+  return static_cast<bool>(focused);
+}
+
 std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place) {
   const auto part = PartInView(tree, place);
   if (!part) {

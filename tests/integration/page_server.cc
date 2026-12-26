@@ -216,6 +216,12 @@ std::string PageServer::Response(const std::string& path,
                 "let n=0;const step=()=>{n=(n+1)%200;document.documentElement"
                 ".style.background=`rgb(${n},0,0)`;requestAnimationFrame(step)"
                 "};step()");
+  } else if (path == "/tone") {
+    // Plays a tone from the first click on.
+    body = Page("tone",
+                "onclick=()=>{const context=new AudioContext();const tone="
+                "context.createOscillator();tone.connect(context.destination);"
+                "tone.start()}");
   } else if (path == "/empty") {
     status = "204 No Content";
   } else if (path == "/select") {

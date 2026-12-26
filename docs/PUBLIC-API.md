@@ -197,7 +197,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
-| `page.press` | `tab`, `keys`, `read`? | |
+| `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
@@ -205,7 +205,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `download.remove` | `session`, `download` | |
 | `files.answer` | `session`, `picker`, `files`: a list of `name`, `text` or `base64`, `type`? | `next` |
 | `files.refuse` | `session`, `picker` | |
-| `clipboard.read` | `session` | `text`, `html`, or `empty` |
+| `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
 | `help.ask` | `session`, `reason` | As `help.status`. For agents |
 | `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |
@@ -215,6 +215,22 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `blindfold.on` | `session` | `blindfold`: `true` |
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
+
+These come with the recorder, which is a plugin and can be turned off.
+[RECORDING.md](RECORDING.md) says what a recording has in it. A
+`recording` is a text that names it, `step` a number from 1, and times are in seconds
+from the start of the recording.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `recording.start` | `session`, `name`?, `video`?, `sound`?, `steps`? | `recording`, `folder` |
+| `recording.stop` | `session` | `recording`, `folder`, `seconds`, `video` (names of files), `steps` (how many), `problems`; once all is written |
+| `recording.list` | | `recordings`: a list of `recording`, `name`, `state` (`recording`, `finished` or `interrupted`), `session`, `started`, `seconds`, `has_steps`, `has_video` |
+| `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from`. A line of the `kind` `left-out` says how many `events` before a step were too many |
+| `recording.step` | `recording`, `step` | The step with its whole result |
+| `recording.picture` | `recording`, `step`, `when`? (`before` or `after`) | `image` (`mime`, and `data` in base64) |
+| `recording.compare` | `recording`, `first`, `second` | `text`: lines that went (`-`) and came (`+`), `picture_changed` |
+| `recording.delete` | `recording` | |
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
@@ -240,6 +256,11 @@ A person helps an agent that has asked: `help.take`, then the commands above, th
 While a session has a blindfold, agents get nothing of its pages, and nothing of that time
 afterwards. Commands that show something end as `blindfolded`; those that do something
 answer only with `not_told`. People see everything all the time.
+
+What a page tells is some milliseconds old when it arrives. So when a blindfold ends, T1000
+has the page described and drawn anew. Until that is there, mostly for some hundredths of a
+second, agents do not hear what the page tells, `session.list` has no `title` for them, and
+their calls that read or use the page wait.
 
 If the client that has taken a request leaves, the request is open again, and the keys
 and buttons the client held are released.
@@ -273,7 +294,7 @@ connection gets no events.
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
-| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
+| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
 | `events.dropped` | `count`. See "Read all the time" |
@@ -452,7 +473,9 @@ After an `input.paste`, such a command and another paste wait until the page has
 a quarter of a second as a rule, and 2 seconds if the page does not want it.
 
 What is held when the client leaves or the subscription ends is let go of; input that was sent
-before `pictures.unsubscribe` still arrives. If your window loses
+before `pictures.unsubscribe` still arrives. If the client leaves, what still waits is dropped,
+also commands that wait behind input: after a `help.give-back` like that, the request for help
+is open again and a blindfold stays. If your window loses
 the keyboard, send `up` for the keys that are down.
 
 If something could not be passed on, this comes, because there is no answer that could say so:
@@ -470,8 +493,9 @@ What still waited is then dropped too, and held keys and buttons are let go of: 
 many messages that were. With the code `page-changed` it is only this one that is lost: the
 input behind it goes on to the new page, and what is held stays down, unless it was the
 release of a key or a button that was lost. The codes are those of `page.click` below, and
-`blindfold-changed` for an `input.paste`: a blindfold was turned on or off after T1000 got
-the text and before the page could have it. The text is then nowhere; paste it again.
+`blindfold-changed`: somebody else turned a blindfold on or off after T1000 got the input and
+before the page did. It was meant for the time before that, so it goes nowhere. Your own
+`blindfold.on` and `blindfold.off` keep their place among your input, and end nothing.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
@@ -555,6 +579,6 @@ Commands have more codes. Those of the commands above:
 ## The end
 
 - If a client leaves, what its calls have set in motion goes on, and the answers go
-  nowhere.
+  nowhere. Input that waits, and calls behind it, are dropped.
 - If T1000 stops, all open calls end with `shutting-down`, and then T1000 closes the
   connections. Requests it has not read by then get no answer. The sessions are gone. Connect again once T1000 runs.

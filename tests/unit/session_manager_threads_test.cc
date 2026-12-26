@@ -95,6 +95,7 @@ class QuickSession final : public EngineSession {
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
   void StartClock(EngineViewId) override {}
+  void StartSound(EngineViewId) override {}
 
  private:
   void Send(std::function<void(EngineSessionEvents&)> event) {

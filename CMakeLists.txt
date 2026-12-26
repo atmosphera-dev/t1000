@@ -103,6 +103,8 @@ add_library(t1000_core STATIC
   src/plugins/host.cc
   src/plugins/loader.cc
   src/plugins/plugin.cc
+  src/plugins/tab_pictures.cc
+  src/plugins/tab_sound.cc
   src/serve/core_commands.cc
   src/serve/forcible_engine.cc
   src/serve/service.cc
@@ -175,7 +177,8 @@ target_link_libraries(t1000_app PUBLIC t1000_core Alloy::wrapper)
 t1000_enable_warnings(t1000_app)
 
 target_compile_definitions(t1000_app PRIVATE
-  T1000_WITH_MCP=$<BOOL:${T1000_RUST}>)
+  T1000_WITH_MCP=$<BOOL:${T1000_RUST}>
+  T1000_WITH_RECORDER=$<BOOL:${T1000_RECORDER}>)
 
 if(T1000_RUST)
   include(cmake/Rust.cmake)
