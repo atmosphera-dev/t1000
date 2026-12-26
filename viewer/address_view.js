@@ -34,9 +34,13 @@ export function addressLines(address) {
   ];
 }
 
-// What the address of |tab| is. T1000 does not say who asked for it.
-export function addressTitle(tab) {
-  return tab?.asked ? "Last address the agent asked for" : "Address";
+// What the address of |tab| is. T1000 does not say who asked for it. |isChanging|:
+// the page on the screen may have another one.
+export function addressTitle(tab, isChanging) {
+  if (isChanging) {
+    return "Changing: not the address of this page";
+  }
+  return tab?.asked ? "Last address asked for" : "Address";
 }
 
 // For an address that nobody can take apart, or not yet.
@@ -53,22 +57,23 @@ function makeElement(name, className, ...content) {
 
 export class AddressView {
   #element;
-  #shown = "";
+  #shown = "[]";
 
   constructor(element) {
     this.#element = element;
   }
 
   // |title| is from addressTitle(), |lines| are from addressLines() or
-  // wholeAddress(). No lines hide the view.
-  render(title, lines) {
-    const shown = JSON.stringify([title, lines]);
+  // wholeAddress(). No lines hide the view. |isChanging| makes the title stand out.
+  render(title, lines, isChanging) {
+    this.#element.classList.toggle("changing", isChanging);
+    this.#element.querySelector("p").textContent = title;
+    const shown = JSON.stringify(lines);
     if (shown === this.#shown) {
       return; // Or a selection in it would be lost.
     }
     this.#shown = shown;
     this.#element.hidden = lines.length === 0;
-    this.#element.querySelector("p").textContent = title;
     this.#element
       .querySelector("dl")
       .replaceChildren(

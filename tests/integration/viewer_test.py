@@ -285,7 +285,7 @@ class HelpTest(ViewerTestCase):
         self.server.pages["/bank"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)").replace(
             "</button>", """</button>
             <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
-               href="data:text/plain,4711" download="statement.txt">Statement</a>""")
+               href="data:text/plain,moss" download="statement.txt">Statement</a>""")
         service = self.serve_api()
         agent = self.connect("agent")
         session, tab = self.show(agent, "/form")
@@ -319,7 +319,7 @@ class HelpTest(ViewerTestCase):
         # People find all of it afterwards but the clipboard, and agents nothing.
         (download,) = viewer.call("download.list", session=session)["downloads"]
         self.assertEqual(viewer.call("download.read", session=session,
-                                     download=download["download"])["text"], "4711")
+                                     download=download["download"])["text"], "moss")
         self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], there)
         self.assertEqual(viewer.call("clipboard.read", session=session), {"empty": True})
         agent.call("page.read", tab=tab)
@@ -328,7 +328,8 @@ class HelpTest(ViewerTestCase):
         found = [agent.call("session.list"), agent.call("download.list", session=session),
                  agent.call("clipboard.read", session=session),
                  agent.call("events.read", session=session), agent.events]
-        for secret in ("/bank", "statement", "4711", "llo W"):
+        # None of them can be in the name of a tab, which has only a to f.
+        for secret in ("/bank", "statement", "moss", "llo W"):
             self.assertNotIn(secret, str(found))
         # The connection of the person goes on as before.
         person.wait_for((1, 2, 3))

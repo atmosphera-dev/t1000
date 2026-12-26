@@ -56,12 +56,14 @@ const OPENER: &str = "<!doctype html><title>Opener</title>
 const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
 <script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
 
-/// Needs "/stock", see [`super::Pages::repair`].
+/// Needs "/stock", see [`super::Pages::repair`]. Its last line catches nothing, so its
+/// error stays one even if a test catches that of `stock`.
 const STOCK: &str = "<!doctype html><title>Stock</title><p id=left></p>
 <script>const stock = fetch('/stock').then(async answer => {
 if (!answer.ok) throw new Error('no stock');
 return left.textContent = (await answer.json()).count;
-});</script>";
+});
+stock.then(() => {});</script>";
 
 /// The headers and the body of the answer.
 pub fn answer(path: &str) -> (&'static str, String) {

@@ -102,6 +102,27 @@ CommandResult UnknownSubscription() {
                 "with pictures.subscribe.");
 }
 
+// Input for a subscription that is not there, for example because its tab has
+// just closed. The person has to hear of it before they let agents go on.
+void RefuseInput(const LiveClient& client,
+                 const std::string& method,
+                 const Json& parameters,
+                 const CommandDone& done) {
+  const CommandResult problem = UnknownSubscription();
+  if (done) {
+    return done(problem);
+  }
+  // Any place will do, as there is no picture any more.
+  const auto read = ReadLiveInput(
+      method, parameters, [](uint64_t) { return PictureSize{1, 1, 1, 1}; });
+  const auto* const action = std::get_if<LiveAction>(&read);
+  const uint64_t subscription = NumberIn(parameters, "subscription");
+  // Those with wrong parameters are not told of.
+  if (action && IsMissed(*action) && subscription != 0) {
+    client.send(InputFailed(subscription, *problem.error, 1));
+  }
+}
+
 }  // namespace
 
 std::shared_ptr<LiveTabs> LiveTabs::Create(
@@ -151,9 +172,10 @@ void LiveTabs::Handle(const LiveClient& client,
     }
     return;
   }
-  if (known && IsInput(method)) {
-    // This one needs to know whether there will be an answer.
-    return HandleInput(*known, method, parameters, std::move(done));
+  if (IsInput(method)) {
+    // These need to know whether there will be an answer.
+    return known ? HandleInput(*known, method, parameters, std::move(done))
+                 : RefuseInput(client, method, parameters, done);
   }
   if (!done) {
     done = [](const CommandResult&) {};
@@ -248,7 +270,8 @@ void LiveTabs::Subscribe(const LiveClient& client,
   if (const auto* const error = std::get_if<CommandError>(&read)) {
     return done(FailedWith(*error));
   }
-  const PictureOptions options = std::get<PictureOptions>(read);
+  PictureOptions options = std::get<PictureOptions>(read);
+  options.tells_document = client.caller.kind == CallerKind::kPerson;
   const std::string session = services_.manager->SessionOf(options.tab);
   if (const auto refusal = Refuse(client.caller, session)) {
     return done(*refusal);
@@ -374,15 +397,10 @@ void LiveTabs::HandleInput(Client& client,
                            const std::string& method,
                            const Json& parameters,
                            CommandDone done) {
-  const auto refuse = [&done](const CommandResult& result) {
-    if (done) {
-      done(result);
-    }
-  };
   const uint64_t id = NumberIn(parameters, "subscription");
   const auto found = client.subscriptions.find(id);
   if (found == client.subscriptions.end()) {
-    return refuse(UnknownSubscription());
+    return RefuseInput(client.self, method, parameters, done);
   }
   const Subscription& subscription = found->second;
   // The page that the person saw, if the input has a place on it.
@@ -397,7 +415,10 @@ void LiveTabs::HandleInput(Client& client,
         return picture->size;
       });
   if (const auto* const error = std::get_if<CommandError>(&read)) {
-    return refuse(FailedWith(*error));
+    if (done) {
+      done(FailedWith(*error));
+    }
+    return;
   }
   auto& input = client.inputs[subscription.session];
   if (!input) {

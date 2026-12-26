@@ -244,6 +244,25 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
   return ReadText(parameters, method == "input.paste");
 }
 
+bool IsMissed(const LiveAction& action) {
+  if (const auto* const key = As<KeyEvent>(action)) {
+    return key->down || key->name == " ";
+  }
+  if (const auto* const alt_graph = std::get_if<AltGraph>(&action)) {
+    return alt_graph->down;
+  }
+  return !As<PointAt>(action) && !std::holds_alternative<NoInput>(action);
+}
+
+ApiMessage InputFailed(uint64_t subscription,
+                       const CommandError& error,
+                       int lost) {
+  return ApiNotification("input.failed", {{"subscription", subscription},
+                                          {"code", error.code},
+                                          {"message", error.message},
+                                          {"lost", lost}});
+}
+
 void InputNotes::Add(uint64_t period,
                      const std::string& tab,
                      const LiveAction& action) {
@@ -666,11 +685,12 @@ void LiveInput::Fail(const Item& item,
   if (item.done) {
     item.done(problem);
   }
-  const bool is_move = As<PointAt>(item.action);
+  bool is_missed = IsMissed(item.action);
   if (drops_others) {
     for (const Item& other : waiting_) {
       if (!other.task) {
         lost += other.done ? 0 : other.messages;
+        is_missed |= !other.done && IsMissed(other.action);
         if (other.done) {
           other.done(problem);
         }
@@ -682,12 +702,9 @@ void LiveInput::Fail(const Item& item,
     LetGo();  // Or it would stay down, and nobody would let go of it again.
   }
   RefuseTasks(problem);
-  // The next move is as good as one for a page that has gone.
-  if (lost > 0 && (drops_others || !is_move)) {
-    send_(ApiNotification("input.failed", {{"subscription", item.subscription},
-                                           {"code", problem.error->code},
-                                           {"message", problem.error->message},
-                                           {"lost", lost}}));
+  const bool is_page_gone = !drops_others || problem.error->code == "closed";
+  if (lost > 0 && (is_missed || !is_page_gone)) {
+    send_(InputFailed(item.subscription, *problem.error, lost));
   }
 }
 

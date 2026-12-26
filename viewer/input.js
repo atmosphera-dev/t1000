@@ -84,7 +84,9 @@ const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta"];
 // |picture| returns the picture on the screen or null, like "current" of
 // TabPictures. |onFailed({subscription, code, message, lost})| hears that |lost|
 // messages for the pictures of |subscription| did not reach the page. That can come
-// after detach(), and after the person has gone to another tab.
+// after detach(), and after the person has gone to another tab. Without a picture
+// there is nothing to refer to: then |subscription| is null, and the code
+// "no-picture".
 export class PersonInput {
   #connection;
   #surface;
@@ -165,11 +167,28 @@ export class PersonInput {
     );
   }
 
+  // The person has clicked or typed, and there is no picture. If that is so because
+  // the connection is lost, they are told of that.
+  #missPicture() {
+    if (this.#connection.state === "open") {
+      const message = "There is no picture of the page.";
+      this.#onFailed({
+        subscription: null,
+        code: "no-picture",
+        message,
+        lost: 1,
+      });
+    }
+  }
+
   // With an answer, because T1000 can refuse a text for its length.
   async #sendText(method, text) {
     const picture = this.#picture();
-    if (picture === null || text === "") {
+    if (text === "") {
       return;
+    }
+    if (picture === null) {
+      return this.#missPicture();
     }
     const { subscription } = picture;
     try {
@@ -217,6 +236,8 @@ export class PersonInput {
       this.#place = { clientX: event.clientX, clientY: event.clientY };
       if (this.#sendPointer("down", this.#place, { button, clicks })) {
         this.#buttons.set(button, clicks);
+      } else {
+        this.#missPicture();
       }
     }
   }
@@ -257,6 +278,8 @@ export class PersonInput {
     const { key, code } = event;
     if (this.#send("input.key", { action: "down", key, code })) {
       this.#keys.set(code || key, { key, code });
+    } else {
+      this.#missPicture();
     }
   }
 

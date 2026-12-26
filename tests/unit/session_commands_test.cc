@@ -599,6 +599,7 @@ TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   EXPECT_FALSE(List().contains("help"));
   Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
   EXPECT_EQ(List()["help"], Json({{"state", "waiting"},
+                                  {"request", 1},
                                   {"reason", "Log in."},
                                   {"asked_by", "claude"}}));
   CallAs(kPerson, "help.take", {{"session", session_}});

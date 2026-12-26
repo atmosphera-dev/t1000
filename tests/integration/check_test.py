@@ -79,6 +79,12 @@ class Page(BaseHTTPRequestHandler):
         if self.path == "/held":
             self.server.held.set()
             self.server.release.wait(HANG_SECONDS)
+        if self.path in self.server.redirects:
+            self.send_response(302)
+            self.send_header("Location", self.server.redirects[self.path])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = self.server.pages.get(self.path, PAGE).encode()
         try:
             self.send_response(404 if self.path == "/missing" else 200)
@@ -100,6 +106,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Page)
         self.requests = []
         self.pages = {"/color": COLOR_PAGE}  # All others are PAGE.
+        self.redirects = {}  # From one path to another.
         self.held = threading.Event()
         self.release = threading.Event()
 

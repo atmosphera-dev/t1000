@@ -234,6 +234,10 @@ struct TabInfo {
   // with, as long as the tab is not there, or if the load has failed. Else "".
   std::string asked_url;
   bool asked_url_is_private = false;
+  // The page at |asked_url|, or else at |url|, as in PictureInfo. 0 if it is
+  // not known, or not there yet. Not for agents: it grows with every page, also
+  // under a blindfold.
+  uint64_t document = 0;
   // As the events about them say. Empty until the engine has told of one.
   std::string cursor;
   bool cursor_is_private = false;  // It is from under a blindfold.
@@ -367,9 +371,11 @@ struct SessionNews {
   enum class Kind {
     kSessionOpened,  // |text| is its name.
     kTabOpened,
-    // |text| is the URL, which may only be |asked| for. See TabInfo.
+    // |text| is the URL, which may only be |asked| for, and |document| its
+    // page. See TabInfo.
     kAddressChanged,
-    kTitleChanged,  // |text| is the title.
+    kDocumentFound,  // The same again, as only the |document| is new.
+    kTitleChanged,   // |text| is the title.
   };
   Kind kind = Kind::kSessionOpened;
   std::string session;
@@ -377,6 +383,7 @@ struct SessionNews {
   std::string text;
   bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
+  uint64_t document = 0;
 };
 
 using ObserverId = uint64_t;

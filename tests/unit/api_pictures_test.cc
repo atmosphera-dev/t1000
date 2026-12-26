@@ -47,6 +47,7 @@ void Show(TabFeed& feed,
           double scale = 1) {
   PictureInfo info;
   info.sequence = sequence;
+  info.document = 9;
   info.width = width;
   info.height = height;
   info.stride = size_t{4} * width;
@@ -122,15 +123,17 @@ TEST(ReadPictureOptionsTest, SaysWhatIsWrong) {
 }
 
 TEST(MakePictureTest, PutsPixelsIntoAFileThatNobodyCanChange) {
-  const MadePicture made =
-      MakePicture(Shown(20, 10, 2),
-                  {.tab = "t", .format = PictureFormat::kBgra}, true, 7, 3);
+  const MadePicture made = MakePicture(
+      Shown(20, 10, 2),
+      {.tab = "t", .format = PictureFormat::kBgra, .tells_document = true},
+      true, 7, 3);
   ASSERT_TRUE(made.message);
   EXPECT_EQ(made.about.size, (PictureSize{20, 10, 10, 5}));
   const Json message = *ParseJson(made.message->data);
   EXPECT_EQ(message["method"], "picture");
   EXPECT_EQ(message["params"], Json({{"subscription", 7},
                                      {"picture", 3},
+                                     {"document", 9},
                                      {"format", "bgra"},
                                      {"size", 800},
                                      {"width", 20},
