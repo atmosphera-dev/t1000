@@ -223,6 +223,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
             ["port", str(self.server.server_port)], ["path", "/account/sign-in"],
             ["query", "return_to=%2Fcheckout%2Freview%3Fcart%3D8841-2207"], ["", "step=2"],
             ["", "utm_campaign=winter-boots-2026"], ["fragment", "password"]])
+        self.assertEqual(self.text("#address p"), "Address")
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -429,6 +430,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until("!isSeen('.message')")
         self.until("document.querySelector('.text').textContent"
                    ".startsWith('The last address did not load.')")
+        self.assertEqual(self.text("#address p"), "Last address the agent asked for")
         self.assert_no_errors()
         self.assert_stops(service)
 

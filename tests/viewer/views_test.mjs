@@ -4,7 +4,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readAddress } from "../../viewer/address.js";
-import { addressLines, wholeAddress } from "../../viewer/address_view.js";
+import {
+  addressLines,
+  addressTitle,
+  wholeAddress,
+} from "../../viewer/address_view.js";
 import {
   LeavingKeys,
   limitsFor,
@@ -66,6 +70,15 @@ test("shows empty parameters, and what it cannot take apart", () => {
   assert.deepEqual(wholeAddress("a?b"), [
     { label: "address", name: "", text: "a?b", absent: false },
   ]);
+});
+
+test("says whether an address is only asked for", () => {
+  assert.equal(addressTitle({ asked: false }), "Address");
+  assert.equal(addressTitle(null), "Address");
+  assert.equal(
+    addressTitle({ asked: true }),
+    "Last address the agent asked for",
+  );
 });
 
 test("shows a user name that fakes a host", () => {

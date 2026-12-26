@@ -11,6 +11,7 @@ const TAB = {
   tab: "t",
   title: "",
   url: "",
+  asked: false,
   cursor: "default",
   crashed: false,
   loadError: null,
@@ -80,7 +81,7 @@ test("reads the list", () => {
       listed({
         blindfold: true,
         help: { ...help, ...helper },
-        tabs: [{ tab: "t", state: "open", title: "Shop", url: "http://a/" }],
+        tabs: [{ tab: "t", title: "Shop", url: "http://a/", asked: true }],
       }),
       ME,
     );
@@ -89,7 +90,7 @@ test("reads the list", () => {
       ...SESSION,
       blindfold: true,
       help: HELP,
-      tabs: [{ ...TAB, title: "Shop", url: "http://a/" }],
+      tabs: [{ ...TAB, title: "Shop", url: "http://a/", asked: true }],
     },
   ]);
   assert.deepEqual(read({ helper: ME })[0].help, {
@@ -131,7 +132,7 @@ test("follows tabs", () => {
     ["tab.opened", { tab: "t" }],
     ["tab.opened", { tab: "t" }],
     ["tab.opened", { tab: "u" }],
-    ["tab.address", { tab: "t", url: "http://a/" }],
+    ["tab.address", { tab: "t", url: "http://a/", asked: true }],
     ["page.failed", { tab: "t", error: -105 }],
     ["tab.title", { tab: "t", title: "A" }],
     ["tab.cursor", { tab: "t", cursor: "pointer" }],
@@ -142,6 +143,7 @@ test("follows tabs", () => {
   const tab = {
     ...TAB,
     url: "http://a/",
+    asked: true,
     title: "A",
     cursor: "pointer",
     crashed: true,
@@ -158,11 +160,29 @@ test("follows tabs", () => {
   ]);
 });
 
-test("a tab that falls back to its address is not mended", () => {
-  const go = (asked) => ["tab.address", { tab: "t", url: "http://a/", asked }];
-  const crash = [["tab.opened", { tab: "t" }], ["tab.crashed", { tab: "t" }]];
-  assert.equal(after([...crash, go(false)])[0].tabs[0].crashed, true);
-  assert.equal(after([...crash, go(true)])[0].tabs[0].crashed, false);
+test("knows whether a tab is where somebody asked for", () => {
+  const go = (url, asked) => ["tab.address", { tab: "t", url, asked }];
+  const failed = ["page.failed", { tab: "t", error: -105 }];
+  const crashed = ["tab.crashed", { tab: "t" }];
+  const tab = (...events) =>
+    after([["tab.opened", { tab: "t" }], ...events])[0].tabs[0];
+  assert.deepEqual(tab(go("http://a/", true)), {
+    ...TAB,
+    url: "http://a/",
+    asked: true,
+  });
+  assert.deepEqual(tab(go("http://a/", true), go("http://b/", false)), {
+    ...TAB,
+    url: "http://b/",
+  });
+  // After a crash the tab is still where it was before. Only another load mends
+  // what went wrong.
+  const off = go("http://off/", true);
+  const before = go("http://a/", false);
+  assert.equal(tab(off, failed, before).loadError, -105);
+  assert.equal(tab(off, crashed, before).crashed, true);
+  assert.equal(tab(off, failed, off).loadError, null);
+  assert.equal(tab(off, crashed, off).crashed, false);
 });
 
 test("follows a request for help", () => {
@@ -188,7 +208,9 @@ test("remembers a withdrawn request until the agent goes on", () => {
   assert.equal(has(), false);
   assert.equal(has(withdrawn), true);
   assert.equal(has(withdrawn, asked), false);
-  assert.equal(has(withdrawn, ["tab.address", { tab: "t", url: "" }]), false);
+  const address = (asked) => ["tab.address", { tab: "t", url: "", asked }];
+  assert.equal(has(withdrawn, address(true)), false);
+  assert.equal(has(withdrawn, address(false)), true, "that was a link");
   assert.equal(has(["help.given-back", { by: ME }]), false);
 });
 
