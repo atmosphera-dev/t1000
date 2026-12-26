@@ -415,7 +415,9 @@ A session does not end for lack of use while somebody watches one of its tabs.
 
 ## A person's input
 
-These messages pass on what a person does with a mouse and a keyboard. They are meant for
+These messages pass on what a person does with a mouse and a keyboard, so only clients of
+the kind `person` can send them. Agents get `only-people`: they have `page.act`,
+`page.click`, `page.type` and the other commands of `page.`. The messages are meant for
 the tab the person is looking at, so all of them have its `subscription`. Leave out the
 `id`: a moving mouse then costs one short message for each step, and nothing comes back.
 
@@ -468,7 +470,8 @@ What still waited is then dropped too, and held keys and buttons are let go of: 
 many messages that were. With the code `page-changed` it is only this one that is lost: the
 input behind it goes on to the new page, and what is held stays down, unless it was the
 release of a key or a button that was lost. The codes are those of `page.click` below, and
-`helping` for an agent while a person helps.
+`blindfold-changed` for an `input.paste`: a blindfold was turned on or off after T1000 got
+the text and before the page could have it. The text is then nowhere; paste it again.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
@@ -541,7 +544,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
-| `pictures.*`, `input.*` | `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
+| `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |

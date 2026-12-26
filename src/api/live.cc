@@ -78,6 +78,17 @@ CommandResult FailedWith(const CommandError& error) {
   return result;
 }
 
+// Agents have commands that do the same, whose guard keeps from them what came
+// of it under a blindfold. This has none.
+CommandResult InputIsForPeople() {
+  return Failed(
+      "only-people",
+      "This passes on what a person does with a mouse and a keyboard, "
+      "so only a client of the kind \"person\" can use it. Use "
+      "page.act, page.click, page.type, page.press and the other "
+      "commands of \"page.\".");
+}
+
 CommandResult UnknownSubscription() {
   return Failed("unknown-subscription",
                 "There is no such subscription, or its tab is gone. Start one "
@@ -127,6 +138,12 @@ void LiveTabs::Handle(const LiveClient& client,
                       const Json& parameters,
                       CommandDone done) {
   Client* const known = Find(client.caller.label);
+  if (IsInput(method) && client.caller.kind != CallerKind::kPerson) {
+    if (done) {
+      done(InputIsForPeople());
+    }
+    return;
+  }
   if (known && IsInput(method)) {
     // This one needs to know whether there will be an answer.
     return HandleInput(*known, method, parameters, std::move(done));

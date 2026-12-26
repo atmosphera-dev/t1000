@@ -619,33 +619,53 @@ TEST_F(LiveInputTest, AgentsDoNotHearWhereAPrivateClickBegan) {
   EXPECT_EQ(Noted(), Lines{R"(input.click {"x":"5","y":"0"})"});
 }
 
-TEST_F(LiveInputTest, AnAgentWaitsWhileAPersonHelps) {
+TEST_F(LiveInputTest, IsNotForAgents) {
   const LiveClient claude = Client(kAgent);
   const uint64_t id = Watch(claude);
-  Ask("help.ask", {{"session", session_}, {"reason", "Type."}});
-  EXPECT_EQ(
-      Do(claude, "input.text", {{"subscription", id}, {"text", "x"}}).code(),
-      "helping");
+  Said(kAgent);
+  // Also not under a blindfold, past the guard of the commands.
+  for (const bool blindfold : {false, true}) {
+    Blindfold(blindfold, kPerson);
+    for (const char* method : {"input.pointer", "input.wheel", "input.key",
+                               "input.text", "input.paste"}) {
+      const Json parameters = {{"subscription", id}, {"text", "x"}};
+      const CallAnswer answer = Do(claude, method, parameters);
+      EXPECT_EQ(answer.code(), "only-people") << method;
+      EXPECT_NE(answer.error().message.find("page.type"), std::string::npos);
+      live_->Handle(claude, method, parameters, {});
+      Run();
+    }
+  }
   EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(Said(kAgent), Lines{});
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}}).value(),
+            Json({{"empty", true}}));
 }
 
-TEST_F(LiveInputTest, AnAgentsPasteDoesNotGetInTheWayOfAPerson) {
-  const LiveClient claude = Client(kAgent);
-  const uint64_t id = Watch(claude);
-  CallAs(kPerson, "clipboard.write",
-         {{"session", session_}, {"text", "Ann's"}});
-  // The paste is under way when the agent's request for help is taken.
-  CallAnswer paste;
-  live_->Handle(claude, "input.paste",
-                {{"subscription", id}, {"text", "claude's"}}, paste.Function());
-  services.sharing->AskForHelp(kAgent, session_, "Log in.");
-  services.sharing->TakeHelp(kPerson, session_);
-  Run();
-  EXPECT_EQ(paste.code(), "helping");
-  EXPECT_EQ(Sent(), Lines{});
-  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}})
-                .value()["text"],
-            "Ann's");
+TEST_F(LiveInputTest, APasteEndsWithTheBlindfoldUnderWhichItCame) {
+  const auto clipboard = [this](const Caller& caller) {
+    return CallAs(caller, "clipboard.read", {{"session", session_}}).value();
+  };
+  // The other way round as well: what was meant for all is not made private.
+  for (const bool blindfold : {true, false}) {
+    Blindfold(blindfold, kPerson);
+    // The page is slow, and another person is faster.
+    Pointer("down", 1);
+    Send("input.paste", {{"text", "hunter2"}});
+    Send("input.text", {{"text", "x"}});
+    Blindfold(!blindfold, kPerson);
+    AcceptInput();
+    ASSERT_EQ(failures_.size(), 1u);
+    EXPECT_EQ(failures_[0]["code"], "blindfold-changed");
+    EXPECT_EQ(failures_[0]["lost"], 2) << "with the text behind it";
+    EXPECT_EQ(clipboard(kPerson), Json({{"empty", true}}));
+    AcceptInput();
+    failures_.clear();
+  }
+  Blindfold(false, kPerson);
+  Send("input.paste", {{"text", "open"}});
+  AcceptInput();
+  EXPECT_EQ(clipboard(kAgent)["text"], "open");
 }
 
 TEST_F(LiveInputTest, LetsGoWhenTheSubscriptionEnds) {

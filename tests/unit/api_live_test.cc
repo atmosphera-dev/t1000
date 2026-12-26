@@ -350,7 +350,7 @@ TEST_F(LiveServerTest, KeepsTheOrderOfCommandsAndInput) {
   RegisterHelpCommands(*registry_, services_);
   const std::string tab = tab_.get_future().get();
   UnixTestClient client(runtime_.path() / "t1000/api.sock");
-  client.SayHello("agent");
+  client.SayHello("ann", "person");
   const auto request = [](int id, const char* method, const Json& parameters) {
     return Json{{"id", id}, {"method", method}, {"params", parameters}};
   };
@@ -360,35 +360,30 @@ TEST_F(LiveServerTest, KeepsTheOrderOfCommandsAndInput) {
   ASSERT_TRUE(id.is_number()) << watch;
   std::promise<std::string> found;
   On([&] { found.set_value(services_.manager->SessionOf(tab)); });
-  const Json session = {{"session", found.get_future().get()}};
-  Json ask = session;
-  ask["reason"] = "Look.";
-  for (int round = 0; round < 20; ++round) {
-    client.Ask(request(2, "help.ask", ask));
-    // From here on an agent may only withdraw it. That and the input are both
-    // there before the core gets to the first one.
-    std::promise<void> go_on;
-    On([waits = go_on.get_future().share()] { waits.wait(); });
-    client.Send(request(3, "help.withdraw", session));
-    client.Send(request(4, "input.key",
-                        {{"subscription", id},
-                         {"action", "down"},
-                         {"key", "Unidentified"},
-                         {"code", ""}}));
-    client.Send(request(5, "events.subscribe",
-                        {{"prefixes", Json::array({"nothing."})}}));
-    // The connection answers this one itself.
-    EXPECT_EQ(client.Read().value_or(Json())["id"], 5);
-    go_on.set_value();
-    std::map<int, Json> answers;
-    while (answers.size() < 2) {
-      const Json answer = client.Read().value_or(Json());
-      ASSERT_TRUE(answer.contains("id")) << answer;
-      answers[answer["id"]] = answer;
-    }
-    EXPECT_TRUE(answers[3].contains("result")) << answers[3];
-    EXPECT_TRUE(answers[4].contains("result")) << answers[4];
-  }
+  const std::string session = found.get_future().get();
+  // Both are there before the core gets to the first one.
+  std::promise<void> go_on;
+  On([waits = go_on.get_future().share()] { waits.wait(); });
+  client.Send(request(2, "blindfold.on", {{"session", session}}));
+  client.Send({{"method", "input.paste"},
+               {"params", {{"subscription", id}, {"text", "hunter2"}}}});
+  client.Send(request(3, "events.subscribe",
+                      {{"prefixes", Json::array({"nothing."})}}));
+  // The connection answers this one itself.
+  EXPECT_EQ(client.Read().value_or(Json())["id"], 3);
+  go_on.set_value();
+  const Json turned_on = client.Read().value_or(Json());
+  EXPECT_EQ(turned_on["id"], 2) << turned_on;
+  EXPECT_TRUE(turned_on.contains("result")) << turned_on;
+  // A paste from before the blindfold would have been refused.
+  std::promise<ClipboardContents> clipboard;
+  On([&] {
+    services_.manager->GetFiles(
+        session, [&](const std::shared_ptr<SessionFiles>& files) {
+          clipboard.set_value(*files->ReadClipboard(kPerson).contents);
+        });
+  });
+  EXPECT_EQ(clipboard.get_future().get().formats["text/plain"], "hunter2");
 }
 
 TEST_F(LiveServerTest, SendsFilesOnTheUnixSocket) {

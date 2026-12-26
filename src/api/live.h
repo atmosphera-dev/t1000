@@ -35,7 +35,7 @@ struct LiveClient {
 
 // What clients do with tabs besides calling commands: they watch them, and pass
 // on a person's input. These are no commands, because hundreds of them come in
-// a second, and nobody wants to hear of each.
+// a second, and nobody wants to hear of each. Input is only for people.
 //
 // Used on the core thread only, but for IsMethod().
 class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
