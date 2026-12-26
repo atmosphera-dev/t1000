@@ -103,7 +103,7 @@ class InputNotes {
   std::map<std::pair<std::string, MouseButton>, Press> pressed_;
 };
 
-// The input of one client to one session, in the order it came. One thing is
+// The input of one person to one session, in the order it came. One thing is
 // under way at a time; moves and turns of the wheel that wait become one.
 // Commands of the client can wait in the same line. They and another paste also
 // wait until the page has got the text of a paste, which it reads only after
@@ -143,6 +143,13 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
     CommandDone done;
     std::function<void()> task;  // Instead of all the others.
     int messages = 1;
+    uint64_t period = 0;  // Of the session when this came, see Sharing.
+  };
+  // What became of an item.
+  struct Outcome {
+    std::optional<CommandResult> problem;
+    // What is behind it was meant for a state that has not come about.
+    bool drops_others = false;
   };
 
   void Advance();
@@ -152,8 +159,9 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   void EndPaste(uint64_t paste);
   void EndPasteIn(TaskQueue::Duration time);  // The one under way.
   void Start(Item item);
-  void Send(const Item& item, std::function<void(const InputResult&)> done);
-  void Done(const Item& item, uint64_t period, const InputResult& result);
+  static Outcome OutcomeOf(const InputResult& result);
+  void Send(const Item& item, std::function<void(const Outcome&)> done);
+  void Done(const Item& item, uint64_t period, const Outcome& outcome);
   void Fail(const Item& item, const CommandResult& problem, bool drops_others);
   // What the client holds in one tab.
   struct Held {

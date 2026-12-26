@@ -72,8 +72,8 @@ class SessionFilesTest : public testing::Test {
              ClipboardBuffer buffer,
              const ClipboardContents& contents) {
     const ClipboardOffer offer = OfferOf(buffer, contents);
-    if (const auto began = files_.OnClipboardOffer(view, offer)) {
-      files_.OnClipboardWrite(view, offer, contents, *began);
+    if (const auto start = files_.OnClipboardOffer(view, offer)) {
+      EXPECT_TRUE(files_.OnClipboardWrite(view, offer, contents, *start));
     }
   }
 
@@ -303,7 +303,7 @@ TEST_F(SessionFilesTest, BoundsWhatIsStillArriving) {
   EXPECT_FALSE(files_.OnClipboardOffer(kOtherView, one));
   files_.OnClipboardLost(all);
   EXPECT_TRUE(files_.OnClipboardOffer(kView, all));
-  files_.OnClipboardWrite(kView, all, {}, 0);
+  EXPECT_TRUE(files_.OnClipboardWrite(kView, all, {}, {}));
   EXPECT_TRUE(files_.OnClipboardOffer(kOtherView, one));
 }
 
@@ -352,6 +352,8 @@ TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
   EXPECT_EQ(answers_.count, 1);
   EXPECT_FALSE(answers_.last);
   Write(kView, ClipboardBuffer::kCopyPaste, Text("late"));
+  EXPECT_FALSE(files_.OnClipboardWrite(kView, {}, Text("late"), {}))
+      << "it began before the end";
   EXPECT_FALSE(files_.WriteClipboard(kPerson, Text("late")));
   files_.OnAnswered(kView, kMenuRefused);
   EXPECT_TRUE(files_.ReadClipboard(kPerson).contents->formats.empty());
@@ -388,13 +390,21 @@ TEST_F(SessionFilesTest, TellsOfPrivateThingsInTheirOwnPeriod) {
   EXPECT_EQ(notices_.back().period, 2u);
 }
 
-TEST_F(SessionFilesTest, ACopyIsFromThePeriodInWhichItBegan) {
-  const ClipboardOffer offer = OfferOf(ClipboardBuffer::kCopyPaste, Text("x"));
-  EXPECT_EQ(files_.OnClipboardOffer(kView, offer), 0u);
-  period_ = 1;
-  EXPECT_EQ(files_.OnClipboardOffer(kView, offer), 1u);
-  files_.OnClipboardWrite(kView, offer, Text("x"), 0);
-  EXPECT_TRUE(files_.ReadClipboard(kPerson).is_private);
+TEST_F(SessionFilesTest, TakesACopyOnlyInThePeriodInWhichItBegan) {
+  ClipboardOffer offer = OfferOf(ClipboardBuffer::kCopyPaste, Text("late"));
+  offer.size = kClipboardLimit;
+  for (const uint64_t later : {1, 2, 3}) {
+    period_ = 0;
+    Write(kView, ClipboardBuffer::kCopyPaste, Text("early"));
+    const auto start = files_.OnClipboardOffer(kView, offer);
+    ASSERT_TRUE(start) << "what came too late takes no room";
+    notices_.clear();
+    period_ = later;
+    EXPECT_FALSE(files_.OnClipboardWrite(kView, offer, Text("late"), *start));
+    EXPECT_EQ(files_.ReadClipboard(kPerson).contents->formats,
+              Text("early").formats);
+    EXPECT_TRUE(notices_.empty());
+  }
 }
 
 TEST_F(SessionFilesTest, EachTabHasThePrivateClipboardOnlyForAPerson) {

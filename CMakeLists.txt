@@ -73,6 +73,7 @@ add_library(t1000_core STATIC
   src/api/viewer_files.cc
   src/api/viewer_link.cc
   src/api/websocket_server.cc
+  src/commands/acting.cc
   src/commands/base64.cc
   src/commands/command.cc
   src/commands/event_bus.cc

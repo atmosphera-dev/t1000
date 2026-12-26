@@ -186,8 +186,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protected`, and if that is `false`, `why_unprotected` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
+| `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
@@ -227,8 +228,8 @@ of `tab`, `state`, `title` and `url`: the address that somebody last asked for w
 or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
 For an agent, an address from under a blindfold is left out, also when that is over. A
 `state` is `starting`, `open` or `closing`.
-`protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
-`limits`, which describe how the session is locked in.
+A session is `protected` if it cannot write to the files of this machine. The texts of
+`session.protection` describe in full how it is locked in and what is not covered.
 
 `popup` is a handle as well, from the event `popup.offered`. `download` and `picker` are
 numbers in their session, from the events `download.started` and `filepicker.opened`.
@@ -294,13 +295,13 @@ pages; these have no `number`. Agents get what is left.
 What a session keeps from under a blindfold stays hidden from agents when that is over:
 addresses, downloads, file pickers and popups. An event about a call by a person who gets
 such a thing has `hidden` instead of the result for them. The clipboard is emptied when the
-blindfold ends, if its content was copied under it. A person who still needs the text
-copies it again.
+blindfold ends, if its content was copied under it. A copy that is still under way when a
+blindfold begins or ends is lost. A person who still needs the text copies it again.
 
 While the blindfold is on, a page gets such content only for a person: the last input of
-its tab must be a person's, and no agent may have acted on the tab since the copy. To all
-other pages the clipboard is empty. A person who wants to paste there copies it again. An
-agent can still paste what it has written itself with `clipboard.write`.
+its tab must be a person's, and no agent may have acted on the tab since the copy began.
+To all other pages the clipboard is empty. A person who wants to paste there copies it
+again. An agent can still paste what it has written itself with `clipboard.write`.
 
 T1000 believes a client that says it is a person. So do not give the API's token, or
 the account that T1000 runs as, to an agent that must not see what a blindfold hides.
@@ -420,7 +421,9 @@ A session does not end for lack of use while somebody watches one of its tabs.
 
 ## A person's input
 
-These messages pass on what a person does with a mouse and a keyboard. They are meant for
+These messages pass on what a person does with a mouse and a keyboard, so only clients of
+the kind `person` can send them. Agents get `only-people`: they have `page.act`,
+`page.click`, `page.type` and the other commands of `page.`. The messages are meant for
 the tab the person is looking at, so all of them have its `subscription`. Leave out the
 `id`: a moving mouse then costs one short message for each step, and nothing comes back.
 
@@ -473,7 +476,8 @@ What still waited is then dropped too, and held keys and buttons are let go of: 
 many messages that were. With the code `page-changed` it is only this one that is lost: the
 input behind it goes on to the new page, and what is held stays down, unless it was the
 release of a key or a button that was lost. The codes are those of `page.click` below, and
-`helping` for an agent while a person helps.
+`blindfold-changed` for an `input.paste`: a blindfold was turned on or off after T1000 got
+the text and before the page could have it. The text is then nowhere; paste it again.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
@@ -546,7 +550,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
-| `pictures.*`, `input.*` | `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
+| `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |

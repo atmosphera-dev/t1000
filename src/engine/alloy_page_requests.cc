@@ -604,8 +604,8 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
   void TakeClipboard(const CefRefPtr<AlloyGuestClipboardRequest>& request) {
     link_.Post([link = link_, view = view_, request,
                 offer = OfferOf(*request)](PageRequests& requests) {
-      if (const auto began = requests.OnClipboardOffer(view, offer)) {
-        FetchClipboard(link, view, request, offer, *began);
+      if (const auto start = requests.OnClipboardOffer(view, offer)) {
+        FetchClipboard(link, view, request, offer, *start);
       } else {
         request->Deny();
       }
@@ -617,20 +617,22 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
       EngineViewId view,
       const CefRefPtr<AlloyGuestClipboardRequest>& request,
       const ClipboardOffer& offer,
-      uint64_t began) {
+      const CopyStart& start) {
     std::make_shared<ClipboardWrite>(
         request,
         [link, view, request, offer,
-         began](std::optional<ClipboardContents> contents) {
-          link.Post([view, request, offer, began,
+         start](std::optional<ClipboardContents> contents) {
+          link.Post([view, request, offer, start,
                      contents = std::move(contents)](PageRequests& requests) {
             if (!contents) {
               requests.OnClipboardLost(offer);
               request->Deny();
-              return;
+            } else if (requests.OnClipboardWrite(view, offer, *contents,
+                                                 start)) {
+              request->CompleteWrite(kSource, NowUs());
+            } else {
+              request->Deny();
             }
-            requests.OnClipboardWrite(view, offer, *contents, began);
-            request->CompleteWrite(kSource, NowUs());
           });
         })
         ->ReadNext();

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/acting.h"
 #include "commands/base64.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -181,16 +182,18 @@ CommandDefinition ResizeCommand(const SessionServices& services) {
                                  {"scale", std::move(scale)}},
                                 {"tab", "width", "height"});
   command.page_use = PageUse::kAct;
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 const CommandDone& reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     ViewSize size;
     size.width = call.parameters["width"];
     size.height = call.parameters["height"];
     size.scale = call.parameters.value("scale", 1);
-    manager->ResizeTab(call.parameters["tab"], size,
-                       [reply](const ResizeTabResult& resized) {
-                         reply(DescribeResize(resized));
-                       });
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], size, reply](SessionActions& actions) {
+          actions.ResizeTab(tab, size, [reply](const ResizeTabResult& resized) {
+            reply(DescribeResize(resized));
+          });
+        });
   };
   return command;
 }

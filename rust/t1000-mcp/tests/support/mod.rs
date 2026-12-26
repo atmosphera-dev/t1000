@@ -51,7 +51,12 @@ pub struct Pages {
 
 impl Pages {
     pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self::start_at(0).await
+    }
+
+    /// 0 is any free port.
+    pub async fn start_at(port: u16) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let held = Arc::new(Notify::new());
         let notify = held.clone();
@@ -61,6 +66,12 @@ impl Pages {
             }
         });
         Self { port, held }
+    }
+
+    /// A port where nobody listens for now.
+    pub async fn free_port() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
     }
 
     pub fn url(&self, path: &str) -> String {

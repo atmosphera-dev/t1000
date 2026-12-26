@@ -534,6 +534,8 @@ class Writer {
     }
   }
 
+  // The hints name the parameters of page.read, in quotes, so that a test can
+  // find them.
   std::string Finish(size_t too_deep) && {
     std::string text = std::move(text_);
     auto note = [&text, first = true](const std::string& line) mutable {
@@ -542,18 +544,18 @@ class Writer {
     };
     if (lines_cut_ > 0) {
       note(Lines(lines_cut_, "line") +
-           " cut here. Raise max_characters, or take a snapshot of one "
-           "element by passing its reference as root.");
+           " cut here. Read the page with a larger \"characters\", or one "
+           "element with its reference as \"ref\".");
     }
     if (below_depth_ > 0) {
       note(Lines(below_depth_, "line") +
-           " nested deeper left out. Raise max_depth, or take a snapshot of "
-           "one element by passing its reference as root.");
+           " nested deeper left out. Read the page with a larger \"depth\", "
+           "or one element with its reference as \"ref\".");
     }
     if (long_cut_) {
       note(
-          "Long names or values are cut. Take a snapshot of the element to see "
-          "all of it, by passing its reference as root.");
+          "Long names or values are cut. Read the element with its reference "
+          "as \"ref\" to see all of it.");
     }
     if (too_deep > 0) {
       note("The page nests elements too deep to show them all.");
