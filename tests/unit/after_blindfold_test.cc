@@ -71,9 +71,10 @@ class AfterBlindfoldTest : public SessionCommandTest {
             ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste) {
     ClipboardOffer offer = Offer(text);
     offer.buffer = buffer;
-    const auto began = Page()->OnClipboardOffer(1, offer);
-    ASSERT_TRUE(began);
-    Page()->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""}, *began);
+    const auto start = Page()->OnClipboardOffer(1, offer);
+    ASSERT_TRUE(start);
+    EXPECT_TRUE(Page()->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""},
+                                         *start));
     Run();
   }
 
@@ -211,13 +212,13 @@ TEST_P(ClipboardAfterBlindfoldTest, KeepsWhatWasCopiedBefore) {
 
 TEST_P(ClipboardAfterBlindfoldTest, DoesNotTakeWhatWasStillOnItsWay) {
   TurnOn();
-  const auto began = Page()->OnClipboardOffer(1, Offer(kSecret));
-  ASSERT_TRUE(began);
+  const auto start = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(start);
   TurnOff();
   // A new one overtakes it.
   Copy("after");
-  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""},
-                           *began);
+  EXPECT_FALSE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *start));
   Run();
   EXPECT_EQ(Pasted(), "after");
   EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "after");
@@ -235,6 +236,60 @@ INSTANTIATE_TEST_SUITE_P(
                false,
                {{"help.give-back", kPerson}}}),
     [](const testing::TestParamInfo<WayOut>& one) { return one.param.name; });
+
+// A page may ask for it at any moment, also right behind the change.
+TEST_F(AfterBlindfoldTest, ThePrivateClipboardIsGoneInTheSameTask) {
+  Sharing& sharing = *services.sharing;
+  const auto copy = [this] {
+    Copy(kSecret);
+    Press(kPerson);
+    EXPECT_EQ(Pasted(), kSecret);
+  };
+  sharing.TurnBlindfoldOn(kPerson, session_);
+  copy();
+  sharing.TurnBlindfoldOff(kPerson, session_);
+  EXPECT_EQ(Pasted(), "");
+
+  sharing.AskForHelp(kAgent, session_, "Log in.");
+  sharing.TakeHelp(kPerson, session_);
+  sharing.TurnBlindfoldOn(kAgent, session_);
+  copy();
+  sharing.GiveBack(kPerson, session_);
+  EXPECT_EQ(Pasted(), "");
+}
+
+TEST_F(AfterBlindfoldTest, ACopyIsOnlyForTheBlindfoldInWhichItBegan) {
+  Blindfold(true, kPerson);
+  const auto first = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(first);
+  Blindfold(false, kPerson);
+  Blindfold(true, kPerson);
+  Press(kPerson);
+  Copy("of the next person");
+  const size_t before = people_heard_.size();
+  EXPECT_FALSE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *first));
+  Run();
+  EXPECT_EQ(Pasted(), "of the next person");
+  EXPECT_EQ(people_heard_.size(), before);
+}
+
+TEST_F(AfterBlindfoldTest, WhatAnAgentDoesDuringACopyCounts) {
+  Blindfold(true);
+  Press(kPerson);
+  const auto start = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(start);
+  Press(kAgent);
+  Press(kPerson);
+  EXPECT_TRUE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *start));
+  EXPECT_EQ(Pasted(), "") << "the page may still read it for the agent";
+  Copy(kSecret);
+  EXPECT_EQ(Pasted(), kSecret);
+  // A page also hears of a new size, and can read the clipboard then.
+  Ask("tab.resize", {{"tab", tab_}, {"width", 300}, {"height", 200}});
+  EXPECT_EQ(Pasted(), "");
+}
 
 TEST_F(AfterBlindfoldTest, OnlyAPersonPastesWhatWasCopiedUnderIt) {
   Copy("open");
@@ -309,8 +364,8 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearWhatWasCopied) {
   const auto late = Page()->OnClipboardOffer(1, Offer(kSecret));
   ASSERT_TRUE(late);
   Blindfold(false);
-  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""},
-                           *late);
+  EXPECT_FALSE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *late));
   Run();
   const std::string all = AllForAgents(before);
   EXPECT_FALSE(Has(all, kSecret)) << all;

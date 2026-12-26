@@ -40,8 +40,9 @@ Most clients read a JSON file like this one:
 
 Start T1000 with `t1000 serve` as the same user. The program finds it by the
 file `$XDG_RUNTIME_DIR/t1000/mcp.json`, or `/run/user/UID/t1000/mcp.json` if the
-client does not pass that variable on. T1000 can be started later or restarted
-at any time; the next request finds it.
+client does not pass that variable on. T1000 can be restarted at any time; the
+next request finds it. Start it before the client, though: most clients give up on
+a server that has failed at their start, until you tell them to connect again.
 
 For a service elsewhere, give its address and a file with the access token:
 

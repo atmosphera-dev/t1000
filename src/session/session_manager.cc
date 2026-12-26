@@ -64,6 +64,13 @@ struct Aftermath {
   std::optional<TaskQueue::TaskId> timer;
 };
 
+struct Request {
+  NavigationDone done;
+  std::string url;
+  bool over_error_page = false;
+  bool sent_again = false;
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -73,8 +80,9 @@ struct Tab {
   OpenTabDone opened;  // Set while the tab is starting.
   // Those not completed yet, in the order they were asked for.
   std::vector<std::pair<ViewSize, ResizeDone>> resizes;
-  std::map<uint64_t, NavigationDone> requests;  // Those not completed yet.
+  std::map<uint64_t, Request> requests;  // Those not completed yet.
   uint64_t latest_request = 0;
+  bool shows_error = false;  // The browser's own page about a failed load.
   uint64_t title_document = 0;
   uint64_t title_period = 0;  // In which the engine told it.
   std::string title;
@@ -178,7 +186,8 @@ NavigationResult Unfinished(NavigationOutcome outcome) {
 
 // Used on the core thread only, except NewId(). Completions and events are
 // posted, so none of them runs while this is changing.
-class SessionManager::State final : public std::enable_shared_from_this<State> {
+class SessionManager::State final : public SessionActions,
+                                    public std::enable_shared_from_this<State> {
  public:
   State(std::shared_ptr<TaskQueue> core,
         std::shared_ptr<Engine> engine,
@@ -267,7 +276,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void AcceptPopup(const std::string& handle,
                    const TabOptions& options,
-                   OpenTabDone done) {
+                   OpenTabDone done) override {
     const auto found = popups_.find(handle);
     if (found == popups_.end()) {
       return RefuseTab(ended_.contains(handle) ? OpenTabError::kClosed
@@ -290,7 +299,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
              });
   }
 
-  void RefusePopup(const std::string& handle, const CloseDone& done) {
+  void RefusePopup(const std::string& handle, const CloseDone& done) override {
     const auto found = popups_.find(handle);
     if (found == popups_.end()) {
       return Report(done, CloseResult{ended_.contains(handle), false});
@@ -305,7 +314,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void ResizeTab(const std::string& handle,
                  const ViewSize& size,
-                 ResizeDone done) {
+                 ResizeDone done) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, ResizeTabResult{ended_.contains(handle)
@@ -327,7 +336,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
 
   void GoToUrl(const std::string& handle,
                const std::string& url,
-               NavigationDone done) {
+               NavigationDone done) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, Unfinished(ended_.contains(handle)
@@ -345,28 +354,31 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
       return Report(done, Unfinished(NavigationOutcome::kRejected));
     }
     tab->latest_request = request;
-    tab->requests[request] = std::move(done);
+    tab->requests[request] = {std::move(done), url, tab->shows_error};
     tab->url = url;
     tab->url_period = PeriodOf(session->handle);
     AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
                  tab->url_period);
   }
 
-  void AgentActed(const std::string& handle) {
+  void AgentActs(const std::string& handle) override {
     const auto [session, tab] = FindTab(handle);
     if (tab) {
       session->files->OnActed(tab->view, false);
     }
   }
 
-  void GetFiles(const std::string& handle, const FilesDone& done) {
+  std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
     Session* const session = FindSession(handle);
-    std::shared_ptr<SessionFiles> files;
-    if (session && session->state == LifeState::kOpen) {
-      session->last_use = core_->Now();
-      files = session->files;
+    if (!session || session->state != LifeState::kOpen) {
+      return nullptr;
     }
-    Report(done, std::move(files));
+    session->last_use = core_->Now();
+    return session->files;
+  }
+
+  void GetFiles(const std::string& handle, const FilesDone& done) {
+    Report(done, FilesOf(handle));
   }
 
   void EmptyPrivateClipboard(const std::string& handle) {
@@ -448,7 +460,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void SendInput(const std::string& handle,
                  const std::string& caller,
                  const TabInput& input,
-                 const InputDone& done) {
+                 const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
@@ -461,7 +473,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void ActOnElement(const std::string& handle,
                     const std::string& caller,
                     const ElementOperation& operation,
-                    const InputDone& done) {
+                    const InputDone& done) override {
     if (!IsInputText(operation.value)) {
       return Report(done, InputResult{InputError::kBadInput,
                                       "the value is too long or not UTF-8"});
@@ -474,6 +486,12 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   void ReleaseInput(const std::string& handle, const std::string& caller) {
     if (Session* const session = FindSession(handle)) {
       session->input->ReleaseCaller(caller);
+    }
+  }
+
+  void ReleaseAllInput(const std::string& caller) {
+    for (auto& [handle, session] : sessions_) {
+      session.input->ReleaseCaller(caller);
     }
   }
 
@@ -1087,29 +1105,67 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     EndTab(session, tab);
   }
 
+  // For a request that was aborted without a document: it had not started yet,
+  // and nothing of it has left the browser. Some seconds after an error the
+  // browser loads the page again by itself, and that drops a request which
+  // comes at the same moment. Alloy 0.1.0 cannot turn that off. True if the
+  // request is on its way again.
+  bool SendAgain(Session& session, Tab& tab, uint64_t id) {
+    const auto found = tab.requests.find(id);
+    if (found == tab.requests.end() || id < tab.latest_request ||
+        !found->second.over_error_page || found->second.sent_again) {
+      return false;
+    }
+    const uint64_t next = session.engine->Navigate(tab.view, found->second.url);
+    if (next == 0) {
+      return false;
+    }
+    Request request = std::move(found->second);
+    tab.requests.erase(found);
+    request.sent_again = true;
+    if (tab.aftermath && id <= tab.aftermath->last_request) {
+      tab.aftermath->last_request = next;  // Still what was asked for then.
+    }
+    tab.latest_request = next;
+    tab.requests[next] = std::move(request);
+    return true;
+  }
+
   void RequestCompleted(Session& session,
                         Tab& tab,
                         uint64_t request,
                         uint64_t document,
                         int status) {
+    if (status == kNavigationAborted) {
+      if (document == 0 && SendAgain(session, tab, request)) {
+        return;
+      }
+      tab.page.NavigationEndedAs(document);
+    } else {
+      tab.shows_error = status < 0 && status != kNavigationCrashed;
+    }
     if (status >= 0) {
       tab.loaded_document = std::max(tab.loaded_document, document);
       session.input->Changed(tab.view);
       WatchForSilence(session, tab);
     }
+    const bool is_told =
+        status != kNavigationAborted && tab.state == LifeState::kOpen;
+    const uint64_t load = is_told ? NewId() : 0;
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
+      result.load = load;
       result.outcome = ChooseOutcome(status, request < tab.latest_request);
       result.status = status;
       result.document = document;
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
       }
-      Report(found->second, std::move(result));
+      Report(found->second.done, std::move(result));
       tab.requests.erase(found);
     }
-    if (status != kNavigationAborted && tab.state == LifeState::kOpen) {
+    if (is_told) {
       SessionEvent event;
       event.kind = status == kNavigationCrashed
                        ? SessionEvent::Kind::kTabCrashed
@@ -1121,6 +1177,7 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
           tab.aftermath && request > tab.aftermath->last_request;
       event.period =
           is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
+      event.load = load;
       Post(std::move(event));
     }
     if (status != kNavigationCrashed) {
@@ -1450,8 +1507,13 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
   // Whether the title is that of the page we would tell about, not of one
   // before.
   static bool HasTitle(const Tab& tab) {
-    return tab.title_document ==
-           std::max(tab.page.document(), tab.loaded_document);
+    const uint64_t document =
+        std::max(tab.page.document(), tab.loaded_document);
+    // The engine does not tell the title again when the page only gets another
+    // number.
+    return tab.title_document == document ||
+           (IsPageHere(tab) && tab.title_document < document &&
+            tab.title_document >= tab.page.first_document());
   }
 
   // The root of the page, or nothing if only a page before it is here.
@@ -1646,8 +1708,8 @@ class SessionManager::State final : public std::enable_shared_from_this<State> {
     if (tab.opened) {
       RefuseTab(open, std::exchange(tab.opened, nullptr));
     }
-    for (const auto& [request, done] : std::exchange(tab.requests, {})) {
-      Report(done, Unfinished(navigation));
+    for (const auto& [id, request] : std::exchange(tab.requests, {})) {
+      Report(request.done, Unfinished(navigation));
     }
     StopTimer(tab.silence_timer);
     LeaveAftermath(tab);
@@ -1993,8 +2055,8 @@ void SessionManager::GoToUrl(const std::string& tab,
   });
 }
 
-void SessionManager::AgentActed(const std::string& tab) {
-  core_->Post([state = state_, tab] { state->AgentActed(tab); });
+void SessionManager::Do(std::function<void(SessionActions&)> work) {
+  core_->Post([state = state_, work = std::move(work)] { work(*state); });
 }
 
 void SessionManager::GetFiles(const std::string& session, FilesDone done) {
@@ -2008,8 +2070,7 @@ void SessionManager::BlindfoldEnded(const std::string& session) {
 }
 
 void SessionManager::EmptyPrivateClipboard(const std::string& session) {
-  core_->Post(
-      [state = state_, session] { state->EmptyPrivateClipboard(session); });
+  state_->EmptyPrivateClipboard(session);
 }
 
 void SessionManager::ReadPage(const std::string& tab,
@@ -2074,10 +2135,12 @@ void SessionManager::ActOnElement(const std::string& tab,
 
 void SessionManager::ExcludeInput(
     const std::string& session,
-    std::function<bool(const std::string&)> excluded) {
-  core_->Post([state = state_, session, excluded = std::move(excluded)] {
-    state->ExcludeInput(session, excluded);
-  });
+    const std::function<bool(const std::string&)>& excluded) {
+  state_->ExcludeInput(session, excluded);
+}
+
+void SessionManager::ReleaseAllInput(const std::string& caller) {
+  state_->ReleaseAllInput(caller);
 }
 
 void SessionManager::ReleaseInput(const std::string& session,

@@ -38,9 +38,15 @@ class PageTree {
   Outcome Apply(PageUpdate update);
   // The engine lost an update.
   void MarkStale() { stale_ = true; }
+  // A navigation has ended without a page, like one that leads to a download.
+  // The page that was there goes on then, and the engine gives it this number.
+  void NavigationEndedAs(uint64_t document) { without_page_ = document; }
 
   bool stale() const { return stale_; }
   uint64_t document() const { return document_; }
+  // The number the page had when it was first described. See
+  // NavigationEndedAs(). That of the page before while there is no root yet.
+  uint64_t first_document() const { return first_document_; }
   uint64_t geometry() const { return geometry_; }
   // Grows with every update that changes the page.
   uint64_t sequence() const { return sequence_; }
@@ -81,9 +87,15 @@ class PageTree {
   static std::optional<std::map<std::string, Host>> FindHosts(
       const Frames& frames);
 
+  void FindFirstDocument();
+
   bool stale_ = false;
   uint64_t sequence_ = 0;
   uint64_t document_ = 0;
+  uint64_t first_document_ = 0;
+  uint64_t numbered_ = 0;  // The last document that had a root.
+  uint64_t without_page_ = 0;
+  std::pair<std::string, int32_t> root_;  // The last one: its frame and node.
   uint64_t geometry_ = 0;
   std::string main_frame_;
   bool focused_ = false;

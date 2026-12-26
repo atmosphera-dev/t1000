@@ -5,8 +5,10 @@
 // calls any command for the person Ann, and "person.heard" returns all events
 // that plugins have heard so far.
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -40,7 +42,17 @@ class PersonPlugin final : public t1000::plugin::Plugin {
   }
 
   void OnEvent(std::string_view name, std::string_view json) override {
-    heard_.push_back({{"name", name}, {"data", Json::parse(json)}});
+    Json data = Json::parse(json);
+    // An answer with all events must not become one of them.
+    if (name == "call.started" && data["command"] == "person.heard") {
+      own_calls_.insert(data["call"].get<uint64_t>());
+      return;
+    }
+    if (name == "call.finished" &&
+        own_calls_.erase(data["call"].get<uint64_t>()) > 0) {
+      return;
+    }
+    heard_.push_back({{"name", name}, {"data", std::move(data)}});
   }
 
   void OnCommand(uint64_t call,
@@ -66,6 +78,7 @@ class PersonPlugin final : public t1000::plugin::Plugin {
  private:
   const Host host_;
   Json heard_ = Json::array();
+  std::set<uint64_t> own_calls_;  // Of "person.heard".
 };
 
 }  // namespace

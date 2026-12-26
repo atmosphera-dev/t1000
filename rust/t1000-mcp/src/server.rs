@@ -41,6 +41,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    clients::Clients,
     core::{CommandError, Core, run},
     result::{describe_error, describe_result},
     settings::Settings,
@@ -154,6 +155,7 @@ fn router(
     let agent_side = AgentSide(Arc::new(Shared {
         core: Box::new(core),
         tools: Mutex::default(),
+        clients: Clients::default(),
     }));
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -211,6 +213,7 @@ struct Shared {
     /// As of the last `command.list`. Commands never change or go away, so only a
     /// tool that is not in here is worth another look.
     tools: Mutex<Arc<Tools>>,
+    clients: Clients,
 }
 
 impl Shared {
@@ -292,7 +295,7 @@ impl ServerHandler for AgentSide {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let caller = caller_of(&context);
+        let caller = caller_of(&context, &self.0.clients);
         tokio::select! {
             response = self.0.call(&caller, request) => response,
             // The agent does not wait any more, so nobody reads this.
@@ -304,17 +307,18 @@ impl ServerHandler for AgentSide {
 /// Since 2026-07-28 every request names the client. Older clients say it only in
 /// `initialize`, and the requests after that show no more than their `User-Agent`.
 /// `t1000-mcp-stdio` puts the client's name there.
-fn caller_of(context: &RequestContext<RoleServer>) -> Caller {
+fn caller_of(context: &RequestContext<RoleServer>, clients: &Clients) -> Caller {
     let client = context.meta.client_info().map(|client| client.name);
     let headers = context
         .extensions
         .get::<Parts>()
         .map(|parts| &parts.headers);
+    let name = client
+        .or_else(|| headers.and_then(user_agent_name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "mcp-client".to_owned());
     Caller {
-        label: client
-            .or_else(|| headers.and_then(user_agent_name))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "mcp-client".to_owned()),
+        label: clients.label(name, headers),
         kind: CallerKind::Agent,
     }
 }

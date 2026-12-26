@@ -4,7 +4,6 @@
 
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "session/journal_feed.h"
 
@@ -44,13 +43,7 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
 void LetGoOf(const SessionServices& services, const Caller& caller) {
   services.sharing->CallerGone(caller);
   services.told->Forget(caller);
-  services.manager->ListSessions(
-      [manager = services.manager,
-       name = InputCaller(caller)](const std::vector<SessionInfo>& sessions) {
-        for (const SessionInfo& session : sessions) {
-          manager->ReleaseInput(session.session, name);
-        }
-      });
+  services.manager->ReleaseAllInput(InputCaller(caller));
 }
 
 }  // namespace t1000

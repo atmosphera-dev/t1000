@@ -7,6 +7,8 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "commands/base64.h"
 #include "session/page_settled.h"
@@ -65,6 +67,29 @@ TEST_F(PageCommandsTest, ReadsThePage) {
   ASSERT_EQ(cut.code(), "");
   const std::string start = TextOf(cut);
   EXPECT_EQ(start.find("Buy"), std::string::npos) << start;
+}
+
+TEST_F(PageCommandsTest, SaysWithWhichParametersToSeeMore) {
+  Load("Shop",
+       {Make(2, "list", "", {Make(3, "listItem", "", {Make(4, "link", "a")})}),
+        Make(5, "button", std::string(5000, 'x')), Make(6, "button", "Buy")});
+  Json schema;
+  for (const auto& command : registry_->List()) {
+    if (command->name == "page.read") {
+      schema = command->schema["properties"];
+    }
+  }
+  const std::vector<std::pair<Json, std::string>> cuts = {
+      {{{"characters", 100}}, "characters"},
+      {{{"depth", 1}}, "depth"},
+      {Json::object(), "ref"}};
+  for (const auto& [parameters, name] : cuts) {
+    const std::string page = TextOf(Ask("page.read", InTab(parameters)));
+    // The hints are the last lines, after an empty one.
+    const std::string hints = page.substr(page.rfind("\n\n"));
+    EXPECT_NE(hints.find("\"" + name + "\""), std::string::npos) << hints;
+    EXPECT_TRUE(schema.contains(name));
+  }
 }
 
 TEST_F(PageCommandsTest, SaysWhichReferenceIsWrong) {

@@ -142,6 +142,22 @@ TEST_F(LateNewsTest, KeepsLateLoadsPrivate) {
   ExpectPrivate("page.failed");
 }
 
+// The error page has dropped it, so it goes out once more, after the lift. It
+// is still what the person asked for under the blindfold.
+TEST_F(LateNewsTest, KeepsALoadPrivateThatIsAskedForAgain) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://off/"}});
+  Engine().OnNavigationComplete(1, ++request_, ++document_, -105);
+  Run();
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://bank/"}});
+  Lift();
+  Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+  Run();
+  EXPECT_EQ(engine->sessions[0]->calls.back(), "go http://bank/");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
+  Run();
+  ExpectPrivate("204");
+}
+
 TEST_F(LateNewsTest, KeepsLateFilesPrivate) {
   Lift();
   EXPECT_TRUE(Page()->OnDownload(1, "d", {kSecret, "text/plain", "http://a/"}));

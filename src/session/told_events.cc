@@ -20,12 +20,17 @@ void ToldEvents::Act(const Caller& caller, const std::string& session) {
 
 JournalPage ToldEvents::TakeNew(const Caller& caller,
                                 const std::string& session) {
-  Position& position = Find(caller, session);
+  const auto found = positions_.find(KeyOf(caller, session));
+  if (found == positions_.end()) {
+    return {};  // It has left, and this is for a late answer.
+  }
+  Position& position = found->second;
   JournalPage page = sharing_->ReadJournal(caller, session, position.told);
   std::erase_if(page.entries, [&position](const JournalEntry& entry) {
     return entry.event.always_visible && entry.number <= position.told_visible;
   });
   position.told_visible = page.last;
+  position.told += page.dropped;  // The oldest ones, which are gone for good.
   if (page.withheld == 0) {
     position.told = page.last;
   }
