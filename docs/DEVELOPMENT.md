@@ -18,7 +18,7 @@ sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
   libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 ```
 
-The tests of the viewer also need Node.js 20 or newer (Debian: `nodejs`) and
+The tests of the viewer also need Node.js 20.11 or newer (Debian: `nodejs`) and
 Chromium or Chrome. Without them CMake says so and leaves these tests out.
 
 ## Build

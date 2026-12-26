@@ -101,8 +101,9 @@ class ViewerPageTest(ViewerTestCase):
         self.wait("viewer.state.sessions[0].help.isMine")
 
     def assert_no_errors(self):
-        self.assertEqual(self.browser.errors, [])
+        # Asking brings the errors that are still on their way.
         self.assertEqual(self.browser.run("viewer.failures"), [])
+        self.assertEqual(self.browser.errors, [])
 
     def test_a_person_helps(self):
         service = self.serve_viewer()

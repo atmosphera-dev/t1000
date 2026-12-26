@@ -172,7 +172,19 @@ add_test(NAME rust_cmake
 set_tests_properties(rust_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
 
 find_program(T1000_NODE NAMES node nodejs)
+# Older ones cannot set the clock as the tests do it.
+set(oldest_node 20.11)
 if(T1000_NODE)
+  execute_process(COMMAND "${T1000_NODE}" --version
+    OUTPUT_VARIABLE node_version OUTPUT_STRIP_TRAILING_WHITESPACE)
+  string(REGEX REPLACE "^v" "" node_version "${node_version}")
+endif()
+if(T1000_NODE AND node_version VERSION_GREATER_EQUAL oldest_node)
+  set(has_node TRUE)
+else()
+  set(has_node FALSE)
+endif()
+if(has_node)
   add_test(NAME viewer_modules
     COMMAND "${T1000_NODE}" --test
       viewer/address_test.mjs
@@ -185,8 +197,8 @@ if(T1000_NODE)
 endif()
 find_program(T1000_CHROMIUM
   NAMES chromium chromium-browser google-chrome google-chrome-stable)
-if(NOT T1000_NODE OR NOT T1000_CHROMIUM)
-  message(WARNING "Without Node.js and Chromium, some tests of the viewer are "
+if(NOT has_node OR NOT T1000_CHROMIUM)
+  message(WARNING "Without Node.js ${oldest_node} and Chromium, some tests of the viewer are "
     "left out. Set T1000_NODE and T1000_CHROMIUM to where they are.")
 endif()
 
