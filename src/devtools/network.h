@@ -93,6 +93,10 @@ class NetworkLog {
     double began_ms = 0;        // Since 1970.
     double ended_ms = 0;
     double began = 0;  // Seconds, on the clock of the tools.
+    // As the request and the answer had them themselves. See Chain.
+    Headers sent;
+    Headers received;
+    int status = 0;
   };
 
   // All with one ID of the tools: a request and where it was redirected to. The
@@ -103,9 +107,13 @@ class NetworkLog {
       Headers headers;
       int status = 0;
     };
-    std::vector<uint64_t> orders;
-    std::vector<std::optional<Extra>> sent;
-    std::vector<std::optional<Extra>> received;
+    struct Hop {
+      uint64_t order = 0;
+      bool has_no_extra = false;  // As far as is known.
+    };
+    std::vector<Hop> hops;
+    std::vector<Extra> sent;  // As they came.
+    std::vector<Extra> received;
   };
 
   Entry* Latest(const Json& parameters);
@@ -126,7 +134,7 @@ class NetworkLog {
 
   const Surroundings surroundings_;
   std::map<uint64_t, Entry> entries_;  // By order.
-  // By the ID of the tools. One without orders waits for its request.
+  // By the ID of the tools. One without hops waits for its request.
   std::map<std::string, Chain> chains_;
   uint64_t last_ = 0;
   uint64_t last_public_ = 0;

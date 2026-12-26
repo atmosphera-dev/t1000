@@ -116,18 +116,26 @@ TEST_F(ScriptTest, CutsWhatIsTooLong) {
 
 // One message may only have 64 MiB.
 TEST_F(ScriptTest, CutsErrorsThatAreTooLong) {
-  Show("");
+  Show("<script>const long='x'.repeat(70<<20)</script>");
   for (const char* script :
-       {"({toJSON() { throw 'x'.repeat(70 << 20); }})",
-        "throw 'x'.repeat(70 << 20)", "throw new Error('x'.repeat(70 << 20))",
-        "throw {a: 'x'.repeat(70 << 20)}"}) {
+       {"({toJSON() { throw long; }})", "throw long", "throw new Error(long)",
+        "throw {a: long}", "throw {a: long, toJSON() { return 1; }}",
+        "throw {toJSON() { throw long; }}",
+        "throw {get stack() { throw long; }}",
+        "throw {toJSON() { return undefined; }, toString() { throw long; }}",
+        "throw Object.assign(new Error('short'), {message: long, more: long})",
+        "const e = new Error('a'); e.stack = {toString() { throw long; }}; "
+        "throw e"}) {
     const RunScriptResult result = Run(script);
     EXPECT_TRUE(result.script.outcome == Outcome::kThrew ||
                 result.script.outcome == Outcome::kNotJson)
         << script << " " << static_cast<int>(result.script.outcome);
+    EXPECT_NE(result.script.error, "") << script;
     EXPECT_LT(result.script.error.size(), 5000u) << script;
-    EXPECT_NE(result.script.error.find("xxx"), std::string::npos) << script;
+    EXPECT_LT(result.script.stack.size(), 20000u) << script;
   }
+  EXPECT_EQ(Run("throw undefined").script.error, "undefined");
+  EXPECT_EQ(Run("throw {a: [1]}").script.error, "{\"a\":[1]}");
 }
 
 TEST_F(ScriptTest, SaysWhereAScriptFails) {

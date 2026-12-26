@@ -204,6 +204,34 @@ TEST_F(NetworkLogTest, GivesEachRedirectItsOwnHeaders) {
   EXPECT_EQ(requests[2].received.at("x"), "received 3");
 }
 
+TEST_F(NetworkLogTest, LateHeadersStillFindTheirRedirect) {
+  const auto extra = [this](const std::string& way, const std::string& value) {
+    log_.Hear("Network." + way + "ExtraInfo",
+              {{"requestId", "a"}, {"headers", {{"X", value}}}});
+  };
+  Send("a");
+  Send("a", "Script",
+       {{"redirectHasExtraInfo", true},
+        {"redirectResponse", {{"status", 301}}}});
+  // Without any itself, but nobody knows that yet.
+  extra("requestWillBeSent", "sent 1");
+  extra("requestWillBeSent", "sent 3");
+  Send("a", "Script",
+       {{"redirectHasExtraInfo", false},
+        {"redirectResponse", {{"status", 307}}}});
+  extra("responseReceived", "received 1");
+  extra("responseReceived", "received 3");
+  Respond("a");
+  const auto requests = log_.List({}).requests;
+  ASSERT_EQ(requests.size(), 3u);
+  EXPECT_EQ(requests[0].sent.at("x"), "sent 1");
+  EXPECT_EQ(requests[0].received.at("x"), "received 1");
+  EXPECT_EQ(requests[1].sent, (Headers{{"x-one", "1"}}));
+  EXPECT_EQ(requests[1].received, Headers());
+  EXPECT_EQ(requests[2].sent.at("x"), "sent 3");
+  EXPECT_EQ(requests[2].received.at("x"), "received 3");
+}
+
 // The browser does not give the answer to the page, but there was one.
 TEST_F(NetworkLogTest, KnowsTheStatusOfAnAnswerThatCorsForbids) {
   Send("a", "Fetch");

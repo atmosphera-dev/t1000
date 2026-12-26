@@ -573,14 +573,19 @@ class SessionManager::State final : public SessionActions,
     }
     const auto run = [this, self = shared_from_this(), tools = tab->tools,
                       order, handle, id, running] {
+      const auto [now, same] = FindTab(handle);
+      if (same && same->scripts_of_agents.contains(id) &&
+          IsNearPrivatePage(*now, *same)) {
+        EndScriptsOfAgents(*same, RunScriptResult::Error::kPrivatePage);
+      }
       if (!running->done) {
-        return;  // There is a blindfold by now.
+        return;  // It has been ended.
       }
       running->give_up = t1000::RunScript(
           core_, tools, order,
           [this, self, handle, id, running](const ScriptResult& script) {
-            if (Tab* const same = FindTab(handle).second) {
-              same->scripts_of_agents.erase(id);
+            if (Tab* const tab_now = FindTab(handle).second) {
+              tab_now->scripts_of_agents.erase(id);
             }
             RunScriptResult answer;
             answer.script = script;
@@ -594,16 +599,27 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // A script belongs to the time in which it was accepted.
-  void EndScriptsOfAgents(Tab& tab) {
+  // A script belongs to the time in which it was accepted, and to a page that
+  // agents may look into.
+  void EndScriptsOfAgents(Tab& tab, RunScriptResult::Error reason) {
     for (const auto& [id, running] : std::exchange(tab.scripts_of_agents, {})) {
       RunScriptResult result;
-      result.error = RunScriptResult::Error::kBlindfold;
+      result.error = reason;
       result.has_begun = !!running->give_up;
       if (running->give_up) {
         running->give_up();
       }
       Report(std::exchange(running->done, nullptr), result);
+    }
+  }
+
+  // See IsNearPrivatePage().
+  void BecomePrivate(Session& session, Tab& tab) {
+    tab.is_private = true;
+    for (auto& [view, other] : session.tabs) {
+      if (other.family == tab.family) {
+        EndScriptsOfAgents(other, RunScriptResult::Error::kPrivatePage);
+      }
     }
   }
 
@@ -637,7 +653,7 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       session->blindfolds.Begin(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
-        EndScriptsOfAgents(tab);
+        EndScriptsOfAgents(tab, RunScriptResult::Error::kBlindfold);
         if (tab.state != LifeState::kClosing) {
           tab.history->Begin(tab.tools);
           // They will hear of the blindfold instead.
@@ -2113,7 +2129,7 @@ class SessionManager::State final : public SessionActions,
     ToolsListener listener;
     listener.event = [this, in_tab](const std::string& method,
                                     const Json& parameters) {
-      in_tab([&](const Session& now, Tab& same) {
+      in_tab([&](Session& now, Tab& same) {
         if (const auto dialog = same.dialogs.Hear(method, parameters)) {
           TellOfDialog(now, same, *dialog);
         }
@@ -2214,7 +2230,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   // An event of the tools tells that a frame has another document.
-  void PageLoadedAnew(const Session& session, Tab& tab, const Json& event) {
+  void PageLoadedAnew(Session& session, Tab& tab, const Json& event) {
     const Json::json_pointer parent("/frame/parentId");
     if (event.contains(parent)) {
       return;
@@ -2224,7 +2240,7 @@ class SessionManager::State final : public SessionActions,
     // One that the browser had kept may have seen a blindfold.
     const bool was_kept = event.value("type", "") == "BackForwardCacheRestore";
     if (was_kept && PeriodOf(session.handle) > 0) {
-      tab.is_private = true;
+      BecomePrivate(session, tab);
     } else if (!was_kept && !is_late) {
       tab.is_private = false;
     }
@@ -2334,7 +2350,7 @@ class SessionManager::State final : public SessionActions,
     if (tab.state == LifeState::kClosing || is_empty) {
       return;
     }
-    tab.is_private = true;
+    BecomePrivate(session, tab);
     Aftermath& after = tab.aftermath.emplace();
     after.number = NewId();
     after.lifted = core_->Now();

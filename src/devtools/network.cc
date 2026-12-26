@@ -123,8 +123,9 @@ void NetworkLog::Hear(const std::string& method, const Json& parameters) {
     HearResponse(*entry, ObjectOf(parameters, "response"));
   } else if (method == "Network.webSocketWillSendHandshakeRequest") {
     TakeStart(*entry, parameters);
-    entry->request.sent =
+    entry->sent =
         ReadHeaders(ObjectOf(ObjectOf(parameters, "request"), "headers"));
+    Spread(chains_[entry->request.tools_id]);
   } else if (method == "Network.requestServedFromCache") {
     entry->request.from_cache = true;
   } else if (method == "Network.loadingFinished" ||
@@ -177,9 +178,9 @@ std::optional<NetworkRequest> NetworkLog::Find(const std::string& handle,
 
 NetworkLog::Entry* NetworkLog::Latest(const Json& parameters) {
   const auto chain = chains_.find(TextOf(parameters, "requestId"));
-  return chain == chains_.end() || chain->second.orders.empty()
+  return chain == chains_.end() || chain->second.hops.empty()
              ? nullptr
-             : FindEntry(chain->second.orders.back());
+             : FindEntry(chain->second.hops.back().order);
 }
 
 NetworkLog::Entry* NetworkLog::FindEntry(uint64_t order) {
@@ -204,20 +205,22 @@ void NetworkLog::HearExtra(const Json& parameters, bool is_sent) {
 }
 
 void NetworkLog::Spread(const Chain& chain) {
-  for (size_t i = 0; i < chain.orders.size(); ++i) {
-    Entry* const entry = FindEntry(chain.orders[i]);
+  size_t next = 0;  // Of the extra headers.
+  for (const Chain::Hop& hop : chain.hops) {
+    const size_t place = hop.has_no_extra ? std::string::npos : next++;
+    Entry* const entry = FindEntry(hop.order);
     if (!entry) {
       continue;
     }
-    if (i < chain.sent.size() && chain.sent[i]) {
-      entry->request.sent = chain.sent[i]->headers;
-    }
-    if (i < chain.received.size() && chain.received[i]) {
-      entry->request.received = chain.received[i]->headers;
-      if (entry->request.status == 0) {
-        entry->request.status = chain.received[i]->status;
-      }
-    }
+    NetworkRequest& request = entry->request;
+    request.sent =
+        place < chain.sent.size() ? chain.sent[place].headers : entry->sent;
+    const bool has_received = place < chain.received.size();
+    request.received =
+        has_received ? chain.received[place].headers : entry->received;
+    request.status = entry->status == 0 && has_received
+                         ? chain.received[place].status
+                         : entry->status;
   }
 }
 
@@ -247,15 +250,9 @@ void NetworkLog::Begin(const Json& parameters) {
     HearResponse(*before, ObjectOf(parameters, "redirectResponse"));
     Complete(*before, parameters);
     before->request.is_redirect = true;
-    if (parameters.contains("redirectHasExtraInfo") &&
-        !FlagOf(parameters, "redirectHasExtraInfo")) {
-      Chain& chain = chains_[id];
-      const auto place = static_cast<long>(chain.orders.size()) - 1;
-      for (auto* const extras : {&chain.sent, &chain.received}) {
-        extras->resize(std::max(extras->size(), chain.orders.size() - 1));
-        extras->insert(extras->begin() + place, std::nullopt);
-      }
-    }
+    chains_[id].hops.back().has_no_extra =
+        parameters.contains("redirectHasExtraInfo") &&
+        !FlagOf(parameters, "redirectHasExtraInfo");
   }
   const Json sent = ObjectOf(parameters, "request");
   Entry entry;
@@ -269,7 +266,7 @@ void NetworkLog::Begin(const Json& parameters) {
   request.method = sent.empty() ? "GET" : TextOf(sent, "method");
   request.kind =
       sent.empty() ? "websocket" : KindOf(TextOf(parameters, "type"));
-  request.sent = ReadHeaders(ObjectOf(sent, "headers"));
+  entry.sent = ReadHeaders(ObjectOf(sent, "headers"));
   TakeStart(entry, parameters);
   entry.is_private =
       surroundings_.tells_private() ||
@@ -282,7 +279,7 @@ void NetworkLog::Begin(const Json& parameters) {
     request.handle = "r" + std::to_string(entry.public_order);
   }
   Chain& chain = chains_[id];
-  chain.orders.push_back(entry.order);
+  chain.hops.push_back({entry.order});
   entries_[entry.order] = std::move(entry);
   Spread(chain);
   if (entries_.size() > kMostRequests) {
@@ -301,8 +298,8 @@ void NetworkLog::TakeStart(Entry& entry, const Json& parameters) const {
 void NetworkLog::DropOldest() {
   const auto oldest = entries_.begin();
   const auto chain = chains_.find(oldest->second.request.tools_id);
-  if (chain != chains_.end() && !chain->second.orders.empty() &&
-      chain->second.orders.back() == oldest->first) {
+  if (chain != chains_.end() && !chain->second.hops.empty() &&
+      chain->second.hops.back().order == oldest->first) {
     chains_.erase(chain);
   }
   lost_ += oldest->second.is_private ? 0 : 1;
@@ -311,12 +308,11 @@ void NetworkLog::DropOldest() {
 
 void NetworkLog::HearResponse(Entry& entry, const Json& response) {
   NetworkRequest& request = entry.request;
-  request.status = static_cast<int>(NumberOf(response, "status"));
+  entry.status = static_cast<int>(NumberOf(response, "status"));
   request.type = TextOf(response, "mimeType");
   request.from_cache = request.from_cache || FlagOf(response, "fromDiskCache");
-  if (request.received.empty()) {
-    request.received = ReadHeaders(ObjectOf(response, "headers"));
-  }
+  entry.received = ReadHeaders(ObjectOf(response, "headers"));
+  Spread(chains_[request.tools_id]);
 }
 
 void NetworkLog::Complete(Entry& entry, const Json& parameters) {
@@ -354,10 +350,10 @@ void NetworkLog::PageLoaded(const Json& parameters) {
     return;
   }
   // The first of its redirects belongs to it as well.
-  for (const uint64_t order : document->second.orders) {
-    if (entries_.contains(order)) {
+  for (const Chain::Hop& hop : document->second.hops) {
+    if (entries_.contains(hop.order)) {
       has_whole_page_ = true;
-      page_start_ = order;
+      page_start_ = hop.order;
       return;
     }
   }
