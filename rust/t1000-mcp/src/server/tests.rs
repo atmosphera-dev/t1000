@@ -200,6 +200,12 @@ fn text(result: &CallToolResult) -> &str {
     &result.content[0].as_text().unwrap().text
 }
 
+/// What `test_echo` says about who called.
+fn caller_in(echo: &CallToolResult) -> &str {
+    let content = echo.structured_content.as_ref().unwrap();
+    content["caller"].as_str().unwrap()
+}
+
 #[test]
 fn clients_of_both_protocols_use_the_tools() {
     let fixture = Fixture::start();
@@ -216,7 +222,7 @@ fn clients_of_both_protocols_use_the_tools() {
             let result = call(&client, "test_echo").await.unwrap();
             assert_eq!(
                 result.structured_content,
-                Some(json!({"caller": "Agent One", "parameters": {"a": 1}}))
+                Some(json!({"caller": "Agent One #1", "parameters": {"a": 1}}))
             );
             let error = call(&client, "test_fail").await.unwrap();
             assert_eq!(error.is_error, Some(true));
@@ -254,9 +260,9 @@ fn calls_run_at_the_same_time() {
         let two = connect(fixture.server.url(), "two", current()).await;
         let answer = async {
             let echo = call(&two, "test_echo").await.unwrap();
-            assert_eq!(echo.structured_content.unwrap()["caller"], "two");
+            assert!(caller_in(&echo).starts_with("two #"));
             let echo = call(&one, "test_echo").await.unwrap();
-            assert_eq!(echo.structured_content.unwrap()["caller"], "one");
+            assert!(caller_in(&echo).starts_with("one #"));
             fixture.held.recv_timeout(PATIENCE).unwrap()(Ok("{}"));
         };
         let (held, ()) = tokio::join!(call(&one, "test_hold"), answer);
