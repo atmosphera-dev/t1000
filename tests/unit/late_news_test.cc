@@ -57,6 +57,21 @@ class LateNewsTest : public SessionCommandTest {
         Ask("events.read", {{"session", session_}, {"after", 0}}).value();
     EXPECT_EQ(ToText(journal).find(text), std::string::npos) << journal;
   }
+  FakeEngineSession::History& InBrowser() {
+    return engine->sessions.at(0)->history;
+  }
+  // The person goes to two more pages, and stays on the last one.
+  void VisitPrivatePages() {
+    InBrowser().pages = {"http://a/", "http://bank/1", "http://bank/2"};
+    InBrowser().at = 2;
+    Tell("http://bank/2", true);
+  }
+  void Tell(const std::string& url, bool can_go_back, bool is_loading = false) {
+    Engine().OnNavigationState(1, {url, can_go_back, false, is_loading});
+    Run();
+  }
+  Json InTab() const { return {{"tab", tab_}}; }
+
   void ExpectPublic(const std::string& text) {
     EXPECT_TRUE(Has(emitted_, text)) << text;
   }
@@ -136,26 +151,10 @@ TEST_F(LateNewsTest, KeepsLateLoadsPrivate) {
   Lift();
   Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
   Run();
-  ExpectPrivate("204");
+  ExpectPrivate("\"status\":204");
   Engine().OnNavigationComplete(1, 0, document_, -105);
   Run();
   ExpectPrivate("page.failed");
-}
-
-// The error page has dropped it, so it goes out once more, after the lift. It
-// is still what the person asked for under the blindfold.
-TEST_F(LateNewsTest, KeepsALoadPrivateThatIsAskedForAgain) {
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://off/"}});
-  Engine().OnNavigationComplete(1, ++request_, ++document_, -105);
-  Run();
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://bank/"}});
-  Lift();
-  Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
-  Run();
-  EXPECT_EQ(engine->sessions[0]->calls.back(), "go http://bank/");
-  Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
-  Run();
-  ExpectPrivate("204");
 }
 
 TEST_F(LateNewsTest, KeepsLateFilesPrivate) {
@@ -270,6 +269,8 @@ TEST_F(LateNewsTest, ReadsThePageOnlyAsItIsAfterwards) {
   Show({Make(2, "button", "Buy")});
   EXPECT_EQ(read.code(), "none") << "no other picture yet";
   Draw(1280, 800, 1, 0, milliseconds(4));
+  EXPECT_EQ(read.code(), "none") << "something may still be on its way";
+  CatchUp();
   ASSERT_EQ(read.code(), "");
   const std::string text = read.value()["text"];
   EXPECT_NE(text.find("Buy"), std::string::npos);
@@ -308,6 +309,9 @@ TEST_F(LateNewsTest, TellsOfWhatAnAgentAsksForAfterwards) {
   Lift();
   const CallAnswer going =
       Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/next"}});
+  EXPECT_EQ(Asked("go http://a/next"), 0) << "the history may be private";
+  CatchUp();
+  EXPECT_EQ(Asked("go http://a/next"), 1);
   Engine().OnTitleChanged(1, ++document_, "Next");
   Engine().OnNavigationComplete(1, ++request_, document_, 200);
   Run();
@@ -345,6 +349,274 @@ TEST_F(LateNewsTest, LeavesEmptyTabsAlone) {
   const size_t before = TimesAsked();
   Lift();
   EXPECT_EQ(TimesAsked(), before + 1);
+}
+
+TEST_F(LateNewsTest, NobodyGoesBackToAPrivatePage) {
+  VisitPrivatePages();
+  EXPECT_EQ(InBrowser().resets, 0) << "the person may still go back";
+  Lift();
+  DescribeAgain();
+  EXPECT_EQ(InBrowser().pages, std::vector<std::string>{"http://bank/2"});
+  Tell("http://bank/2", false);
+  EXPECT_EQ(Ask("tab.back", InTab()).code(), "no-such-page");
+  EXPECT_EQ(Asked("back"), 0);
+}
+
+// It could be private in a way that nobody sees, so it does not matter whether
+// anything has changed.
+TEST_F(LateNewsTest, ClearsEveryHistory) {
+  InBrowser().pages = {"http://b/", "http://a/"};
+  InBrowser().at = 1;
+  Lift();
+  DescribeAgain();
+  EXPECT_EQ(InBrowser().pages, std::vector<std::string>{"http://a/"});
+}
+
+// That needs the history, and the browser may not have got to it yet.
+TEST_F(LateNewsTest, APersonMayGoBackLast) {
+  VisitPrivatePages();
+  CallAs(kPerson, "tab.back", InTab());
+  Lift();
+  EXPECT_EQ(InBrowser().resets, 0);
+  CatchUp();
+  EXPECT_EQ(InBrowser().resets, 1);
+}
+
+// It is what the person hands back.
+TEST_F(LateNewsTest, APageThatArrivesAfterwardsComesOnTop) {
+  VisitPrivatePages();
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://welcome/"}});
+  Tell("http://bank/2", true, true);
+  Lift();
+  // The browser draws nothing of a page when the next one is on its way.
+  const auto describe = [this] {
+    Pass(milliseconds(1));
+    Engine().OnViewGeometry(1, ++geometry_);
+    Show(elements_);
+    CatchUp();
+  };
+  describe();
+  const CallAnswer read = Ask("page.read", InTab());
+  EXPECT_EQ(read.code(), "none") << "there may be a picture yet";
+  Pass(milliseconds(250));
+  describe();
+  EXPECT_EQ(read.code(), "") << "nobody waits for the next page";
+  EXPECT_FALSE(Has(emitted_, "http://welcome/")) << "it is not there yet";
+  InBrowser().pages.push_back("http://welcome/");
+  InBrowser().at = 1;
+  Load("Welcome");
+  Tell("http://welcome/", true);
+  ExpectPublic("http://welcome/");
+  EXPECT_EQ(InBrowser().pages,
+            (std::vector<std::string>{"http://bank/2", "http://welcome/"}));
+  Ask("tab.back", InTab());
+  EXPECT_EQ(Asked("back"), 1);
+}
+
+TEST_F(LateNewsTest, ClearsAgainWhenAPageHasArrived) {
+  VisitPrivatePages();
+  InBrowser().can_be_reset = false;
+  Lift();
+  DescribeAgain();
+  const CallAnswer back = Ask("tab.back", InTab());
+  InBrowser().can_be_reset = true;
+  Tell("http://bank/1", false);
+  EXPECT_EQ(InBrowser().pages.size(), 1U);
+  EXPECT_EQ(back.code(), "no-such-page");
+}
+
+// The tools answer only when there is a page.
+TEST_F(LateNewsTest, ATabWithoutAPageHasNoHistory) {
+  Blindfold(false, kPerson);
+  DescribeAgain();
+  Ask("tab.open", {{"session", session_}});
+  Engine().OnViewReady(2);
+  Run();
+  const Json tabs = Ask("session.list").value()["sessions"][0]["tabs"];
+  Blindfold(true, kPerson);
+  CallAs(kPerson, "tab.goto",
+         {{"tab", tabs[1]["tab"]}, {"url", "http://slow/"}});
+  InBrowser().answers = false;
+  Lift();
+  CatchUp();
+  Ask("tab.goto", {{"tab", tabs[1]["tab"]}, {"url", "http://next/"}});
+  EXPECT_EQ(Asked("go http://next/"), 1);
+}
+
+TEST_F(LateNewsTest, OpensTheToolsAgainIfTheyAreGone) {
+  engine->sessions.at(0)->CloseTools(1);
+  Run();
+  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 1U);
+  Lift();
+  DescribeAgain();
+  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 2U);
+  EXPECT_EQ(Ask("page.read", InTab()).code(), "");
+}
+
+TEST_F(LateNewsTest, ACancelledCallDoesNothingAfterTheWait) {
+  InBrowser().answers = false;
+  Lift();
+  DescribeAgain();
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://next/"}});
+  registry_->Cancel("mcp", last_call_);
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://other/"}});
+  InBrowser().answers = true;
+  Pass(milliseconds(250));
+  EXPECT_EQ(Asked("go http://next/"), 0);
+  EXPECT_EQ(Asked("go http://other/"), 1);
+}
+
+TEST_F(LateNewsTest, AFilePickerWaitsForItsTab) {
+  Blindfold(false, kPerson);
+  DescribeAgain();
+  Page()->OnFilePicker(1, 1, {}, [](const auto&) {});
+  Run();
+  Blindfold(true, kPerson);
+  InBrowser().answers = false;
+  Lift();
+  DescribeAgain();
+  const Json picker = {{"session", session_}, {"picker", 1}};
+  const CallAnswer refused = Ask("files.refuse", picker);
+  EXPECT_EQ(refused.code(), "none");
+  Pass(std::chrono::seconds(5));
+  EXPECT_EQ(refused.code(), "private-history");
+  EXPECT_EQ(CallAs(kPerson, "files.refuse", picker).code(), "");
+}
+
+TEST_F(LateNewsTest, AgentsWaitUntilTheHistoryIsClean) {
+  VisitPrivatePages();
+  InBrowser().can_be_reset = false;
+  Lift();
+  DescribeAgain();
+  const CallAnswer read = Ask("page.read", InTab());
+  const CallAnswer going =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://next/"}});
+  EXPECT_EQ(read.code(), "none") << "the page itself could go back";
+  EXPECT_EQ(Asked("go http://next/"), 0);
+  EXPECT_EQ(Ask("session.list").value()["sessions"][0]["tabs"][0].count("url"),
+            0U);
+  InBrowser().can_be_reset = true;
+  Pass(milliseconds(250));
+  EXPECT_EQ(read.code(), "");
+  EXPECT_EQ(Asked("go http://next/"), 1);
+  ExpectPublic("http://bank/2");
+}
+
+TEST_F(LateNewsTest, AnAgentDoesNothingInATabThatIsNotClean) {
+  VisitPrivatePages();
+  InBrowser().answers = false;
+  Lift();
+  DescribeAgain();
+  std::vector<CallAnswer> answers = {
+      Ask("tab.back", InTab()),
+      Ask("tab.stop", InTab()),
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://next/"}}),
+      Ask("page.press", {{"tab", tab_}, {"keys", "Enter"}}),
+      Ask("page.read", InTab()),
+  };
+  const size_t inputs = engine->sessions[0]->inputs.size();
+  Pass(std::chrono::seconds(5));
+  for (const CallAnswer& answer : answers) {
+    EXPECT_EQ(answer.code(), "private-history");
+  }
+  EXPECT_EQ(Asked("back") + Asked("stop") + Asked("go http://next/"), 0);
+  EXPECT_EQ(engine->sessions[0]->inputs.size(), inputs);
+  // People do what they like, and agents have other tabs.
+  CallAs(kPerson, "tab.back", InTab());
+  EXPECT_EQ(Asked("back"), 1);
+  Ask("tab.close", InTab());
+  EXPECT_EQ(Asked("close view"), 1);
+}
+
+TEST_F(LateNewsTest, KeepsWhereAnAgentGoesRightAfterwards) {
+  VisitPrivatePages();
+  Lift();
+  CatchUp();
+  EXPECT_EQ(InBrowser().pages.size(), 1U);
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://next/"}});
+  EXPECT_EQ(Asked("go http://next/"), 1);
+  InBrowser().pages.push_back("http://next/");
+  InBrowser().at = 1;
+  Tell("http://bank/2", false, true);
+  Load("Next");
+  Tell("http://next/", true);
+  DescribeAgain();
+  EXPECT_EQ(InBrowser().pages.size(), 2U);
+  Ask("tab.back", InTab());
+  EXPECT_EQ(Asked("back"), 1);
+}
+
+TEST_F(LateNewsTest, ANewBlindfoldEndsTheWait) {
+  VisitPrivatePages();
+  InBrowser().answers = false;
+  Lift();
+  const CallAnswer back = Ask("tab.back", InTab());
+  EXPECT_EQ(back.code(), "none");
+  Blindfold(true, kPerson);
+  EXPECT_EQ(Asked("back"), 1) << "agents may act under a blindfold";
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  Pass(milliseconds(250));
+  EXPECT_TRUE(back.value().contains("not_told")) << back.value();
+  // Nothing is lost of what the first one hid.
+  InBrowser().answers = true;
+  Lift();
+  DescribeAgain();
+  EXPECT_EQ(InBrowser().pages.size(), 1U);
+}
+
+TEST_F(LateNewsTest, APopupBringsItsHistory) {
+  Engine().OnPopupOffered(1, 7, "http://bank/");
+  Run();
+  std::string popup;
+  for (const Event& event : people_heard_) {
+    popup = event.data.value("popup", popup);
+  }
+  Lift();
+  DescribeAgain();
+  InBrowser().answers = false;
+  const CallAnswer accepted =
+      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  const CallAnswer back = Ask("tab.back", {{"tab", accepted.value()["tab"]}});
+  Pass(std::chrono::seconds(5));
+  EXPECT_EQ(back.code(), "private-history");
+}
+
+TEST_F(LateNewsTest, DoesNotSayWhoStoppedALoad) {
+  Blindfold(false, kPerson);
+  DescribeAgain();
+  const CallAnswer going =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://slow/"}});
+  Blindfold(true, kPerson);
+  CallAs(kPerson, "tab.stop", InTab());
+  Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+  Run();
+  EXPECT_TRUE(going.value().contains("not_told")) << going.code();
+}
+
+// Its error page is still there, and agents can see that.
+TEST_F(LateNewsTest, TellsTheAddressOfAPageThatFailedToLoad) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://off/"}});
+  Engine().OnNavigationComplete(1, ++request_, ++document_, -105);
+  Tell("http://off/", true);
+  Lift();
+  EXPECT_FALSE(Has(emitted_, "http://off/"));
+  DescribeAgain();
+  ExpectPublic("http://off/");
+  const Json tab = Ask("session.list").value()["sessions"][0]["tabs"][0];
+  EXPECT_EQ(tab["url"], "http://off/");
+  EXPECT_EQ(tab["asked"], true);
+}
+
+TEST_F(LateNewsTest, AFailedAddressMakesWayForTheRealOne) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://bank/login"}});
+  Engine().OnNavigationComplete(1, ++request_, ++document_, -105);
+  Tell("http://off/", true);
+  Lift();
+  DescribeAgain();
+  ExpectPublic("http://off/");
+  EXPECT_FALSE(Has(emitted_, "http://bank/login"));
 }
 
 TEST_F(LateNewsTest, AnotherBlindfoldStartsAgain) {

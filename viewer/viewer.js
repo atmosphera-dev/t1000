@@ -5,7 +5,12 @@
 // its part of the state, and tells here what the person wants.
 
 import { readAddress } from "./address.js";
-import { AddressView, addressLines, wholeAddress } from "./address_view.js";
+import {
+  AddressView,
+  addressLines,
+  addressTitle,
+  wholeAddress,
+} from "./address_view.js";
 import {
   Connection,
   retryDelay,
@@ -132,7 +137,7 @@ function render(state) {
     entry?.id,
   );
   status.render(situation, problemOf(state));
-  addressView.render(tab?.url ? linesOf(tab.url) : []);
+  addressView.render(addressTitle(tab), tab?.url ? linesOf(tab.url) : []);
   if (isOpen) {
     input.attach();
   } else {

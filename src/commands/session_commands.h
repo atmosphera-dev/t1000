@@ -43,6 +43,7 @@ void ForwardNews(SessionManager& manager,
 CommandResult DescribeOpenedSession(const OpenSessionResult& opened);
 CommandResult DescribeOpenedTab(const OpenTabResult& opened);
 CommandResult DescribeNavigation(const NavigationResult& navigation);
+CommandResult DescribeStop(const StopResult& stopped);
 CommandResult DescribeClosedSession(const CloseResult& closed);
 CommandResult DescribeClosedTab(const CloseResult& closed);
 // Without the titles of pages that |caller| may not see.

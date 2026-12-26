@@ -256,8 +256,9 @@ TEST_F(SessionTest, ATabSurvivesTheEndOfItsRenderer) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  ExpectCrash(tab, held.Get(), /*may_load=*/false);
+  ExpectCrash(tab, held.Get());
   ExpectLoads(tab, "/page/after", "after");
+  EXPECT_EQ(CountEvents(SessionEvent::Kind::kTabCrashed), 1u);
 }
 
 TEST_F(SessionTest, ATabWithoutARequestSurvivesTheEndOfItsRenderer) {
@@ -265,9 +266,12 @@ TEST_F(SessionTest, ATabWithoutARequestSurvivesTheEndOfItsRenderer) {
   ASSERT_NE(session, "");
   const std::string tab = OpenTab(session);
   ExpectLoads(tab, "/page/before", "before");
-  EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  ExpectCrash(tab, GoTo(tab, "/page/next"), /*may_load=*/true);
-  ExpectLoads(tab, "/page/after", "after");
+  for (const size_t crashes : {1, 2, 3}) {
+    EXPECT_GT(KillRenderers(Children().at(0)), 0u);
+    EXPECT_TRUE(WaitForEvents(SessionEvent::Kind::kTabCrashed, crashes));
+    ExpectLoads(tab, "/page/after", "after");
+  }
+  EXPECT_EQ(CountEvents(SessionEvent::Kind::kTabCrashed), 3u);
 }
 
 TEST_F(SessionTest, ASessionCrashLeavesTheOtherSessionAlone) {
@@ -349,22 +353,14 @@ TEST_F(SessionTest, ShutsDownWithSessionsOpenAndOneStarting) {
 TEST_F(SessionTest, LeavesNothingBehindAfterTwentyRounds) {
   constexpr int kRounds = 20;
   const size_t files = OpenFileCount();
-  int known_failures = 0;
   for (int round = 0; round < kRounds; ++round) {
-    const OpenSessionResult result = StartSession().Get();
-    if (result.error) {
-      std::cout << "round " << round << ": " << DescribeFailure(result)
-                << std::endl;
-      ASSERT_TRUE(IsKnownStartFailure(result));
-      ++known_failures;
-    } else {
-      EXPECT_EQ(Children().size(), 1u);
-      ExpectLoads(OpenTab(result.session), "/page/round", "round");
-      EXPECT_FALSE(CloseSession(result.session).forced);
-    }
+    const std::string session = OpenSession();
+    ASSERT_NE(session, "") << "round " << round;
+    EXPECT_EQ(Children().size(), 1u);
+    ExpectLoads(OpenTab(session), "/page/round", "round");
+    EXPECT_FALSE(CloseSession(session).forced);
     EXPECT_TRUE(Children().empty()) << "round " << round;
   }
-  EXPECT_LE(known_failures, 1);
   EXPECT_TRUE(OpenFilesReturnTo(files))
       << "files before " << files << ", after " << OpenFileCount();
 }

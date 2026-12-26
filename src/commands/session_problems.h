@@ -21,6 +21,8 @@ CommandResult UnknownPopup();
 CommandResult SessionHasEnded(const JournalPage& journal);
 CommandResult DescribeSharingError(SharingError error);
 CommandResult DescribePageError(PageError error);
+// See SessionActions::HasPrivateHistory().
+CommandResult PrivateHistoryLeft();
 // The tab is still opening, or was closed.
 CommandResult TabNotOpen();
 CommandResult SessionNotOpen();

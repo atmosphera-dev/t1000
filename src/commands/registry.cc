@@ -197,6 +197,10 @@ class CommandRegistry::State final
         found->second.at_end = std::move(action);
       }
     };
+    call.is_open = [weak = weak_from_this(), id = call.id] {
+      const auto state = weak.lock();
+      return state && state->open_.contains(id);
+    };
     command->handler(call, Reply(call.id));
   }
 

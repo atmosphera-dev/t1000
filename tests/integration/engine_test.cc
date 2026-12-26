@@ -129,8 +129,6 @@ TEST(AlloyEngineTest, CopiesThePicturesOfAPageAtItsSizeAndScale) {
     core.queue()->Post([&] { page->Start(engine, {400, 300, 2}); });
     picture = page->WaitForPicture();
     core.queue()->Post([&] { page->Close(); });
-    // "failed" without a picture may be the known problem in
-    // docs/DEVELOPMENT.md.
     EXPECT_EQ(page->WaitForClose(), "closed");
   }
   EXPECT_TRUE(Children().empty());

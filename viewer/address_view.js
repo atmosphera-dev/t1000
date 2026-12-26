@@ -34,6 +34,11 @@ export function addressLines(address) {
   ];
 }
 
+// What the address of |tab| is. T1000 does not say who asked for it.
+export function addressTitle(tab) {
+  return tab?.asked ? "Last address the agent asked for" : "Address";
+}
+
 // For an address that nobody can take apart, or not yet.
 export function wholeAddress(address) {
   return [{ label: "address", name: "", text: address, absent: false }];
@@ -48,20 +53,22 @@ function makeElement(name, className, ...content) {
 
 export class AddressView {
   #element;
-  #shown = "[]";
+  #shown = "";
 
   constructor(element) {
     this.#element = element;
   }
 
-  // |lines| are from addressLines() or wholeAddress(). None hide the view.
-  render(lines) {
-    const shown = JSON.stringify(lines);
+  // |title| is from addressTitle(), |lines| are from addressLines() or
+  // wholeAddress(). No lines hide the view.
+  render(title, lines) {
+    const shown = JSON.stringify([title, lines]);
     if (shown === this.#shown) {
       return; // Or a selection in it would be lost.
     }
     this.#shown = shown;
     this.#element.hidden = lines.length === 0;
+    this.#element.querySelector("p").textContent = title;
     this.#element
       .querySelector("dl")
       .replaceChildren(

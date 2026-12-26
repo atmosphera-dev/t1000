@@ -10,7 +10,9 @@ function newTab(tab) {
   return {
     tab,
     title: "",
-    url: "", // Last asked for. Links may have led elsewhere since.
+    url: "",
+    // The tab is not at |url|: somebody asked for it, and it loads or has failed.
+    asked: false,
     cursor: "default", // A CSS name for the mouse pointer.
     crashed: false,
     loadError: null, // Chromium's number.
@@ -59,6 +61,7 @@ export function readSessions({ sessions }, caller) {
       ...newTab(tab.tab),
       title: tab.title ?? "",
       url: tab.url ?? "",
+      asked: tab.asked ?? false,
       cursor: readCursor(tab.cursor ?? "default"),
       crashed: tab.crashed ?? false,
       loadError: tab.load_error ?? null,
@@ -72,7 +75,12 @@ function readCursor(cursor) {
 }
 
 const TAB_CHANGES = {
-  "tab.address": ({ url }) => ({ url, crashed: false, loadError: null }),
+  // After a crash or a failed load it tells where the tab still is.
+  "tab.address": ({ url, asked }) => ({
+    url,
+    asked,
+    ...(asked && { crashed: false, loadError: null }),
+  }),
   "tab.title": ({ title }) => ({ title }),
   "tab.cursor": ({ cursor }) => ({ cursor: readCursor(cursor) }),
   "tab.crashed": () => ({ crashed: true }),
@@ -93,7 +101,8 @@ const SESSION_CHANGES = {
   }),
   "help.given-back": () => ({ help: null }),
   "help.withdrawn": () => ({ help: null, hasWithdrawn: true }),
-  "tab.address": () => ({ hasWithdrawn: false }),
+  // Links and the page itself also lead to other addresses.
+  "tab.address": (_, { asked }) => (asked ? { hasWithdrawn: false } : {}),
   "blindfold.on": () => ({ blindfold: true }),
   "blindfold.off": () => ({ blindfold: false }),
 };
