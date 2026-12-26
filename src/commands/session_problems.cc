@@ -112,6 +112,8 @@ CommandResult DescribePageError(PageError error) {
     case PageError::kClosed:
       return Problem("closed",
                      "The session or the tab was closed. Open a new one.");
+    case PageError::kPrivateHistory:
+      return PrivateHistoryLeft();
     case PageError::kUnknownReference:
       return Failed("unknown-reference",
                     "This tab never had an element with this reference. Read "
@@ -122,6 +124,14 @@ CommandResult DescribePageError(PageError error) {
                     "with page.read, and use a reference from there.");
   }
   std::abort();
+}
+
+CommandResult PrivateHistoryLeft() {
+  return Problem("private-history",
+                 "A blindfold is over, but it is not certain yet that nobody "
+                 "can go back to the pages that this tab showed under it. "
+                 "Often a page still loads. Try again in a moment, or open "
+                 "another tab with tab.open.");
 }
 
 CommandResult TabNotOpen() {

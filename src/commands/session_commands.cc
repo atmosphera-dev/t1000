@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -91,6 +93,11 @@ std::function<bool(const JournalEntry&)> TellsOfLoad(uint64_t load) {
   return [load](const JournalEntry& entry) {
     return load != 0 && entry.event.load == load;
   };
+}
+
+bool IsReload(const NavigationResult& navigation) {
+  return navigation.move == PageMove::kReload ||
+         navigation.move == PageMove::kReloadWithoutCache;
 }
 
 CommandDefinition OpenSessionCommand(const SessionServices& services) {
@@ -259,47 +266,41 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   return command;
 }
 
-CommandDefinition GoToUrlCommand(const SessionServices& services) {
-  CommandDefinition command;
-  command.name = "tab.goto";
-  command.description =
-      "Goes to a URL and returns once the page has loaded or failed. The "
-      "status is the HTTP status, also for an error page like 404, or 0 if the "
-      "page has none. With read you get the page at once, which saves a call.";
-  command.schema = ObjectSchema(
-      {{"tab", TabProperty()},
-       {"url", TextProperty("A complete URL, with its scheme.")},
-       {"read", FlagProperty("Also return the page, as page.read does.")}},
-      {"tab", "url"});
-  command.page_use = PageUse::kAct;
-  command.handler = [services](const CommandCall& call,
-                               const CommandDone& reply) {
-    const std::string tab = call.parameters["tab"];
-    const bool read = call.parameters.value("read", false);
-    // Why the request could not be sent again, if it was that.
-    const auto refusal = std::make_shared<std::optional<CommandResult>>();
-    const auto may_go_again = [check = CheckOfActing(services, call),
-                               refusal](SessionActions& actions) {
-      *refusal = check(actions);
-      return !*refusal;
-    };
-    Act(services, call, reply,
-        [services, tab, url = call.parameters["url"], read, reply, refusal,
-         may_go_again](SessionActions& actions) {
-          actions.GoToUrl(
-              tab, url,
-              [services, tab, read, reply,
+Json ReadProperty() {
+  return FlagProperty("Also return the page, as page.read does.");
+}
+
+// What a command that loads a page and has the parameter "read" gives to
+// SessionActions.
+struct PageLoad {
+  // Answers when the page has loaded or failed.
+  std::function<void(const NavigationResult&)> done;
+  SessionActions::MayGoAgain may_go_again;
+};
+
+PageLoad LoadFor(const SessionServices& services,
+                 const CommandCall& call,
+                 const CommandDone& reply) {
+  // Why the request could not be sent again, if it was that.
+  const auto refusal = std::make_shared<std::optional<CommandResult>>();
+  PageLoad load;
+  load.may_go_again = [check = CheckOfActing(services, call),
+                       refusal](SessionActions& actions) {
+    *refusal = check(actions);
+    return !*refusal;
+  };
+  load.done = [services, tab = call.parameters["tab"],
+               read = call.parameters.value("read", false), reply,
                refusal](const NavigationResult& navigation) {
-                if (*refusal) {
-                  return reply(**refusal);
-                }
-                if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
-                  CommandResult result = DescribeNavigation(navigation);
-                  result.tells = TellsOfLoad(navigation.load);
-                  return reply(result);
-                }
-                ReadSettledPage(
-                    services, tab,
+    if (*refusal) {
+      return reply(**refusal);
+    }
+    if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
+      CommandResult result = DescribeNavigation(navigation);
+      result.tells = TellsOfLoad(navigation.load);
+      return reply(result);
+    }
+    ReadSettledPage(services, tab,
                     [navigation, reply](const ReadPageResult& page) {
                       CommandResult result = DescribePage(page);
                       // An error says nothing about the load.
@@ -310,8 +311,118 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
                       }
                       reply(result);
                     });
-              },
-              may_go_again);
+  };
+  return load;
+}
+
+CommandDefinition GoToUrlCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "tab.goto";
+  command.description =
+      "Goes to a URL and returns once the page has loaded or failed. The "
+      "status is the HTTP status, also for an error page like 404, or 0 if the "
+      "page has none. With read you get the page at once, which saves a call.";
+  command.schema =
+      ObjectSchema({{"tab", TabProperty()},
+                    {"url", TextProperty("A complete URL, with its scheme.")},
+                    {"read", ReadProperty()}},
+                   {"tab", "url"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    services.told->KnowsAddress(call.caller, call.session,
+                                call.parameters["tab"], call.parameters["url"]);
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], url = call.parameters["url"],
+         load = LoadFor(services, call, reply)](SessionActions& actions) {
+          actions.GoToUrl(tab, url, load.done, load.may_go_again);
+        });
+  };
+  return command;
+}
+
+// A command that loads a page the tab has or had. |choose| gets the parameters.
+CommandDefinition MoveCommand(const SessionServices& services,
+                              const char* name,
+                              const char* description,
+                              Json more_properties,
+                              PageMove (*choose)(const Json& parameters)) {
+  CommandDefinition command;
+  command.name = name;
+  command.description = description;
+  more_properties["tab"] = TabProperty();
+  more_properties["read"] = ReadProperty();
+  command.schema = ObjectSchema(std::move(more_properties), {"tab"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services, choose](const CommandCall& call,
+                                       const CommandDone& reply) {
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], move = choose(call.parameters),
+         load = LoadFor(services, call, reply)](SessionActions& actions) {
+          actions.MovePage(tab, move, load.done, load.may_go_again);
+        });
+  };
+  return command;
+}
+
+CommandDefinition GoBackCommand(const SessionServices& services) {
+  return MoveCommand(
+      services, "tab.back",
+      "Goes back to the page before, like the browser's button, and answers "
+      "like tab.goto. What was typed on the page may be gone.",
+      Json::object(), [](const Json&) { return PageMove::kBack; });
+}
+
+CommandDefinition GoForwardCommand(const SessionServices& services) {
+  return MoveCommand(
+      services, "tab.forward",
+      "Goes forward again after tab.back, and answers like tab.goto.",
+      Json::object(), [](const Json&) { return PageMove::kForward; });
+}
+
+CommandDefinition ReloadCommand(const SessionServices& services) {
+  return MoveCommand(
+      services, "tab.reload",
+      "Loads the page again and answers like tab.goto. A form is never sent "
+      "again.",
+      {{"ignore_cache",
+        FlagProperty("Load everything from the server, also what the browser "
+                     "still has.")}},
+      [](const Json& parameters) {
+        return parameters.value("ignore_cache", false)
+                   ? PageMove::kReloadWithoutCache
+                   : PageMove::kReload;
+      });
+}
+
+CommandDefinition StopCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "tab.stop";
+  command.description =
+      "Stops a page that takes too long to load, and keeps what is there of "
+      "it. Calls that wait for the page end as well.";
+  command.schema =
+      ObjectSchema({{"tab", TabProperty()}, {"read", ReadProperty()}}, {"tab"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    const std::string tab = call.parameters["tab"];
+    const bool read = call.parameters.value("read", false);
+    Act(services, call, reply,
+        [services, tab, read, reply](SessionActions& actions) {
+          actions.StopLoading(tab, [=](const StopResult& stopped) {
+            if (!read || stopped.error || !stopped.has_stopped) {
+              return reply(DescribeStop(stopped));
+            }
+            ReadSettledPage(
+                services, tab, [stopped, reply](const ReadPageResult& page) {
+                  CommandResult result = DescribePage(page);
+                  if (!result.error) {
+                    result.value["was_loading"] = stopped.was_loading;
+                  }
+                  reply(result);
+                });
+          });
         });
   };
   return command;
@@ -396,6 +507,18 @@ CommandResult DescribeOpenedTab(const OpenTabResult& opened) {
                       : Succeeded({{"tab", opened.tab}});
 }
 
+CommandResult DescribeStop(const StopResult& stopped) {
+  if (stopped.error) {
+    return DescribePageError(*stopped.error);
+  }
+  return stopped.has_stopped
+             ? Succeeded({{"was_loading", stopped.was_loading}})
+             : Failed("no-answer",
+                      "Alloy has not said that the page has stopped. It may "
+                      "still load: see the page with page.read, or call "
+                      "tab.stop again.");
+}
+
 CommandResult DescribeNavigation(const NavigationResult& navigation) {
   switch (navigation.outcome) {
     case NavigationOutcome::kLoaded:
@@ -409,6 +532,18 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
                         "reached from this machine.",
                     {{"status", navigation.status}});
     case NavigationOutcome::kAborted:
+      if (IsReload(navigation)) {
+        return Failed("aborted",
+                      "The page was not loaded again. It stays as it is if it "
+                      "came from sending a form, which is never sent again. To "
+                      "load its address without the form, use tab.goto.");
+      }
+      if (navigation.move) {
+        return Failed("aborted",
+                      "The tab did not get to that page in one go. It may "
+                      "still be on its way: wait with until \"loaded\", then "
+                      "read the page to see where you are.");
+      }
       return Failed("aborted",
                     "The request ended without a page, as for a download or an "
                     "empty answer. If a page should be there, go to it again: "
@@ -418,9 +553,25 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
           Failed("crashed",
                  "The page crashed. Go to it again; if the whole session has "
                  "ended, open a new one."));
+    case NavigationOutcome::kStopped:
+      // Under a blindfold a person may have done that, so it stays hidden.
+      return Failed("stopped",
+                    "This load was stopped with tab.stop. The tab shows what "
+                    "had come by then, or still the page before.");
+    case NavigationOutcome::kNowhere:
+      return Failed("no-such-page",
+                    IsReload(navigation)
+                        ? "The tab has no page yet that could be loaded again. "
+                          "Go to one with tab.goto."
+                    : navigation.move == PageMove::kBack
+                        ? "There is no page before this one."
+                        : "There is no page after this one. There is one only "
+                          "after tab.back.");
     case NavigationOutcome::kSuperseded:
-      return AlwaysVisible(Failed(
-          "superseded", "A newer tab.goto in the same tab replaced this one."));
+      return AlwaysVisible(
+          Failed("superseded",
+                 "A newer call replaced this one in the same tab: tab.goto, "
+                 "tab.back, tab.forward or tab.reload."));
     case NavigationOutcome::kClosed:
       return DescribePageError(PageError::kClosed);
     case NavigationOutcome::kRejected:
@@ -460,10 +611,16 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         const bool is_person = caller.kind == CallerKind::kPerson;
         described["title"] =
             is_person || !tab.title_is_private ? tab.title : "";
-        if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
+        if (!tab.asked_url.empty() &&
+            (is_person || !tab.asked_url_is_private)) {
+          described["url"] = tab.asked_url;
+          described["asked"] = true;
+        } else if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
           described["url"] = tab.url;
+          described["asked"] = false;
         }
-        has_private |= tab.title_is_private || tab.url_is_private;
+        has_private |= tab.title_is_private || tab.url_is_private ||
+                       tab.asked_url_is_private;
         if (is_person) {
           AddForViewers(tab, described);
           has_private |= tab.cursor_is_private || tab.trouble_is_private;
@@ -509,7 +666,8 @@ void RegisterSessionCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
        {OpenSessionCommand, ListSessionsCommand, ProtectionCommand,
-        CloseSessionCommand, OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
+        CloseSessionCommand, OpenTabCommand, CloseTabCommand, GoToUrlCommand,
+        GoBackCommand, GoForwardCommand, ReloadCommand, StopCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }
@@ -570,9 +728,10 @@ void ForwardNews(SessionManager& manager,
           case SessionNews::Kind::kTabOpened:
             event.name = "tab.opened";
             return events->Emit(event);
-          case SessionNews::Kind::kAddressAsked:
+          case SessionNews::Kind::kAddressChanged:
             event.name = "tab.address";
             event.data["url"] = news.text;
+            event.data["asked"] = news.asked;
             break;
           case SessionNews::Kind::kTitleChanged:
             event.name = "tab.title";

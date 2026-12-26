@@ -30,7 +30,8 @@ class SessionCall final : public GuardedCall {
       : services_(services),
         caller_(call.caller),
         for_plugin_(call.for_plugin),
-        names_tab_(!TextOf(call.parameters, "tab").empty()),
+        tab_(TextOf(call.parameters, "tab")),
+        names_tab_(!tab_.empty()),
         names_popup_(!TextOf(call.parameters, "popup").empty()),
         names_session_(!TextOf(call.parameters, "session").empty()),
         session_(
@@ -105,6 +106,7 @@ class SessionCall final : public GuardedCall {
         caller_.kind == CallerKind::kPerson) {
       return;
     }
+    AddAddress(result);
     JournalPage page = services_.told->TakeNew(caller_, session_);
     std::erase_if(page.entries, [&](const JournalEntry& entry) {
       return IsBy(caller_, entry.event) ||
@@ -127,6 +129,16 @@ class SessionCall final : public GuardedCall {
   }
 
  private:
+  // Where the tab is, if the caller does not know yet. Links, scripts, servers
+  // and other callers can have led it there.
+  void AddAddress(CommandResult& result) {
+    const std::string url = services_.manager->AddressForAgents(tab_);
+    if (!url.empty() && !result.error && use_ != PageUse::kNone &&
+        services_.told->KnowsAddress(caller_, session_, tab_, url)) {
+      result.value["url"] = url;
+    }
+  }
+
   uint64_t PeriodNow() const {
     return session_.empty() ? services_.sharing->Changes()
                             : services_.sharing->Period(session_);
@@ -135,6 +147,7 @@ class SessionCall final : public GuardedCall {
   const SessionServices services_;
   const Caller caller_;
   const bool for_plugin_;
+  const std::string tab_;  // Or "".
   const bool names_tab_;
   const bool names_popup_;
   const bool names_session_;

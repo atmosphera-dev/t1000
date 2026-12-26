@@ -116,6 +116,13 @@ PageTree::Outcome PageTree::Apply(PageUpdate update) {
   return Outcome::kApplied;
 }
 
+void PageTree::NavigationEndedAs(uint64_t document) {
+  without_page_ = document;
+  if (numbered_ == document) {
+    first_document_ = first_if_same_;
+  }
+}
+
 // Another page has another main frame and other nodes. So one that was stopped
 // while it loaded, which also ends a navigation, is not taken for the one
 // before.
@@ -125,9 +132,12 @@ void PageTree::FindFirstDocument() {
     return;
   }
   std::pair<std::string, int32_t> now(root.frame->id, root.node->id);
-  const bool goes_on = document_ == without_page_ && now == root_;
-  if (!goes_on && document_ != numbered_) {
-    first_document_ = document_;
+  const bool looks_the_same = now == root_;
+  if (document_ != numbered_) {
+    first_if_same_ = looks_the_same ? first_document_ : document_;
+    first_document_ = document_ == without_page_ ? first_if_same_ : document_;
+  } else if (!looks_the_same) {
+    first_if_same_ = first_document_;
   }
   numbered_ = document_;
   root_ = std::move(now);

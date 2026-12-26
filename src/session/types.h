@@ -110,9 +110,10 @@ enum class NavigationOutcome {
   kLoaded,        // |status| is the HTTP status, or 0 if the page has none.
   kNetworkError,  // |status| is the browser's error, a negative number.
   // The request ended without a page, and no newer request or close caused it:
-  // a download, an empty answer (204) or, with Alloy 0.1.0, sometimes a crash.
-  // |status| is kNavigationAborted.
+  // a download or an empty answer (204). |status| is kNavigationAborted.
   kAborted,
+  kStopped,     // By SessionActions::StopLoading().
+  kNowhere,     // There is no such page: none before or after this one.
   kCrashed,     // The page's process or the whole session crashed.
   kSuperseded,  // By a newer request in the same tab.
   kClosed,      // The session or the tab was closed.
@@ -121,8 +122,12 @@ enum class NavigationOutcome {
   kUnknownTab,
 };
 
+// Ways to load a page that the tab has or had.
+enum class PageMove { kBack, kForward, kReload, kReloadWithoutCache };
+
 struct NavigationResult {
   NavigationOutcome outcome = NavigationOutcome::kUnknownTab;
+  std::optional<PageMove> move;  // What was asked for. Nothing: a URL.
   int status = 0;
   uint64_t document = 0;  // 0 if the request never got one.
   std::string title;
@@ -141,6 +146,8 @@ enum class PageError {
   kUnknownTab,
   kNotReady,  // The tab is still opening.
   kClosed,    // The session or the tab was closed.
+  // See SessionActions::HasPrivateHistory().
+  kPrivateHistory,
   // About the reference:
   kUnknownReference,
   kStaleReference,  // The element is gone. Take a new snapshot.
@@ -201,6 +208,12 @@ struct CloseResult {
   bool forced = false;  // Pages held up the end of the session for too long.
 };
 
+struct StopResult {
+  std::optional<PageError> error;  // Only the first three.
+  bool was_loading = false;
+  bool has_stopped = true;  // Otherwise the browser has not said so in time.
+};
+
 // Listing sessions.
 
 struct TabInfo {
@@ -210,10 +223,12 @@ struct TabInfo {
   // It is that of a page before, which was there under a blindfold. Not for
   // agents, see IsPrivate().
   bool title_is_private = false;
-  // What somebody last asked for with GoToUrl(), or what a popup was opened
-  // with. The page may have gone elsewhere since.
-  std::string url;
-  bool url_is_private = false;  // That was under a blindfold.
+  std::string url;  // Of the page that is there. "" if there is none.
+  bool url_is_private = false;  // As above.
+  // What somebody has asked for with GoToUrl(), or what a popup was opened
+  // with, as long as the tab is not there, or if the load has failed. Else "".
+  std::string asked_url;
+  bool asked_url_is_private = false;
   // As the events about them say. Empty until the engine has told of one.
   std::string cursor;
   bool cursor_is_private = false;  // It is from under a blindfold.
@@ -250,8 +265,8 @@ enum class EndReason {
 
 struct SessionEvent {
   enum class Kind {
-    // The page's process is gone; the tab can go to a new URL. Alloy 0.1.0 only
-    // tells of this while a request is running.
+    // The page's process is gone; the tab can go to a new URL. Alloy tells of
+    // this only while a request is running.
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
@@ -289,13 +304,15 @@ struct SessionNews {
   enum class Kind {
     kSessionOpened,  // |text| is its name.
     kTabOpened,
-    kAddressAsked,  // |text| is the URL. See TabInfo.
+    // |text| is the URL, which may only be |asked| for. See TabInfo.
+    kAddressChanged,
     kTitleChanged,  // |text| is the title.
   };
   Kind kind = Kind::kSessionOpened;
   std::string session;
   std::string tab;  // Empty for kSessionOpened.
   std::string text;
+  bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
 };
 

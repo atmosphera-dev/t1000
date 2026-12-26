@@ -158,6 +158,13 @@ test("follows tabs", () => {
   ]);
 });
 
+test("a tab that falls back to its address is not mended", () => {
+  const go = (asked) => ["tab.address", { tab: "t", url: "http://a/", asked }];
+  const crash = [["tab.opened", { tab: "t" }], ["tab.crashed", { tab: "t" }]];
+  assert.equal(after([...crash, go(false)])[0].tabs[0].crashed, true);
+  assert.equal(after([...crash, go(true)])[0].tabs[0].crashed, false);
+});
+
 test("follows a request for help", () => {
   const asked = ["help.asked", { reason: "Log in.", by: "agent #1" }];
   const help = (...events) => after([asked, ...events])[0].help;

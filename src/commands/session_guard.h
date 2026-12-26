@@ -12,7 +12,7 @@ namespace t1000 {
 
 // Applies the rules of Sharing to all calls that name a "session", a "tab" or a
 // "popup" in their parameters, and tells agents what happened there since their
-// last call.
+// last call, and where their tab is.
 //
 // A call that names neither may be told to plugins only if there was no
 // blindfold anywhere: nobody knows what it is about.

@@ -18,6 +18,9 @@ namespace t1000 {
 // task, and a person may have been asked for help since. So whatever a command
 // with PageUse::kAct does to a session goes through here, right before it is
 // done, however long the command has waited.
+//
+// After a blindfold an agent's action waits until nobody can go back to what
+// the tab showed under it, and is refused if that takes too long.
 void Act(const SessionServices& services,
          const CommandCall& call,
          const CommandDone& reply,

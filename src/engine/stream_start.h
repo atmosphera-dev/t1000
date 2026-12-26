@@ -10,7 +10,7 @@
 namespace t1000 {
 
 // Tells when to start a view's stream and the description of its page. If the
-// view gets another document at that moment, Alloy 0.1.0 drops the start, and
+// view gets another document at that moment, Alloy 0.2.0 drops the start, and
 // it refuses to start again.
 //
 // A popup is about to do just that: it is created with an empty document, and

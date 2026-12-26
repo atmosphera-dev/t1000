@@ -157,6 +157,11 @@ class PageView final : public AlloyGuestViewHandler,
       document_ = document;
     });
   }
+  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
+                                const CefString&,
+                                bool,
+                                bool,
+                                bool) override {}
   void OnClosed(CefRefPtr<AlloyGuestView>, const CefString&) override {
     Release();
   }

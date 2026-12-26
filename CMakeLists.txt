@@ -104,6 +104,8 @@ add_library(t1000_core STATIC
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/devtools/channel.cc
+  src/devtools/inbox.cc
   src/engine/session_clock.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc
@@ -140,6 +142,8 @@ add_library(t1000_core STATIC
   src/serve/forcible_engine.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
+  src/session/crash_reports.cc
+  src/session/private_history.cc
   src/session/ids.cc
   src/session/journal.cc
   src/session/journal_feed.cc

@@ -35,11 +35,14 @@ namespace t1000 {
 //   /set-cookie  sets a cookie
 //   /cookie      a page titled with the cookies the browser sent, or "none"
 //   /held        does not answer until Release()
+//   /half        a page titled "half". What comes after "Not all" waits
+//                for Release()
+//   /moved/PATH  sends the browser on to /PATH
 //   /hang        a page that never finishes unloading
 //   /download/SIZE/NAME  a file to download, with FileContent(SIZE)
 //   /cut-off/SIZE/NAME   the same, but the connection ends in the middle
 //   /slow/SIZE/NAME      the same, but the second half waits for Release()
-//   /upload      keeps the body of a POST request
+//   /upload      keeps the body of a POST request, and is titled "uploaded"
 // What other paths show is up to the test.
 class PageServer {
  public:
@@ -57,7 +60,7 @@ class PageServer {
   // The bodies posted to /upload so far.
   std::vector<std::string> Uploads();
 
-  // False if the browser has not asked for /held in time.
+  // False if the browser has not asked for /held or /half in time.
   bool WaitForHeldRequest();
   void Release();
 

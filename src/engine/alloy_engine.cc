@@ -16,10 +16,12 @@
 #include "engine/session_clock.h"
 #include "engine/stream_start.h"
 #include "include/alloy/alloy_guest_accessibility.h"
+#include "include/alloy/alloy_guest_devtools.h"
 #include "include/alloy/alloy_guest_integration.h"
 #include "include/alloy/alloy_guest_media.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/alloy/alloy_guest_stream.h"
+#include "include/alloy/alloy_status.h"
 #include "include/internal/cef_types.h"
 
 namespace t1000 {
@@ -226,6 +228,12 @@ class ViewBridge final : public AlloyGuestViewHandler {
   void OnClosed(CefRefPtr<AlloyGuestView> view,
                 const CefString& reason) override;
 
+  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView> view,
+                                const CefString& url,
+                                bool can_go_back,
+                                bool can_go_forward,
+                                bool is_loading) override;
+
  private:
   // Starts the stream and the description of the page.
   void Follow(AlloyGuestView& view);
@@ -240,6 +248,23 @@ class ViewBridge final : public AlloyGuestViewHandler {
   bool followed_ = false;
 
   IMPLEMENT_REFCOUNTING(ViewBridge);
+};
+
+class CatchUpBridge final : public AlloyEffectiveProtectionCallback {
+ public:
+  CatchUpBridge(Bridge bridge, EngineViewId id, uint64_t number)
+      : bridge_(std::move(bridge)), id_(id), number_(number) {}
+  CatchUpBridge(const CatchUpBridge&) = delete;
+  CatchUpBridge& operator=(const CatchUpBridge&) = delete;
+
+  void OnComplete(CefRefPtr<AlloyEffectiveProtection> found) override;
+
+ private:
+  const Bridge bridge_;
+  const EngineViewId id_;
+  const uint64_t number_;
+
+  IMPLEMENT_REFCOUNTING(CatchUpBridge);
 };
 
 // Alloy calls this one on a thread of its own.
@@ -293,6 +318,26 @@ class MediaBridge final : public AlloyGuestMediaHandler {
   IMPLEMENT_REFCOUNTING(MediaBridge);
 };
 
+// Alloy calls this one on another thread of its own.
+class ToolsBridge final : public AlloyGuestDevToolsHandler {
+ public:
+  explicit ToolsBridge(std::shared_ptr<EngineToolsReceiver> receiver)
+      : receiver_(std::move(receiver)) {}
+  ToolsBridge(const ToolsBridge&) = delete;
+  ToolsBridge& operator=(const ToolsBridge&) = delete;
+
+  void OnMessage(const void* message, size_t size) override {
+    receiver_->OnToolsMessage({static_cast<const char*>(message), size});
+  }
+  void OnUnavailable() override {}  // OnClosed() follows.
+  void OnClosed() override { receiver_->OnToolsClosed(); }
+
+ private:
+  const std::shared_ptr<EngineToolsReceiver> receiver_;
+
+  IMPLEMENT_REFCOUNTING(ToolsBridge);
+};
+
 // Used on the core thread only, except that it may be destroyed elsewhere once
 // that thread has ended. Holds its Alloy references until the final callback.
 class AlloySession final : public EngineSession,
@@ -338,10 +383,25 @@ class AlloySession final : public EngineSession,
   }
 
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
-    const auto found = views_.find(view);
-    return found != views_.end() && found->second.ready
-               ? found->second.view->Navigate(url)
-               : 0;
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->Navigate(url) : 0;
+  }
+  uint64_t GoBack(EngineViewId view) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->GoBack() : 0;
+  }
+  uint64_t GoForward(EngineViewId view) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->GoForward() : 0;
+  }
+  uint64_t Reload(EngineViewId view, bool ignore_cache) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->Reload(ignore_cache) : 0;
+  }
+  void Stop(EngineViewId view) override {
+    if (AlloyGuestView* const ready = ReadyView(view)) {
+      ready->Stop();
+    }
   }
 
   void ResizeView(EngineViewId id, const ViewSize& size) override {
@@ -426,6 +486,36 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  void OpenTools(EngineViewId id,
+                 std::shared_ptr<EngineToolsReceiver> receiver) override {
+    const auto found = views_.find(id);
+    if (found == views_.end() || found->second.closing) {
+      return receiver->OnToolsClosed();
+    }
+    View& view = found->second;
+    view.tools = nullptr;
+    view.tools_receiver = std::move(receiver);
+    if (view.view) {
+      StartTools(view);
+    }
+  }
+
+  bool SendToTools(EngineViewId id, const std::string& message) override {
+    const auto found = views_.find(id);
+    if (found == views_.end()) {
+      return false;
+    }
+    View& view = found->second;
+    if (view.tools) {
+      return view.tools->SendMessage(message.data(), message.size());
+    }
+    if (view.tools_receiver) {
+      view.unsent.push_back(message);
+      return true;
+    }
+    return false;
+  }
+
   // Alloy forgets a page each time one of its frames goes somewhere, and asks
   // for all of it again. Sometimes the page never answers. Alloy asks once more
   // when the view gets a size, even if that is the one it has.
@@ -435,6 +525,15 @@ class AlloySession final : public EngineSession,
         found->second.configured &&
         found->second.geometry.Want(found->second.geometry.wanted())) {
       Configure(found->second);
+    }
+  }
+
+  // Alloy sends its answers to such a query in one line with all else that a
+  // view tells on its session's own thread.
+  void CatchUp(EngineViewId view, uint64_t number) override {
+    if (AlloyGuestView* const ready = ReadyView(view)) {
+      ready->GetEffectiveProtection("https://t1000.invalid",
+                                    new CatchUpBridge(Link(), view, number));
     }
   }
 
@@ -489,6 +588,9 @@ class AlloySession final : public EngineSession,
     found->second.view = view;
     if (found->second.closing) {
       view->Close();
+    }
+    if (found->second.tools_receiver) {
+      StartTools(found->second);
     }
   }
 
@@ -633,6 +735,9 @@ class AlloySession final : public EngineSession,
     ViewGeometry geometry;
     std::shared_ptr<EngineViewStream> stream;
     std::optional<ViewRect> drop_down;
+    CefRefPtr<AlloyGuestDevTools> tools;  // Null until they have started.
+    std::shared_ptr<EngineToolsReceiver> tools_receiver;  // Until then.
+    std::vector<std::string> unsent;                      // Likewise.
     bool configured;         // It has its size, or does not stream.
     bool described = false;  // Alloy has begun to describe its page.
     bool ready = false;
@@ -644,6 +749,32 @@ class AlloySession final : public EngineSession,
     CefRefPtr<AlloyGuestPopup> popup;
     EngineViewId opener;
   };
+
+  // Null if it is not ready, or gone.
+  AlloyGuestView* ReadyView(EngineViewId id) const {
+    const auto found = views_.find(id);
+    return found != views_.end() && found->second.ready
+               ? found->second.view.get()
+               : nullptr;
+  }
+
+  static void StartTools(View& view) {
+    const auto receiver = std::exchange(view.tools_receiver, nullptr);
+    const auto commands = std::exchange(view.unsent, {});
+    view.tools = view.view->GetDevTools();
+    if (!view.tools || !view.tools->Start(new ToolsBridge(receiver))) {
+      view.tools = nullptr;
+      return receiver->OnToolsClosed();
+    }
+    for (const std::string& command : commands) {
+      if (!view.tools->SendMessage(command.data(), command.size())) {
+        // Nobody would ever hear of it. So all of them are over.
+        view.tools->Stop();
+        view.tools = nullptr;
+        return;
+      }
+    }
+  }
 
   // Sound and clock come together. False if the view cannot give them yet.
   bool StartMedia(EngineViewId id, View& view) {
@@ -835,6 +966,31 @@ void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView> view,
     }
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
+    }
+  });
+}
+
+void ViewBridge::OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
+                                          const CefString& url,
+                                          bool can_go_back,
+                                          bool can_go_forward,
+                                          bool is_loading) {
+  bridge_.Post([id = id_, state = NavigationState{url.ToString(), can_go_back,
+                                                  can_go_forward, is_loading}](
+                   AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnNavigationState(id, state);
+    }
+  });
+}
+
+void CatchUpBridge::OnComplete(CefRefPtr<AlloyEffectiveProtection> found) {
+  if (!found) {
+    return;  // Alloy has given up, which may have overtaken something.
+  }
+  bridge_.Post([id = id_, number = number_](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnCaughtUp(id, number);
     }
   });
 }

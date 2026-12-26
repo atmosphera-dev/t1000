@@ -13,12 +13,24 @@ void Act(const SessionServices& services,
          const CommandCall& call,
          const CommandDone& reply,
          std::function<void(SessionActions&)> act) {
-  services.manager->Do([check = CheckOfActing(services, call), reply,
+  CommandCall later = call;
+  later.at_end = nullptr;  // It is over when the handler returns.
+  services.manager->Do([services, call = std::move(later), reply,
                         act = std::move(act)](SessionActions& actions) {
-    if (const auto refusal = check(actions)) {
+    if (const auto refusal = CheckOfActing(services, call)(actions)) {
       return reply(*refusal);
     }
-    act(actions);
+    const std::string tab = call.parameters.value("tab", "");
+    if (call.caller.kind != CallerKind::kAgent ||
+        !actions.HasPrivateHistory(tab)) {
+      return act(actions);
+    }
+    actions.WaitForCleanHistory(tab, [=](bool in_time) {
+      if (!in_time) {
+        return reply(PrivateHistoryLeft());
+      }
+      Act(services, call, reply, act);
+    });
   });
 }
 

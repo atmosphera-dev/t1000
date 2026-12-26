@@ -50,6 +50,8 @@ inline void PrintTo(NavigationOutcome outcome, std::ostream* out) {
     T1000_PRINT_NAME(NavigationOutcome, kLoaded);
     T1000_PRINT_NAME(NavigationOutcome, kNetworkError);
     T1000_PRINT_NAME(NavigationOutcome, kAborted);
+    T1000_PRINT_NAME(NavigationOutcome, kStopped);
+    T1000_PRINT_NAME(NavigationOutcome, kNowhere);
     T1000_PRINT_NAME(NavigationOutcome, kCrashed);
     T1000_PRINT_NAME(NavigationOutcome, kSuperseded);
     T1000_PRINT_NAME(NavigationOutcome, kClosed);
@@ -64,6 +66,7 @@ inline void PrintTo(PageError error, std::ostream* out) {
     T1000_PRINT_NAME(PageError, kUnknownTab);
     T1000_PRINT_NAME(PageError, kNotReady);
     T1000_PRINT_NAME(PageError, kClosed);
+    T1000_PRINT_NAME(PageError, kPrivateHistory);
     T1000_PRINT_NAME(PageError, kUnknownReference);
     T1000_PRINT_NAME(PageError, kStaleReference);
   }

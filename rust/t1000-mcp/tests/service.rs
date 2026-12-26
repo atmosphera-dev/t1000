@@ -12,7 +12,7 @@ use support::{
     wait_for_video,
 };
 
-const TOOLS: [&str; 31] = [
+const TOOLS: [&str; 35] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -39,10 +39,14 @@ const TOOLS: [&str; 31] = [
     "session_close",
     "session_list",
     "session_open",
+    "tab_back",
     "tab_close",
+    "tab_forward",
     "tab_goto",
     "tab_open",
+    "tab_reload",
     "tab_resize",
+    "tab_stop",
     "wait",
 ];
 
@@ -317,6 +321,90 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
     assert!(!told.contains(SECRET), "{told}");
     let heard = agent.heard().await;
     assert!(!heard.contains(SECRET), "{heard}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_finds_its_way() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    // The text of all that a call returns, which has to work.
+    let all_of = async |tool: &str, arguments: Value| {
+        let result = agent.call(tool, arguments).await;
+        assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
+        serde_json::to_string(&result.content).unwrap()
+    };
+    let in_tab = json!({"tab": tab});
+    let back = agent.error("tab_back", in_tab.clone()).await;
+    assert!(back.ends_with("(error: no-such-page)"), "{back}");
+
+    let (links, welcome) = (pages.url("/links"), pages.url("/welcome?you"));
+    let start = json!({"tab": tab, "url": links, "read": true});
+    let page = agent.page("tab_goto", start).await;
+    let link = json!({"tab": tab, "ref": reference(&page, "link \"Go in"),
+        "action": "press", "read": true});
+    let arrived = all_of("page_act", link).await;
+    assert!(
+        arrived.contains("you") && arrived.contains(&welcome),
+        "{arrived}"
+    );
+    let again = all_of("page_read", in_tab.clone()).await;
+    assert!(!again.contains(&welcome), "told already: {again}");
+    let read = json!({"tab": tab, "read": true});
+    let before = all_of("tab_back", read.clone()).await;
+    assert!(
+        before.contains("Go in") && before.contains(&links),
+        "{before}"
+    );
+    let after = all_of("tab_forward", read.clone()).await;
+    assert!(
+        after.contains("Welcome") && after.contains(&welcome),
+        "{after}"
+    );
+    let reloaded = agent.result("tab_reload", in_tab.clone()).await;
+    assert_eq!(reloaded, json!({"status": 200, "title": "Welcome"}));
+
+    let held = agent.error("tab_goto", json!({"tab": tab, "url": pages.url("/held")}));
+    let stop = async {
+        pages.wait_until_held().await;
+        agent.result("tab_stop", in_tab.clone()).await
+    };
+    let (held, stopped) = tokio::join!(held, stop);
+    assert!(held.ends_with("(error: stopped)"), "{held}");
+    assert_eq!(stopped["was_loading"], true);
+
+    // A person goes elsewhere in private. The agent hears where they end.
+    let in_session = json!({"session": session});
+    agent.result("blindfold_on", in_session.clone()).await;
+    let goto = |path| agent.as_person("tab.goto", json!({"tab": tab, "url": pages.url(path)}));
+    goto("/account").await;
+    let private = agent.as_person("session.list", json!({})).await;
+    let there = &private["sessions"][0]["tabs"][0];
+    assert_eq!(
+        (&there["url"], &there["asked"]),
+        (&json!(pages.url("/account")), &json!(false))
+    );
+    goto("/shop").await;
+    let refused = agent.error("page_read", in_tab.clone()).await;
+    assert!(refused.ends_with("(error: blindfolded)"), "{refused}");
+    let mut told = vec![refused];
+    let hidden = agent.result("blindfold_off", in_session.clone()).await;
+    told.push(hidden.to_string());
+    let now = all_of("page_read", in_tab).await;
+    assert!(now.contains(&pages.url("/shop")), "{now}");
+    told.push(now);
+    told.push(all_of("session_list", json!({})).await);
+    told.push(all_of("events_read", in_session).await);
+    told.push(agent.heard().await);
+    let told = told.join("\n");
+    assert!(
+        !told.contains("/account") && !told.contains(SECRET),
+        "{told}"
+    );
     t1000.stop().await;
 }
 

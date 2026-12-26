@@ -87,8 +87,18 @@ class QuickSession final : public EngineSession {
     return 0;
   }
   void AnnounceClipboardChange() override {}
+  uint64_t GoBack(EngineViewId) override { return 0; }
+  uint64_t GoForward(EngineViewId) override { return 0; }
+  uint64_t Reload(EngineViewId, bool) override { return 0; }
+  void Stop(EngineViewId) override {}
+  void OpenTools(EngineViewId,
+                 std::shared_ptr<EngineToolsReceiver> receiver) override {
+    receiver->OnToolsClosed();
+  }
+  bool SendToTools(EngineViewId, const std::string&) override { return false; }
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
+  void CatchUp(EngineViewId, uint64_t) override {}
   void StartClock(EngineViewId) override {}
   void StartSound(EngineViewId) override {}
 

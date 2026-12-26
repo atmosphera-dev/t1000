@@ -82,6 +82,7 @@ where that takes time.
 | `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
 | `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
 | `tab_goto` | Goes to a URL |
+| `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
@@ -97,6 +98,9 @@ where that takes time.
 | `blindfold_on`, `blindfold_off` | Hides the session from agents |
 | `recording_start`, `recording_stop` | A video of a session, and all steps with pictures. See [RECORDING.md](RECORDING.md) |
 | `recording_list`, `recording_steps`, `recording_step`, `recording_picture`, `recording_compare`, `recording_delete` | What was recorded |
+
+Results have the `url` of the tab when it is not the one this agent knows: after a
+redirect or a link, or when somebody else has used the tab.
 
 Results also have `events`: what happened in the session since this agent's last
 call, such as a download, a file picker, a crash or a person's input. T1000 tells
@@ -119,7 +123,8 @@ on stay hidden from agents.
 Text that was copied while it is on can only be pasted by a person: a page does not get
 it if an agent has used its tab since. When the blindfold ends, that text is gone from
 the clipboard. A person who still needs it copies it again. What a page shows at that
-moment, agents can see.
+moment, agents can see. The pages before it are gone from the history of the tab, so
+nobody can go back to them.
 
 The blindfold ends when the person gives the session back, or with `blindfold_off`. One
 that a person turned on can only be turned off by a person.

@@ -72,7 +72,11 @@ function readCursor(cursor) {
 }
 
 const TAB_CHANGES = {
-  "tab.address": ({ url }) => ({ url, crashed: false, loadError: null }),
+  // After a crash or a failed load it tells where the tab still is.
+  "tab.address": ({ url, asked }) => ({
+    url,
+    ...(asked && { crashed: false, loadError: null }),
+  }),
   "tab.title": ({ title }) => ({ title }),
   "tab.cursor": ({ cursor }) => ({ cursor: readCursor(cursor) }),
   "tab.crashed": () => ({ crashed: true }),

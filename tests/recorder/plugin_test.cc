@@ -198,6 +198,18 @@ class RecorderPluginTest : public testing::Test {
         "");
   }
 
+  // The browser has nothing more to tell from under the blindfold.
+  void CatchUp() {
+    for (int i = 0; i < 2; ++i) {
+      OnCore([this] {
+        for (const auto& [view, number] :
+             std::exchange(engine_->sessions.at(0)->catch_ups, {})) {
+          Engine().OnCaughtUp(view, number);
+        }
+      });
+    }
+  }
+
   std::string StartRecording(Json options = Json::object()) {
     options["session"] = session_;
     const Json started = Call("recording.start", options);
@@ -410,6 +422,7 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
   EXPECT_FALSE(IsAnywhere(kSecret));
   LetTimePass();
   Show(kGreen);
+  CatchUp();
   GoTo("http://c/", "Shop again", kGreen);
   const Json ended = StopRecording();
   EXPECT_FALSE(ended.contains("problems")) << ended;
