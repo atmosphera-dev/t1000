@@ -263,6 +263,29 @@ document.title=rounds+' rounds, '+wrong+' wrong'};</script>)html"));
   }
 }
 
+// The other way round.
+TEST_F(InputTest, AnAgentTypesOnceThePageHasBeenPressedAndFocused) {
+  Show(LoggingPage(R"html(<input aria-label=Name><button>Send</button>
+<button>Next</button>
+<script>const box=document.querySelector('input');let rounds=0;
+const [send,next]=document.querySelectorAll('button');
+send.onclick=()=>{document.title=++rounds+box.value;box.value=''};
+next.onclick=()=>box.focus();</script>)html"));
+  const std::string name = RefOf("textbox \"Name\"");
+  const std::string send = RefOf("button \"Send\"");
+  const std::string next = RefOf("button \"Next\"");
+  for (int round = 1; round <= 60; ++round) {
+    // Where the focus is by itself, or where the page puts it.
+    ExpectOk(round % 2 == 0 ? Act(next, ElementAction::kPress)
+                            : Act(name, ElementAction::kFocus));
+    ExpectOk(StartSending(PressKeys{"a"}, kAgent).Get());
+    ExpectOk(StartSending(TypeText{"bc"}, kAgent).Get());
+    ExpectOk(Act(send, ElementAction::kPress));
+    ExpectLog(std::to_string(round) + "abc");
+    ASSERT_FALSE(HasFailure());
+  }
+}
+
 TEST_F(InputTest, AnAgentPressesOnceAFrameHasWhatItSentBefore) {
   Show(SlowPage(R"html(<iframe srcdoc="<input aria-label=Name>
 <script>onkeydown=()=>parent.slow()</script>"></iframe><button>Send</button>

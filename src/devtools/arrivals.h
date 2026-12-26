@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,9 @@ namespace t1000 {
 // of their own, so the page cannot find them. They do not reach into frames of
 // another origin, and a page may keep an event from them; so whoever waits must
 // be ready to go on after a while.
+//
+// The other way round it is simpler: a script gets there after what was done to
+// an element before.
 //
 // Belongs to one channel. Used on the core thread only. Functions given to it
 // run in tasks of their own.
@@ -54,6 +58,8 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   // Calls |done| when everything that the engine accepted is there, or it is
   // no use to wait any longer. False if nothing is missing.
   bool WhenThere(std::function<void()> done);
+  // The same for what was done to elements, in any page.
+  bool WhenActionsAreDone(std::function<void()> done);
 
  private:
   enum class State { kNothing, kAsking, kWatching, kUseless };
@@ -79,6 +85,8 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   // Of those, what the engine accepted after the latest WhenThere().
   Counts since_{};
   bool is_missing_ = false;
+  std::set<uint64_t> actions_;  // Those without a receipt.
+  bool has_acted_ = false;      // Since the latest WhenActionsAreDone().
   using Wait = std::vector<std::function<void()>>;
   std::shared_ptr<Wait> latest_wait_;  // Null if it is over.
 };

@@ -2355,6 +2355,20 @@ TEST_F(PageInputTest, DoesNotWaitForeverForThePageToSayWhatItHas) {
   EXPECT_FALSE(pressed->error);
 }
 
+TEST_F(PageInputTest, TypesOncePressingIsDone) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  SendAsAgent(TypeText{"abc"});  // The tools refuse to watch this page.
+  Act(ElementAction::kPress);
+  const Calls before = AcceptAll();
+  fake(0).refuses_tools = false;
+  const auto typed = SendAsAgent(TypeText{"def"});
+  EXPECT_EQ(AcceptAll(), before);
+  AnswerTools({{"result", {{"value", 0}}}});
+  EXPECT_EQ(AcceptAll().back(), "text def");
+  EXPECT_FALSE(typed->error);
+}
+
 TEST_F(PageInputTest, APersonDoesNotWaitForTheTools) {
   LoadWith({Make(2, "button", "Save")});
   Read();

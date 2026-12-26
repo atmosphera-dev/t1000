@@ -488,7 +488,9 @@ class SessionManager::State final : public SessionActions,
       }
       if (IsInputOfAgent(caller) &&
           std::any_of(inputs.begin(), inputs.end(), InputArrivals::KindOf)) {
-        steps.insert(steps.begin(), UntilWatched(session.handle, tab.view));
+        steps.insert(steps.begin(),
+                     {UntilActionsAreDone(session.handle, tab.view),
+                      UntilWatched(session.handle, tab.view)});
       }
       return steps;
     });
@@ -992,20 +994,30 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
-  // The page gets what is done to an element on another way than keys and
-  // clicks, and faster. This step waits for those that were sent before.
+  // The page gets keys and clicks on one way, and what is done to an element on
+  // another. So whoever goes one of them waits for what went the other before.
   InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
+    return UntilTold(session, view, &InputArrivals::WhenThere);
+  }
+  InputStep UntilActionsAreDone(const std::string& session, EngineViewId view) {
+    return UntilTold(session, view, &InputArrivals::WhenActionsAreDone);
+  }
+
+  // Waits until |ask| calls back, if it says that it will, but not for long.
+  InputStep UntilTold(const std::string& session,
+                      EngineViewId view,
+                      bool (InputArrivals::*ask)(std::function<void()>)) {
     static constexpr TaskQueue::Duration kLongest = std::chrono::seconds(2);
     enum class Wait { kNotBegun, kRuns, kOver };
     const auto wait = std::make_shared<Wait>(Wait::kNotBegun);
-    return [this, session, view, wait]() -> StepResult {
+    return [this, session, view, ask, wait]() -> StepResult {
       Session& now = sessions_.at(session);
       if (*wait == Wait::kNotBegun) {
-        const bool waits = now.tabs.at(view).arrivals->WhenThere(
-            [wait, wake = Waking(now, view)] {
-              *wait = Wait::kOver;
-              wake();
-            });
+        InputArrivals& arrivals = *now.tabs.at(view).arrivals;
+        const bool waits = (arrivals.*ask)([wait, wake = Waking(now, view)] {
+          *wait = Wait::kOver;
+          wake();
+        });
         *wait = waits ? Wait::kRuns : Wait::kOver;
       }
       if (*wait == Wait::kOver) {
@@ -1026,10 +1038,11 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
-  // Alloy brings what is done to an element and keys to the page on different
-  // ways, and accepts both before they are there. So keys could arrive before
-  // the focus. This step waits until the page says that it is there. Some pages
-  // put it elsewhere, so it does not wait for long, and is no reason to fail.
+  // The same for keys after the focus, also in frames of other sites and for
+  // those who do not wait for UntilActionsAreDone(). This step waits until the
+  // description of the page says that the focus is there; it may still be the
+  // one of before. Some pages put it elsewhere, so it does not wait for long,
+  // and is no reason to fail.
   InputStep UntilKeysGoThere(const std::string& session,
                              EngineViewId view,
                              const ElementOperation& operation) {
@@ -1068,7 +1081,8 @@ class SessionManager::State final : public SessionActions,
         return {act, UntilKeysGoThere(session, view, operation)};
       case ElementAction::kSelectText: {
         std::vector<InputStep> steps = {
-            act, UntilKeysGoThere(session, view, operation)};
+            act, UntilActionsAreDone(session, view),
+            UntilKeysGoThere(session, view, operation)};
         if (!operation.range) {
           const std::vector<InputStep> keys = MakeSteps(
               MakeKeyInput(*ParseKeys("Control+a"), KeyStroke::kPress));

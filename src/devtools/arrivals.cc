@@ -241,6 +241,9 @@ void InputArrivals::Ask(const std::string& method,
 void InputArrivals::Sent(uint64_t number,
                          uint64_t document,
                          const Input& input) {
+  if (std::holds_alternative<ElementInput>(input)) {
+    actions_.insert(number);
+  }
   const auto kind = KindOf(input);
   if (kind && state_ == State::kWatching && document == document_) {
     sent_[number] = *kind;
@@ -248,12 +251,24 @@ void InputArrivals::Sent(uint64_t number,
 }
 
 void InputArrivals::Receipt(uint64_t number, bool accepted) {
+  if (actions_.erase(number) > 0 && accepted) {
+    has_acted_ = true;
+  }
   const auto sent = sent_.extract(number);
   if (!sent.empty() && accepted) {
     ++expected_[sent.mapped()];
     ++since_[sent.mapped()];
     is_missing_ = true;
   }
+}
+
+bool InputArrivals::WhenActionsAreDone(std::function<void()> done) {
+  if (!std::exchange(has_acted_, false)) {
+    return false;
+  }
+  channel_->Call("Runtime.evaluate", {{"expression", "0"}},
+                 [done = std::move(done)](const ToolsAnswer&) { done(); });
+  return true;
 }
 
 bool InputArrivals::WhenThere(std::function<void()> done) {

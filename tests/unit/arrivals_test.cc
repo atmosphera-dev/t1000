@@ -212,6 +212,27 @@ TEST_F(InputArrivalsTest, ForgetsWhatWasForAnotherPage) {
   EXPECT_FALSE(WhenThere());
 }
 
+TEST_F(InputArrivalsTest, AScriptTellsThatActionsAreDone) {
+  const auto when_done = [this] {
+    return arrivals_->WhenActionsAreDone([this] { log_.push_back("done"); });
+  };
+  EXPECT_FALSE(when_done());
+  Send(1, TextInput{"a"});
+  arrivals_->Sent(2, 1, ElementInput());
+  EXPECT_FALSE(when_done());
+  arrivals_->Receipt(2, false);
+  EXPECT_FALSE(when_done());
+  Send(3, ElementInput());
+  Send(4, ElementInput());
+  ASSERT_TRUE(when_done());
+  EXPECT_FALSE(when_done());
+  EXPECT_EQ(Method(), "Runtime.evaluate");
+  EXPECT_FALSE(Asked()["params"].contains("contextId"));
+  EXPECT_TRUE(log_.empty());
+  Refuse();
+  EXPECT_EQ(log_, Strings{"done"});
+}
+
 TEST_F(InputArrivalsTest, NobodyWaitsForToolsThatAreGone) {
   Start();
   Send(1, TextInput{"a"});
