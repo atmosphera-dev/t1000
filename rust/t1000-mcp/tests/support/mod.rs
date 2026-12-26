@@ -7,6 +7,7 @@ mod pages;
 use std::{
     collections::BTreeSet,
     env, fs,
+    ops::Range,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -230,10 +231,78 @@ pub struct Video {
     pub sounds: Vec<(u64, u32)>,
 }
 
+impl Video {
+    /// When the pause for a blindfold is, if it is over.
+    pub fn pause(&self) -> Option<Range<u64>> {
+        let at = self.pictures.iter().position(|shown| shown.not_recorded)?;
+        Some(self.pictures[at].time..self.pictures.get(at + 1)?.time)
+    }
+
+    /// Two flashes in a row that each have their beep, with quiet between them:
+    /// from the start of the first to the end of the second. On a slow machine
+    /// some of the sound is lost, so not all flashes are like that.
+    pub fn beeping_flashes(&self) -> Vec<Range<u64>> {
+        // How many pieces of sound are loud, and how many there are.
+        let count = |time: Range<u64>| {
+            let sounds = self.sounds.iter().filter(|sound| time.contains(&sound.0));
+            let loud = sounds.clone().filter(|sound| sound.1 > 10).count();
+            (loud, sounds.count())
+        };
+        let flashes = self.flashes();
+        let pairs = flashes.windows(2).filter(|two| {
+            // A beep may end a moment after its flash.
+            let (loud, all) = count(two[0].end..two[1].start);
+            all > 0 && loud * 2 < all && two.iter().all(|flash| count(flash.clone()).0 > 0)
+        });
+        pairs.map(|two| two[0].start..two[1].end).collect()
+    }
+
+    /// The times in which the page is white, of those that it shows from the
+    /// beginning to the end.
+    fn flashes(&self) -> Vec<Range<u64>> {
+        let mut flashes = vec![];
+        let mut began = None;
+        let mut before = None;
+        for shown in &self.pictures {
+            let is_white = (!shown.not_recorded).then_some(shown.color > 0xf0_f0_f0);
+            match (before, is_white) {
+                (Some(false), Some(true)) => began = Some(shown.time),
+                (Some(true), Some(false)) => {
+                    flashes.extend(began.take().map(|time| time..shown.time));
+                }
+                (_, None) => began = None,
+                _ => {}
+            }
+            before = is_white;
+        }
+        flashes
+    }
+}
+
 pub async fn read_video(file: &Path) -> Video {
+    try_to_read_video(file).await.expect("no video")
+}
+
+/// Waits until `is_enough` of a video that is still being written.
+pub async fn wait_for_video(file: &Path, is_enough: impl Fn(&Video) -> bool) {
+    within(async {
+        while !try_to_read_video(file)
+            .await
+            .is_some_and(|video| is_enough(&video))
+        {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+}
+
+/// Nothing if there is not even a beginning.
+async fn try_to_read_video(file: &Path) -> Option<Video> {
     let mut command = Command::new(program("T1000_READ_VIDEO"));
     let output = within(command.arg(file).output()).await.unwrap();
-    assert!(output.status.success(), "{output:?}");
+    if !output.status.success() {
+        return None;
+    }
     let text = String::from_utf8(output.stdout).unwrap();
     let mut video = Video {
         pictures: vec![],
@@ -254,7 +323,7 @@ pub async fn read_video(file: &Path) -> Video {
             });
         }
     }
-    video
+    Some(video)
 }
 
 /// All files in a directory and below, with their content.

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -687,6 +688,32 @@ TEST_F(LiveInputTest, WhatWaitsEndsWithTheBlindfoldUnderWhichItCame) {
     failures_.clear();
     EXPECT_EQ(Noted(), Lines{});
   }
+}
+
+TEST_F(LiveInputTest, WhatComesTooLateLeavesNothingBehind) {
+  const auto wheel = [this](double down) {
+    Send("input.wheel", {{"picture", 1}, {"x", 1}, {"y", 0}, {"down", down}});
+  };
+  Pointer("move", 1);  // Gives the page the focus.
+  Sent();
+  const std::vector<std::function<void()>> late = {
+      [&] { wheel(0.75); },
+      [&] { Key("down", "AltGraph", "AltRight"); },
+  };
+  for (const auto& send : late) {
+    Pointer("move", 2);  // Is on its way, so the rest waits.
+    send();
+    Blindfold(true, kPerson);
+    AcceptInput();
+    ASSERT_EQ(failures_.size(), 1u);
+    EXPECT_EQ(failures_[0]["code"], "blindfold-changed");
+    failures_.clear();
+    Blindfold(false, kPerson);
+    Sent();
+  }
+  wheel(0.5);
+  Type("e", "KeyE");
+  EXPECT_EQ(Sent(), (Lines{"key down 69", "char 101", "key up 69"}));
 }
 
 TEST_F(LiveInputTest, OneThatIsUnderWayStopsToo) {

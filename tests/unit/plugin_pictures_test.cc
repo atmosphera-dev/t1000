@@ -335,6 +335,41 @@ TEST_F(PluginPicturesTest, EndsBeforeThePluginStops) {
   pictures_->release(plugin_.host, picture);
 }
 
+TEST_F(PluginPicturesTest, NobodyFollowsForAPluginThatDoesNotStart) {
+  const auto source = MakePictureSource(services_);
+  ScriptedPlugin failing;
+  ScriptedEntry<2>::plugin = &failing;
+  failing.start = [&] {
+    const auto* const sounds = static_cast<const t1000_sound_api*>(
+        failing.api->get_api(failing.host, Borrow(T1000_SOUND)));
+    const auto* const pictures = static_cast<const t1000_pictures_api*>(
+        failing.api->get_api(failing.host, Borrow(T1000_PICTURES)));
+    uint64_t id = 0;
+    EXPECT_EQ(sounds->listen(
+                  failing.host, Borrow(tab_), [](void*, const t1000_sound*) {},
+                  nullptr, &id),
+              T1000_OK);
+    EXPECT_EQ(pictures->follow(
+                  failing.host, Borrow(tab_),
+                  [](void*, const t1000_picture_notice*) {}, nullptr, &id),
+              T1000_OK);
+    OnCore([] {});
+    EXPECT_EQ(source->follower_count(), 1U);
+    return T1000_E_FAILED;
+  };
+  PluginHost host(
+      core_.queue(), registry_, events_, [](const std::string&) {}, source);
+  EXPECT_TRUE(host.Start({{"/two.so", &ScriptedEntry<2>::kEntry, Json()}}));
+  OnCore([] {});
+  EXPECT_EQ(source->follower_count(), 0U);
+  engine_->sessions[0]->streams[0]->OnSound({1, nullptr, 48000, 1, 1},
+                                            [](std::vector<float>&) {
+                                              ADD_FAILURE() << "is heard";
+                                              return false;
+                                            });
+  host.Stop();
+}
+
 TEST_F(PluginPicturesTest, RefusesWhatItCannotAnswer) {
   uint64_t follower = 0;
   EXPECT_EQ(

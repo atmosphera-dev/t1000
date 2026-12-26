@@ -87,19 +87,25 @@ bool StepContains(const Json& step, const std::string& text) {
   });
 }
 
+// Whether it can be base64 as it is for whole files, with "=" at the end.
+bool IsBase64(const std::string& text) {
+  const size_t end = text.find_first_not_of(
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+      "0123456789+/");
+  return text.size() % 4 == 0 &&
+         (end == std::string::npos ||
+          (text.size() - end <= 2 &&
+           text.find_first_not_of('=', end) == std::string::npos));
+}
+
 // Pictures and files in base64 are of no use to those who read the history, and
 // large. In their place it says how large.
 Json WithoutBase64(Json json) {
   // Plugins may use these names for something else, so it has to look like it.
   const auto is_large_base64 = [](const Json& value) {
-    if (!value.is_string()) {
-      return false;
-    }
-    const auto& text = value.get_ref<const std::string&>();
-    return text.size() > 1000 &&
-           text.find_first_not_of(
-               "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-               "0123456789+/=") == std::string::npos;
+    return value.is_string() &&
+           value.get_ref<const std::string&>().size() > 1000 &&
+           IsBase64(value.get_ref<const std::string&>());
   };
   if (json.is_object()) {
     // An image is {mime, data}.
@@ -129,7 +135,9 @@ Json ToJson(const Step& step, uint64_t number) {
                {"caller", step.caller},
                {"command", step.command},
                {"params", WithoutBase64(step.params)}};
-  if (step.error.is_null()) {
+  if (step.unfinished) {
+    json["unfinished"] = true;
+  } else if (step.error.is_null()) {
     json["result"] = WithoutBase64(step.result);
   } else {
     json["error"] = step.error;
