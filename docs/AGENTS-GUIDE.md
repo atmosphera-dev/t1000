@@ -11,21 +11,43 @@ Start T1000 as the user the agent runs as:
 build/dist/lib/t1000 serve
 ```
 
-Then add `t1000-mcp-stdio`, which finds the running T1000 by itself, also after a
-restart. The build puts it into `build/rust/release/`, a Debug build into
-`build/rust/debug/`.
+Then add `t1000-mcp-stdio`, which finds the running T1000 by itself, also when T1000
+has been restarted in the meantime. The build puts it into `build/rust/release/`, a
+Debug build into `build/rust/debug/`.
 
 | Client | How |
 |---|---|
-| Claude Code | `claude mcp add t1000 -- /path/to/t1000-mcp-stdio` |
+| Claude Code | `claude mcp add --scope user t1000 -- /path/to/t1000-mcp-stdio` |
 | Codex | `codex mcp add t1000 -- /path/to/t1000-mcp-stdio` |
 | Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}` |
 | OpenCode 2 | `opencode mcp add t1000 --global -- /path/to/t1000-mcp-stdio`, or in `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"]}}}}` |
 
+`claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in
+folders in which you have started it before. OpenCode's list can still be empty right
+after its start; ask again.
+
+Start T1000 before the client. A client that did not find it gives up until you connect
+again: in Claude Code with `/mcp reconnect t1000`, in OpenCode with `/mcps` or
+`opencode service restart`.
+
 A client that speaks Streamable HTTP can connect directly. For a fixed address and
 token, set `mcp.port` and `mcp.token_file` in the
 [configuration](../README.md#run-it), and send the header
-`Authorization: Bearer TOKEN`. For other machines see
+`Authorization: Bearer TOKEN`. Like this the token is not in the client's settings:
+
+```sh
+# Claude Code, which needs T1000_TOKEN in its environment
+claude mcp add --scope user --transport http t1000 http://127.0.0.1:PORT/mcp \
+  --header 'Authorization: Bearer ${T1000_TOKEN}'
+# OpenCode 2, which reads the token file
+opencode mcp add t1000 --global --url http://127.0.0.1:PORT/mcp \
+  --header 'Authorization=Bearer {file:~/.config/t1000/token}'
+```
+
+OpenCode says `needs authentication` when the token is wrong or missing. There is
+nothing to sign in to then: correct the token.
+
+For other machines see
 [Use it from other machines](../README.md#use-it-from-other-machines); for problems
 with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
 
@@ -46,10 +68,10 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
 3. `page_act` with a `ref` and an action: `set-value` for a field, `press` for a
    button, link, checkbox or option. With `"read": true` it returns the page as it
    is once it has reacted.
-4. `session_close` at the end.
+4. `session_close` at the end. A session stays open when its client is gone, until
+   nobody has used it for 8 hours.
 
-A ref means the same element until that is gone from the page. After a download
-read the page again: the browser then counts it as a new one. A result says that
+A ref means the same element until that is gone from the page. A result says that
 the browser has done something, not that the page has reacted to it: use `wait`
 where that takes time.
 
@@ -57,7 +79,7 @@ where that takes time.
 
 | Tool | What it does |
 |---|---|
-| `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own |
+| `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
 | `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
 | `tab_goto` | Goes to a URL |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
@@ -76,8 +98,9 @@ where that takes time.
 
 Results also have `events`: what happened in the session since this agent's last
 call, such as a download, a file picker, a crash or a person's input. T1000 tells
-agents apart by the name their client gives, so two agents with the same client
-share these.
+agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
+HTTP are told apart only by the name of their client, so two with the same name share
+these.
 
 ## Help from a person
 

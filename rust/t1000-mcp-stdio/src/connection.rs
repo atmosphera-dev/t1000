@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sends single HTTP requests to the service.
 
-use std::time::Duration;
+use std::{fs::File, io::Read, time::Duration};
 
 use reqwest::{
     Client, Response, StatusCode, Url,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue},
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
     redirect::Policy,
 };
 use tokio::sync::OnceCell;
 
 use crate::{failure::Failure, service::ServiceSource};
 
+/// `t1000-mcp` reads it.
+const CLIENT_ID: HeaderName = HeaderName::from_static("t1000-client-id");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How much of an error page to quote.
 const QUOTED_CHARACTERS: usize = 200;
@@ -23,6 +25,18 @@ pub struct Connection {
     /// machine that has none.
     plain: Client,
     secure: OnceCell<Client>,
+    /// Tells T1000 which requests are from this process, since two clients may
+    /// have the same name. Nothing if there are no random numbers.
+    id: Option<HeaderValue>,
+}
+
+fn random_id() -> Option<HeaderValue> {
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut bytes))
+        .ok()?;
+    let text: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    HeaderValue::from_str(&text).ok()
 }
 
 impl Connection {
@@ -31,6 +45,7 @@ impl Connection {
             source,
             plain: client_builder().tls_certs_only([]).build()?,
             secure: OnceCell::new(),
+            id: random_id(),
         })
     }
 
@@ -39,6 +54,9 @@ impl Connection {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let accept = HeaderValue::from_static("application/json, text/event-stream");
         headers.insert(ACCEPT, accept);
+        if let Some(id) = &self.id {
+            headers.insert(CLIENT_ID, id.clone());
+        }
         let service = self.source.find()?;
         self.client_for(&service.url)
             .await?
@@ -121,6 +139,13 @@ pub fn refusal(status: StatusCode, body: &str) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_process_has_an_id_of_its_own() {
+        let id = random_id().unwrap();
+        assert_eq!(id.len(), 32);
+        assert_ne!(random_id().unwrap(), id);
+    }
 
     #[test]
     fn refusal_says_what_to_do_about_a_wrong_token() {

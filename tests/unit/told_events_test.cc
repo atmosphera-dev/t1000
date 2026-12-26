@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,6 +62,29 @@ TEST_F(ToldEventsTest, TellsWhatABlindfoldHidWhenItIsOver) {
   sharing_->TurnBlindfoldOff(kAgent, "s-1");
   EXPECT_EQ(New(), (Kinds{"seen before", "blindfold.off"}));
   EXPECT_EQ(New(), Kinds{});
+}
+
+TEST_F(ToldEventsTest, TellsOnlyOnceHowManyAreLost) {
+  told_.Meet(kAgent, "s-1");
+  for (size_t i = 0; i < SessionJournals::kMaxEntries + 4; ++i) {
+    Happen("page");
+  }
+  sharing_->TurnBlindfoldOn(kAgent, "s-1");
+  const JournalPage first = told_.TakeNew(kAgent, "s-1");
+  EXPECT_EQ(first.dropped, 5u);
+  EXPECT_GT(first.withheld, 0u);
+  EXPECT_EQ(told_.TakeNew(kAgent, "s-1").dropped, 0u);
+  // One more pushes out one more.
+  Happen("crash", true);
+  EXPECT_EQ(told_.TakeNew(kAgent, "s-1").dropped, 1u);
+  sharing_->TurnBlindfoldOff(kAgent, "s-1");
+  const JournalPage rest = told_.TakeNew(kAgent, "s-1");
+  EXPECT_EQ(rest.dropped, 1u) << "the end of the blindfold is an entry, too";
+  EXPECT_EQ(std::count_if(rest.entries.begin(), rest.entries.end(),
+                          [](const JournalEntry& entry) {
+                            return entry.event.kind == "page";
+                          }),
+            static_cast<std::ptrdiff_t>(SessionJournals::kMaxEntries - 3));
 }
 
 TEST_F(ToldEventsTest, ForgetsACaller) {

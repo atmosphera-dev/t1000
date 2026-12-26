@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/session_commands.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <limits>
@@ -45,6 +46,18 @@ Json ProtectionJson(const ProtectionReached& protection) {
           {"limits", protection.limits}};
 }
 
+// Agents read this at every start, so the texts are only in session.protection.
+void AddWhetherProtected(const ProtectionReached& protection, Json& session) {
+  const bool is_protected = protection.filesystem == kWriteProtection;
+  session["protected"] = is_protected;
+  if (!is_protected) {
+    // The manager never settles for less than was asked for.
+    session["why_unprotected"] = protection.filesystem.empty()
+                                     ? "It has not started yet."
+                                     : "It was opened with allow_unprotected.";
+  }
+}
+
 // Answers with what |describe| makes of the manager's result.
 template <typename Result>
 std::function<void(const Result&)> Answer(
@@ -55,32 +68,10 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-// The event that tells the same as this result of a navigation, or "".
-std::string EventOf(NavigationOutcome outcome) {
-  switch (outcome) {
-    case NavigationOutcome::kLoaded:
-      return "page.loaded";
-    case NavigationOutcome::kNetworkError:
-      return "page.failed";
-    case NavigationOutcome::kCrashed:
-      return "tab.crashed";
-    default:
-      return "";
-  }
-}
-
-// Fits the first |kind| of event in |tab| after the number |after|, and no
-// other one: the page may go on to the next by itself.
-std::function<bool(const JournalEntry&)> FirstOf(const std::string& kind,
-                                                 const std::string& tab,
-                                                 uint64_t after) {
-  return [=, seen = false](const JournalEntry& entry) mutable {
-    if (seen || entry.number <= after || entry.event.kind != kind ||
-        entry.event.tab != tab) {
-      return false;
-    }
-    seen = true;
-    return true;
+// Fits only the event of this load, also if others come close to it.
+std::function<bool(const JournalEntry&)> TellsOfLoad(uint64_t load) {
+  return [load](const JournalEntry& entry) {
+    return load != 0 && entry.event.load == load;
   };
 }
 
@@ -89,7 +80,8 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
   command.name = "session.open";
   command.description =
       "Opens a browser session, which shares nothing with other sessions. "
-      "Returns its handle and the protection it runs with. Open a tab in it "
+      "Returns its handle and whether it is protected, that is, kept from "
+      "writing to the files of this machine. Open a tab in it "
       "with tab.open, and close it with session.close when you are done.";
   command.schema = ObjectSchema(
       {{"storage",
@@ -140,6 +132,41 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
               DescribeSessions(sessions, *services.sharing, caller);
           result.period = changes;
           reply(result);
+        });
+  };
+  return command;
+}
+
+CommandResult DescribeProtection(const SessionServices& services,
+                                 const std::string& session,
+                                 const std::vector<SessionInfo>& sessions) {
+  const auto found = std::find_if(
+      sessions.begin(), sessions.end(),
+      [&session](const SessionInfo& info) { return info.session == session; });
+  if (found == sessions.end()) {
+    return services.journals->HasEnded(session)
+               ? SessionHasEnded(services.journals->Read(session, 0))
+               : UnknownSession();
+  }
+  return found->state == LifeState::kStarting
+             ? SessionNotOpen()
+             : Succeeded(ProtectionJson(found->protection));
+}
+
+CommandDefinition ProtectionCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "session.protection";
+  command.description =
+      "Describes in full how a session is locked in: what it cannot write, for "
+      "which of its processes that holds, and what is not covered.";
+  command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
+  // The texts are long, and an agent can do nothing with them.
+  command.audience = Audience::kPerson;
+  command.handler = [services](const CommandCall& call, CommandDone reply) {
+    services.manager->ListSessions(
+        [services, session = call.parameters["session"].get<std::string>(),
+         reply = std::move(reply)](const std::vector<SessionInfo>& sessions) {
+          reply(DescribeProtection(services, session, sessions));
         });
   };
   return command;
@@ -231,35 +258,28 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
                                const CommandDone& reply) {
     const std::string tab = call.parameters["tab"];
     const bool read = call.parameters.value("read", false);
-    const uint64_t before = services.sharing->LastEntry(call.session);
-    const auto answer = [tab, before, reply](CommandResult result,
-                                             NavigationOutcome outcome) {
-      result.tells = FirstOf(EventOf(outcome), tab, before);
-      reply(result);
-    };
     Act(services, call, reply,
         [services, tab, url = call.parameters["url"], read,
-         answer](SessionActions& actions) {
+         reply](SessionActions& actions) {
           actions.GoToUrl(
               tab, url,
-              [services, tab, read,
-               answer](const NavigationResult& navigation) {
+              [services, tab, read, reply](const NavigationResult& navigation) {
                 if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
-                  return answer(DescribeNavigation(navigation),
-                                navigation.outcome);
+                  CommandResult result = DescribeNavigation(navigation);
+                  result.tells = TellsOfLoad(navigation.load);
+                  return reply(result);
                 }
                 ReadSettledPage(
                     services, tab,
-                    [navigation, answer](const ReadPageResult& page) {
+                    [navigation, reply](const ReadPageResult& page) {
                       CommandResult result = DescribePage(page);
+                      // An error says nothing about the load.
                       if (!result.error) {
                         // The text starts with the title.
                         result.value["status"] = navigation.status;
+                        result.tells = TellsOfLoad(navigation.load);
                       }
-                      // An error says nothing about the load.
-                      answer(std::move(result),
-                             result.error ? NavigationOutcome::kAborted
-                                          : navigation.outcome);
+                      reply(result);
                     });
               });
         });
@@ -335,8 +355,9 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
   if (opened.error) {
     return DescribeOpenError(opened);
   }
-  return Succeeded({{"session", opened.session},
-                    {"protection", ProtectionJson(opened.protection)}});
+  CommandResult result = Succeeded({{"session", opened.session}});
+  AddWhetherProtected(opened.protection, result.value);
+  return result;
 }
 
 CommandResult DescribeOpenedTab(const OpenTabResult& opened) {
@@ -415,23 +436,23 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
       }
       tabs.push_back(std::move(described));
     }
-    Json shown = {
+    Json described = {
         {"session", session.session},
         {"blindfold", sharing.HasBlindfold(session.session)},
         {"name", session.name},
         {"storage", StorageName(session.storage)},
         {"state", StateName(session.state)},
-        {"protection", ProtectionJson(session.protection)},
         {"tabs", std::move(tabs)},
         {"unused_seconds",
          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
              .count()}};
+    AddWhetherProtected(session.protection, described);
     const HelpInfo help = sharing.Help(caller, session.session);
     if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
-      shown["help"] = HelpJson(help);
-      shown["help"].erase("note");  // For agents who have asked.
+      described["help"] = HelpJson(help);
+      described["help"].erase("note");  // For agents who have asked.
     }
-    list.push_back(std::move(shown));
+    list.push_back(std::move(described));
   }
   CommandResult result = Succeeded({{"sessions", std::move(list)}});
   result.is_private = has_private;
@@ -452,8 +473,8 @@ Event DescribeJournalEntry(const std::string& session,
 void RegisterSessionCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
-       {OpenSessionCommand, ListSessionsCommand, CloseSessionCommand,
-        OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
+       {OpenSessionCommand, ListSessionsCommand, ProtectionCommand,
+        CloseSessionCommand, OpenTabCommand, CloseTabCommand, GoToUrlCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }

@@ -35,16 +35,19 @@ std::optional<JournalEvent> DescribeForJournal(const SessionEvent& event) {
   // Without a default, so that the compiler asks about each new kind.
   switch (event.kind) {
     case SessionEvent::Kind::kTabCrashed:
-      return JournalEvent{"tab.crashed", event.tab, {}, true};
+      return JournalEvent{"tab.crashed", event.tab, {}, true, event.load};
     case SessionEvent::Kind::kTabEnded:
       return ended("tab.ended");
     case SessionEvent::Kind::kSessionEnded:
       return ended("session.ended");
     case SessionEvent::Kind::kPageLoaded: {
       const std::string status = std::to_string(event.status);
-      return event.status < 0
-                 ? JournalEvent{"page.failed", event.tab, {{"error", status}}}
-                 : JournalEvent{"page.loaded", event.tab, {{"status", status}}};
+      const bool failed = event.status < 0;
+      return JournalEvent{failed ? "page.failed" : "page.loaded",
+                          event.tab,
+                          {{failed ? "error" : "status", status}},
+                          false,
+                          event.load};
     }
     case SessionEvent::Kind::kPopupOffered:
       return JournalEvent{"popup.offered",

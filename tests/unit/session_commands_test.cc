@@ -19,17 +19,18 @@ namespace {
 class SessionCommandsTest : public SessionCommandTest {
  protected:
   // The handle of a new open session.
-  std::string OpenSession(const Json& parameters = Json::object()) {
+  std::string OpenSession(const Json& parameters = Json::object(),
+                          const ProtectionReached& protection = {
+                              "data-writes-denied", "all", "ram", "userns",
+                              "a long text"}) {
     const CallAnswer answer = Call("session.open", parameters);
-    ProtectionReached protection;
-    protection.filesystem = "data-writes-denied";
     const size_t session = engine->sessions.size() - 1;
     Engine(session).OnPrepared(protection, {});
     Engine(session).OnStateChanged("ACTIVE");
     Run();
     EXPECT_EQ(answer.code(), "");
-    EXPECT_EQ(answer.value()["protection"]["filesystem"], "data-writes-denied");
-    return answer.value()["session"];
+    opened_ = answer.value();
+    return opened_["session"];
   }
 
   // The handle of a new open tab in the first session.
@@ -50,6 +51,8 @@ class SessionCommandsTest : public SessionCommandTest {
     }
     return names;
   }
+
+  Json opened_;  // The last answer of session.open.
 };
 
 TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
@@ -92,6 +95,56 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
                                       "tab.ended", "session.ended"}));
   EXPECT_EQ(Call("session.close", {{"session", session}}).code(), "");
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
+}
+
+TEST_F(SessionCommandsTest, SaysInOneWordWhetherASessionIsProtected) {
+  const std::string session = OpenSession();
+  EXPECT_EQ(opened_, Json({{"session", session}, {"protected", true}}));
+  Call("session.open");  // This one is still starting.
+  const Json list = Call("session.list").value()["sessions"];
+  ASSERT_EQ(list.size(), 2u);
+  EXPECT_EQ(list[0]["protected"], true);
+  EXPECT_FALSE(list[0].contains("why_unprotected"));
+  EXPECT_EQ(list[1]["protected"], false);
+  EXPECT_EQ(list[1]["why_unprotected"], "It has not started yet.");
+  EXPECT_EQ(ToText(list).find("a long text"), std::string::npos);
+}
+
+TEST_F(SessionCommandsTest, SaysWhyASessionIsNotProtected) {
+  OpenSession({{"allow_unprotected", true}}, {"unavailable", "", "", "", ""});
+  EXPECT_EQ(opened_["protected"], false);
+  EXPECT_EQ(opened_["why_unprotected"],
+            "It was opened with allow_unprotected.");
+  const Json list = Call("session.list").value()["sessions"];
+  EXPECT_EQ(list[0]["why_unprotected"], opened_["why_unprotected"]);
+}
+
+TEST_F(SessionCommandsTest, TellsTheProtectionInFullWhenAsked) {
+  const std::string session = OpenSession();
+  EXPECT_EQ(Call("session.protection", {{"session", session}}).value(),
+            Json({{"filesystem", "data-writes-denied"},
+                  {"process_coverage", "all"},
+                  {"scratch", "ram"},
+                  {"sandbox", "userns"},
+                  {"limits", "a long text"}}));
+  EXPECT_EQ(Call("session.protection", {{"session", "s-0"}}).code(),
+            "unknown-session");
+  Call("session.open");
+  const Json list = Call("session.list").value()["sessions"];
+  EXPECT_EQ(
+      Call("session.protection", {{"session", list[1]["session"]}}).code(),
+      "not-ready");
+  Call("session.close", {{"session", session}});
+  Engine(0).OnClosed("closed");
+  Run();
+  EXPECT_EQ(Call("session.protection", {{"session", session}}).code(),
+            "session-ended");
+  // It is of no use to agents, so it is not among their tools.
+  for (const auto& command : registry_->List()) {
+    if (command->name == "session.protection") {
+      EXPECT_EQ(command->audience, Audience::kPerson);
+    }
+  }
 }
 
 TEST_F(SessionCommandsTest, PassesTheOptionsOn) {

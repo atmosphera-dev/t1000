@@ -180,8 +180,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protection` |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protection`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protected`, and if that is `false`, `why_unprotected` |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
+| `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
@@ -204,7 +205,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `download.remove` | `session`, `download` | |
 | `files.answer` | `session`, `picker`, `files`: a list of `name`, `text` or `base64`, `type`? | `next` |
 | `files.refuse` | `session`, `picker` | |
-| `clipboard.read` | `session` | `text`, `html`, or `empty` |
+| `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
 | `help.ask` | `session`, `reason` | As `help.status`. For agents |
 | `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |
@@ -221,8 +222,8 @@ of `tab`, `state`, `title` and `url`: the address that somebody last asked for w
 or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
 For an agent, an address from under a blindfold is left out, also when that is over. A
 `state` is `starting`, `open` or `closing`.
-`protection` has the texts `filesystem`, `process_coverage`, `scratch`, `sandbox` and
-`limits`, which describe how the session is locked in.
+A session is `protected` if it cannot write to the files of this machine. The texts of
+`session.protection` describe in full how it is locked in and what is not covered.
 
 `popup` is a handle as well, from the event `popup.offered`. `download` and `picker` are
 numbers in their session, from the events `download.started` and `filepicker.opened`.
