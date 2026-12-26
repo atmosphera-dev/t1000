@@ -8,7 +8,8 @@ mod support;
 use rmcp::service::ClientLifecycleMode;
 use serde_json::{Value, json};
 use support::{
-    Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
+    Home, Pages, SECRET, Video, current, guests, has_recorder, read_files, read_video, reference,
+    wait_for_video,
 };
 
 const TOOLS: [&str; 31] = [
@@ -875,53 +876,42 @@ async fn a_recording_has_the_sound_of_the_page() {
     let started = agent.result("recording_start", in_session.clone()).await;
     let play = json!({"tab": tab, "ref": reference(&page, "button \"Play\""), "action": "press"});
     agent.result("page_act", play).await;
-    let some_time = std::time::Duration::from_secs(2);
-    tokio::time::sleep(some_time).await;
-    // It goes on beeping under the blindfold.
-    agent.result("blindfold_on", in_session.clone()).await;
-    tokio::time::sleep(some_time).await;
-    agent.result("blindfold_off", in_session.clone()).await;
-    tokio::time::sleep(some_time).await;
-    let stopped = agent.result("recording_stop", in_session).await;
-    assert_eq!(stopped.get("problems"), None, "{stopped}");
     let folder = home
         .recordings()
         .join(started["recording"].as_str().unwrap());
+    let file = folder.join("video-1.webm");
+    // However long that takes.
+    wait_for_video(&file, |video| !video.beeping_flashes().is_empty()).await;
+    // It goes on beeping under the blindfold.
+    agent.result("blindfold_on", in_session.clone()).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    agent.result("blindfold_off", in_session.clone()).await;
+    let goes_on = |video: &Video| {
+        let flashes = video.beeping_flashes();
+        let pause = video.pause();
+        pause.is_some_and(|pause| flashes.iter().any(|two| two.start >= pause.end))
+    };
+    wait_for_video(&file, goes_on).await;
+    let stopped = agent.result("recording_stop", in_session).await;
+    assert_eq!(stopped.get("problems"), None, "{stopped}");
     keep(&folder);
-    let video = read_video(&folder.join("video-1.webm")).await;
-    let pause = video.pictures.iter().position(|shown| shown.not_recorded);
-    let pause = pause.expect("no pause");
-    let from = video.pictures[pause].time;
-    let until = video.pictures[pause + 1].time;
-    assert!(until - from >= 1900, "{from} to {until}");
-    let is_loud = |sound: &&(u64, u32)| sound.1 > 10;
+    let video = read_video(&file).await;
+    let pause = video.pause().expect("no pause");
+    assert!(pause.end - pause.start >= 1900, "{pause:?}");
     // What came just before the pause may be for a moment after it began.
-    let secret = video.sounds.iter().filter(is_loud);
-    let secret: Vec<_> = secret
-        .filter(|(time, _)| (from + 50..until + 100).contains(time))
+    let secret: Vec<_> = video
+        .sounds
+        .iter()
+        .filter(|(_, loudness)| *loudness > 10)
+        .filter(|(time, _)| (pause.start + 50..pause.end + 100).contains(time))
         .collect();
-    assert!(secret.is_empty(), "{secret:?} in {from} to {until}");
-
-    // Every flash has its beep, except close to the pause and the end. Sound
-    // starts again a moment after the pictures.
-    let end = video.pictures.last().unwrap().time;
-    let is_clear = |time: u64| time + 100 < from || (time > until + 300 && time + 100 < end);
-    let mut before = None;
-    let mut compared = [0, 0];
-    for shown in &video.pictures {
-        let is_white = !shown.not_recorded && shown.color > 0xf0_f0_f0;
-        if is_white && before == Some(false) && is_clear(shown.time) {
-            let beep = video.sounds.iter().filter(is_loud);
-            let beep = beep
-                .map(|(time, _)| time.abs_diff(shown.time))
-                .min()
-                .unwrap();
-            assert!(beep <= 100, "{beep} ms at {}", shown.time);
-            compared[usize::from(shown.time > until)] += 1;
-        }
-        before = (!shown.not_recorded).then_some(is_white);
-    }
-    assert!(compared.iter().all(|count| *count >= 2), "{compared:?}");
+    assert!(secret.is_empty(), "{secret:?} in {pause:?}");
+    let flashes = video.beeping_flashes();
+    assert!(
+        flashes.iter().any(|two| two.end <= pause.start),
+        "{video:?}"
+    );
+    assert!(goes_on(&video), "{video:?}");
     t1000.stop().await;
 }
 

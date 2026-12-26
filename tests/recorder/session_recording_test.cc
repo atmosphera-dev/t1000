@@ -337,6 +337,36 @@ TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
   EXPECT_LE(Difference(video.pictures[2].ColorAt(9, 9), kBlue), 6);
 }
 
+TEST_F(RecorderSessionTest, KeepsCallsThatAreStillOpenAtTheEnd) {
+  session_->SetActiveTab("t-1", At(0));
+  Show(10, kRed);
+  Start(1, 100, "page.act");
+  Start(2, 200, "wait", false);
+  Show(210, kGreen);
+  const HistoryReader history = End(300);
+  EXPECT_EQ(Commands(history), "page.act wait ");
+  const Json step = *history.ReadStep(1);
+  EXPECT_EQ(step["unfinished"], true);
+  EXPECT_EQ(step["start_us"], At(100));
+  EXPECT_EQ(step["end_us"], At(300));
+  EXPECT_FALSE(step.contains("result"));
+  EXPECT_FALSE(step.contains("error"));
+  ExpectPicture(history, 1, When::kBefore, kRed);
+  ExpectPicture(history, 1, When::kAfter, std::nullopt);
+}
+
+TEST_F(RecorderSessionTest, TellsNothingOfAnOpenCallUnderABlindfold) {
+  Start(1, 100, "tab.goto", true, "t-1", {{"url", "http://a/"}});
+  Finish(1, 110, {{"title", "Shop"}});
+  Start(2, 200, "page.act");
+  session_->SetBlindfold(At(210), true);
+  const HistoryReader history = End(300);
+  const Json step = *history.ReadStep(2);
+  EXPECT_EQ(step["command"], "page.act");
+  EXPECT_EQ(step["withheld"], true);
+  EXPECT_FALSE(step.contains("page"));
+}
+
 TEST_F(RecorderSessionTest, IgnoresWhatItDoesNotKnow) {
   Finish(7, 10);
   Show(20, kRed, "t-9");

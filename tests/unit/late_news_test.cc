@@ -313,7 +313,7 @@ TEST_F(LateNewsTest, TellsOfWhatAnAgentAsksForAfterwards) {
   Run();
   ExpectPublic("page.loaded");
   EXPECT_EQ(going.value()["title"], "Next");
-  EXPECT_FALSE(Has(emitted_, "\"title\":\"Next\",\"session\""));
+  EXPECT_FALSE(Has(emitted_, "tab.title"));
   title_ = "Next";
   DescribeAgain();
   ExpectPublic("tab.title");
