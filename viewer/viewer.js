@@ -5,8 +5,14 @@
 // its part of the state, and tells here what the person wants.
 
 import { readAddress } from "./address.js";
-import { AddressView } from "./address_view.js";
-import { Connection, socketAddress, takeToken } from "./connection.js";
+import { AddressView, addressLines, wholeAddress } from "./address_view.js";
+import {
+  Connection,
+  retryDelay,
+  socketAddress,
+  tabStorage,
+  takeToken,
+} from "./connection.js";
 import { PersonInput } from "./input.js";
 import { LostInput } from "./lost_input.js";
 import { PageView } from "./page_view.js";
@@ -26,10 +32,6 @@ import {
 import { StatusView } from "./status_view.js";
 import { readSuffixes } from "./suffixes.js";
 
-// While somebody drags the edge of the window, there is no need for a picture of
-// every size on the way.
-const RESIZE_PAUSE_MS = 150;
-
 const byId = (id) => document.getElementById(id);
 
 let entry = null; // What is shown, see listEntries().
@@ -40,7 +42,7 @@ let suffixes = null; // Null until they are here.
 
 const connection = new Connection({
   url: socketAddress(location.href),
-  token: takeToken(location, history, sessionStorage),
+  token: takeToken(location, history, tabStorage()),
   name: "viewer",
 });
 const lostInput = new LostInput();
@@ -67,7 +69,7 @@ const status = new StatusView(byId("status"), {
 const addressView = new AddressView(byId("address"));
 const page = new PageView(byId("page"), {
   onLeave: () => status.focus(),
-  onResize: resizeSoon,
+  onResize: (limits) => pictures?.setLimits(limits),
   onUse() {
     // Who goes on has seen it. While they help, it counts when they give back.
     const { session, help } = entry?.session ?? {};
@@ -109,13 +111,6 @@ async function letAgentSee(method, action) {
   render(sessions.state);
 }
 
-let resizing = null;
-
-function resizeSoon(limits) {
-  clearTimeout(resizing);
-  resizing = setTimeout(() => pictures?.setLimits(limits), RESIZE_PAUSE_MS);
-}
-
 function render(state) {
   const visible = visibleSessions(state);
   const entries = listEntries(visible);
@@ -137,18 +132,19 @@ function render(state) {
     entry?.id,
   );
   status.render(situation, problemOf(state));
-  addressView.render(
-    tab !== null && suffixes !== null ? readAddress(tab.url, suffixes) : null,
-  );
+  addressView.render(tab?.url ? linesOf(tab.url) : []);
   if (isOpen) {
     input.attach();
   } else {
     input.detach();
   }
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
-  if (state.isKnown || entry === null) {
-    watch(tab?.tab ?? null, entry?.session.session);
-  }
+  watch(tab?.tab ?? null, entry?.session.session);
+}
+
+function linesOf(url) {
+  const address = suffixes && readAddress(url, suffixes);
+  return address ? addressLines(address) : wholeAddress(url);
 }
 
 // What did not work, if it is about what is shown, or "".
@@ -193,9 +189,16 @@ function watch(tab, session) {
   pictures?.start();
 }
 
-async function loadSuffixes() {
-  const answer = await fetch("public_suffix_list.dat");
-  suffixes = readSuffixes(await answer.text());
+// Without the list, addresses are shown in one piece.
+async function loadSuffixes(failures = 0) {
+  try {
+    const answer = await fetch("public_suffix_list.dat");
+    suffixes = readSuffixes(await answer.text());
+  } catch {
+    const again = failures + 1;
+    setTimeout(() => loadSuffixes(again), retryDelay(again));
+    return;
+  }
   render(sessions.state);
 }
 

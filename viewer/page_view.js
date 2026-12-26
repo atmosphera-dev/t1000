@@ -3,6 +3,10 @@
 //
 // The page the person watches: its picture, and what has the keyboard for it.
 
+// While somebody drags the edge of the window, there is no need for a picture of
+// every size on the way.
+const RESIZE_PAUSE_MS = 150;
+
 const LEAVING = ["Control", "Alt", "Shift"];
 
 // Finds the keys that leave the page: Control, Alt and Shift, pressed together
@@ -36,6 +40,42 @@ export class LeavingKeys {
   }
 }
 
+// Calls |act| with the newest value: at once, and then not more often than every
+// |pause| milliseconds.
+export function paced(act, pause) {
+  let timer = null;
+  let next = null; // As a list, so that any value will do.
+  const start = (value) => {
+    act(value);
+    timer = setTimeout(() => {
+      timer = null;
+      const waiting = next;
+      next = null;
+      if (waiting) {
+        start(...waiting);
+      }
+    }, pause);
+  };
+  return (value) => {
+    if (timer === null) {
+      start(value);
+    } else {
+      next = [value];
+    }
+  };
+}
+
+// Calls |act| whenever the window has other pixels: on another screen, or with
+// another zoom. The size of everything in it can stay the same then.
+export function watchDensity(act) {
+  const now = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+  const onChange = () => {
+    watchDensity(act);
+    act();
+  };
+  now.addEventListener("change", onChange, { once: true });
+}
+
 // How large a picture has to be to look sharp at this size, in CSS pixels.
 export function limitsFor(width, height, density) {
   return {
@@ -65,7 +105,9 @@ export class PageView {
     this.keyboard = element.querySelector("textarea");
     this.#drawing = this.surface.getContext("2d");
     this.#onLeave = onLeave;
-    new ResizeObserver(() => onResize(this.limits())).observe(this.#frame);
+    const resized = paced(() => onResize(this.limits()), RESIZE_PAUSE_MS);
+    new ResizeObserver(resized).observe(this.#frame);
+    watchDensity(resized);
     this.surface.addEventListener("mousedown", onUse);
     this.keyboard.addEventListener("keydown", onUse);
     const keys = new LeavingKeys();
@@ -95,7 +137,7 @@ export class PageView {
 
   limits() {
     const { clientWidth, clientHeight } = this.#frame;
-    return limitsFor(clientWidth, clientHeight, window.devicePixelRatio);
+    return limitsFor(clientWidth, clientHeight, devicePixelRatio);
   }
 
   // For the next pictures. |width| and |height| are pixels of the picture, the

@@ -4,8 +4,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readAddress } from "../../viewer/address.js";
-import { addressLines } from "../../viewer/address_view.js";
-import { LeavingKeys, limitsFor } from "../../viewer/page_view.js";
+import { addressLines, wholeAddress } from "../../viewer/address_view.js";
+import {
+  LeavingKeys,
+  limitsFor,
+  paced,
+  watchDensity,
+} from "../../viewer/page_view.js";
 import { readSuffixes } from "../../viewer/suffixes.js";
 import { LIST } from "./suffix_list.mjs";
 
@@ -48,6 +53,19 @@ test("says what an address does not have", () => {
   const blank = lines("about:blank");
   assert.equal(blank[0], "scheme: about:");
   assert.equal(blank[3], "port: ~none");
+});
+
+test("shows empty parameters, and what it cannot take apart", () => {
+  assert.deepEqual(lines("http://lace.com/?a&&b&").slice(5, 9), [
+    "query: a",
+    ": ~empty",
+    ": b",
+    ": ~empty",
+  ]);
+  assert.equal(lines("http://lace.com/?")[5], "query: ~none");
+  assert.deepEqual(wholeAddress("a?b"), [
+    { label: "address", name: "", text: "a?b", absent: false },
+  ]);
 });
 
 test("shows a user name that fakes a host", () => {
@@ -110,4 +128,53 @@ test("wants a picture as large as it is on the screen", () => {
     maxHeight: 828,
   });
   assert.deepEqual(limitsFor(0, 0, 2), { maxWidth: 1, maxHeight: 1 });
+});
+
+test("acts at once, and then on the newest after a pause", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const heard = [];
+  const act = paced((value) => heard.push(value), 100);
+  act(1);
+  act(2);
+  act(3);
+  assert.deepEqual(heard, [1]);
+  t.mock.timers.tick(100);
+  assert.deepEqual(heard, [1, 3]);
+  t.mock.timers.tick(99);
+  act(undefined);
+  assert.deepEqual(heard, [1, 3]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(heard, [1, 3, undefined]);
+  t.mock.timers.tick(100);
+  act(4);
+  assert.deepEqual(heard, [1, 3, undefined, 4]);
+});
+
+test("hears of every screen with other pixels", (t) => {
+  const queries = [];
+  t.after(() => {
+    delete globalThis.matchMedia;
+    delete globalThis.devicePixelRatio;
+  });
+  globalThis.matchMedia = (text) => {
+    queries.push(Object.assign(new EventTarget(), { text }));
+    return queries.at(-1);
+  };
+  let times = 0;
+  const change = (density) => {
+    globalThis.devicePixelRatio = density;
+    for (const query of [...queries]) {
+      query.dispatchEvent(new Event("change"));
+    }
+  };
+  globalThis.devicePixelRatio = 1;
+  watchDensity(() => ++times);
+  change(1.5);
+  assert.equal(times, 1);
+  change(2);
+  assert.equal(times, 2);
+  assert.deepEqual(
+    queries.map(({ text }) => text),
+    ["(resolution: 1dppx)", "(resolution: 1.5dppx)", "(resolution: 2dppx)"],
+  );
 });

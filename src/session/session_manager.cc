@@ -76,8 +76,9 @@ struct Request {
 // What went wrong with the page of a tab.
 struct Trouble {
   bool crashed = false;
+  uint64_t crash_period = 0;
   int load_error = 0;
-  uint64_t period = 0;  // Of the last of it.
+  uint64_t error_period = 0;
 };
 
 struct Tab {
@@ -1278,16 +1279,23 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  // Whether any of it is from under a blindfold.
+  static bool IsPrivate(const Trouble& trouble) {
+    return (trouble.crashed && IsBlindfolded(trouble.crash_period)) ||
+           (trouble.load_error != 0 && IsBlindfolded(trouble.error_period));
+  }
+
   static void NoteTrouble(Tab& tab, int status, uint64_t period) {
     if (status >= 0) {
       tab.trouble = Trouble();
     } else if (status != kNavigationAborted) {
       if (status == kNavigationCrashed) {
         tab.trouble.crashed = true;
+        tab.trouble.crash_period = period;
       } else {
         tab.trouble.load_error = status;
+        tab.trouble.error_period = period;
       }
-      tab.trouble.period = period;
     }
   }
 
@@ -2079,7 +2087,7 @@ class SessionManager::State final : public SessionActions,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
            tab.url, IsBlindfolded(tab.url_period), tab.cursor,
            IsBlindfolded(tab.cursor_period), tab.trouble.crashed,
-           tab.trouble.load_error, IsBlindfolded(tab.trouble.period)});
+           tab.trouble.load_error, IsPrivate(tab.trouble)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

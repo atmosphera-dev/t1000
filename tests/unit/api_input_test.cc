@@ -363,6 +363,21 @@ TEST_F(LiveInputTest, AddsUpTheWheelWithItsFractions) {
   EXPECT_EQ(Noted(), Lines{R"(input.scroll {"down":"6","right":"0"})"});
 }
 
+TEST_F(LiveInputTest, FractionsOfTheWheelStayOnTheirPage) {
+  const auto turn = [this](int picture) {
+    Send("input.wheel",
+         {{"picture", picture}, {"x", 1}, {"y", 1}, {"down", 0.75}});
+  };
+  turn(1);
+  Load("Another page");
+  Draw(1280, 800);
+  Look();
+  turn(2);
+  EXPECT_EQ(Sent(), Lines{});
+  turn(2);
+  EXPECT_EQ(Sent(), (Lines{"move 1,1", "wheel 1,1 by 0,1"}));
+}
+
 TEST_F(LiveInputTest, AWheelThatWaitsDoesNotTurnTooFar) {
   Pointer("move", 1);  // On its way, so the rest waits.
   for (int i = 0; i < 3000; ++i) {
@@ -633,16 +648,23 @@ TEST_F(LiveInputTest, ACommandThatShowsAgentsThePageNeedsTheInputBeforeIt) {
   }
 }
 
-TEST_F(LiveInputTest, ALostMoveHoldsUpNoCommand) {
+// Nobody has to hear of it, but the page is not the one they gave back.
+TEST_F(LiveInputTest, ALostMoveHoldsUpWhatLetsAgentsSee) {
   Pointer("move", 1);
+  std::string code;
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}}, [] { FAIL(); },
+      [&code](const CommandResult& refusal) { code = refusal.error->code; });
   bool called = false;
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}},
-      [&called] { called = true; }, [](const CommandResult&) { FAIL(); });
+      kPerson, "blindfold.on", {{"session", session_}},
+      [&called] { called = true; }, nullptr);
   Engine().OnInputDone(1, ++accepted_, "retired");
   Load("Another page");
   Run();
+  EXPECT_EQ(code, "page-changed");
   EXPECT_TRUE(called);
+  EXPECT_EQ(failures_.size(), 0u);
 }
 
 TEST_F(LiveInputTest, NothingWaitsAtTheEnd) {

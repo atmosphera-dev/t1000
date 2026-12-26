@@ -58,6 +58,7 @@ test("keeps every parameter, in its order and at any length", () => {
       ["b", null],
       ["c", ""],
       ["", "d"],
+      ["", null],
       ["e", "f=g"],
       ["a+b", "c%2Bd"],
       ["long", long],
@@ -133,4 +134,14 @@ test("never passes on a hidden character", () => {
   const address = read("https://a.com/\u202e\n\u200b?\u202e=\u2066#\u2028");
   assert.match(JSON.stringify(address), /^[\x20-\x7e]*$/);
   assert.equal(address.path.text, "/%E2%80%AE%E2%80%8B");
+});
+
+test("keeps the dot at the end of a host", () => {
+  const split = (host) => {
+    const { subdomain, domain } = read(`https://${host}/`);
+    return [subdomain, domain];
+  };
+  assert.deepEqual(split("www.a.com."), ["www.", "a.com."]);
+  assert.deepEqual(split("a.com."), ["", "a.com."]);
+  assert.deepEqual(split("localhost."), ["localhost.", ""]);
 });

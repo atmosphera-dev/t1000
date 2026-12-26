@@ -15,6 +15,9 @@ function decodeImage(bytes, format) {
   return createImageBitmap(new Blob([bytes], { type: `image/${format}` }));
 }
 
+// After these, everything starts again with the next connection.
+const COME_BACK = ["connection-lost", "shutting-down"];
+
 const SIZES = ["width", "height", "pageWidth", "pageHeight"];
 
 function describePicture(about, image) {
@@ -38,7 +41,7 @@ function describePicture(about, image) {
 //       was decoded are left out. |picture.image| can be drawn until the next
 //       call or stop(), and is closed then
 //   onEnd(error)  nothing more comes: the tab is gone (null), or T1000 refuses
-//   onProblem(error)  a picture could not be decoded. The next ones still come
+//   onProblem(error)  a picture could not be shown. The next ones still come
 export class TabPictures {
   #connection;
   #wishes;
@@ -150,7 +153,7 @@ export class TabPictures {
         wishes,
       ));
     } catch (error) {
-      if (run === this.#run && error.code !== "connection-lost") {
+      if (run === this.#run && !COME_BACK.includes(error.code)) {
         this.#finish();
         this.#on.end(error);
       }
@@ -192,22 +195,21 @@ export class TabPictures {
   async #show(run, about, bytes) {
     run.decoding = true;
     this.#askFor(1);
-    let image = null;
     try {
-      image = await this.#decode(bytes, about.format);
+      const image = await this.#decode(bytes, about.format);
+      if (run === this.#run) {
+        this.#give(run, describePicture(about, image));
+      } else {
+        image.close();
+      }
     } catch (error) {
       if (run === this.#run) {
         this.#on.problem(error);
       }
+    } finally {
+      // Whatever happens with this one, the next ones still come.
+      run.decoding = false;
     }
-    if (run !== this.#run) {
-      image?.close();
-      return;
-    }
-    if (image) {
-      this.#give(run, describePicture(about, image));
-    }
-    run.decoding = false;
     if (run === this.#run && run.waiting) {
       const { waiting, skipped } = run;
       run.waiting = null;

@@ -20,17 +20,32 @@ export class T1000Error extends Error {
 
 const STORED_TOKEN = "t1000.token";
 
+// The browser's sessionStorage, or null if the person allows no storage.
+export function tabStorage() {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 // The token of an address like "http://localhost:4000/#token=0f3a", or "". It is
 // taken out of the address bar, so that nobody copies it with the address and the
-// browser's history does not keep it. |storage| does: with the browser's
-// sessionStorage, a page that is loaded again finds it there, and closing the tab
-// forgets it.
+// browser's history does not keep it. |storage| does: with tabStorage(), a page that
+// is loaded again finds it there, and closing the tab forgets it. If it cannot be
+// stored, it stays in the address, or loading the page again would lose it.
 export function takeToken(location, history, storage) {
   const parts = location.hash.replace(/^#/, "").split("&");
   const isToken = (part) => part.startsWith("token=");
   const found = parts.find(isToken);
   if (found === undefined) {
-    return storage.getItem(STORED_TOKEN) ?? "";
+    return storage?.getItem(STORED_TOKEN) ?? "";
+  }
+  const token = decode(found.slice("token=".length));
+  try {
+    storage.setItem(STORED_TOKEN, token);
+  } catch {
+    return token;
   }
   const rest = parts.filter((part) => !isToken(part)).join("&");
   history.replaceState(
@@ -38,8 +53,6 @@ export function takeToken(location, history, storage) {
     "",
     location.pathname + location.search + (rest && `#${rest}`),
   );
-  const token = decode(found.slice("token=".length));
-  storage.setItem(STORED_TOKEN, token);
   return token;
 }
 

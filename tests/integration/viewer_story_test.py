@@ -122,9 +122,9 @@ class ViewerStoryTestCase(ViewerTestCase):
     def box(self, selector):
         return self.browser.run(f"boxOf({json.dumps(selector)})")
 
-    def click_on(self, selector):
+    def click_on(self, selector, count=1):
         box = self.box(selector)
-        self.browser.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        self.browser.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, count)
 
     def in_page(self, x, y):
         """Where the browser shows this place of the watched page, which is 1280x800."""
@@ -159,8 +159,9 @@ class ViewerStoryTestCase(ViewerTestCase):
         return agent, session, tab
 
     def assert_no_errors(self):
-        self.assertEqual(self.browser.errors, [])
+        # Asking brings the errors that are still on their way.
         self.assertEqual(self.text(".failure"), "")
+        self.assertEqual(self.browser.errors, [])
 
 
 GREEN = (47, 74, 60)
@@ -379,17 +380,19 @@ class ViewerStoryTest(ViewerStoryTestCase):
 
     def crash(self, service, agent, tab):
         """T1000 only hears of a crash while the page loads something."""
-        reported = None
-        while reported != "crashed":
+        # Alloy 0.1.0 has another name for some of them, see docs/DEVELOPMENT.md, and T1000
+        # then tells nobody.
+        for _ in range(20):
             self.server.held.clear()
             agent.start("tab.goto", tab=tab, url=self.server.url("/held"))
             self.assertTrue(self.server.held.wait(HANG_SECONDS))
             self.end_renderers(service)
             with self.assertRaises(T1000Error) as raised:
                 agent.finish()
-            reported = raised.exception.code
-            # The other name that Alloy 0.1.0 has for it, see docs/DEVELOPMENT.md.
-            self.assertIn(reported, ("crashed", "aborted"))
+            if raised.exception.code == "crashed":
+                return
+            self.assertEqual(raised.exception.code, "aborted")
+        self.fail("every crash was called aborted")
 
     def end_renderers(self, service):
         """Ends the processes that draw pages, as KillRenderers() in processes.cc does it."""
@@ -449,7 +452,8 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.stop_drawing()
         self.connect("other", "person").call("tab.goto", tab=tab, url=self.server.url("/review"))
         self.click_in_page(640, 400)
-        self.click_on(".give-back")
+        # Nobody has read anything between the two halves of a double-click.
+        self.click_on(".give-back", count=2)
         self.until_failure("Not given back. The page changed at that moment")
         self.assertEqual(self.text("#status h1"), "You are helping")
         self.assertEqual(agent.call("help.status", session=session)["state"], "taken")
@@ -480,6 +484,44 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_no_errors()
         self.assert_stops(service)
 
+    def test_shows_an_address_in_one_piece_without_the_list(self):
+        service = self.serve_viewer()
+        self.visit("/review")
+        self.open_viewer()
+        # As if the list had not come at first.
+        self.browser.call("Page.addScriptToEvaluateOnNewDocument", source="""
+            const real = window.fetch;
+            window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+            window.repair = () => { window.fetch = real; };""")
+        self.browser.call("Page.reload")
+        address = self.server.url("/review")
+        self.until("document.querySelector('dt')?.textContent === 'address'")
+        self.assertEqual(self.text("dd"), address)
+        self.browser.run("repair()")
+        self.until("document.querySelector('dt').textContent === 'scheme'")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_forgets_the_picture_when_another_session_is_chosen_without_a_connection(self):
+        service = self.serve_viewer()
+        self.visit("/review", "First")
+        _, _, tab = self.visit("/keys", "Second")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.until_drawn(20, 20, GREEN)
+        self.assert_stops(service)
+        self.until_title("The connection is lost")
+        self.choose(tab)
+        self.until_drawn(20, 20, (0, 0, 0, 0))
+        self.assert_no_errors()
+
+    def choose(self, tab):
+        self.browser.run(f"""(() => {{
+            const menu = document.querySelector("#menu");
+            menu.value = {json.dumps(tab)};
+            menu.dispatchEvent(new Event("change"));
+        }})()""")
+
     def test_offers_other_sessions(self):
         service = self.serve_viewer()
         self.visit("/review", "First")
@@ -491,11 +533,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until("document.querySelector('#elsewhere').textContent"
                    " === 'Help is wanted in: Second'")
         self.assertEqual(self.text("#status h1"), "The agent is working")
-        self.browser.run(f"""(() => {{
-            const menu = document.querySelector("#menu");
-            menu.value = {json.dumps(tab)};
-            menu.dispatchEvent(new Event("change"));
-        }})()""")
+        self.choose(tab)
         self.until_title("The agent asks for help")
         self.until_drawn(640, 600, (255, 255, 255))
         self.assertEqual(self.text("#elsewhere"), "")
@@ -537,9 +575,7 @@ class LayoutTest(ViewerStoryTestCase):
         for size in ((1280, 800), (1920, 1080), (1100, 420)):
             with self.subTest(size):
                 self.resize(*size)
-                # A picture that is sharp there, and none that is larger than the page.
-                self.until("""Math.abs(document.querySelector("canvas").width -
-                    Math.min(1280, document.querySelector(".frame").clientWidth)) <= 1""")
+                self.until_sharp()
                 page, frame, panel = self.check_layout()
                 self.assertEqual((panel["width"], panel["height"]), (356, size[1]))
                 self.assertEqual(page["width"] + panel["width"], size[0])
@@ -555,6 +591,36 @@ class LayoutTest(ViewerStoryTestCase):
         # What needs the person is there without scrolling.
         button = self.box(".help")
         self.assertLessEqual(button["y"] + button["height"], 800)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def until_sharp(self):
+        """Until the picture on the screen has the size it is shown in."""
+        self.until("""Math.abs(document.querySelector("canvas").width - Math.min(1280,
+            document.querySelector(".frame").clientWidth * devicePixelRatio)) <= 1""")
+
+    def test_a_still_page_is_sharp_at_every_size(self):
+        service = self.serve_viewer()
+        self.visit("/review")  # Nothing moves there, not even a cursor.
+        self.open_viewer(size=(420, 800))
+        self.until_title("The agent is working")
+        self.until_drawn(20, 20, GREEN)
+        self.until_sharp()
+        for sizes in ([(1920, 1080)], [(420, 800)], [(1920, 1080)],
+                      # Each while the picture for the one before is still on its way.
+                      [(420, 800), (900, 700), (1280, 800), (500, 800), (1920, 1080)],
+                      [(1920, 1080), (1000, 700), (1920, 1080), (700, 900)]):
+            for size in sizes:
+                self.resize(*size)
+                self.browser.run("new Promise(done => requestAnimationFrame(() => done()))")
+            self.until_sharp()
+        # Other screens. Only together with another size: the browser does not tell the
+        # page when nothing but this setting changes.
+        for density, width in ((1.5, 710), (1, 700), (1.25, 640)):
+            self.browser.call("Emulation.setDeviceMetricsOverride", width=width, height=900,
+                              deviceScaleFactor=density, mobile=False)
+            self.until(f"devicePixelRatio === {density}")
+            self.until_sharp()
         self.assert_no_errors()
         self.assert_stops(service)
 

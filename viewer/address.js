@@ -64,17 +64,18 @@ function readParameter(piece) {
 }
 
 function readQuery(raw) {
-  return raw
-    .split("&")
-    .filter((piece) => piece !== "")
-    .map(readParameter);
+  return raw.split("&").map(readParameter);
 }
 
 // What stands before the domain, with its dot, or the whole host if there is no
-// domain.
-function subdomainOf(host, domain) {
-  const name = host.replace(/\.$/, "");
-  return domain === "" ? name : name.slice(0, name.length - domain.length);
+// domain. A dot at the very end belongs to the domain: it is another host with it.
+function splitHost(host, suffixes) {
+  const domain = host === "" ? "" : registrableDomain(host, suffixes);
+  if (domain === "") {
+    return { subdomain: host, domain };
+  }
+  const start = host.replace(/\.$/, "").length - domain.length;
+  return { subdomain: host.slice(0, start), domain: host.slice(start) };
 }
 
 // The parts of |address| the way browsers understand it, which can differ from the
@@ -92,19 +93,19 @@ export function readAddress(address, suffixes) {
   const [beforeFragment] = full.split("#", 1);
   const question = beforeFragment.indexOf("?");
   const host = url.hostname;
-  const domain = host === "" ? "" : registrableDomain(host, suffixes);
+  const query = question < 0 ? null : beforeFragment.slice(question + 1);
   return {
     full,
     scheme: url.protocol.slice(0, -1),
     // A name, and maybe a password, that some use to fake a host.
     user: part(url.username + (url.password && `:${url.password}`)),
     host,
-    subdomain: subdomainOf(host, domain),
-    domain,
+    ...splitHost(host, suffixes),
     port: url.port || (USUAL_PORTS[url.protocol] ?? ""),
     isUsualPort: url.port === "",
     path: part(url.pathname),
-    query: question < 0 ? null : readQuery(beforeFragment.slice(question + 1)),
+    // "?" alone has no parameters, and "?&" has two that are empty.
+    query: query === "" ? [] : query && readQuery(query),
     fragment:
       full.length === beforeFragment.length
         ? null

@@ -362,8 +362,9 @@ class RecordingTest(ViewerTestCase):
         agent.call("tab.open", session=session)
         viewer = self.connect("viewer", "person")
         recording = agent.call("recording.start", session=session)
-        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        # Before the page changes: a still one may give no second picture.
         person = Person(self, viewer, tab)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
         person.about = self.picture_with(viewer, 640, 400, COLOR)
         person.click(20, 20)
 

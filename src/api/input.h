@@ -177,14 +177,15 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
     std::map<int, KeyInput> keys;
     std::set<MouseButton> buttons;
     bool alt_graph = false;
-    // What a wheel has turned there besides whole pixels.
+    // What a wheel has turned there besides whole pixels, on this page.
+    std::optional<uint64_t> rest_document;
     double rest_right = 0;
     double rest_down = 0;
   };
 
   // Knows about keys that only the ones held before in |tab| give their
   // meaning.
-  LiveAction Resolve(const std::string& tab, LiveAction action);
+  LiveAction Resolve(const Item& item);
   // A key or a button is up again.
   void Released(const std::string& tab, const LiveAction& action);
   // Lets go of everything in all tabs.

@@ -370,18 +370,21 @@ void PictureStream::Make(FeedPicture picture, uint64_t period) {
                      number = last_number_ + 1, period] {
     const MadePicture made =
         MakePicture(picture, options, local, subscription, number);
-    core->Post([weak, made, period] {
+    core->Post([weak, made, period, limits = options.limits] {
       if (const auto stream = weak.lock()) {
-        stream->Made(made, period);
+        stream->Made(made, period, limits);
       }
     });
   });
 }
 
-void PictureStream::Made(const MadePicture& made, uint64_t period) {
+void PictureStream::Made(const MadePicture& made,
+                         uint64_t period,
+                         const PictureLimits& limits) {
   making_ = false;
-  if (host_.period() != period) {
-    // It may show what the client must not see.
+  if (host_.period() != period || limits != options_.limits) {
+    // It may show what the client must not see, or has a size that nobody wants
+    // any more. If the page is still, no other one would follow it.
     Follow();
     host_.dropped();
   } else if (!made.message) {

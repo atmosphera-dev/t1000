@@ -108,6 +108,20 @@ test("takes the token out of the address bar", () => {
   }
 });
 
+test("leaves a token in the address that it cannot store", () => {
+  const location = { pathname: "/", search: "", hash: "#token=0f3a" };
+  const full = {
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+  };
+  // The history would throw as well: nothing may be taken out of the address.
+  for (const storage of [full, null]) {
+    assert.equal(takeToken(location, {}, storage), "0f3a");
+  }
+  assert.equal(takeToken({ ...location, hash: "" }, {}, null), "");
+});
+
 test("leaves an address without a token alone", () => {
   const location = { pathname: "/", search: "", hash: "#x" };
   assert.equal(takeToken(location, {}, new FakeStorage()), "");

@@ -163,6 +163,25 @@ test("goes on after a picture that cannot be decoded", async () => {
   assert.equal(watcher.heard.at(-1), 2);
 });
 
+test("goes on after a picture that cannot be drawn", async () => {
+  const drawn = [];
+  const watcher = new Watcher({
+    onPicture({ picture }) {
+      drawn.push(picture);
+      if (picture === 1) {
+        throw new Error("no memory");
+      }
+    },
+  });
+  await watcher.start();
+  watcher.receive(1);
+  watcher.receive(2);
+  await watcher.decode();
+  await watcher.decode();
+  assert.deepEqual(drawn, [1, 2]);
+  assert.ok(watcher.heard.includes("no memory"));
+});
+
 test("does not mind pictures of others", async () => {
   const watcher = new Watcher();
   watcher.pictures.start();
@@ -224,6 +243,17 @@ test("changes the size of the pictures", async () => {
   const [[method, wishes]] = connection.takeSent();
   assert.equal(method, "pictures.subscribe");
   assert.equal(wishes.max_width, 50);
+});
+
+test("waits for the next T1000 if this one is about to stop", async () => {
+  const watcher = new Watcher();
+  watcher.pictures.start();
+  await watcher.connection.refuse("pictures.subscribe", "shutting-down");
+  assert.deepEqual(watcher.heard, []);
+  watcher.connection.takeSent();
+  await watcher.connection.change("lost");
+  await watcher.connection.change("open");
+  assert.equal(watcher.connection.takeSent()[0][0], "pictures.subscribe");
 });
 
 test("stops in the middle of a picture", async () => {

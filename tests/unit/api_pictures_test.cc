@@ -323,6 +323,47 @@ TEST_F(PictureStreamTest, SendsAStillPageAgainInItsNewSize) {
   EXPECT_EQ(Got(), (Lines{"pictures.resized 20", "picture 3 of 20"}));
 }
 
+TEST_F(PictureStreamTest, DropsAPictureThatIsMadeForOtherLimits) {
+  const auto slow = std::make_shared<TaskQueue>(clock_.AsClock());
+  Draw(20);
+  PictureStream::Host host;
+  host.send = [this](const ApiMessage& message) {
+    if (message->binary) {
+      got_.push_back(ToText(Unpack(*message).first["width"]));
+    }
+  };
+  host.period = [this] { return period_; };
+  host.ask = [this](const FeedPicture&) { return answer_; };
+  host.has_room = [] { return true; };
+  host.sent = [](uint64_t, const SentPicture&) {};
+  host.dropped = [this] { ++dropped_; };
+  PictureOptions options;
+  options.limits = {10, 0};
+  stream_ = std::make_shared<PictureStream>(queue_, slow, feed_, options, false,
+                                            1, host);
+  stream_->Start();
+  queue_->RunDue();
+  stream_->SetLimits({15, 0});
+  const auto finish = [&] {
+    slow->RunDue();
+    Pass(milliseconds(100));
+  };
+  finish();
+  EXPECT_EQ(Got(), Lines{});
+  EXPECT_EQ(dropped_, 1);
+  // The page is still, and the client has asked for one picture only.
+  finish();
+  EXPECT_EQ(Got(), Lines{"15"});
+  // One that has the right size in the end is as good as any other.
+  Next();
+  stream_->SetLimits({12, 0});
+  queue_->RunDue();
+  stream_->SetLimits({15, 0});
+  stream_->SetLimits({12, 0});
+  finish();
+  EXPECT_EQ(Got(), Lines{"12"});
+}
+
 TEST_F(PictureStreamTest, WaitsForRoom) {
   has_room_ = false;
   Draw(20);

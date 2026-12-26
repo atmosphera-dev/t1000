@@ -237,6 +237,20 @@ TEST_F(LateNewsTest, KeepsALateFailureInTheListPrivate) {
   EXPECT_FALSE(Has(emitted_, "load_error"));
 }
 
+TEST_F(LateNewsTest, ACrashDoesNotTellOfAFailureBefore) {
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Lift();
+  DescribeAgain();
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  Run();
+  emitted_.clear();
+  const Json tab =
+      CallAs(kPerson, "session.list").value()["sessions"][0]["tabs"][0];
+  EXPECT_EQ(tab["crashed"], true);
+  EXPECT_EQ(tab["load_error"], -105);
+  EXPECT_FALSE(Has(emitted_, "load_error"));
+}
+
 // Its description may be from under the blindfold, too.
 TEST_F(LateNewsTest, ReadsThePageOnlyAsItIsAfterwards) {
   Show({Make(2, "button", kSecret)});

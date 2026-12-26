@@ -119,8 +119,8 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
   // As if the client had asked for the first one.
   void Start();
   void AskForNext();
-  // For all pictures from now on. The newest one counts as new again, as it may
-  // now look different.
+  // For all pictures from now on, also instead of one that is being made. The
+  // newest one counts as new again, as it may now look different.
   void SetLimits(const PictureLimits& limits);
   // Something that the host tells may have changed.
   void Continue();
@@ -133,7 +133,10 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
   void ContinueIn(TaskQueue::Duration time);
   void End();
   void Make(FeedPicture picture, uint64_t period);
-  void Made(const MadePicture& made, uint64_t period);
+  // |limits| are those it was made for.
+  void Made(const MadePicture& made,
+            uint64_t period,
+            const PictureLimits& limits);
 
   const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<TaskQueue> background_;

@@ -7,9 +7,11 @@ $T1000_CHROMIUM names the program.
 import json
 import os
 from pathlib import Path
+import queue
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.request
 
 from web_client import WebSocket
@@ -29,7 +31,9 @@ class Chromium:
              f"--user-data-dir={profile}", "--no-first-run", "--disable-gpu",
              "--window-size=1000,900", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        self.reader = None
+        self.lines = queue.Queue()
+        self.reader = threading.Thread(target=self.read_lines, daemon=True)
+        self.reader.start()
         self.socket = None
         self.last_id = 0
         self.errors = []  # Of the page.
@@ -40,10 +44,7 @@ class Chromium:
             raise
 
     def connect(self, timeout):
-        port = self.read_port()
-        # Its processes may write at any time, and must not wait for a reader.
-        self.reader = threading.Thread(target=self.process.stderr.read, daemon=True)
-        self.reader.start()
+        port = self.wait_for_port(timeout)
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list",
                                     timeout=timeout) as answer:
             (page,) = [target for target in json.load(answer) if target["type"] == "page"]
@@ -51,13 +52,25 @@ class Chromium:
         self.call("Runtime.enable")
         self.call("Page.enable")
 
-    def read_port(self):
-        lines = []
+    def read_lines(self):
+        """Until the end, because its processes must not wait for a reader."""
         for line in self.process.stderr:
-            lines.append(line)
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def wait_for_port(self, timeout):
+        deadline = time.monotonic() + timeout
+        said = []
+        while True:
+            try:
+                line = self.lines.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                line = None
+            if line is None:
+                raise AssertionError("Chromium did not start:\n" + "".join(said))
+            said.append(line)
             if line.startswith("DevTools listening on "):
                 return line.split(":")[2].split("/")[0]
-        raise AssertionError("Chromium did not start:\n" + "".join(lines))
 
     def call(self, method, **params):
         self.last_id += 1
@@ -125,7 +138,6 @@ class Chromium:
         self.process.wait()
         # Ends with the last process that has the pipe. Until then they may still write
         # to the directory.
-        if self.reader:
-            self.reader.join()
+        self.reader.join()
         self.process.stderr.close()
         self.directory.cleanup()

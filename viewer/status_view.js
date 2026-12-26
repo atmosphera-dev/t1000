@@ -68,8 +68,11 @@ export class StatusView {
   }
 
   #onClick(control, act) {
-    control.addEventListener("click", () => {
-      if (control.getAttribute("aria-disabled") !== "true") {
+    control.addEventListener("click", (event) => {
+      // The second half of a double-click is no decision: what the first one led to
+      // has not been read yet.
+      const isAgain = event.detail > 1;
+      if (!isAgain && control.getAttribute("aria-disabled") !== "true") {
         act();
       }
     });

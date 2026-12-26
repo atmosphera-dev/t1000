@@ -522,7 +522,7 @@ void LiveInput::EndPaste(uint64_t paste) {
 }
 
 void LiveInput::Start(Item item) {
-  item.action = Resolve(item.tab, std::move(item.action));
+  item.action = Resolve(item);
   if (std::holds_alternative<NoInput>(item.action)) {
     if (item.done) {
       item.done(Succeeded(Json::object()));
@@ -537,13 +537,19 @@ void LiveInput::Start(Item item) {
   });
 }
 
-LiveAction LiveInput::Resolve(const std::string& tab, LiveAction action) {
+LiveAction LiveInput::Resolve(const Item& item) {
+  const std::string& tab = item.tab;
+  LiveAction action = item.action;
   if (const auto* const alt_graph = std::get_if<AltGraph>(&action)) {
     held_[tab].alt_graph = alt_graph->down;
     return NoInput();
   }
   if (const auto* const scroll = std::get_if<ScrollBy>(&action)) {
     Held& held = held_[tab];
+    if (held.rest_document != item.document) {
+      held.rest_document = item.document;
+      held.rest_right = held.rest_down = 0;
+    }
     held.rest_right += scroll->right;
     held.rest_down += scroll->down;
     TurnWheel wheel;
@@ -670,11 +676,10 @@ void LiveInput::Fail(const Item& item,
     LetGo();
   } else if (IsRelease(item.action)) {
     LetGo();  // Or it would stay down, and nobody would let go of it again.
-  } else if (is_move) {
-    return;  // The next one is as good.
   }
   RefuseTasks(problem);
-  if (lost > 0) {
+  // The next move is as good as one for a page that has gone.
+  if (lost > 0 && (drops_others || !is_move)) {
     send_(ApiNotification("input.failed", {{"subscription", item.subscription},
                                            {"code", problem.error->code},
                                            {"message", problem.error->message},
