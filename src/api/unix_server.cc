@@ -18,6 +18,7 @@
 #include <boost/asio/write.hpp>
 #include <boost/beast/core/buffers_suffix.hpp>
 
+#include "api/adopt.h"
 #include "api/frames.h"
 #include "api/protocol.h"
 
@@ -32,15 +33,6 @@ bool IsUser(int client, uid_t user) {
   socklen_t size = sizeof(peer);
   return getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 &&
          peer.uid == user;
-}
-
-// |client| as a socket of |io|. Throws if that does not work, and |client| is
-// closed then.
-Protocol::socket Adopt(boost::asio::io_context& io, UniqueFd client) {
-  Protocol::socket socket(io);
-  socket.assign(Protocol(), client.get());
-  client.Release();
-  return socket;
 }
 
 // Sends what it can of |parts|, with |file|. Returns how much, or -1.
@@ -70,7 +62,7 @@ class UnixClient final : public ApiCarrier,
                          public std::enable_shared_from_this<UnixClient> {
  public:
   UnixClient(boost::asio::io_context& io, UniqueFd client, ApiHost& host)
-      : socket_(Adopt(io, std::move(client))),
+      : socket_(Adopt<Protocol::socket>(io, Protocol(), std::move(client))),
         connection_(std::make_shared<ApiConnection>(host, *this)) {}
 
   ApiConnection& connection() const { return *connection_; }

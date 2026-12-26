@@ -44,6 +44,7 @@ add_executable(t1000_core_tests
   unit/api_outbox_test.cc
   unit/api_pictures_test.cc
   unit/api_protocol_test.cc
+  unit/api_refused_socket_test.cc
   unit/api_server_test.cc
   unit/api_unix_server_test.cc
   unit/api_websocket_test.cc
