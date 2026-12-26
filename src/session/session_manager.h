@@ -38,6 +38,13 @@ class SessionActions {
       const std::string& caller,
       const TabInput& input,
       const std::function<void(const InputResult&)>& done) = 0;
+  // The same, but asks |check| before each step gets to the page.
+  virtual void SendInputIf(
+      const InputCheck& check,
+      const std::string& tab,
+      const std::string& caller,
+      const TabInput& input,
+      const std::function<void(const InputResult&)>& done) = 0;
   virtual void ActOnElement(
       const std::string& tab,
       const std::string& caller,

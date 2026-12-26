@@ -190,8 +190,9 @@ void LiveTabs::Forget(const Caller& caller) {
   const Client client = std::move(found->second);
   clients_.erase(found);
   for (const auto& [session, input] : client.inputs) {
+    // What still waits goes with the client: input, and commands that were to
+    // come after it. Nobody can tell any more whether the input arrives.
     input->FlushNotes();
-    input->RunTasks();  // Calls go on without their client.
   }
 }
 

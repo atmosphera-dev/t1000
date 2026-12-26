@@ -433,12 +433,24 @@ class SessionManager::State final : public SessionActions,
                  const std::string& caller,
                  const TabInput& input,
                  const InputDone& done) override {
+    SendInputIf([] { return std::nullopt; }, handle, caller, input, done);
+  }
+
+  void SendInputIf(const InputCheck& check,
+                   const std::string& handle,
+                   const std::string& caller,
+                   const TabInput& input,
+                   const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
     QueueInput(handle, caller, done, [&](Session&, Tab&) {
-      return MakeSteps(std::get<std::vector<Input>>(made));
+      auto steps = MakeSteps(std::get<std::vector<Input>>(made));
+      for (InputStep& step : steps) {
+        step = OnlyWhile(check, std::move(step));
+      }
+      return steps;
     });
   }
 
