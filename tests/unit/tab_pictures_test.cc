@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "session_command_test.h"
 
@@ -132,6 +133,24 @@ TEST_F(TabPicturesTest, TellsOfAnotherSize) {
   Told();
   Show(milliseconds(0), Surface::kPage, 6);
   EXPECT_EQ(Told(), "size6x2 new ");
+}
+
+TEST_F(TabPicturesTest, WhoeverHearsOfAnotherSizeGetsAPictureOfIt) {
+  std::vector<int> widths;
+  std::shared_ptr<PictureFollower> follower;
+  follower = std::make_shared<PictureFollower>(
+      source_, tab_, [&](const PictureNotice& notice) {
+        if (notice.kind == PictureNotice::Kind::kResized) {
+          const auto taken = follower->Take();
+          widths.push_back(taken ? taken->picture.page->info().width : 0);
+        }
+      });
+  follower->Start();
+  Run();
+  Show();
+  Show();  // Nobody takes this one.
+  Show(milliseconds(0), Surface::kPage, 6);
+  EXPECT_EQ(widths, (std::vector<int>{4, 6}));
 }
 
 TEST_F(TabPicturesTest, GivesTheOpenListWithThePage) {

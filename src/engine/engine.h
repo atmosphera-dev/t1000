@@ -83,9 +83,10 @@ class EngineViewStream {
   virtual void OnDropDown(const std::optional<ViewRect>& bounds) = 0;
   // A complete picture of one surface. |read| works only during the call.
   virtual void OnPicture(const PictureInfo& info, const PixelReader& read) = 0;
-  // What the view plays, piece by piece, after EngineSession::StartSound(). May
-  // come at the same time as the others, on another thread. Some may be
-  // missing, and while the page plays nothing there may be none.
+  // What the view plays, piece by piece. Comes after
+  // EngineSession::StartSound(), and maybe without it. May come at the same
+  // time as the others, on another thread. Some may be missing, and while the
+  // page plays nothing there may be none.
   virtual void OnSound(const SoundInfo&, const SampleReader&) {}
 };
 

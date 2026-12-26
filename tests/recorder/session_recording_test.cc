@@ -154,6 +154,24 @@ TEST_F(RecorderSessionTest, WaitsLongerForAPageThatHasNotDrawnYet) {
   ExpectPicture(history, 3, When::kAfter, kBlue);
 }
 
+// The worker may be busy with something else when a step is due.
+TEST_F(RecorderSessionTest, WhatComesTooLateIsNotOfTheStep) {
+  session_->SetActiveTab("t-1", At(0));
+  Start(1, 0, "tab.goto", true, "t-1", {{"url", "http://a/"}});
+  session_->AddEvent(At(5), "page.loaded", {{"tab", "t-1"}});
+  Finish(1, 10, {{"title", "A"}});
+  Show(20, kRed);
+  Show(400, kGreen);
+  Start(2, 500, "page.act");
+  Show(510, kBlue);
+  Finish(2, 520);
+  session_->AddEvent(At(900), "page.loaded", {{"tab", "t-1"}});
+  const HistoryReader history = End(1000);
+  ExpectPicture(history, 1, When::kAfter, kRed);
+  ExpectPicture(history, 2, When::kAfter, kBlue);
+  EXPECT_EQ((*history.ReadStep(2))["page"]["title"], "A");
+}
+
 TEST_F(RecorderSessionTest, WaitsOnlySoLongForAPageThatNeverStops) {
   session_->SetActiveTab("t-1", At(0));
   Start(1, 100, "page.act");

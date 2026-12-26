@@ -20,6 +20,33 @@ bool Fulfills(const FeedPicture& picture, const PictureWish& wish) {
 
 }  // namespace
 
+void TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
+  std::unique_lock lock(mutex_);
+  if (over_) {
+    return;
+  }
+  over_ = !sound;
+  waiting_.push_back(sound);
+  if (calling_) {
+    return;
+  }
+  calling_ = true;
+  while (!waiting_.empty()) {
+    const std::shared_ptr<const Sound> next = std::move(waiting_.front());
+    waiting_.pop_front();
+    lock.unlock();
+    take_(next);
+    lock.lock();
+  }
+  calling_ = false;
+}
+
+void TabFeed::Listener::Stop() {
+  std::lock_guard lock(mutex_);
+  over_ = true;
+  waiting_.clear();
+}
+
 TabFeed::TabFeed(std::string tab)
     : pool_(std::make_shared<PicturePool>(std::move(tab))) {}
 
@@ -75,9 +102,8 @@ SubscriberId TabFeed::Listen(SoundTaker take) {
   {
     std::lock_guard lock(mutex_);
     if (pool_) {
-      const auto listener = std::make_shared<Listener>();
-      listener->take = std::move(take);
-      listeners_[++last_subscriber_] = listener;
+      listeners_[++last_subscriber_] =
+          std::make_shared<Listener>(std::move(take));
       return last_subscriber_;
     }
   }
@@ -89,8 +115,7 @@ void TabFeed::StopListening(SubscriberId listener) {
   std::lock_guard lock(mutex_);
   const auto found = listeners_.find(listener);
   if (found != listeners_.end()) {
-    // For a piece of sound that is on its way.
-    found->second->has_stopped = true;
+    found->second->Stop();
     listeners_.erase(found);
   }
 }
@@ -117,7 +142,7 @@ void TabFeed::End() {
     page.swap(page_);
     drop_down.swap(drop_down_);
     waiters.swap(waiters_);
-    listeners.swap(listeners_);
+    listeners = listeners_;
     for (const auto& [id, subscriber] : subscribers_) {
       notify.push_back(subscriber.notify);
     }
@@ -126,10 +151,7 @@ void TabFeed::End() {
     waiter.second(std::nullopt);
   }
   for (const auto& [id, listener] : listeners) {
-    std::lock_guard calling(listener->calling);
-    if (!listener->has_stopped.exchange(true)) {
-      listener->take(nullptr);
-    }
+    listener->Give(nullptr);
   }
   for (const std::function<void()>& call : notify) {
     call();
@@ -198,10 +220,7 @@ void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
     return;
   }
   for (const auto& [id, listener] : listeners) {
-    std::lock_guard calling(listener->calling);
-    if (!listener->has_stopped) {
-      listener->take(sound);
-    }
+    listener->Give(sound);
   }
 }
 

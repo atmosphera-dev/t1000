@@ -138,6 +138,7 @@ void SessionRecording::FinishCall(FinishedCall end) {
 void SessionRecording::AddEvent(int64_t time_us,
                                 const std::string& name,
                                 const Json& data) {
+  Tick(time_us);  // As in ShowPicture().
   if (name == "page.loaded" || name == "page.failed") {
     NoteLoad(TextOf(data, "tab"));
   }
@@ -159,6 +160,8 @@ void SessionRecording::ShowPicture(const std::string& name,
   if (tab == tabs_.end()) {
     return;
   }
+  // Nobody may have come to it in time.
+  Tick(time_us);
   tab->second.picture = std::move(picture);
   for (EndedStep& ended : ended_) {
     if (ended.tab == name) {

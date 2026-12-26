@@ -213,16 +213,18 @@ int64_t PictureFollower::TimeOf(const FeedPicture& picture) const {
 void PictureFollower::Give(FeedPicture picture) {
   const PictureInfo& info = picture.page->info();
   last_us_ = TimeOf(picture);
+  // Freed without the lock.
+  std::optional<TimedPicture> replaced = TimedPicture{picture, last_us_};
+  {
+    // Before any notice: whoever hears of another size must not get a picture
+    // of the old one.
+    std::lock_guard lock(mutex_);
+    replaced.swap(untaken_);
+  }
   if (info.width != width_ || info.height != height_) {
     width_ = info.width;
     height_ = info.height;
     Tell(PictureNotice::Kind::kResized, last_us_, width_, height_);
-  }
-  // Freed without the lock.
-  std::optional<TimedPicture> replaced = TimedPicture{picture, last_us_};
-  {
-    std::lock_guard lock(mutex_);
-    replaced.swap(untaken_);
   }
   if (!replaced) {
     Tell(PictureNotice::Kind::kPicture, last_us_, width_, height_);
