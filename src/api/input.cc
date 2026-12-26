@@ -515,6 +515,10 @@ void LiveInput::EndPaste(uint64_t paste) {
 }
 
 void LiveInput::Start(Item item) {
+  // Before Resolve(), which remembers what it has seen.
+  if (const auto error = WhyNotNow(item.period)) {
+    return Fail(item, DescribeInput({*error, ""}), true);
+  }
   item.action = Resolve(item.tab, std::move(item.action));
   if (std::holds_alternative<NoInput>(item.action)) {
     if (item.done) {
