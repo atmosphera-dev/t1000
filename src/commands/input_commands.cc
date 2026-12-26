@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 
+#include "commands/acting.h"
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -26,7 +27,7 @@ using InputDone = std::function<void(const InputResult&)>;
 using SendAction = std::function<void(const SessionServices& services,
                                       const CommandCall& call,
                                       const CommandDone& reply,
-                                      InputDone done)>;
+                                      const InputDone& done)>;
 
 struct NamedAction {
   const char* name;
@@ -124,10 +125,12 @@ CommandDefinition InputCommand(const char* name,
 // Sends what |make| makes of the parameters.
 SendAction Sending(TabInput (*make)(const Json& parameters)) {
   return [make](const SessionServices& services, const CommandCall& call,
-                const CommandDone&, InputDone done) {
-    services.manager->SendInput(call.parameters["tab"],
-                                InputCaller(call.caller), make(call.parameters),
-                                std::move(done));
+                const CommandDone& reply, const InputDone& done) {
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], caller = InputCaller(call.caller),
+         input = make(call.parameters), done](SessionActions& actions) {
+          actions.SendInput(tab, caller, input, done);
+        });
   };
 }
 
@@ -184,7 +187,7 @@ CommandDefinition ActCommand(const SessionServices& services) {
        {"value", TextProperty("The new value, for \"set-value\" only.")}},
       {"ref", "action"},
       [](const SessionServices& given, const CommandCall& call,
-         const CommandDone& reply, InputDone done) {
+         const CommandDone& reply, const InputDone& done) {
         ElementOperation operation;
         operation.ref = call.parameters["ref"];
         operation.action = ActionOf(call.parameters["action"]);
@@ -196,9 +199,11 @@ CommandDefinition ActCommand(const SessionServices& services) {
                      "\"set-value\" needs a value, and no other action takes "
                      "one.")));
         }
-        given.manager->ActOnElement(call.parameters["tab"],
-                                    InputCaller(call.caller), operation,
-                                    std::move(done));
+        Act(given, call, reply,
+            [tab = call.parameters["tab"], caller = InputCaller(call.caller),
+             operation, done](SessionActions& actions) {
+              actions.ActOnElement(tab, caller, operation, done);
+            });
       });
 }
 
@@ -253,15 +258,19 @@ CommandDefinition PressCommand(const SessionServices& services) {
 // Turns the wheel over the middle of |area|.
 void SendWheel(const SessionServices& services,
                const CommandCall& call,
+               const CommandDone& reply,
                const PageRect& area,
-               InputDone done) {
+               const InputDone& done) {
   TurnWheel wheel;
   wheel.point.x = static_cast<int>(area.x + area.width / 2);
   wheel.point.y = static_cast<int>(area.y + area.height / 2);
   wheel.right = call.parameters.value("right", 0);
   wheel.down = call.parameters.value("down", 0);
-  services.manager->SendInput(call.parameters["tab"], InputCaller(call.caller),
-                              wheel, std::move(done));
+  Act(services, call, reply,
+      [tab = call.parameters["tab"], caller = InputCaller(call.caller), wheel,
+       done](SessionActions& actions) {
+        actions.SendInput(tab, caller, wheel, done);
+      });
 }
 
 CommandDefinition ScrollCommand(const SessionServices& services) {
@@ -278,7 +287,7 @@ CommandDefinition ScrollCommand(const SessionServices& services) {
                             "middle of the tab.")}},
       Json::array(),
       [](const SessionServices& given, const CommandCall& call,
-         const CommandDone& reply, InputDone done) {
+         const CommandDone& reply, const InputDone& done) {
         if (!call.parameters.contains("down") &&
             !call.parameters.contains("right")) {
           return reply(AlwaysVisible(Failed(
@@ -286,8 +295,8 @@ CommandDefinition ScrollCommand(const SessionServices& services) {
         }
         WithArea(given, call.parameters["tab"],
                  call.parameters.value("ref", ""), reply,
-                 [given, call, done](const PageRect& area) {
-                   SendWheel(given, call, area, done);
+                 [given, call, reply, done](const PageRect& area) {
+                   SendWheel(given, call, reply, area, done);
                  });
       });
 }

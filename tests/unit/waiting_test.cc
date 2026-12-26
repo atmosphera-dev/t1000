@@ -522,6 +522,41 @@ TEST_F(WaitingTest, ThereIsNoHelpToWaitForWithoutARequest) {
   EXPECT_EQ((*answer)->help->reason, "captcha");
 }
 
+TEST_F(WaitingTest, TellsOfItsOwnRequestHoweverManyCameSince) {
+  sharing_->AskForHelp(kAgent, session_, "captcha");
+  const auto answer = WaitForHelp();
+  sharing_->TakeHelp(kPerson, session_);
+  Happen("clicked");
+  // All before the wait gets to look.
+  queue_->Post([this] {
+    sharing_->GiveBack(kPerson, session_);
+    for (const char* reason : {"second", "third", "fourth"}) {
+      sharing_->AskForHelp(kAgent, session_, reason);
+      sharing_->WithdrawHelp(kAgent, session_);
+    }
+  });
+  Run();
+  ASSERT_EQ(OutcomeOf(answer), WaitOutcome::kFound);
+  EXPECT_EQ((*answer)->help->state, HelpState::kGivenBack);
+  EXPECT_EQ((*answer)->help->reason, "captcha");
+  ASSERT_EQ((*answer)->help->actions.size(), 1u);
+  EXPECT_EQ((*answer)->help->actions[0].event.kind, "clicked");
+}
+
+TEST_F(WaitingTest, HelpThatWasOverBeforeTheSessionCounts) {
+  sharing_->AskForHelp(kAgent, session_, "captcha");
+  const auto answer = WaitForHelp();
+  sharing_->TakeHelp(kPerson, session_);
+  Run();
+  queue_->Post([this] {
+    sharing_->GiveBack(kPerson, session_);
+    sharing_->EndSession(session_, {"session.ended", "", {}});
+  });
+  Run();
+  ASSERT_EQ(OutcomeOf(answer), WaitOutcome::kFound);
+  EXPECT_EQ((*answer)->help->state, HelpState::kGivenBack);
+}
+
 TEST_F(WaitingTest, ABlindfoldThatStartsMeanwhileHidesWhatAPersonDid) {
   sharing_->AskForHelp(kAgent, session_, "captcha");
   sharing_->TakeHelp(kPerson, session_);

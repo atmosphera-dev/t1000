@@ -95,8 +95,8 @@ ElementRefs::Look ElementRefs::LookOf(const PageTree& tree,
 }
 
 void ElementRefs::Follow(const PageTree& tree) {
-  if (tree.document() != document_) {
-    document_ = tree.document();
+  if (tree.first_document() != document_) {
+    document_ = tree.first_document();
     elements_.clear();
     numbers_.clear();
   }

@@ -462,6 +462,28 @@ TEST_F(InputQueueTest, AReleaseThatFailsIsNotHeldForever) {
   EXPECT_EQ(Sent(), (Texts{"key down 65", "char 97", "key up 65"}));
 }
 
+TEST_F(InputQueueTest, ReleasesOfTheExcludedDoNotInterruptAnother) {
+  Press("Shift", KeyStroke::kDown);
+  AcceptAll();
+  Sent();
+  const Answer running = Press("a", KeyStroke::kPress, "b");
+  const Answer waiting = Press("d", KeyStroke::kPress, "b");
+  Draw();
+  Reply();
+  EXPECT_FALSE(Sent().empty());
+  input_->Exclude([](const std::string& caller) { return caller != "b"; });
+  AcceptAll();
+  ExpectOk(running);
+  ExpectOk(waiting);
+  const Texts sent = Sent();
+  const auto place = [&sent](const std::string& text) {
+    return std::find(sent.begin(), sent.end(), text) - sent.begin();
+  };
+  EXPECT_LT(place("key up 65"), place("key up 16"));
+  EXPECT_LT(place("key up 16"), place("key up 68"));
+  EXPECT_LT(place("key up 68"), std::ssize(sent));
+}
+
 TEST_F(InputQueueTest, AKeyWhoseReceiptIsStillToComeGoesUpAsWell) {
   const Answer answer = Press("a");
   Draw();
