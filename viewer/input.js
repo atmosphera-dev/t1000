@@ -82,8 +82,9 @@ const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta"];
 // it goes to the page, also the Tab key.
 //
 // |picture| returns the picture on the screen or null, like "current" of
-// TabPictures. |onFailed({code, message, lost})| hears that |lost| messages did not
-// reach the page.
+// TabPictures. |onFailed({subscription, code, message, lost})| hears that |lost|
+// messages for the pictures of |subscription| did not reach the page. That can come
+// after detach(), and after the person has gone to another tab.
 export class PersonInput {
   #connection;
   #surface;
@@ -91,7 +92,6 @@ export class PersonInput {
   #picture;
   #onFailed;
   #attached = null; // An AbortController.
-  #stopListening = null;
   #keys = new Map(); // What is down: names by code.
   #buttons = new Map(); // What is down: clicks by name.
   #place = null; // Where the mouse was last.
@@ -102,6 +102,10 @@ export class PersonInput {
     this.#keyboard = keyboard;
     this.#picture = picture;
     this.#onFailed = onFailed;
+    connection.listen({
+      changed: () => this.#forgetHeld(), // T1000 has let go of it.
+      message: (method, params) => this.#onMessage(method, params),
+    });
   }
 
   attach() {
@@ -109,10 +113,6 @@ export class PersonInput {
       return;
     }
     this.#attached = new AbortController();
-    this.#stopListening = this.#connection.listen({
-      changed: () => this.#forgetHeld(), // T1000 has let go of it.
-      message: (method, params) => this.#onMessage(method, params),
-    });
     const { signal } = this.#attached;
     const listen = (element, handlers) => {
       for (const [name, handler] of Object.entries(handlers)) {
@@ -151,7 +151,6 @@ export class PersonInput {
     this.#releaseAll();
     this.#attached.abort();
     this.#attached = null;
-    this.#stopListening();
   }
 
   // Returns whether it could be sent.
@@ -172,13 +171,11 @@ export class PersonInput {
     if (picture === null || text === "") {
       return;
     }
+    const { subscription } = picture;
     try {
-      await this.#connection.call(method, {
-        subscription: picture.subscription,
-        text,
-      });
+      await this.#connection.call(method, { subscription, text });
     } catch ({ code, message }) {
-      this.#onFailed({ code, message, lost: 1 });
+      this.#onFailed({ subscription, code, message, lost: 1 });
     }
   }
 
@@ -302,15 +299,16 @@ export class PersonInput {
   }
 
   #onMessage(method, { subscription, code, message, lost }) {
-    if (
-      method === "input.failed" &&
-      subscription === this.#picture()?.subscription
-    ) {
-      if (code !== "page-changed") {
-        this.#forgetHeld(); // Otherwise the new page still gets what is held.
-      }
-      this.#onFailed({ code, message, lost });
+    if (method !== "input.failed") {
+      return;
     }
+    if (
+      subscription === this.#picture()?.subscription &&
+      code !== "page-changed"
+    ) {
+      this.#forgetHeld(); // Otherwise the new page still gets what is held.
+    }
+    this.#onFailed({ subscription, code, message, lost });
   }
 
   #releaseKeys(which) {

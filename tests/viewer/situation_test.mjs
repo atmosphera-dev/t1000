@@ -147,8 +147,8 @@ test("describes who works on the page", () => {
     showsCommand: false,
     action: null,
     blindfold: null,
-    isBusy: false,
-    isGivingBack: false,
+    isActing: false,
+    isTurning: false,
   });
   const asked = describe({ help: WAITING });
   assert.deepEqual(
@@ -175,6 +175,11 @@ test("offers no clicks on a page that has crashed", () => {
   assert.equal(describe({ tabs, help: MINE }).action, "give-back");
 });
 
+test("says that a page did not load", () => {
+  const tabs = [{ ...TAB, loadError: -105 }];
+  assert.match(describe({ tabs }).text, /^The last address did not load/);
+});
+
 test("says what a blindfold does, and always lets it end", () => {
   const helping = describe({ help: MINE, blindfold: true });
   assert.equal(helping.blindfold, true);
@@ -189,10 +194,31 @@ test("says what a blindfold does, and always lets it end", () => {
   }
 });
 
-test("is busy while T1000 has not answered for this session", () => {
-  const pending = (session) => ({ pending: [{ method: "", session }] });
-  assert.equal(describe({ help: MINE }, pending("s1")).isBusy, true);
-  assert.equal(describe({ help: MINE }, pending("s2")).isBusy, false);
+test("is busy only with what has not happened yet", () => {
+  const busy = (session, method, of = "s1") => {
+    const pending = [{ method, session: of }];
+    const { isActing, isTurning } = describe(session, { pending });
+    return [isActing, isTurning];
+  };
+  const blindfold = true;
+  assert.deepEqual(busy({ help: WAITING }, "help.take"), [true, false]);
+  assert.deepEqual(busy({ help: MINE }, "help.give-back"), [true, false]);
+  assert.deepEqual(busy({ help: MINE }, "blindfold.on"), [false, true]);
+  assert.deepEqual(busy({ help: MINE, blindfold }, "blindfold.off"), [
+    false,
+    true,
+  ]);
+  assert.deepEqual(busy({ help: MINE }, "help.give-back", "s2"), [
+    false,
+    false,
+  ]);
+  // The event has come before the answer. The next press counts.
+  assert.deepEqual(busy({ help: MINE }, "help.take"), [false, false]);
+  assert.deepEqual(busy({ help: MINE, blindfold }, "blindfold.on"), [
+    false,
+    false,
+  ]);
+  assert.deepEqual(busy({ help: MINE }, "blindfold.off"), [false, false]);
 });
 
 test("passes on input only where it belongs", () => {
@@ -210,6 +236,9 @@ test("passes on input only where it belongs", () => {
   // What is typed after "Give back" is not for the agent.
   const pending = (method) => ({ pending: [{ method, session: "s1" }] });
   assert.equal(takes({ help: MINE }, pending("help.give-back")), false);
+  const hidden = { help: MINE, blindfold: true };
+  assert.equal(takes(hidden, pending("blindfold.off")), false);
+  assert.equal(takes({ help: MINE }, pending("blindfold.off")), true);
   assert.equal(takes({ help: MINE }, pending("blindfold.on")), true);
   assert.equal(takesInput(describeSituation(STATE, null), null), false);
 });

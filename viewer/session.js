@@ -199,17 +199,20 @@ export class Sessions {
     return this.#act("help.take", session);
   }
 
-  // Also ends the blindfold. Input comes first if PersonInput was detached before.
-  giveBack(session) {
-    return this.#act("help.give-back", session);
+  // Also ends the blindfold. T1000 first carries out all input that was sent before.
+  // What of it has failed is known by then, and |mayGoOn()| says whether to give back
+  // all the same.
+  giveBack(session, mayGoOn) {
+    return this.#act("help.give-back", session, mayGoOn);
   }
 
   turnBlindfoldOn(session) {
     return this.#act("blindfold.on", session);
   }
 
-  turnBlindfoldOff(session) {
-    return this.#act("blindfold.off", session);
+  // As giveBack(): agents see the page again.
+  turnBlindfoldOff(session, mayGoOn) {
+    return this.#act("blindfold.off", session, mayGoOn);
   }
 
   #change(difference) {
@@ -274,12 +277,21 @@ export class Sessions {
     }
   }
 
-  async #act(method, session) {
+  async #act(method, session, mayGoOn = null) {
     const action = { method, session };
     this.#change({ pending: [...this.#state.pending, action], failure: null });
     let failure = null;
+    let isDone = false;
     try {
-      await this.#connection.call(method, { session });
+      if (mayGoOn) {
+        // Any command on the session waits for the input before it, and whatever
+        // T1000 tells comes in its order.
+        await this.#connection.call("help.status", { session });
+      }
+      if (!mayGoOn || mayGoOn()) {
+        await this.#connection.call(method, { session });
+        isDone = true;
+      }
     } catch ({ code, message }) {
       failure = { ...action, code, message };
     }
@@ -287,6 +299,6 @@ export class Sessions {
       pending: this.#state.pending.filter((other) => other !== action),
       failure: failure ?? this.#state.failure,
     });
-    return failure === null;
+    return isDone;
   }
 }

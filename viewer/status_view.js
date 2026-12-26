@@ -54,9 +54,9 @@ export class StatusView {
     part.blindfoldSwitch.checked = situation.blindfold === true;
     part.help.hidden = situation.action !== "help";
     part.giveBack.hidden = situation.action !== "give-back";
-    for (const control of [part.help, part.giveBack, part.blindfoldSwitch]) {
-      control.setAttribute("aria-disabled", situation.isBusy);
-    }
+    part.help.setAttribute("aria-disabled", situation.isActing);
+    part.giveBack.setAttribute("aria-disabled", situation.isActing);
+    part.blindfoldSwitch.setAttribute("aria-disabled", situation.isTurning);
     if (this.#element.contains(focused) && focused.closest("[hidden]")) {
       this.focus(); // The button that had it is gone.
     }

@@ -76,6 +76,10 @@ export class TabPictures {
 
   // For another size of what shows the pictures. Without a number: no limit.
   setLimits({ maxWidth, maxHeight }) {
+    const { max_width, max_height } = this.#wishes;
+    if (max_width === maxWidth && max_height === maxHeight) {
+      return; // Each change costs a picture.
+    }
     this.#wishes = {
       ...this.#wishes,
       max_width: maxWidth,

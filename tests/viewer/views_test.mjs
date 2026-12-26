@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { readAddress } from "../../viewer/address.js";
 import { addressLines } from "../../viewer/address_view.js";
-import { LeavingKeys } from "../../viewer/page_view.js";
+import { LeavingKeys, limitsFor } from "../../viewer/page_view.js";
 import { readSuffixes } from "../../viewer/suffixes.js";
 import { LIST } from "./suffix_list.mjs";
 
@@ -101,4 +101,13 @@ test("forgets the keys when the page has lost the keyboard", () => {
   assert.equal(leaving.release({ code: "AltLeft" }), false);
   assert.equal(leaving.release({ code: "ShiftLeft" }), false);
   assert.equal(leaving.release({ code: "ControlLeft" }), true);
+});
+
+test("wants a picture as large as it is on the screen", () => {
+  assert.deepEqual(limitsFor(884, 552.5, 1), { maxWidth: 884, maxHeight: 553 });
+  assert.deepEqual(limitsFor(884, 552, 1.5), {
+    maxWidth: 1326,
+    maxHeight: 828,
+  });
+  assert.deepEqual(limitsFor(0, 0, 2), { maxWidth: 1, maxHeight: 1 });
 });

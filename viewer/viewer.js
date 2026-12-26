@@ -8,6 +8,7 @@ import { readAddress } from "./address.js";
 import { AddressView } from "./address_view.js";
 import { Connection, socketAddress, takeToken } from "./connection.js";
 import { PersonInput } from "./input.js";
+import { LostInput } from "./lost_input.js";
 import { PageView } from "./page_view.js";
 import { TabPictures } from "./pictures.js";
 import { Sessions } from "./session.js";
@@ -25,12 +26,16 @@ import {
 import { StatusView } from "./status_view.js";
 import { readSuffixes } from "./suffixes.js";
 
+// While somebody drags the edge of the window, there is no need for a picture of
+// every size on the way.
+const RESIZE_PAUSE_MS = 150;
+
 const byId = (id) => document.getElementById(id);
 
 let entry = null; // What is shown, see listEntries().
 let pictures = null; // Of its tab, or null.
 let watched = null; // That tab.
-let failure = null; // What did not work in a tab, as {tab, message}.
+let problem = null; // Why there are no pictures of a tab, as {tab, message}.
 let suffixes = null; // Null until they are here.
 
 const connection = new Connection({
@@ -38,6 +43,8 @@ const connection = new Connection({
   token: takeToken(location, history, sessionStorage),
   name: "viewer",
 });
+const lostInput = new LostInput();
+const sessionsBySubscription = new Map(); // Those that were ever watched.
 const sessions = new Sessions({ connection, onChange: render });
 
 const menu = new SessionMenu(byId("menu"), {
@@ -47,37 +54,69 @@ const menu = new SessionMenu(byId("menu"), {
   },
 });
 const status = new StatusView(byId("status"), {
-  onHelp: () => act("take"),
-  onGiveBack: () => {
-    input.detach(); // What is held goes up before.
-    act("giveBack");
+  onHelp: () => {
+    lostInput.forget(entry.session.session); // It is from before.
+    sessions.take(entry.session.session);
   },
-  onBlindfold: (on) => act(on ? "turnBlindfoldOn" : "turnBlindfoldOff"),
+  onGiveBack: () => letAgentSee("help.give-back", "giveBack"),
+  onBlindfold: (on) =>
+    on
+      ? sessions.turnBlindfoldOn(entry.session.session)
+      : letAgentSee("blindfold.off", "turnBlindfoldOff"),
 });
 const addressView = new AddressView(byId("address"));
-const page = new PageView(byId("page"), { onLeave: () => status.focus() });
+const page = new PageView(byId("page"), {
+  onLeave: () => status.focus(),
+  onResize: resizeSoon,
+  onUse() {
+    // Who goes on has seen it. While they help, it counts when they give back.
+    const { session, help } = entry?.session ?? {};
+    if (!help?.isMine && lostInput.textFor(session)) {
+      lostInput.forget(session);
+      render(sessions.state);
+    }
+  },
+});
 const input = new PersonInput({
   connection,
   surface: page.surface,
   keyboard: page.keyboard,
   picture: () => pictures?.current ?? null,
-  onFailed: ({ code, message }) => {
-    // A lost connection says so itself.
-    if (!["connection-lost", "not-connected"].includes(code)) {
-      showFailure(message);
-    }
-  },
+  onFailed: noteLostInput,
 });
 
-function act(action) {
-  failure = null;
-  sessions[action](entry.session.session);
+function noteLostInput(failure) {
+  // A lost connection says so itself.
+  if (!["connection-lost", "not-connected"].includes(failure.code)) {
+    lostInput.note(sessionsBySubscription.get(failure.subscription), failure);
+    render(sessions.state);
+  }
 }
 
-// Until the next action. If the tab is gone, nobody needs to know.
-function showFailure(message) {
-  failure = { tab: watched, message };
+// Lets the agent see the page again, unless something the person did there got
+// lost: then they hear of it, and decide.
+async function letAgentSee(method, action) {
+  const { session } = entry.session;
+  const isDecided = () => lostInput.mayDo(method, session);
+  input.detach(); // What is held goes up before.
+  if (isDecided()) {
+    await sessions[action](session, () => {
+      // More may have got lost until now.
+      const goesOn = isDecided();
+      if (goesOn) {
+        lostInput.forget(session);
+      }
+      return goesOn;
+    });
+  }
   render(sessions.state);
+}
+
+let resizing = null;
+
+function resizeSoon(limits) {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => pictures?.setLimits(limits), RESIZE_PAUSE_MS);
 }
 
 function render(state) {
@@ -100,7 +139,7 @@ function render(state) {
     entries.map((one) => ({ id: one.id, label: labelOf(one, entry) })),
     entry?.id,
   );
-  status.render(situation, failureOf(state));
+  status.render(situation, problemOf(state));
   addressView.render(
     tab !== null && suffixes !== null ? readAddress(tab.url, suffixes) : null,
   );
@@ -111,22 +150,26 @@ function render(state) {
   }
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
   if (state.isKnown || entry === null) {
-    watch(tab?.tab ?? null);
+    watch(tab?.tab ?? null, entry?.session.session);
   }
 }
 
 // What did not work, if it is about what is shown, or "".
-function failureOf(state) {
-  if (!state.isKnown || entry === null) {
+function problemOf({ isKnown, failure }) {
+  if (!isKnown || entry === null) {
     return "";
   }
-  if (state.failure?.session === entry.session.session) {
-    return state.failure.message;
+  const { session } = entry.session;
+  if (problem !== null && problem.tab === entry.tab?.tab) {
+    return problem.message;
   }
-  return failure?.tab === entry.tab?.tab ? (failure?.message ?? "") : "";
+  return (
+    lostInput.textFor(session) ||
+    (failure?.session === session ? failure.message : "")
+  );
 }
 
-function watch(tab) {
+function watch(tab, session) {
   if (tab === watched) {
     return;
   }
@@ -138,9 +181,17 @@ function watch(tab) {
     new TabPictures({
       connection,
       tab,
+      ...page.limits(),
       onSize: (size) => page.setSize(size),
-      onPicture: ({ image }) => page.draw(image),
-      onEnd: (error) => error && showFailure(error.message),
+      onPicture({ image, subscription }) {
+        sessionsBySubscription.set(subscription, session);
+        page.draw(image);
+      },
+      onEnd: (error) => {
+        // Without an error the tab is gone, and the list says so.
+        problem = error && { tab, message: error.message };
+        render(sessions.state);
+      },
     });
   pictures?.start();
 }

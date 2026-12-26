@@ -194,6 +194,7 @@ if(has_node)
       viewer/address_test.mjs
       viewer/connection_test.mjs
       viewer/input_test.mjs
+      viewer/lost_input_test.mjs
       viewer/pictures_test.mjs
       viewer/session_test.mjs
       viewer/situation_test.mjs

@@ -14,6 +14,7 @@ import unittest
 from api_test import T1000Error
 from check_test import HANG_SECONDS
 from chromium import Chromium
+from viewer_page_test import free_port
 from viewer_test import ViewerTestCase
 
 PASSWORD = "larch-4711"
@@ -50,6 +51,10 @@ for (const field of document.querySelectorAll("input")) {
 document.querySelector("#one").focus();
 </script>"""
 
+BUTTON = """<!doctype html><title>button</title>
+<button style="position: absolute; inset: 0" onmousedown="textContent = 'pressed'">
+not pressed</button>"""
+
 # Waits in the page until something is so, looking before each frame.
 HELPERS = """window.until = test => new Promise(resolve => {
   const look = () => document.readyState !== "loading" && test()
@@ -74,6 +79,7 @@ class ViewerStoryTestCase(ViewerTestCase):
         self.server.pages[self.address.partition("#")[0]] = SIGN_IN
         self.server.pages["/review"] = REVIEW
         self.server.pages["/keys"] = KEYS
+        self.server.pages["/button"] = BUTTON
 
     def serve_viewer(self, **more):
         return self.serve_api(api={"websocket": {"enabled": True, **more}})
@@ -116,11 +122,13 @@ class ViewerStoryTestCase(ViewerTestCase):
         box = self.box(selector)
         self.browser.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
-    def click_in_page(self, x, y):
-        """At a place of the watched page, which is 1280x800."""
+    def in_page(self, x, y):
+        """Where the browser shows this place of the watched page, which is 1280x800."""
         box = self.box("canvas")
-        self.browser.click(box["x"] + x * box["width"] / 1280,
-                           box["y"] + y * box["height"] / 800)
+        return box["x"] + x * box["width"] / 1280, box["y"] + y * box["height"] / 800
+
+    def click_in_page(self, x, y):
+        self.browser.click(*self.in_page(x, y))
 
     def until_drawn(self, x, y, color):
         self.until(f"""(() => {{
@@ -403,6 +411,71 @@ class ViewerStoryTest(ViewerStoryTestCase):
         for process in found:
             os.kill(process, signal.SIGKILL)
 
+    def test_shows_what_happened_before_it_came(self):
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/review", "Broken")
+        self.crash(service, agent, tab)
+        self.open_viewer()
+        self.until("isSeen('.message')")
+        with self.assertRaises(T1000Error):
+            agent.call("tab.goto", tab=tab, url=f"http://localhost:{free_port()}/")
+        self.until("!isSeen('.message')")
+        self.until("document.querySelector('.text').textContent"
+                   ".startsWith('The last address did not load.')")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def stop_drawing(self):
+        """The next pictures never get to the screen."""
+        self.browser.run("window.createImageBitmap = () => new Promise(() => {}); null")
+
+    def until_failure(self, start):
+        self.until("document.querySelector('.failure').textContent"
+                   f".startsWith({json.dumps(start)})")
+
+    def test_does_not_give_back_when_input_got_lost(self):
+        service = self.serve_viewer()
+        agent, session, tab = self.visit("/keys", "Quick")
+        agent.call("help.ask", session=session, reason="Click.")
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.until_drawn(640, 600, (255, 255, 255))
+        self.click_on(".help")
+        self.until_title("You are helping")
+        self.stop_drawing()
+        self.connect("other", "person").call("tab.goto", tab=tab, url=self.server.url("/review"))
+        self.click_in_page(640, 400)
+        self.click_on(".give-back")
+        self.until_failure("Not given back. The page changed at that moment")
+        self.assertEqual(self.text("#status h1"), "You are helping")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "taken")
+        # Now they know, and it is up to them.
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_does_not_click_on_a_page_that_nobody_has_seen(self):
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/keys", "Quick")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.until_drawn(640, 600, (255, 255, 255))
+        self.stop_drawing()
+        agent.call("tab.goto", tab=tab, url=self.server.url("/button"))
+        self.until("document.querySelector('#menu').textContent.includes('button')")
+        # Without letting go, which would fail for itself.
+        x, y = self.in_page(640, 400)
+        self.browser.mouse("mousePressed", x, y, button="left", clickCount=1)
+        self.until_failure("The page changed at that moment")
+        self.assertIn("not pressed", agent.call("page.read", tab=tab)["text"])
+        # Who goes on has seen it.
+        self.type("a")
+        self.assertEqual(self.text(".failure"), "")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
     def test_offers_other_sessions(self):
         service = self.serve_viewer()
         self.visit("/review", "First")
@@ -460,6 +533,9 @@ class LayoutTest(ViewerStoryTestCase):
         for size in ((1280, 800), (1920, 1080), (1100, 420)):
             with self.subTest(size):
                 self.resize(*size)
+                # A picture that is sharp there, and none that is larger than the page.
+                self.until("""Math.abs(document.querySelector("canvas").width -
+                    Math.min(1280, document.querySelector(".frame").clientWidth)) <= 1""")
                 page, frame, panel = self.check_layout()
                 self.assertEqual((panel["width"], panel["height"]), (356, size[1]))
                 self.assertEqual(page["width"] + panel["width"], size[0])

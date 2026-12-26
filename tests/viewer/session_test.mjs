@@ -302,6 +302,36 @@ test("passes on what a person does about help", async () => {
   }
 });
 
+test("waits for all input before it lets agents see", async () => {
+  for (const [name, method] of [
+    ["giveBack", "help.give-back"],
+    ["turnBlindfoldOff", "blindfold.off"],
+  ]) {
+    const { connection, sessions } = await followed();
+    let isFine = true;
+    const done = sessions[name]("s", () => isFine);
+    assert.deepEqual(connection.takeSent(), [
+      ["help.status", { session: "s" }],
+    ]);
+    assert.deepEqual(sessions.state.pending, [{ method, session: "s" }]);
+    await connection.answer("help.status");
+    assert.deepEqual(connection.takeSent(), [[method, { session: "s" }]]);
+    await connection.answer(method);
+    assert.equal(await done, true);
+
+    // Something has failed until then.
+    const stopped = sessions[name]("s", () => isFine);
+    isFine = false;
+    await connection.answer("help.status");
+    assert.equal(await stopped, false);
+    assert.deepEqual(connection.takeSent(), [
+      ["help.status", { session: "s" }],
+    ]);
+    assert.deepEqual(sessions.state.pending, []);
+    assert.equal(sessions.state.failure, null);
+  }
+});
+
 test("says why an action failed, until the next one", async () => {
   const { connection, sessions } = await followed();
   const done = sessions.take("s");

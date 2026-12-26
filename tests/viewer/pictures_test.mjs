@@ -215,6 +215,8 @@ test("changes the size of the pictures", async () => {
   ]);
   pictures.setLimits({ maxWidth: 100 });
   assert.deepEqual(connection.takeSent(), [change(100, undefined)]);
+  pictures.setLimits({ maxWidth: 100 });
+  assert.deepEqual(connection.takeSent(), []);
   // It also holds for the next connection.
   await connection.change("lost");
   pictures.setLimits({ maxWidth: 50 });

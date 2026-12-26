@@ -314,25 +314,47 @@ test("says what did not reach the page", async () => {
   person.key("keydown", "a", "KeyA");
   person.sent();
   const failed = { code: "no-answer", message: "Busy.", lost: 4 };
-  person.connection.tell("message", "input.failed", {
-    subscription: 4, // Of somebody else.
-    ...failed,
-  });
+  person.connection.tell("message", "pictures.ended", { subscription: 3 });
   person.connection.tell("message", "input.failed", {
     subscription: 3,
     ...failed,
   });
-  assert.deepEqual(person.failures, [failed]);
+  assert.deepEqual(person.failures, [{ subscription: 3, ...failed }]);
   person.key("keyup", "a", "KeyA"); // T1000 has let go of it already.
   assert.deepEqual(person.sent(), []);
 
   person.fire(person.keyboard, "compositionend", { data: "a" });
   await person.connection.refuse("input.text", "bad-parameters");
   assert.deepEqual(person.failures[1], {
+    subscription: 3,
     code: "bad-parameters",
     message: "It is bad-parameters.",
     lost: 1,
   });
+});
+
+test("also says so when the person is somewhere else by then", async () => {
+  const person = new Person();
+  person.fire(person.keyboard, "compositionend", { data: "a" });
+  person.input.detach();
+  person.shown = { ...PICTURE, subscription: 5 };
+  person.input.attach();
+  person.key("keydown", "Shift", "ShiftLeft");
+  person.connection.takeSent();
+  const failed = { code: "no-answer", message: "Busy.", lost: 1 };
+  person.connection.tell("message", "input.failed", {
+    subscription: 3,
+    ...failed,
+  });
+  await person.connection.refuse("input.text", "no-answer");
+  assert.deepEqual(
+    person.failures.map(({ subscription }) => subscription),
+    [3, 3],
+  );
+  // What is held here has nothing to do with it.
+  person.input.detach();
+  const [[, { action, key }]] = person.connection.takeSent();
+  assert.deepEqual([action, key], ["up", "Shift"]);
 });
 
 test("goes on holding when only the page has changed", () => {
@@ -370,7 +392,6 @@ test("lets go and stops when it is detached", async () => {
   assert.equal(person.key("keydown", "b", "KeyB"), true);
   assert.equal(person.mouse("wheel", { deltaMode: 0 }), true);
   assert.deepEqual(person.sent(), []);
-  assert.equal(person.connection.listeners, 0);
   person.input.attach();
   person.input.attach();
   person.key("keydown", "b", "KeyB");

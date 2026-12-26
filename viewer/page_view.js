@@ -36,6 +36,14 @@ export class LeavingKeys {
   }
 }
 
+// How large a picture has to be to look sharp at this size, in CSS pixels.
+export function limitsFor(width, height, density) {
+  return {
+    maxWidth: Math.max(1, Math.ceil(width * density)),
+    maxHeight: Math.max(1, Math.ceil(height * density)),
+  };
+}
+
 export class PageView {
   // For PersonInput: what shows the picture, and what has the keyboard.
   surface;
@@ -46,15 +54,20 @@ export class PageView {
   #drawing;
   #onLeave;
 
-  // |onLeave| hears that the person wants the keyboard back, or that the page
-  // cannot have it any more.
-  constructor(element, { onLeave }) {
+  // |onLeave()| hears that the person wants the keyboard back, or that the page
+  // cannot have it any more. |onResize({maxWidth, maxHeight})| hears how many pixels
+  // of the screen the picture has, now and whenever that changes. |onUse()| hears
+  // that the person clicks or presses a key.
+  constructor(element, { onLeave, onResize, onUse }) {
     this.#frame = element.querySelector(".frame");
     this.#message = element.querySelector(".message");
     this.surface = element.querySelector("canvas");
     this.keyboard = element.querySelector("textarea");
     this.#drawing = this.surface.getContext("2d");
     this.#onLeave = onLeave;
+    new ResizeObserver(() => onResize(this.limits())).observe(this.#frame);
+    this.surface.addEventListener("mousedown", onUse);
+    this.keyboard.addEventListener("keydown", onUse);
     const keys = new LeavingKeys();
     this.keyboard.addEventListener("keydown", (event) => keys.press(event));
     this.keyboard.addEventListener("blur", () => keys.forget());
@@ -78,6 +91,11 @@ export class PageView {
     if (hadKeyboard && !takesInput) {
       this.#onLeave();
     }
+  }
+
+  limits() {
+    const { clientWidth, clientHeight } = this.#frame;
+    return limitsFor(clientWidth, clientHeight, window.devicePixelRatio);
   }
 
   // For the next pictures. |width| and |height| are pixels of the picture, the

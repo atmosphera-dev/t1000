@@ -69,14 +69,19 @@ const NOTHING = {
   showsCommand: false, // How to get another link.
   action: null, // "help" or "give-back"
   blindfold: null, // Whether it is on, or null if it is of no interest.
-  isBusy: false, // T1000 has not answered an action yet.
-  isGivingBack: false, // One of them is "give-back".
+  // The person has asked for this already, and it has not happened yet. What the
+  // state shows has happened, also if the answer of T1000 is still on its way.
+  isActing: false, // |action|
+  isTurning: false, // The other setting of |blindfold|.
 };
+
+const METHODS = { help: "help.take", "give-back": "help.give-back" };
 
 const CAN_ACT = "You can watch, and click or type in the page at any time.";
 const HAS_CRASHED =
   "Its page has crashed. You can click and type again once it has opened an " +
   "address.";
+const DID_NOT_LOAD = "The last address did not load. " + CAN_ACT;
 const AFTER_WITHDRAWAL =
   "It withdrew its request and goes on by itself. " + CAN_ACT;
 
@@ -105,7 +110,7 @@ function describeConnection({ connection, problem, sessions }) {
   return { kind: "connecting", title: "Connecting" };
 }
 
-function describeSession({ help, blindfold, hasWithdrawn }, hasCrashed) {
+function describeSession({ help, blindfold, hasWithdrawn }, tab) {
   if (help === null) {
     return {
       kind: "watching",
@@ -114,11 +119,13 @@ function describeSession({ help, blindfold, hasWithdrawn }, hasCrashed) {
         : "The agent is working",
       text: blindfold
         ? "It sees nothing of this session until you take the blindfold off."
-        : hasCrashed
+        : tab?.crashed
           ? HAS_CRASHED
           : hasWithdrawn
             ? AFTER_WITHDRAWAL
-            : CAN_ACT,
+            : (tab?.loadError ?? null) !== null
+              ? DID_NOT_LOAD
+              : CAN_ACT,
       // Without this, nobody could end one that is left over.
       blindfold: blindfold || null,
     };
@@ -166,23 +173,30 @@ export function describeSituation(state, entry) {
     };
   }
   const { session } = entry.session;
-  const pending = state.pending.filter((action) => action.session === session);
+  const isPending = (wanted) =>
+    state.pending.some(
+      (action) => action.session === session && action.method === wanted,
+    );
+  const now = { ...NOTHING, ...describeSession(entry.session, entry.tab) };
   return {
-    ...NOTHING,
-    ...describeSession(entry.session, entry.tab?.crashed ?? false),
-    isBusy: pending.length > 0,
-    isGivingBack: pending.some(({ method }) => method === "help.give-back"),
+    ...now,
+    isActing: now.action !== null && isPending(METHODS[now.action]),
+    isTurning:
+      now.blindfold !== null &&
+      isPending(now.blindfold ? "blindfold.off" : "blindfold.on"),
   };
 }
 
-// Whether what the person does goes to the page. Not while they give back: what
-// they type then is not for the agent.
+// Whether what the person does goes to the page. Not while they let the agent see
+// it again: what they type then is not for the agent.
 export function takesInput(situation, entry) {
-  const { kind, isGivingBack } = situation;
+  const { kind, action, blindfold, isActing, isTurning } = situation;
+  const isShowing =
+    (action === "give-back" && isActing) || (blindfold === true && isTurning);
   return (
     ["watching", "asked", "helping"].includes(kind) &&
     entry.tab !== null &&
     !entry.tab.crashed &&
-    !isGivingBack
+    !isShowing
   );
 }

@@ -42,6 +42,7 @@ set(viewer_files
   address_view.js
   connection.js
   input.js
+  lost_input.js
   page_view.js
   pictures.js
   public_suffix_list.dat
