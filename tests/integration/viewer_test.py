@@ -271,13 +271,17 @@ class HelpTest(ViewerTestCase):
             heard[event["name"]] = event["data"]
         self.assertEqual(heard["tab.address"]["url"], address)
         self.assertEqual(heard["download.ended"]["name"], "statement.txt")
+        self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], address)
+        # Agents may see the page that is there afterwards, and its address.
+        there = self.server.url("/form")
+        viewer.call("tab.goto", tab=tab, url=there)
         viewer.call("blindfold.off", session=session)
 
         # People find all of it afterwards but the clipboard, and agents nothing.
         (download,) = viewer.call("download.list", session=session)["downloads"]
         self.assertEqual(viewer.call("download.read", session=session,
                                      download=download["download"])["text"], "4711")
-        self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], address)
+        self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], there)
         self.assertEqual(viewer.call("clipboard.read", session=session), {"empty": True})
         found = [agent.call("session.list"), agent.call("download.list", session=session),
                  agent.call("clipboard.read", session=session),

@@ -105,7 +105,8 @@ this if the build directory moves, because the profile names exact paths, and
 after an Alloy SDK update:
 
 ```sh
-lib="$PWD/build/dist/lib"
+# What sed would not take literally gets a backslash.
+lib=$(printf '%s' "$PWD/build/dist/lib" | sed 's/[&|\\]/\\&/g')
 sed -e "s|@@PROFILE@@|t1000-dev|g" \
   -e "s|@@APP@@|$lib/{t1000,t1000_session_tests}|g" \
   -e "s|@@BOOTSTRAP@@|$lib/alloy_guest_host|g" \

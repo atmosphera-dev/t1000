@@ -33,6 +33,7 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/address_test.cc
   unit/after_blindfold_test.cc
   unit/api_access_test.cc
   unit/api_client_test.cc
@@ -44,7 +45,9 @@ add_executable(t1000_core_tests
   unit/api_outbox_test.cc
   unit/api_pictures_test.cc
   unit/api_protocol_test.cc
+  unit/api_refused_socket_test.cc
   unit/api_server_test.cc
+  unit/api_unix_server_test.cc
   unit/api_websocket_test.cc
   unit/arrivals_test.cc
   unit/base64_test.cc
@@ -140,6 +143,7 @@ endif()
 find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
 add_executable(t1000_unit_tests
+  integration/page_server.cc
   integration/processes.cc
   unit/abi_check_test.cc
   unit/alloy_input_test.cc
@@ -150,6 +154,7 @@ add_executable(t1000_unit_tests
   unit/exit_codes_test.cc
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
+  unit/page_server_test.cc
   unit/processes_test.cc
   unit/report_test.cc
   unit/result_test.cc
@@ -170,6 +175,14 @@ add_test(NAME alloy_sdk_cmake
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/alloy_sdk_cmake_test.py")
 set_tests_properties(alloy_sdk_cmake PROPERTIES
   ENVIRONMENT "CMAKE=${CMAKE_COMMAND};GENERATOR=${CMAKE_GENERATOR}")
+
+add_test(NAME apparmor_commands
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/apparmor_commands_test.py")
+
+add_test(NAME t1000_client
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/t1000_client_test.py")
 
 add_test(NAME rust_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
@@ -239,6 +252,7 @@ add_executable(t1000_session_tests
   integration/engine_test.cc
   integration/feed_test.cc
   integration/input_test.cc
+  integration/navigation_test.cc
   integration/page_requests_test.cc
   integration/page_server.cc
   integration/page_test.cc

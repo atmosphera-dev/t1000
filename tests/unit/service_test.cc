@@ -71,8 +71,13 @@ class TestSession final : public EngineSession {
     receiver->OnToolsClosed();
   }
   bool SendToTools(EngineViewId, const std::string&) override { return false; }
+  uint64_t GoBack(EngineViewId) override { return 0; }
+  uint64_t GoForward(EngineViewId) override { return 0; }
+  uint64_t Reload(EngineViewId, bool) override { return 0; }
+  void Stop(EngineViewId) override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
+  void CatchUp(EngineViewId, uint64_t) override {}
   void StartClock(EngineViewId) override {}
   void StartSound(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
@@ -200,19 +205,46 @@ TEST_F(ServiceTest, ListsTheCommands) {
   for (const Json& command : list["commands"]) {
     names.push_back(command["name"]);
   }
-  EXPECT_EQ(names,
-            (Lines{"blindfold.off",      "blindfold.on",    "clipboard.read",
-                   "clipboard.write",    "command.list",    "download.list",
-                   "download.read",      "download.remove", "events.read",
-                   "files.answer",       "files.refuse",    "help.ask",
-                   "help.give-back",     "help.status",     "help.take",
-                   "help.withdraw",      "one.run",         "page.act",
-                   "page.click",         "page.drag",       "page.press",
-                   "page.read",          "page.screenshot", "page.scroll",
-                   "page.type",          "popup.accept",    "popup.refuse",
-                   "session.close",      "session.list",    "session.open",
-                   "session.protection", "tab.close",       "tab.goto",
-                   "tab.open",           "tab.resize",      "wait"}));
+  EXPECT_EQ(names, (Lines{"blindfold.off",
+                          "blindfold.on",
+                          "clipboard.read",
+                          "clipboard.write",
+                          "command.list",
+                          "download.list",
+                          "download.read",
+                          "download.remove",
+                          "events.read",
+                          "files.answer",
+                          "files.refuse",
+                          "help.ask",
+                          "help.give-back",
+                          "help.status",
+                          "help.take",
+                          "help.withdraw",
+                          "one.run",
+                          "page.act",
+                          "page.click",
+                          "page.drag",
+                          "page.press",
+                          "page.read",
+                          "page.screenshot",
+                          "page.scroll",
+                          "page.type",
+                          "popup.accept",
+                          "popup.refuse",
+                          "session.close",
+                          "session.list",
+                          "session.open",
+                          "session.protection",
+                          "tab.back",
+                          "tab.close",
+                          "tab.forward",
+                          "tab.goto",
+                          "tab.open",
+                          "tab.reload",
+                          "tab.resize",
+                          "tab.stop",
+                          "wait"}));
 }
 
 TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {

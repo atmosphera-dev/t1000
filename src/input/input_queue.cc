@@ -44,6 +44,13 @@ bool SameKeyOrButton(const Input& a, const Input& b) {
   return pointer && other && pointer->button == other->button;
 }
 
+// Whether one of |inputs| is about the key or button of |input|.
+bool IsAmong(const Input& input, const std::vector<Input>& inputs) {
+  return std::any_of(inputs.begin(), inputs.end(), [&](const Input& one) {
+    return SameKeyOrButton(one, input);
+  });
+}
+
 // What lets go of the key or button that |input| presses, if it does.
 std::optional<Input> ReleaseOf(const Input& input) {
   if (const auto* const key = std::get_if<KeyInput>(&input);
@@ -341,7 +348,10 @@ void InputQueue::Finish(std::optional<InputError> error,
   const Operation operation = *std::exchange(running_, std::nullopt);
   StopLimit();
   StopPause();
-  if (error) {
+  if (!operation.done) {
+    // Trying again would not help, so it no longer counts as held either way.
+    DropHolds(operation.view, operation.caller, operation.releases);
+  } else if (error) {
     PutReleasesFirst(operation.view, operation.caller, operation.releases);
   }
   if (operation.done && gone_.erase(operation.caller) > 0) {
@@ -525,7 +535,7 @@ void InputQueue::NoteHolds(Operation& operation) {
 void InputQueue::ReleaseHolds(const std::string& caller) {
   std::map<EngineViewId, std::vector<Input>> releases;
   for (const Hold& hold : holds_) {
-    if (hold.caller == caller) {
+    if (hold.caller == caller && !hold.releasing) {
       releases[hold.view].push_back(hold.release);
     }
   }
@@ -534,21 +544,31 @@ void InputQueue::ReleaseHolds(const std::string& caller) {
   }
 }
 
+void InputQueue::DropHolds(EngineViewId view,
+                           const std::string& caller,
+                           const std::vector<Input>& releases) {
+  std::erase_if(holds_, [&](const Hold& hold) {
+    return hold.view == view && hold.caller == caller &&
+           IsAmong(hold.release, releases);
+  });
+}
+
 void InputQueue::PutReleasesFirst(EngineViewId view,
                                   const std::string& caller,
                                   const std::vector<Input>& releases) {
   if (releases.empty()) {
     return;
   }
-  std::erase_if(holds_, [&](const Hold& hold) {
-    return hold.view == view && hold.caller == caller &&
-           std::any_of(releases.begin(), releases.end(), [&](const Input& one) {
-             return SameKeyOrButton(one, hold.release);
-           });
-  });
+  for (Hold& hold : holds_) {
+    if (hold.view == view && hold.caller == caller &&
+        IsAmong(hold.release, releases)) {
+      hold.releasing = true;
+    }
+  }
   Operation operation;
   operation.view = view;
   operation.caller = caller;
+  operation.releases = releases;
   // What went down last comes up first.
   operation.steps = MakeSteps({releases.rbegin(), releases.rend()});
   waiting_.push_front(std::move(operation));

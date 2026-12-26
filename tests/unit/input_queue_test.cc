@@ -328,7 +328,7 @@ TEST_F(InputQueueTest, ReleasesWhatAFailedOperationHolds) {
   Reply();
   Sent();
   Reply("rejected:invalid");
-  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  EXPECT_EQ(Sent(), Texts{"key up 16 C"}) << "Control is still down";
   Reply();
   EXPECT_EQ(Sent(), Texts{"key up 17"});
   Reply();
@@ -368,7 +368,7 @@ TEST_F(InputQueueTest, ReleasesWhatACallerHeldWhenItGoesAway) {
   Sent();
   input_->ReleaseCaller("a");
   AcceptAll();
-  EXPECT_EQ(Sent(), (Texts{"up 50,0 left x1", "key up 16"}));
+  EXPECT_EQ(Sent(), (Texts{"up 50,0 left x1 S", "key up 16"}));
   input_->ReleaseCaller("a");
   AcceptAll();
   EXPECT_TRUE(Sent().empty());
@@ -416,7 +416,7 @@ TEST_F(InputQueueTest, GetsThoseOutOfTheWayWhoAreExcluded) {
   ASSERT_GE(sent.size(), 4u);
   std::sort(sent.begin(), sent.begin() + 3);
   EXPECT_EQ(Texts(sent.begin(), sent.begin() + 3),
-            (Texts{"key up 16", "key up 18", "key up 65"}));
+            (Texts{"key up 16", "key up 18", "key up 65 S"}));
   for (size_t i = 3; i < sent.size(); ++i) {
     EXPECT_EQ(sent[i].find("16"), std::string::npos) << sent[i];
   }
@@ -430,6 +430,36 @@ TEST_F(InputQueueTest, GetsThoseOutOfTheWayWhoAreExcluded) {
   const Answer again = Press("a");
   AcceptAll();
   ExpectOk(again);
+}
+
+TEST_F(InputQueueTest, WhatGoesUpLaterIsStillHeldInARelease) {
+  Press("Control", KeyStroke::kDown);
+  Press("Shift", KeyStroke::kDown);
+  Press("Alt", KeyStroke::kDown);
+  AcceptAll();
+  Press("x", KeyStroke::kPress, "b");  // Is at it while the releases wait.
+  Draw();
+  Sent();
+  input_->ReleaseCaller("a");
+  input_->ReleaseCaller("a");
+  AcceptAll();
+  const Texts sent = Sent();
+  ASSERT_GE(sent.size(), 3u);
+  EXPECT_EQ(Texts(sent.end() - 3, sent.end()),
+            (Texts{"key up 18 SC", "key up 16 C", "key up 17"}));
+}
+
+TEST_F(InputQueueTest, AReleaseThatFailsIsNotHeldForever) {
+  Press("Control", KeyStroke::kDown);
+  Press("Shift", KeyStroke::kDown);
+  AcceptAll();
+  Sent();
+  input_->ReleaseCaller("a");
+  Reply("rejected:invalid");
+  EXPECT_EQ(Sent(), Texts{"key up 16 C"});
+  Press("a");
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"key down 65", "char 97", "key up 65"}));
 }
 
 TEST_F(InputQueueTest, ReleasesOfTheExcludedDoNotInterruptAnother) {

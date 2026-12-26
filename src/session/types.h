@@ -112,6 +112,8 @@ enum class NavigationOutcome {
   // The request ended without a page, and no newer request or close caused it:
   // a download or an empty answer (204). |status| is kNavigationAborted.
   kAborted,
+  kStopped,     // By SessionActions::StopLoading().
+  kNowhere,     // There is no such page: none before or after this one.
   kCrashed,     // The page's process or the whole session crashed.
   kSuperseded,  // By a newer request in the same tab.
   kClosed,      // The session or the tab was closed.
@@ -120,8 +122,12 @@ enum class NavigationOutcome {
   kUnknownTab,
 };
 
+// Ways to load a page that the tab has or had.
+enum class PageMove { kBack, kForward, kReload, kReloadWithoutCache };
+
 struct NavigationResult {
   NavigationOutcome outcome = NavigationOutcome::kUnknownTab;
+  std::optional<PageMove> move;  // What was asked for. Nothing: a URL.
   int status = 0;
   uint64_t document = 0;  // 0 if the request never got one.
   std::string title;
@@ -200,6 +206,11 @@ struct CloseResult {
   bool forced = false;  // Pages held up the end of the session for too long.
 };
 
+struct StopResult {
+  std::optional<PageError> error;  // Only the first three.
+  bool was_loading = false;
+};
+
 // Listing sessions.
 
 struct TabInfo {
@@ -209,10 +220,12 @@ struct TabInfo {
   // It is that of a page before, which was there under a blindfold. Not for
   // agents, see IsPrivate().
   bool title_is_private = false;
-  // What somebody last asked for with GoToUrl(), or what a popup was opened
-  // with. The page may have gone elsewhere since.
-  std::string url;
-  bool url_is_private = false;  // That was under a blindfold.
+  std::string url;  // Of the page that is there. "" if there is none.
+  bool url_is_private = false;  // As above.
+  // What somebody has asked for with GoToUrl(), or what a popup was opened
+  // with, as long as the tab is not there, or if the load has failed. Else "".
+  std::string asked_url;
+  bool asked_url_is_private = false;
 };
 
 struct SessionInfo {
@@ -220,6 +233,7 @@ struct SessionInfo {
   std::string name;
   StorageMode storage = StorageMode::kMemory;
   LifeState state = LifeState::kStarting;
+  bool allow_unprotected = false;  // As asked for.
   ProtectionReached protection;
   std::vector<TabInfo> tabs;  // In the order they were opened.
   // Time since last use. Zero while somebody watches.
@@ -280,13 +294,15 @@ struct SessionNews {
   enum class Kind {
     kSessionOpened,  // |text| is its name.
     kTabOpened,
-    kAddressAsked,  // |text| is the URL. See TabInfo.
+    // |text| is the URL, which may only be |asked| for. See TabInfo.
+    kAddressChanged,
     kTitleChanged,  // |text| is the title.
   };
   Kind kind = Kind::kSessionOpened;
   std::string session;
   std::string tab;  // Empty for kSessionOpened.
   std::string text;
+  bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
 };
 

@@ -59,6 +59,14 @@ struct ProtectionReached {
   std::string limits;
 };
 
+// Where a view is, and where else it could go.
+struct NavigationState {
+  std::string url;  // Of the page that is there. "" if there is none.
+  bool can_go_back = false;
+  bool can_go_forward = false;
+  bool is_loading = false;
+};
+
 // A window that a page opened and that waits for a decision. Chosen by the
 // engine, unique in its session, and unrelated to view IDs.
 using EnginePopupId = uint64_t;
@@ -126,14 +134,23 @@ class EngineSessionEvents {
   virtual void OnTitleChanged(EngineViewId view,
                               uint64_t document,
                               const std::string& title) = 0;
-  // Exactly once for each request Navigate() returned; |request| is 0 for a
-  // load the page started itself. |status| is an HTTP status, 0 if the page has
-  // none, or negative: a network error or one of the values above. |document|
-  // is 0 if the request never got one.
+  // Exactly once for each request Navigate(), GoBack(), GoForward() or Reload()
+  // returned; |request| is 0 for a load the page started itself. |status| is an
+  // HTTP status, 0 if the page has none, or negative: a network error or one of
+  // the values above. |document| is 0 if the request never got one.
   virtual void OnNavigationComplete(EngineViewId view,
                                     uint64_t request,
                                     uint64_t document,
                                     int status) = 0;
+
+  // Where the view is now, first after it was created and then after every
+  // change. It comes after the events that caused it, and states that did not
+  // last may be left out.
+  virtual void OnNavigationState(EngineViewId, const NavigationState&) {}
+
+  // The answer to CatchUp(), with its number. There may be none if the page
+  // changes or crashes at that moment.
+  virtual void OnCaughtUp(EngineViewId, uint64_t /*number*/) {}
 
   // For those who want to know what the page consists of. The first update is
   // complete.
@@ -183,6 +200,16 @@ class EngineSession {
   // ready or does not accept the URL. A new request supersedes the previous
   // one, which then completes with kNavigationAborted.
   virtual uint64_t Navigate(EngineViewId view, const std::string& url) = 0;
+  // These return IDs of the same kind, or 0 if the view is not ready. Each call
+  // counts, so two quick ones go back two pages. If there is no such page, or
+  // nothing that could be loaded again, they complete with kNavigationAborted
+  // and without a document.
+  virtual uint64_t GoBack(EngineViewId view) = 0;
+  virtual uint64_t GoForward(EngineViewId view) = 0;
+  virtual uint64_t Reload(EngineViewId view, bool ignore_cache) = 0;
+  // A request that is running completes with kNavigationAborted. Nothing
+  // happens if the view is not loading.
+  virtual void Stop(EngineViewId view) = 0;
   // For a ready view with a stream. PixelsOf(size) must have a value.
   // OnViewResized() follows. If the size is changed again before that, only the
   // last one counts. Asking for the size the view has makes a new picture.
@@ -231,6 +258,10 @@ class EngineSession {
   // about it, or has never begun, so that the view does not become ready. The
   // view changes its generation, but not its size, and makes a new picture.
   virtual void DescribeAgain(EngineViewId view) = 0;
+  // Asks the view to answer behind everything it has told by then, except for
+  // the page, its pictures and sound. A state in OnNavigationState() may be
+  // left out for a newer one, which can come behind the answer.
+  virtual void CatchUp(EngineViewId view, uint64_t number) = 0;
   // Compares the clock of the session with that of this machine, for
   // PictureInfo::clock, which knows the time a moment later. That can fail
   // while a page loads, so ask again if it does not. Does nothing once it is

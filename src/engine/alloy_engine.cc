@@ -21,6 +21,7 @@
 #include "include/alloy/alloy_guest_media.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/alloy/alloy_guest_stream.h"
+#include "include/alloy/alloy_status.h"
 #include "include/internal/cef_types.h"
 
 namespace t1000 {
@@ -227,12 +228,11 @@ class ViewBridge final : public AlloyGuestViewHandler {
   void OnClosed(CefRefPtr<AlloyGuestView> view,
                 const CefString& reason) override;
 
-  // Not used:
-  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
-                                const CefString&,
-                                bool,
-                                bool,
-                                bool) override {}
+  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView> view,
+                                const CefString& url,
+                                bool can_go_back,
+                                bool can_go_forward,
+                                bool is_loading) override;
 
  private:
   // Starts the stream and the description of the page.
@@ -248,6 +248,23 @@ class ViewBridge final : public AlloyGuestViewHandler {
   bool followed_ = false;
 
   IMPLEMENT_REFCOUNTING(ViewBridge);
+};
+
+class CatchUpBridge final : public AlloyEffectiveProtectionCallback {
+ public:
+  CatchUpBridge(Bridge bridge, EngineViewId id, uint64_t number)
+      : bridge_(std::move(bridge)), id_(id), number_(number) {}
+  CatchUpBridge(const CatchUpBridge&) = delete;
+  CatchUpBridge& operator=(const CatchUpBridge&) = delete;
+
+  void OnComplete(CefRefPtr<AlloyEffectiveProtection> found) override;
+
+ private:
+  const Bridge bridge_;
+  const EngineViewId id_;
+  const uint64_t number_;
+
+  IMPLEMENT_REFCOUNTING(CatchUpBridge);
 };
 
 // Alloy calls this one on a thread of its own.
@@ -366,10 +383,25 @@ class AlloySession final : public EngineSession,
   }
 
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
-    const auto found = views_.find(view);
-    return found != views_.end() && found->second.ready
-               ? found->second.view->Navigate(url)
-               : 0;
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->Navigate(url) : 0;
+  }
+  uint64_t GoBack(EngineViewId view) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->GoBack() : 0;
+  }
+  uint64_t GoForward(EngineViewId view) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->GoForward() : 0;
+  }
+  uint64_t Reload(EngineViewId view, bool ignore_cache) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->Reload(ignore_cache) : 0;
+  }
+  void Stop(EngineViewId view) override {
+    if (AlloyGuestView* const ready = ReadyView(view)) {
+      ready->Stop();
+    }
   }
 
   void ResizeView(EngineViewId id, const ViewSize& size) override {
@@ -493,6 +525,15 @@ class AlloySession final : public EngineSession,
         found->second.configured &&
         found->second.geometry.Want(found->second.geometry.wanted())) {
       Configure(found->second);
+    }
+  }
+
+  // Alloy sends its answers to such a query in one line with all else that a
+  // view tells on its session's own thread.
+  void CatchUp(EngineViewId view, uint64_t number) override {
+    if (AlloyGuestView* const ready = ReadyView(view)) {
+      ready->GetEffectiveProtection("https://t1000.invalid",
+                                    new CatchUpBridge(Link(), view, number));
     }
   }
 
@@ -722,6 +763,14 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  // Null if it is not ready, or gone.
+  AlloyGuestView* ReadyView(EngineViewId id) const {
+    const auto found = views_.find(id);
+    return found != views_.end() && found->second.ready
+               ? found->second.view.get()
+               : nullptr;
+  }
+
   // Sound and clock come together. False if the view cannot give them yet.
   bool StartMedia(EngineViewId id, View& view) {
     if (view.has_media) {
@@ -912,6 +961,31 @@ void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView> view,
     }
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
+    }
+  });
+}
+
+void ViewBridge::OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
+                                          const CefString& url,
+                                          bool can_go_back,
+                                          bool can_go_forward,
+                                          bool is_loading) {
+  bridge_.Post([id = id_, state = NavigationState{url.ToString(), can_go_back,
+                                                  can_go_forward, is_loading}](
+                   AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnNavigationState(id, state);
+    }
+  });
+}
+
+void CatchUpBridge::OnComplete(CefRefPtr<AlloyEffectiveProtection> found) {
+  if (!found) {
+    return;  // Alloy has given up, which may have overtaken something.
+  }
+  bridge_.Post([id = id_, number = number_](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnCaughtUp(id, number);
     }
   });
 }

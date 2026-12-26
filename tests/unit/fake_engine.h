@@ -37,9 +37,16 @@ class FakeEngineSession final : public EngineSession {
     return creates_views;
   }
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
-    calls.push_back("go " + url);
-    return accepts_urls ? ++requests_[view] : 0;
+    return Ask(view, "go " + url);
   }
+  uint64_t GoBack(EngineViewId view) override { return Ask(view, "back"); }
+  uint64_t GoForward(EngineViewId view) override {
+    return Ask(view, "forward");
+  }
+  uint64_t Reload(EngineViewId view, bool ignore_cache) override {
+    return Ask(view, ignore_cache ? "reload without cache" : "reload");
+  }
+  void Stop(EngineViewId) override { calls.push_back("stop"); }
   void ResizeView(EngineViewId, const ViewSize& size) override {
     calls.push_back("resize " + std::to_string(size.width) + "x" +
                     std::to_string(size.height));
@@ -95,6 +102,9 @@ class FakeEngineSession final : public EngineSession {
       describe(view);
     }
   }
+  void CatchUp(EngineViewId view, uint64_t number) override {
+    catch_ups.emplace_back(view, number);
+  }
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
   void StartSound(EngineViewId) override { calls.push_back("start sound"); }
 
@@ -118,6 +128,8 @@ class FakeEngineSession final : public EngineSession {
   bool accepts_popups = true;
   std::vector<std::string> calls;
   std::function<void(EngineViewId view)> describe;  // Or empty.
+  // Not answered yet.
+  std::vector<std::pair<EngineViewId, uint64_t>> catch_ups;
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
   // For each view, those that were opened one after the other, and all that was
@@ -128,6 +140,11 @@ class FakeEngineSession final : public EngineSession {
   bool refuses_tools = true;  // Else the test has to answer.
 
  private:
+  uint64_t Ask(EngineViewId view, const std::string& call) {
+    calls.push_back(call);
+    return accepts_urls ? ++requests_[view] : 0;
+  }
+
   const std::weak_ptr<EngineSessionEvents> events_;
   std::weak_ptr<PageRequests> page_requests_;
   std::map<EngineViewId, uint64_t> requests_;

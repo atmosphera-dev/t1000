@@ -82,14 +82,18 @@ const std::vector<CommandCase> kCommands = {
     {"session.list", PageUse::kFilter, Json::object()},
     {"session.open", PageUse::kNone, Json::object()},
     {"session.protection", PageUse::kNone, {{"session", "SESSION"}}},
+    {"tab.back", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
+    {"tab.forward", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.goto",
      PageUse::kAct,
      {{"tab", "TAB"}, {"url", "http://b/"}, {"read", true}}},
     {"tab.open", PageUse::kNone, {{"session", "SESSION"}}},
+    {"tab.reload", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.resize",
      PageUse::kAct,
      {{"tab", "TAB"}, {"width", 300}, {"height", 200}}},
+    {"tab.stop", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"wait",
      PageUse::kFilter,
      {{"tab", "TAB"}, {"until", "element"}, {"text", kSecret}}},
@@ -115,6 +119,7 @@ class SessionGuardTest : public SessionCommandTest,
                  .entries.back()
                  .event.details.at("popup");
     GoTo(kSecret, ThePage());
+    Engine().OnNavigationState(1, {"http://a/", true, true, false});
     Draw(1280, 800);
     Ask("page.read", {{"tab", tab_}});
   }
@@ -152,7 +157,9 @@ class SessionGuardTest : public SessionCommandTest,
       Engine().OnViewClosed(1, "closed");
     } else if (GetParam().name == "session.close") {
       Engine().OnClosed("closed");
-    } else if (GetParam().name == "tab.goto") {
+    } else if (GetParam().name == "tab.goto" || GetParam().name == "tab.back" ||
+               GetParam().name == "tab.forward" ||
+               GetParam().name == "tab.reload") {
       Load(kSecret, ThePage());
     } else if (GetParam().name == "tab.resize") {
       Engine().OnViewResized(1, {300, 200, 1});
@@ -428,6 +435,46 @@ TEST_F(SessionGuardRulesTest, PeopleHearWhatABlindfoldHides) {
   Happen("a.b");
   ASSERT_EQ(people_heard_.size(), 3u);
   EXPECT_EQ(people_heard_[2].name, "a.b");
+}
+
+// The browser drops a request that comes while it loads its error page again.
+TEST_F(SessionGuardRulesTest, ARequestIsSentAgainOnlyIfItsCallerMayStillAct) {
+  const Json to_b = {{"tab", tab_}, {"url", "http://b/"}};
+  const auto sent = [this] {
+    const auto& calls = engine->sessions[0]->calls;
+    return std::count(calls.begin(), calls.end(), "go http://b/");
+  };
+  const auto drop = [this] {
+    Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+    Run();
+  };
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/"}});
+  Load("", {}, -102);
+  const CallAnswer loaded = Ask("tab.goto", to_b);
+  drop();
+  EXPECT_EQ(sent(), 2);
+  Load("", {}, -102);
+  EXPECT_NE(loaded.code(), "helping");
+
+  const CallAnswer refused = Ask("tab.goto", to_b);
+  Ask("help.ask", {{"session", session_}, {"reason", "x"}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  drop();
+  EXPECT_EQ(sent(), 3) << "the page would go away under the person";
+  EXPECT_EQ(refused.code(), "helping");
+  Ask("help.withdraw", {{"session", session_}});
+  const CallAnswer reload = Ask("tab.reload", {{"tab", tab_}});
+  Ask("help.ask", {{"session", session_}, {"reason", "x"}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  drop();
+  EXPECT_EQ(Asked("reload"), 1);
+  EXPECT_EQ(reload.code(), "helping");
+  // It is the agent that may not.
+  const CallAnswer of_person = CallAs(kPerson, "tab.goto", to_b);
+  drop();
+  EXPECT_EQ(sent(), 5);
+  Load("B");
+  EXPECT_EQ(of_person.code(), "");
 }
 
 TEST_F(SessionGuardRulesTest, LetsGoOfACallerThatHasLeft) {

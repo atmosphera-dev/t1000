@@ -97,38 +97,66 @@ TEST_F(PageTreeTest, HasNoRootWhileThePageIsBetweenDocuments) {
   EXPECT_FALSE(tree_.stale());
 }
 
+// One whose main frame and root have these IDs.
+PageUpdate PageWithRoot(uint64_t sequence,
+                        uint64_t document,
+                        const std::string& frame,
+                        int32_t root) {
+  PageUpdate update =
+      WholePage(sequence, {MakeFrame(frame, Make(root, "rootWebArea"))});
+  update.main_frame = frame;
+  update.document = document;
+  return update;
+}
+
 TEST_F(PageTreeTest, APageThatGoesOnKeepsItsFirstNumber) {
-  const auto page = [](uint64_t sequence, uint64_t document,
-                       const std::string& frame, int32_t root) {
-    PageUpdate update =
-        WholePage(sequence, {MakeFrame(frame, Make(root, "rootWebArea"))});
-    update.main_frame = frame;
-    update.document = document;
-    return update;
-  };
   PageTree tree;
-  tree.Apply(page(1, 5, "a", 13));
+  tree.Apply(PageWithRoot(1, 5, "a", 13));
   EXPECT_EQ(tree.first_document(), 5u);
   // As Alloy tells of a download: first nothing, then the end, then the page.
-  PageUpdate nothing = page(2, 6, "a", 13);
+  PageUpdate nothing = PageWithRoot(2, 6, "a", 13);
   nothing.frames.clear();
   tree.Apply(nothing);
   EXPECT_EQ(tree.first_document(), 5u);
   tree.NavigationEndedAs(6);
-  tree.Apply(page(3, 6, "a", 13));
+  tree.Apply(PageWithRoot(3, 6, "a", 13));
   EXPECT_EQ(tree.document(), 6u);
   EXPECT_EQ(tree.first_document(), 5u);
-  tree.Apply(page(4, 6, "a", 13));
+  tree.Apply(PageWithRoot(4, 6, "a", 13));
   EXPECT_EQ(tree.first_document(), 5u);
   // Each of these makes it another page: no such end, another frame, another
   // root.
-  tree.Apply(page(5, 7, "a", 13));
+  tree.Apply(PageWithRoot(5, 7, "a", 13));
   EXPECT_EQ(tree.first_document(), 7u);
   tree.NavigationEndedAs(8);
-  tree.Apply(page(6, 8, "b", 13));
+  tree.Apply(PageWithRoot(6, 8, "b", 13));
   EXPECT_EQ(tree.first_document(), 8u);
   tree.NavigationEndedAs(9);
-  tree.Apply(page(7, 9, "b", 29));
+  tree.Apply(PageWithRoot(7, 9, "b", 29));
+  EXPECT_EQ(tree.first_document(), 9u);
+}
+
+// The end of a slow navigation comes long after the page got its number.
+TEST_F(PageTreeTest, ThePageGoesOnAlsoIfTheEndComesLater) {
+  PageTree tree;
+  tree.Apply(PageWithRoot(1, 5, "a", 13));
+  tree.Apply(PageWithRoot(2, 6, "a", 13));
+  EXPECT_EQ(tree.first_document(), 6u);
+  tree.Apply(PageWithRoot(3, 6, "a", 13));
+  tree.NavigationEndedAs(6);
+  EXPECT_EQ(tree.first_document(), 5u);
+  tree.Apply(PageWithRoot(4, 7, "a", 13));
+  tree.NavigationEndedAs(7);
+  EXPECT_EQ(tree.first_document(), 5u);
+  // Another page that was stopped while it loaded. The one before was still
+  // there when it began.
+  tree.Apply(PageWithRoot(5, 8, "a", 13));
+  tree.Apply(PageWithRoot(6, 8, "b", 13));
+  tree.NavigationEndedAs(8);
+  EXPECT_EQ(tree.first_document(), 8u);
+  // The end of another one says nothing about this page.
+  tree.Apply(PageWithRoot(7, 9, "b", 13));
+  tree.NavigationEndedAs(8);
   EXPECT_EQ(tree.first_document(), 9u);
 }
 
