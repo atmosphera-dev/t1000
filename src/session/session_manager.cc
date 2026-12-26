@@ -16,6 +16,7 @@
 #include "page/snapshot.h"
 #include "page/tree.h"
 #include "session/ids.h"
+#include "session/shown_pictures.h"
 
 namespace t1000 {
 namespace {
@@ -52,7 +53,7 @@ struct Follower {
 // description only says when it was sent, so it has to be one that was asked
 // for: it belongs to a newer geometry.
 struct Aftermath {
-  int64_t lifted_us = 0;  // On std::chrono::steady_clock.
+  TaskQueue::TimePoint lifted;
   uint64_t geometry = 0;  // Then.
   bool described = false;
   bool drawn = false;
@@ -461,12 +462,24 @@ class SessionManager::State final : public SessionActions,
                  const std::string& caller,
                  const TabInput& input,
                  const InputDone& done) override {
+    SendInputIf([] { return std::nullopt; }, handle, caller, input, done);
+  }
+
+  void SendInputIf(const InputCheck& check,
+                   const std::string& handle,
+                   const std::string& caller,
+                   const TabInput& input,
+                   const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
     QueueInput(handle, caller, done, [&](Session&, Tab&) {
-      return MakeSteps(std::get<std::vector<Input>>(made));
+      auto steps = MakeSteps(std::get<std::vector<Input>>(made));
+      for (InputStep& step : steps) {
+        step = OnlyWhile(check, std::move(step));
+      }
+      return steps;
     });
   }
 
@@ -1269,7 +1282,9 @@ class SessionManager::State final : public SessionActions,
     }
     if (outcome == PageTree::Outcome::kApplied) {
       tab.refs.Follow(tab.page);
-      if (tab.aftermath && sent > tab.aftermath->lifted_us &&
+      if (tab.aftermath && sent &&
+          TaskQueue::TimePoint(std::chrono::microseconds(*sent)) >
+              tab.aftermath->lifted &&
           tab.page.geometry() > tab.aftermath->geometry) {
         tab.aftermath->described = true;
         EndAftermath(session, tab);
@@ -1290,9 +1305,7 @@ class SessionManager::State final : public SessionActions,
       return;
     }
     Aftermath& after = tab.aftermath.emplace();
-    after.lifted_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                          core_->Now().time_since_epoch())
-                          .count();
+    after.lifted = core_->Now();
     after.geometry = std::max(tab.geometry, tab.page.geometry());
     after.last_request = tab.latest_request;
     after.patience = std::chrono::milliseconds(250);
@@ -1340,11 +1353,9 @@ class SessionManager::State final : public SessionActions,
     if (!news.picture) {
       return;
     }
-    const PictureInfo& info = news.picture->page->info();
-    const std::optional<int64_t> begun =
-        info.clock ? info.clock->ToMachineTime(info.begin_time_us)
-                   : std::nullopt;
-    if (begun > tab.aftermath->lifted_us) {
+    FeedPicture page;  // A list may stay as it is.
+    page.page = news.picture->page;
+    if (IsDrawnAfter(page, tab.aftermath->lifted) == true) {
       tab.aftermath->drawn = true;
       if (EndAftermath(session, tab)) {
         WakeReaders(session, tab);

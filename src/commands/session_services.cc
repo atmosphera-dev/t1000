@@ -17,13 +17,16 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.manager = std::move(manager);
   services.journals = std::make_shared<SessionJournals>(core);
   services.sharing = std::make_shared<Sharing>(services.journals);
+  services.shown = std::make_shared<ShownPictures>(services.manager);
   services.told = std::make_shared<ToldEvents>(services.sharing);
-  services.waits = std::make_shared<Waits>(std::move(core), services.manager,
+  services.waits = std::make_shared<Waits>(core, services.manager,
                                            services.journals, services.sharing);
   KeepJournals(*services.manager, services.sharing);
   // The manager keeps the sharing, so not the other way round as well.
   services.sharing->ObserveLifting(
-      [manager = std::weak_ptr(services.manager)](const std::string& session) {
+      [core = std::move(core), shown = services.shown,
+       manager = std::weak_ptr(services.manager)](const std::string& session) {
+        shown->BlindfoldEnded(session, core->Now());
         if (const auto alive = manager.lock()) {
           alive->BlindfoldEnded(session);
           alive->EmptyPrivateClipboard(session);

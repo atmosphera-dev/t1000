@@ -594,13 +594,16 @@ TEST_F(PageRequestsTest, EditsWithTheClipboardOfTheSession) {
   const std::string editor =
       "<div class=all contenteditable>one <b>two</b></div>";
   const auto page = OpenPage(
-      *guest,
-      PageThat("", editor) +
-          "<script>document.oncopy=()=>show('copied');document.onpaste=event=>{"
-          "event.preventDefault();const data=event.clipboardData;"
-          "show(data.getData('text/html')+'|'+data.getData('text'))}"
-          "</script>");
+      *guest, PageThat("", editor) +
+                  "<script>document.onclick=()=>show('clicked');"
+                  "document.oncopy=()=>show('copied');document.onpaste=event=>{"
+                  "event.preventDefault();const data=event.clipboardData;"
+                  "show(data.getData('text/html')+'|'+data.getData('text'))}"
+                  "</script>");
   page->Click();
+  // Alloy brings a click and an edit to the page on different ways, and accepts
+  // both before they are there. An edit can overtake the click.
+  page->ExpectTitle("clicked");
   page->Edit(MENU_ID_SELECT_ALL);
   page->Edit(MENU_ID_COPY);
   page->ExpectTitle("copied");

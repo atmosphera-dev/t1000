@@ -367,6 +367,16 @@ impl Client {
             .to_string()
     }
 
+    /// The data of all events of this name that plugins have heard.
+    pub async fn heard_of(&self, name: &str) -> Vec<Value> {
+        let all = self.result("person_heard", serde_json::json!({})).await;
+        let events = all["heard"].as_array().unwrap().iter();
+        events
+            .filter(|event| event["name"] == name)
+            .map(|event| event["data"].clone())
+            .collect()
+    }
+
     /// Starts a call and gives it up once `started` is done.
     pub async fn give_up(&self, tool: &str, arguments: Value, started: impl Future<Output = ()>) {
         let request = CallToolRequestParams::new(tool.to_owned())

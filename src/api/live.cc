@@ -78,6 +78,17 @@ CommandResult FailedWith(const CommandError& error) {
   return result;
 }
 
+// Agents have commands that do the same, whose guard keeps from them what came
+// of it under a blindfold. This has none.
+CommandResult InputIsForPeople() {
+  return Failed(
+      "only-people",
+      "This passes on what a person does with a mouse and a keyboard, "
+      "so only a client of the kind \"person\" can use it. Use "
+      "page.act, page.click, page.type, page.press and the other "
+      "commands of \"page.\".");
+}
+
 CommandResult UnknownSubscription() {
   return Failed("unknown-subscription",
                 "There is no such subscription, or its tab is gone. Start one "
@@ -127,6 +138,12 @@ void LiveTabs::Handle(const LiveClient& client,
                       const Json& parameters,
                       CommandDone done) {
   Client* const known = Find(client.caller.label);
+  if (IsInput(method) && client.caller.kind != CallerKind::kPerson) {
+    if (done) {
+      done(InputIsForPeople());
+    }
+    return;
+  }
   if (known && IsInput(method)) {
     // This one needs to know whether there will be an answer.
     return HandleInput(*known, method, parameters, std::move(done));
@@ -173,8 +190,9 @@ void LiveTabs::Forget(const Caller& caller) {
   const Client client = std::move(found->second);
   clients_.erase(found);
   for (const auto& [session, input] : client.inputs) {
+    // What still waits goes with the client: input, and commands that were to
+    // come after it. Nobody can tell any more whether the input arrives.
     input->FlushNotes();
-    input->RunTasks();  // Calls go on without their client.
   }
 }
 
@@ -237,7 +255,7 @@ void LiveTabs::Watch(const LiveClient& client,
   const uint64_t id = ++last_subscription_;
   const auto stream = std::make_shared<PictureStream>(
       services_.core, background_, feed, options, client.local, id,
-      HostFor(client, session, id));
+      HostFor(client, session, options.tab, id));
   Subscription& subscription = known->subscriptions[id];
   subscription.tab = options.tab;
   subscription.session = session;
@@ -250,6 +268,7 @@ void LiveTabs::Watch(const LiveClient& client,
 
 PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
                                       const std::string& session,
+                                      const std::string& tab,
                                       uint64_t id) {
   const std::string label = client.caller.label;
   PictureStream::Host host;
@@ -262,6 +281,10 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
     return services_.sharing->Check(caller, session, SessionUse::kSee)
                ? std::nullopt
                : std::optional(services_.sharing->Period(session));
+  };
+  host.ask = [this, caller = client.caller, session,
+              tab](const FeedPicture& picture) {
+    return services_.shown->Ask(caller, session, tab, picture);
   };
   host.has_room = [this, label] {
     const Client* const holder = Find(label);

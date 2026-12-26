@@ -6,7 +6,7 @@
 mod support;
 
 use rmcp::service::ClientLifecycleMode;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
@@ -507,18 +507,29 @@ async fn a_wait_that_nobody_wants_any_more_ends() {
         home.connect("direct").await,
         home.connect_through_stdio("wrapped", current()).await,
     ];
-    for (already, agent) in agents.into_iter().enumerate() {
+    for agent in agents {
         let (session, _) = agent.open_tab().await;
         let wait = json!({"session": session, "until": "event", "event": "no.such",
             "seconds": 100_000});
-        let has_heard = async |text: &str, times: usize| {
-            while agent.heard().await.matches(text).count() < times {
+        // The one event of this name about this very wait.
+        let hears = async |name: &str, is_it: &dyn Fn(&Value) -> bool| {
+            loop {
+                if let Some(found) = agent.heard_of(name).await.into_iter().find(is_it) {
+                    return found;
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
         };
-        let started = format!("\"session\":{session},\"until\":\"event\"");
-        agent.give_up("wait", wait, has_heard(&started, 1)).await;
-        support::within(has_heard("\"code\":\"cancelled\"", already + 1)).await;
+        let is_wait =
+            |event: &Value| event["command"] == "wait" && event["parameters"]["session"] == session;
+        let started = async {
+            hears("call.started", &is_wait).await;
+        };
+        agent.give_up("wait", wait, started).await;
+        let call = hears("call.started", &is_wait).await["call"].clone();
+        let is_its_end = |event: &Value| event["call"] == call;
+        let ended = support::within(hears("call.finished", &is_its_end)).await;
+        assert_eq!(ended["error"]["code"], "cancelled");
         agent
             .result("session_close", json!({"session": session}))
             .await;

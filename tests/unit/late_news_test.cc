@@ -221,13 +221,11 @@ TEST_F(LateNewsTest, ReadsThePageOnlyAsItIsAfterwards) {
   Show({Make(2, "button", kSecret)});
   EXPECT_EQ(read.code(), "none");
   // Begun under the blindfold.
-  drawing_ = milliseconds(5);
-  Draw(1280, 800);
+  Draw(1280, 800, 1, 0, milliseconds(5));
   Engine().OnViewGeometry(1, ++geometry_);
   Show({Make(2, "button", "Buy")});
   EXPECT_EQ(read.code(), "none") << "no other picture yet";
-  drawing_ = milliseconds(4);
-  Draw(1280, 800);
+  Draw(1280, 800, 1, 0, milliseconds(4));
   ASSERT_EQ(read.code(), "");
   const std::string text = read.value()["text"];
   EXPECT_NE(text.find("Buy"), std::string::npos);

@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -161,8 +162,13 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     EXPECT_EQ(answer.code(), "");
   }
 
-  // The tab shows a gray picture of its page, of this many pixels.
-  void Draw(int width, int height, double scale = 1, size_t stream = 0) {
+  // The tab shows a gray picture of its page, of this many pixels, that the
+  // engine began to draw |ago|.
+  void Draw(int width,
+            int height,
+            double scale = 1,
+            size_t stream = 0,
+            TaskQueue::Duration ago = {}) {
     PictureInfo info;
     info.document = document_;
     info.sequence = ++pictures_;
@@ -170,11 +176,11 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     info.height = height;
     info.stride = static_cast<size_t>(width) * 4;
     info.scale = scale;
-    info.clock = session_clock_;
     info.capture_time_us = Now();
     info.begin_time_us =
-        Now() -
-        std::chrono::duration_cast<std::chrono::microseconds>(drawing_).count();
+        info.capture_time_us -
+        std::chrono::duration_cast<std::chrono::microseconds>(ago).count();
+    info.clock = session_clock_;
     engine->sessions.at(0)->streams.at(stream)->OnPicture(
         info, [](uint8_t* pixels, size_t size) {
           std::fill_n(pixels, size, uint8_t{0x80});
@@ -221,17 +227,24 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     return names;
   }
 
-  std::vector<Event> people_heard_;
-  const std::shared_ptr<SessionClock> session_clock_ = [] {
+  // How often the engine was asked for something.
+  long Asked(const std::string& call) const {
+    const auto& calls = engine->sessions.at(0)->calls;
+    return std::count(calls.begin(), calls.end(), call);
+  }
+
+  static std::shared_ptr<SessionClock> SameClock() {
     auto same = std::make_shared<SessionClock>();
     same->Set(0, 0);
     return same;
-  }();
+  }
+
+  std::shared_ptr<SessionClock> session_clock_ = SameClock();
+  std::vector<Event> people_heard_;
   std::string title_;              // Of the page.
   std::vector<Element> elements_;  // The same.
   uint64_t geometry_ = 1;
-  TaskQueue::Duration drawing_{};  // How long it takes to draw a picture.
-  bool describes_again_ = true;    // After a blindfold, by itself.
+  bool describes_again_ = true;  // After a blindfold, by itself.
   std::string session_;
   std::string tab_;
   uint64_t last_call_ = 0;

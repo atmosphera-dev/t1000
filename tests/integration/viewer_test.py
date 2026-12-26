@@ -123,6 +123,25 @@ class WatchTest(ViewerTestCase):
                 self.assertNotEqual(color_at(about, pixels, 640, 400), COLOR)
         self.assert_stops(service)
 
+    def test_agents_see_a_still_page_again_after_a_blindfold(self):
+        service = self.serve_web()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/color")
+        self.watch(agent, tab)
+        self.picture_with(agent, 640, 400, COLOR)
+        for _ in range(3):
+            agent.call("blindfold.on", session=session)
+            agent.call("blindfold.off", session=session)
+            # The page draws nothing by itself. This one watches from now on only.
+            late = self.connect("late")
+            self.watch(late, tab)
+            for client in (agent, late):
+                self.picture_with(client, 640, 400, COLOR)
+            picture = agent.call("page.screenshot", tab=tab)
+            self.assertEqual(picture["pixels"], "1280x800")
+            late.close()
+        self.assert_stops(service)
+
 
 class Person:
     """The smallest viewer: shows one tab, and passes on what a person does there."""
