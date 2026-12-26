@@ -59,8 +59,7 @@ function readParameter(piece) {
   const name = equals < 0 ? piece : piece.slice(0, equals);
   return {
     name: part(name, "%+&="),
-    // It has a line for itself, so that an address in it can be read.
-    value: equals < 0 ? null : part(piece.slice(equals + 1), "%+"),
+    value: equals < 0 ? null : part(piece.slice(equals + 1)),
   };
 }
 

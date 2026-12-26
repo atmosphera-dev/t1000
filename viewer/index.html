@@ -2,9 +2,64 @@
 <!--
 SPDX-FileCopyrightText: 2026 Alex Indigo
 SPDX-License-Identifier: AGPL-3.0-or-later
+
+The page for people who watch agents and help them. viewer.js fills it.
 -->
 <html lang="en">
-  <meta charset="utf-8" />
-  <title>T1000</title>
-  <p>The viewer of T1000 will be here. It is not there yet.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="color-scheme" content="dark light" />
+    <title>T1000</title>
+    <link rel="stylesheet" href="viewer.css" />
+    <script type="module" src="viewer.js"></script>
+  </head>
+  <body>
+    <!-- First, so that the keyboard gets here before the page takes all keys. -->
+    <aside id="panel" aria-label="Session">
+      <select id="menu" aria-label="Session and tab" hidden></select>
+      <section id="status">
+        <div class="news" aria-live="polite">
+          <h1 tabindex="-1">Connecting</h1>
+          <blockquote hidden></blockquote>
+          <p class="text" hidden></p>
+          <p class="command" hidden>
+            Run <code>t1000 viewer</code> and open the link it prints.
+          </p>
+        </div>
+        <label class="blindfold" hidden>
+          <input type="checkbox" role="switch" />
+          Blindfold the agent
+        </label>
+        <button type="button" class="help" hidden>Help</button>
+        <button type="button" class="give-back" hidden>Give back</button>
+        <p class="failure" role="alert"></p>
+      </section>
+      <section id="address" aria-label="Address" hidden>
+        <p>Last address the agent asked for</p>
+        <dl></dl>
+      </section>
+      <p id="elsewhere" class="unseen" role="status"></p>
+    </aside>
+    <main id="page">
+      <div class="frame">
+        <canvas role="img" aria-label="The page"></canvas>
+        <textarea
+          aria-label="Keys for the page"
+          aria-describedby="way-out"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          disabled
+        ></textarea>
+        <div class="message" hidden>
+          <h2>This page has crashed</h2>
+          <p>It comes back when somebody opens an address in it.</p>
+        </div>
+      </div>
+      <p class="hint" id="way-out">
+        Keys go to the page. Ctrl+Alt+Shift gives them back.
+      </p>
+    </main>
+  </body>
 </html>

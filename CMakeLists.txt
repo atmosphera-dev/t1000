@@ -37,13 +37,20 @@ target_include_directories(t1000_plugin_interface INTERFACE include)
 # What T1000 serves of viewer/, compiled in. Nothing else there can be fetched.
 set(viewer_files
   index.html
+  viewer.css
   address.js
+  address_view.js
   connection.js
   input.js
+  page_view.js
   pictures.js
   public_suffix_list.dat
   session.js
+  session_menu.js
+  situation.js
+  status_view.js
   suffixes.js
+  viewer.js
 )
 list(TRANSFORM viewer_files PREPEND "${PROJECT_SOURCE_DIR}/viewer/"
   OUTPUT_VARIABLE viewer_sources)

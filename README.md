@@ -138,7 +138,9 @@ set `api.websocket.enabled`. T1000 then writes its address and an access token t
 
 With the WebSocket on, T1000 also serves the page for people who watch and help, at the
 same port. `t1000 viewer` prints its link. Whoever has the link can use all sessions, as
-the token is in it. The page itself is not finished: for now it only says so.
+the token is in it. The page shows what an agent sees, says when it asks for help, and
+passes on clicks and keys. While you help, you can blindfold the agent, for example to type
+a password.
 
 ## Write a plugin
 

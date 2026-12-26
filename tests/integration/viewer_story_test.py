@@ -1,0 +1,533 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A person uses the viewer that T1000 serves, in a real browser.
+
+For the variables see serve_test.py and chromium.py.
+"""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import unittest
+
+from api_test import T1000Error
+from check_test import HANG_SECONDS
+from chromium import Chromium
+from viewer_test import ViewerTestCase
+
+PASSWORD = "larch-4711"
+REASON = "Please enter the password for this shop. I will go on with the order afterwards."
+
+SHOP = """<!doctype html><meta charset="utf-8"><title>Sign in</title><style>
+* { box-sizing: border-box; margin: 0 }
+body { height: 100vh; font: 22px/1.5 system-ui, sans-serif; color: #222; background: #f7f5f1;
+  display: grid; grid-template-rows: 80px 1fr }
+header { background: #2f4a3c; color: #fff; padding: 0 40px; line-height: 80px; font-weight: 600 }
+form { place-self: center; width: 460px; background: #fff; padding: 38px; border-radius: 12px;
+  border: 1px solid #e2ddd3; display: grid; gap: 14px }
+input { font: inherit; padding: 13px 16px; border: 1px solid #bbb; border-radius: 7px }
+button { font: inherit; background: #2f4a3c; color: #fff; padding: 14px; border: 0;
+  border-radius: 7px }
+</style><header>Larch and Lace</header>"""
+SIGN_IN = SHOP + """<form onsubmit="event.preventDefault(); send()"><b>Sign in</b>
+<label for="email">Email</label><input id="email" value="sam@example.com">
+<label for="password">Password</label><input id="password" type="password">
+<button>Sign in</button></form><script>
+const send = () => {
+  if (document.querySelector("#password").value == "%s") location.href = "/review";
+};
+</script>""" % PASSWORD
+REVIEW = SHOP.replace("Sign in", "Review your order") + "<form><b>Welcome back, Sam</b></form>"
+
+# Fields and the keyboard: each shows in the title what has happened to it.
+KEYS = """<!doctype html><title>start</title><style>html { background: #fff }</style>
+<input id="one"><input id="two"><script>
+for (const field of document.querySelectorAll("input")) {
+  field.onfocus = () => document.title = `on ${field.id}`;
+  field.oninput = () => document.title = `${field.id}: ${field.value}`;
+}
+document.querySelector("#one").focus();
+</script>"""
+
+# Waits in the page until something is so, looking before each frame.
+HELPERS = """window.until = test => new Promise(resolve => {
+  const look = () => test() ? resolve(true) : requestAnimationFrame(look);
+  look();
+});
+window.boxOf = selector => {
+  const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+  return { x, y, width, height };
+};
+window.isSeen = selector => {
+  const element = document.querySelector(selector);
+  return element.checkVisibility({ visibilityProperty: true });
+};"""
+
+
+class ViewerStoryTestCase(ViewerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.address = ("/account/sign-in?return_to=%2Fcheckout%2Freview%3Fcart%3D8841-2207"
+                        "&step=2&utm_campaign=winter-boots-2026#password")
+        self.server.pages[self.address.partition("#")[0]] = SIGN_IN
+        self.server.pages["/review"] = REVIEW
+        self.server.pages["/keys"] = KEYS
+
+    def serve_viewer(self, **more):
+        return self.serve_api(api={"websocket": {"enabled": True, **more}})
+
+    def link(self):
+        return subprocess.run([os.environ["T1000"], "viewer"], env=self.environment, text=True,
+                              capture_output=True, timeout=HANG_SECONDS,
+                              check=True).stdout.strip()
+
+    def open_viewer(self, link=None, size=(1280, 800), scheme="dark"):
+        self.browser = Chromium(HANG_SECONDS)
+        self.addCleanup(self.browser.close)
+        self.resize(*size)
+        self.browser.call("Emulation.setEmulatedMedia",
+                          features=[{"name": "prefers-color-scheme", "value": scheme}])
+        self.browser.call("Page.addScriptToEvaluateOnNewDocument", source=HELPERS)
+        self.browser.call("Page.navigate", url=link or self.link())
+
+    def resize(self, width, height):
+        self.browser.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                          deviceScaleFactor=1, mobile=False)
+
+    def until(self, test):
+        self.assertTrue(self.browser.run(f"until(() => {test})"))
+
+    def until_title(self, title):
+        """The heading of the panel."""
+        self.until(f"document.querySelector('#status h1')?.textContent === {json.dumps(title)}")
+
+    def text(self, selector):
+        return self.browser.run(f"document.querySelector({json.dumps(selector)}).textContent")
+
+    def seen(self, selector):
+        return self.browser.run(f"isSeen({json.dumps(selector)})")
+
+    def box(self, selector):
+        return self.browser.run(f"boxOf({json.dumps(selector)})")
+
+    def click_on(self, selector):
+        box = self.box(selector)
+        self.browser.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+    def click_in_page(self, x, y):
+        """At a place of the watched page, which is 1280x800."""
+        box = self.box("canvas")
+        self.browser.click(box["x"] + x * box["width"] / 1280,
+                           box["y"] + y * box["height"] / 800)
+
+    def until_drawn(self, x, y, color):
+        self.until(f"""(() => {{
+            const canvas = document.querySelector("canvas");
+            const at = [{x} * canvas.width / 1280, {y} * canvas.height / 800];
+            const found = canvas.getContext("2d").getImageData(...at, 1, 1).data;
+            return {list(color)}.every((part, i) => Math.abs(part - found[i]) < 12);
+        }})()""")
+
+    def type(self, text):
+        for letter in text:
+            self.browser.key(letter, "", letter)
+
+    def focused(self):
+        return self.browser.run("document.activeElement.className || "
+                                "document.activeElement.id || document.activeElement.tagName")
+
+    def visit(self, path, name=""):
+        """An agent with this page in a session of this name."""
+        agent = self.connect("agent")
+        session = agent.call("session.open", name=name)["session"]
+        tab = agent.call("tab.open", session=session)["tab"]
+        agent.call("tab.goto", tab=tab, url=self.server.url(path))
+        return agent, session, tab
+
+    def assert_no_errors(self):
+        self.assertEqual(self.browser.errors, [])
+        self.assertEqual(self.text(".failure"), "")
+
+
+GREEN = (47, 74, 60)
+
+
+class ViewerStoryTest(ViewerStoryTestCase):
+    def test_a_person_types_a_password_that_the_agent_never_sees(self):
+        service = self.serve_viewer()
+        agent, session, tab = self.visit(self.address, "Order boots")
+        agent.call("events.subscribe", prefixes=[""])
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.assertEqual(self.browser.run("location.hash"), "")
+        self.assertEqual(self.text("#menu option"), "Order boots / Sign in")
+        self.until_drawn(20, 20, GREEN)
+        self.assertEqual(self.browser.run("document.title"), "T1000")
+
+        agent.call("help.ask", session=session, reason=REASON)
+        self.until_title("The agent asks for help")
+        self.assertEqual(self.browser.run("document.title"), "Help: Order boots - T1000")
+        self.assertEqual(self.text("#status blockquote"), REASON)
+        self.click_on(".help")
+        self.until_title("You are helping")
+        self.assertEqual(self.browser.run("document.title"), "T1000")
+        self.assertFalse(self.browser.run("document.querySelector('.blindfold input').checked"))
+        self.click_on(".blindfold")
+        self.until("document.querySelector('.blindfold input').checked")
+        self.assertEqual(self.text("#status .text"),
+                         "The agent waits and sees nothing until you give back.")
+        self.assert_fails("blindfolded", agent.call, "page.read", tab=tab)
+
+        self.click_in_page(640, 493)
+        self.until("isSeen('.hint')")
+        self.type(PASSWORD)
+        self.browser.key("Enter", "Enter", "\r")
+        self.until("document.querySelector('#menu').textContent.includes('Review your order')")
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        page = agent.call("page.read", tab=tab)["text"]
+        self.assertIn("Welcome back, Sam", page)
+        known = json.dumps([page, agent.events, agent.call("events.read", session=session),
+                            agent.call("help.status", session=session)])
+        self.assertNotIn("4711", known)
+        self.assertNotIn("larch-", known)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_shows_the_address_in_parts(self):
+        service = self.serve_viewer()
+        self.visit(self.address)
+        self.open_viewer()
+        self.until("isSeen('#address')")
+        lines = self.browser.run("""[...document.querySelectorAll("dt")].map(
+            name => [name.textContent, name.nextElementSibling.textContent])""")
+        self.assertEqual(lines, [
+            ["scheme", "http://"], ["host", "localhost"], ["domain", "none"],
+            ["port", str(self.server.server_port)], ["path", "/account/sign-in"],
+            ["query", "return_to=%2Fcheckout%2Freview%3Fcart%3D8841-2207"], ["", "step=2"],
+            ["", "utm_campaign=winter-boots-2026"], ["fragment", "password"]])
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def press(self, *keys):
+        """All of them together, and lets go of them."""
+        bits = {"AltLeft": 1, "ControlLeft": 2, "ShiftLeft": 8}
+        held = 0
+        for kind, order in (("rawKeyDown", keys), ("keyUp", keys[::-1])):
+            for code in order:
+                held ^= bits.get(code, 0)
+                self.browser.call("Input.dispatchKeyEvent", type=kind, code=code,
+                                  key=code.removesuffix("Left"), modifiers=held)
+
+    def test_the_keyboard_is_enough(self):
+        service = self.serve_viewer()
+        agent, session, tab = self.visit("/keys", "Keys")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.until_drawn(640, 600, (255, 255, 255))
+        agent.call("help.ask", session=session, reason="Type.")
+        self.until_title("The agent asks for help")
+        self.press("Tab")
+        self.assertEqual(self.focused(), "menu")
+        self.press("Tab")
+        self.assertEqual(self.focused(), "help")
+        self.browser.key("Enter", "Enter", "\r")
+        self.until_title("You are helping")
+        # The button is gone, so the heading has the keyboard.
+        self.assertEqual(self.focused(), "H1")
+        self.press("Tab")
+        self.browser.key(" ", "Space", " ")
+        self.until("document.querySelector('.blindfold input').checked")
+        self.browser.key(" ", "Space", " ")
+        self.until("!document.querySelector('.blindfold input').checked")
+        self.press("Tab")
+        self.assertEqual(self.focused(), "give-back")
+        self.assertFalse(self.seen(".hint"))
+        self.press("Tab")
+        self.assertEqual(self.focused(), "TEXTAREA")
+        self.assertTrue(self.seen(".hint"))
+
+        # Now Tab is for the page, and so is a shortcut with the same keys.
+        titles = "document.querySelector('#menu').textContent"
+        self.type("a")
+        self.until(f"{titles}.includes('one: a')")
+        self.press("Tab")
+        self.until(f"{titles}.includes('on two')")
+        self.press("ControlLeft", "AltLeft", "ShiftLeft", "KeyB")
+        self.assertEqual(self.focused(), "TEXTAREA")
+        self.press("ControlLeft", "AltLeft", "ShiftLeft")
+        self.assertEqual(self.focused(), "H1")
+        self.assertFalse(self.seen(".hint"))
+        # Nothing is held any more.
+        self.click_in_page(640, 600)
+        self.press("ShiftLeft", "Tab")
+        self.until(f"{titles}.includes('on two')")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_says_when_there_is_no_session(self):
+        service = self.serve_viewer()
+        self.open_viewer()
+        self.until_title("No session yet")
+        self.assertFalse(self.seen("#menu"))
+        self.assertFalse(self.seen("#address"))
+        _, session, _ = self.visit("/review", "Late")
+        self.until_title("The agent is working")
+        self.connect("other").call("session.close", session=session)
+        self.until_title("No session yet")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_comes_back_after_the_connection_was_lost(self):
+        token = self.home / "token"
+        token.write_text("some+secret%20&more\n")
+        service = self.serve_viewer(token_file=str(token))
+        port = int(self.web_access()["url"].split(":")[2].split("/")[0])
+        self.visit("/review", "Before")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.assert_stops(service)
+        self.until_title("The connection is lost")
+        self.assertTrue(self.browser.run("document.querySelector('textarea').disabled"))
+        service = self.serve_viewer(token_file=str(token), port=port)
+        self.until_title("No session yet")
+        self.visit("/review", "After")
+        self.until("document.querySelector('#menu').textContent.startsWith('After')")
+        self.until_drawn(20, 20, GREEN)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_shows_nothing_old_after_a_refusal(self):
+        service = self.serve_viewer()
+        port = int(self.web_access()["url"].split(":")[2].split("/")[0])
+        self.visit(self.address, "Before")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.until_drawn(20, 20, GREEN)
+        self.assert_stops(service)
+        service = self.serve_viewer(port=port)  # With another token.
+        self.until_title("This link does not work")
+        self.assertFalse(self.seen("#menu") or self.seen("#address"))
+        self.until_drawn(20, 20, (0, 0, 0, 0))
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_says_how_to_get_a_link_that_works(self):
+        service = self.serve_viewer()
+        page = self.link().partition("#")[0]
+        for link in (page, page + "#token=wrong"):
+            with self.subTest(link):
+                self.open_viewer(link)
+                self.until_title("This link does not work")
+                self.assertEqual(self.text(".command").split(),
+                                 "Run t1000 viewer and open the link it prints.".split())
+                self.assertTrue(self.seen(".command"))
+                self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_says_who_else_helps_and_when_nobody_has_to(self):
+        service = self.serve_viewer()
+        agent, session, _ = self.visit("/review", "Shared")
+        agent.call("help.ask", session=session, reason="Look.")
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        other = self.connect("other", "person")
+        other.call("help.take", session=session)
+        self.until_title("Somebody else is helping")
+        self.assertTrue(self.browser.run("document.querySelector('textarea').disabled"))
+        self.assertFalse(self.seen(".give-back"))
+        other.close()
+        self.until_title("The agent asks for help")
+        self.click_on(".help")
+        self.until_title("You are helping")
+        agent.call("help.withdraw", session=session)
+        self.until_title("The agent no longer needs help")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_says_when_the_page_has_crashed(self):
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/review", "Broken")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.until_drawn(20, 20, GREEN)
+        self.assertFalse(self.seen(".message"))
+        self.crash(service, agent, tab)
+        self.until("isSeen('.message')")
+        self.assertEqual(self.text(".message h2"), "This page has crashed")
+        self.assertFalse(self.seen("canvas"))
+        agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
+        self.until("!isSeen('.message')")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def crash(self, service, agent, tab):
+        """T1000 only hears of a crash while the page loads something."""
+        reported = None
+        while reported != "crashed":
+            self.server.held.clear()
+            agent.start("tab.goto", tab=tab, url=self.server.url("/held"))
+            self.assertTrue(self.server.held.wait(HANG_SECONDS))
+            self.end_renderers(service)
+            with self.assertRaises(T1000Error) as raised:
+                agent.finish()
+            reported = raised.exception.code
+            # The other name that Alloy 0.1.0 has for it, see docs/DEVELOPMENT.md.
+            self.assertIn(reported, ("crashed", "aborted"))
+
+    def end_renderers(self, service):
+        """Ends the processes that draw pages, as KillRenderers() in processes.cc does it."""
+        children, commands = {}, {}
+        for directory in Path("/proc").iterdir():
+            if directory.name.isdigit():
+                try:
+                    stat = (directory / "stat").read_text(errors="replace")
+                    commands[int(directory.name)] = (directory / "cmdline").read_bytes()
+                except OSError:
+                    continue
+                parent = int(stat.rpartition(")")[2].split()[1])
+                children.setdefault(parent, []).append(int(directory.name))
+        below, found = [service.process.pid], []
+        while below:
+            for child in children.get(below.pop(), []):
+                below.append(child)
+                command = commands[child]
+                if (b"--type=zygote" in command and b"--no-zygote-sandbox" not in command
+                        and child not in children):
+                    found.append(child)
+        self.assertNotEqual(found, [])
+        for process in found:
+            os.kill(process, signal.SIGKILL)
+
+    def test_offers_other_sessions(self):
+        service = self.serve_viewer()
+        self.visit("/review", "First")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        agent, session, tab = self.visit("/keys", "Second")
+        agent.call("help.ask", session=session, reason="Type.")
+        self.until("document.title === 'Help: Second - T1000'")
+        self.until("document.querySelector('#elsewhere').textContent"
+                   " === 'Help is wanted in: Second'")
+        self.assertEqual(self.text("#status h1"), "The agent is working")
+        self.browser.run(f"""(() => {{
+            const menu = document.querySelector("#menu");
+            menu.value = {json.dumps(tab)};
+            menu.dispatchEvent(new Event("change"));
+        }})()""")
+        self.until_title("The agent asks for help")
+        self.until_drawn(640, 600, (255, 255, 255))
+        self.assertEqual(self.text("#elsewhere"), "")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+
+class LayoutTest(ViewerStoryTestCase):
+    def check_layout(self):
+        # Without the bar for scrolling.
+        width = self.browser.run("document.documentElement.clientWidth")
+        page, frame, panel, hint = (self.box(name) for name in
+                                    ("#page", ".frame", "#panel", ".hint"))
+        # Everything is in the window, and nothing scrolls sideways.
+        self.assertEqual(self.browser.run("document.documentElement.scrollWidth"), width)
+        for box in (page, frame, panel, hint):
+            self.assertGreaterEqual(box["x"], 0)
+            self.assertLessEqual(box["x"] + box["width"], width + 0.5)
+        # The picture has the shape of the page, and fills the frame.
+        self.assertAlmostEqual(frame["width"] / frame["height"], 1280 / 800, delta=0.01)
+        self.assertEqual(self.box("canvas"), frame)
+        # In the middle, with the line of text right below it.
+        middle = page["x"] + page["width"] / 2
+        self.assertAlmostEqual(frame["x"] + frame["width"] / 2, middle, delta=0.5)
+        self.assertAlmostEqual(hint["x"] + hint["width"] / 2, middle, delta=0.5)
+        self.assertAlmostEqual(frame["y"] + frame["height"] / 2,
+                               page["y"] + page["height"] / 2, delta=0.5)
+        self.assertAlmostEqual(hint["y"], frame["y"] + frame["height"], delta=0.5)
+        self.assertLessEqual(hint["y"] + hint["height"], page["y"] + page["height"])
+        return page, frame, panel
+
+    def test_uses_the_window(self):
+        service = self.serve_viewer()
+        agent, session, tab = self.visit(self.address, "Order boots")
+        agent.call("help.ask", session=session, reason=REASON)
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.until_drawn(20, 20, GREEN)
+        for size in ((1280, 800), (1920, 1080), (1100, 420)):
+            with self.subTest(size):
+                self.resize(*size)
+                page, frame, panel = self.check_layout()
+                self.assertEqual((panel["width"], panel["height"]), (356, size[1]))
+                self.assertEqual(page["width"] + panel["width"], size[0])
+                # As large as fits: to the edge in one direction.
+                room = (page["width"] - 40, page["height"] - 40 - 64)
+                self.assertTrue(abs(frame["width"] - room[0]) < 1 or
+                                abs(frame["height"] - room[1]) < 1, (frame, room))
+        self.resize(420, 800)
+        page, frame, panel = self.check_layout()
+        self.assertAlmostEqual(frame["width"], page["width"] - 40, delta=0.5)
+        self.assertEqual((panel["x"], panel["width"]), (0, page["width"]))
+        self.assertAlmostEqual(panel["y"], page["y"] + page["height"], delta=0.5)
+        # What needs the person is there without scrolling.
+        button = self.box(".help")
+        self.assertLessEqual(button["y"] + button["height"], 800)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_the_parts_of_the_panel_line_up(self):
+        service = self.serve_viewer()
+        agent, session, _ = self.visit(self.address, "Order boots")
+        agent.call("help.ask", session=session, reason=REASON)
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.click_on(".help")
+        self.until_title("You are helping")
+        self.until("isSeen('#address')")
+        # One left and one right edge for all.
+        for part in ("#menu", "blockquote", ".give-back", "#address"):
+            box = self.box(part)
+            self.assertEqual((box["x"], box["width"]), (943, 319), part)
+        edges = self.browser.run("""[...document.querySelectorAll("dt")].map(name => [
+            name.getBoundingClientRect().right,
+            name.nextElementSibling.getBoundingClientRect().left,
+            name.getBoundingClientRect().top - name.nextElementSibling.getBoundingClientRect().top,
+        ])""")
+        self.assertEqual(edges, [[1005, 1017, 0]] * 9)
+        switch, label = self.box(".blindfold input"), self.box(".blindfold")
+        self.assertAlmostEqual(switch["y"] + switch["height"] / 2,
+                               label["y"] + label["height"] / 2, delta=0.5)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_takes_the_shape_of_the_page(self):
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/review")
+        agent.call("tab.resize", tab=tab, width=400, height=800)
+        self.open_viewer()
+        self.until("boxOf('.frame').width < boxOf('.frame').height")
+        for size in ((1280, 800), (420, 800)):
+            self.resize(*size)
+            frame, page = self.box(".frame"), self.box("#page")
+            self.assertAlmostEqual(frame["width"] / frame["height"], 0.5, delta=0.01)
+            self.assertLessEqual(frame["height"], page["height"])
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_follows_the_colors_of_the_system(self):
+        service = self.serve_viewer()
+        self.open_viewer()
+        self.until_title("No session yet")
+        for scheme, color in (("dark", "rgb(21, 24, 23)"), ("light", "rgb(233, 236, 238)")):
+            self.browser.call("Emulation.setEmulatedMedia",
+                              features=[{"name": "prefers-color-scheme", "value": scheme}])
+            self.assertEqual(self.browser.run("getComputedStyle(document.body).backgroundColor"),
+                             color)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+
+if __name__ == "__main__":
+    unittest.main()

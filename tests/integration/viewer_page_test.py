@@ -113,7 +113,7 @@ class ViewerPageTest(ViewerTestCase):
         self.assertEqual(self.browser.run("location.hash"), "")
         self.assertEqual(self.lines("sessions"), [": <b>Greet</b> the world."])
         self.assertEqual(self.lines("address"),
-                         ["localhost", "/form", "next = /home?a=1", "empty = "])
+                         ["localhost", "/form", "next = %2Fhome%3Fa%3D1", "empty = "])
         self.wait_for_color(BLACK)
 
         # Without the request, nothing is passed on.
@@ -248,7 +248,7 @@ class ViewerPageTest(ViewerTestCase):
             })""")
 
         load(link)
-        self.assertIn("not there yet", browser.run("document.body.textContent"))
+        self.assertEqual(browser.run("document.querySelectorAll('#panel, #page').length"), 2)
         # Every module there is, by the rules that T1000 gives the page.
         names = sorted(path.name for path in (ROOT / "viewer").glob("*.js"))
         browser.run(f"""Promise.all({json.dumps(names)}.map(name => import("/" + name)))

@@ -20,6 +20,7 @@ const SESSION = {
   name: "shop",
   blindfold: false,
   help: null,
+  hasWithdrawn: false,
   tabs: [],
 };
 const HELP = {
@@ -155,6 +156,17 @@ test("follows a request for help", () => {
   );
   assert.equal(help(["help.given-back", { by: ME }]), null);
   assert.equal(help(["help.withdrawn", { by: "agent #1" }]), null);
+});
+
+test("remembers a withdrawn request until the agent goes on", () => {
+  const asked = ["help.asked", { reason: "Log in.", by: "agent #1" }];
+  const has = (...events) => after([asked, ...events])[0].hasWithdrawn;
+  const withdrawn = ["help.withdrawn", { by: "agent #1" }];
+  assert.equal(has(), false);
+  assert.equal(has(withdrawn), true);
+  assert.equal(has(withdrawn, asked), false);
+  assert.equal(has(withdrawn, ["tab.address", { tab: "t", url: "" }]), false);
+  assert.equal(has(["help.given-back", { by: ME }]), false);
 });
 
 test("follows the blindfold", () => {

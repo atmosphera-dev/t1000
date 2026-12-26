@@ -51,6 +51,14 @@ function decode(text) {
   }
 }
 
+// Where T1000 has its WebSocket if |page| is the address of the viewer.
+export function socketAddress(page) {
+  const url = new URL("api", page);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.hash = "";
+  return url.href;
+}
+
 // How long to wait before the next try, after |failures| in a row.
 export function retryDelay(failures) {
   return Math.min(FIRST_RETRY_MS * 2 ** (failures - 1), LAST_RETRY_MS);

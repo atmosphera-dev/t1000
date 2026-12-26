@@ -180,7 +180,9 @@ if(T1000_NODE)
       viewer/input_test.mjs
       viewer/pictures_test.mjs
       viewer/session_test.mjs
+      viewer/situation_test.mjs
       viewer/suffixes_test.mjs
+      viewer/views_test.mjs
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 find_program(T1000_CHROMIUM
@@ -246,17 +248,20 @@ T1000_RUST=$<BOOL:${T1000_RUST}>"
   TIMEOUT 900)
 
 if(T1000_CHROMIUM)
-  add_test(NAME integration.viewer_page
-    COMMAND "${Python3_EXECUTABLE}" -B
-      "${CMAKE_CURRENT_SOURCE_DIR}/integration/viewer_page_test.py" -v)
-  set_tests_properties(integration.viewer_page PROPERTIES
-    LABELS integration
-    ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+  # The modules in a page of the test's own, and the viewer itself.
+  foreach(name viewer_page viewer_story)
+    add_test(NAME integration.${name}
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/${name}_test.py" -v)
+    set_tests_properties(integration.${name} PROPERTIES
+      LABELS integration
+      ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
 T1000_RUST=$<BOOL:${T1000_RUST}>;\
 T1000_CHROMIUM=${T1000_CHROMIUM}"
-    RUN_SERIAL ON
-    TIMEOUT 900)
+      RUN_SERIAL ON
+      TIMEOUT 900)
+  endforeach()
 endif()
 
 add_executable(t1000_session_tests

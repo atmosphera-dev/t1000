@@ -86,9 +86,11 @@ skips them, and `ctest` runs them as `integration.mcp`.
 `viewer/` has the JavaScript modules of the page for people who watch and help.
 Browsers load them as they are: there is no build step, and nothing comes from
 elsewhere. A module gets what it needs from who uses it, and tells of news by calling
-back. `node --test tests/viewer/*_test.mjs` runs their unit tests, and
-`integration.viewer_page` uses them in a headless browser with the bare page in
-`tests/viewer/page`.
+back. `viewer.js` joins them: the views (`*_view.js`, `session_menu.js`) show state and pass
+on what the person wants, and know neither each other nor the connection. `situation.js`
+makes what they show from the state. `node --test tests/viewer/*_test.mjs` runs the unit
+tests. `integration.viewer_page` uses the modules in a headless browser with the bare page in
+`tests/viewer/page`, and `integration.viewer_story` uses the viewer itself.
 
 T1000 serves the files that `viewer_files` in `CMakeLists.txt` names, at the port of the
 WebSocket. They are compiled in, so build again after a change.

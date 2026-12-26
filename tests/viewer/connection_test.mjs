@@ -3,7 +3,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Connection, retryDelay, takeToken } from "../../viewer/connection.js";
+import {
+  Connection,
+  retryDelay,
+  socketAddress,
+  takeToken,
+} from "../../viewer/connection.js";
 import { settle } from "./fake_connection.mjs";
 
 const HELLO = { version: 0, caller: "viewer #1" };
@@ -106,6 +111,17 @@ test("takes the token out of the address bar", () => {
 test("leaves an address without a token alone", () => {
   const location = { pathname: "/", search: "", hash: "#x" };
   assert.equal(takeToken(location, {}, new FakeStorage()), "");
+});
+
+test("finds the WebSocket beside the page", () => {
+  const cases = {
+    "http://127.0.0.1:4000/": "ws://127.0.0.1:4000/api",
+    "http://127.0.0.1:4000/index.html?a#b": "ws://127.0.0.1:4000/api",
+    "https://box.lan/t1000/": "wss://box.lan/t1000/api",
+  };
+  for (const [page, socket] of Object.entries(cases)) {
+    assert.equal(socketAddress(page), socket);
+  }
 });
 
 test("waits longer after each failure, up to a limit", () => {

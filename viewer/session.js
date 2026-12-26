@@ -17,8 +17,17 @@ function newTab(tab) {
   };
 }
 
+// |hasWithdrawn|: the agent has taken its last request back, and has not opened
+// another address since.
 function newSession(session, name) {
-  return { session, name, blindfold: false, help: null, tabs: [] };
+  return {
+    session,
+    name,
+    blindfold: false,
+    help: null,
+    hasWithdrawn: false,
+    tabs: [],
+  };
 }
 
 // An open request for help. |helper| is null until somebody takes it. |isMine|:
@@ -68,6 +77,7 @@ const TAB_CHANGES = {
 const SESSION_CHANGES = {
   "help.asked": (_, { reason, by }) => ({
     help: newHelp(reason, by, null, null),
+    hasWithdrawn: false,
   }),
   "help.taken": ({ help }, { by }, caller) => ({
     help: help && newHelp(help.reason, help.askedBy, by, caller),
@@ -76,7 +86,8 @@ const SESSION_CHANGES = {
     help: help && newHelp(help.reason, help.askedBy, null, null),
   }),
   "help.given-back": () => ({ help: null }),
-  "help.withdrawn": () => ({ help: null }),
+  "help.withdrawn": () => ({ help: null, hasWithdrawn: true }),
+  "tab.address": () => ({ hasWithdrawn: false }),
   "blindfold.on": () => ({ blindfold: true }),
   "blindfold.off": () => ({ blindfold: false }),
 };

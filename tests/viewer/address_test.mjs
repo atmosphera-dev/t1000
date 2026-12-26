@@ -26,7 +26,7 @@ test("takes an address apart", () => {
     isUsualPort: false,
     path: { raw: "/a/b%20c", text: "/a/b c" },
     query: [
-      { name: same("next"), value: { raw: "%2Fhome", text: "/home" } },
+      { name: same("next"), value: same("%2Fhome") },
       { name: same("lang"), value: same("de") },
     ],
     fragment: same("top"),
@@ -65,15 +65,12 @@ test("keeps every parameter, in its order and at any length", () => {
   );
 });
 
-test("makes an address in a parameter readable", () => {
-  const { query } = read(
-    "https://a.com/?to=https%3A%2F%2Fb.com%2F%3Fx%3D1%26y%3D%2525&%26=1",
-  );
-  assert.equal(query[0].value.text, "https://b.com/?x=1&y=%2525");
-  assert.equal(
-    query[0].value.raw,
-    "https%3A%2F%2Fb.com%2F%3Fx%3D1%26y%3D%2525",
-  );
+test("keeps escaped delimiters in parameters, and decodes the rest", () => {
+  const { query } = read("https://a.com/?to=%2Fcaf%C3%A9%3Fx%3D1%2525&%26=1");
+  assert.deepEqual(query[0].value, {
+    raw: "%2Fcaf%C3%A9%3Fx%3D1%2525",
+    text: "%2Fcaf\u00e9%3Fx%3D1%2525",
+  });
   assert.equal(query[1].name.text, "%26");
 });
 
