@@ -94,6 +94,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
+| `console_read` | What the page has said in its console, and errors that nobody caught |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
 | `events_read` | What happened in a session, from any point on |
 | `download_list`, `download_read`, `download_remove` | Files the pages have downloaded |
@@ -120,9 +121,14 @@ like `document.querySelectorAll("li").length` returns its value; statements need
 `return`, and `await` works in both. With a `ref` the script has that element as
 `element`. If the script fails, the error says where.
 
-Scripts do not reach into frames from another site. Nor into a page that was open while
-a blindfold was on, or into the pages it has opened: load it again first, with
-`tab_reload`. But a script that was left in a page **before** the blindfold goes on
+`console_read` lists the messages and errors of the page, also those from before the
+first call. A page that writes thousands of messages gets slower from then on. After
+you have changed the page, `tab_reload` and read again. With `after` you get only what
+is new.
+
+Neither reaches into frames from another site. Scripts do not reach into a page that
+was open while a blindfold was on, or into the pages it has opened: load it again
+first, with `tab_reload`. But a script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 

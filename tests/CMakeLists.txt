@@ -51,9 +51,11 @@ add_executable(t1000_core_tests
   unit/api_websocket_test.cc
   unit/arrivals_test.cc
   unit/base64_test.cc
+  unit/blindfold_times_test.cc
   unit/byte_store_test.cc
   unit/compose_test.cc
   unit/config_test.cc
+  unit/console_test.cc
   unit/crash_reports_test.cc
   unit/private_history_test.cc
   unit/crop_test.cc
@@ -75,6 +77,7 @@ add_executable(t1000_core_tests
   unit/keys_test.cc
   unit/late_news_test.cc
   unit/list_command_test.cc
+  unit/listening_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
   unit/page_commands_test.cc
@@ -97,6 +100,7 @@ add_executable(t1000_core_tests
   unit/print_types_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc
+  unit/remote_value_test.cc
   unit/schema_test.cc
   unit/script_test.cc
   unit/service_test.cc
@@ -254,6 +258,7 @@ T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
 
 add_executable(t1000_session_tests
   integration/engine_history_test.cc
+  integration/console_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc

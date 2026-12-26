@@ -203,6 +203,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements with `return`. `value`: what it returned, as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |
+| `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
 | `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |

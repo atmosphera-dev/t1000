@@ -152,7 +152,106 @@ CommandDefinition RunCommand(const SessionServices& services) {
   return command;
 }
 
+const char* NameOf(ConsoleLevel level) {
+  switch (level) {
+    case ConsoleLevel::kDebug:
+      return "debug";
+    case ConsoleLevel::kInfo:
+      return "info";
+    case ConsoleLevel::kWarning:
+      return "warning";
+    case ConsoleLevel::kError:
+      return "error";
+  }
+  std::abort();
+}
+
+ConsoleLevel LevelOf(const std::string& name) {
+  return name == "error"     ? ConsoleLevel::kError
+         : name == "warning" ? ConsoleLevel::kWarning
+                             : ConsoleLevel::kDebug;
+}
+
+// "http://a/app.js:10:5", as browsers write it.
+std::string PlaceOf(const ConsoleMessage& message) {
+  std::string place = message.url;
+  if (message.line > 0) {
+    place += ":" + std::to_string(message.line);
+    if (message.column > 0) {
+      place += ":" + std::to_string(message.column);
+    }
+  }
+  return place;
+}
+
+CommandDefinition ConsoleCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "console.read";
+  command.description =
+      "Lists what the page has said in its console: messages, errors that "
+      "nobody caught, and what the browser says about the page. Equal ones "
+      "come once, with a count. After you have changed a page, load it again "
+      "with tab.reload and read this.";
+  Json level = TextProperty(
+      "\"error\": only errors. \"warning\": warnings, too. Without it: all.");
+  level["enum"] = {"error", "warning"};
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"level", std::move(level)},
+       {"after",
+        NumberProperty("Only what came after this number, also from pages "
+                       "before this one: the \"last\" of an earlier answer. "
+                       "Without it: all of the page that is there now.")}},
+      {"tab"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 const CommandDone& reply) {
+    ConsoleQuery query;
+    query.level = LevelOf(call.parameters.value("level", ""));
+    query.after = call.parameters.value("after", uint64_t{0});
+    query.has_private = call.caller.kind == CallerKind::kPerson;
+    manager->ReadConsole(call.parameters["tab"], query,
+                         [reply](const ReadConsoleResult& result) {
+                           reply(DescribeConsole(result));
+                         });
+  };
+  return command;
+}
+
 }  // namespace
+
+CommandResult DescribeConsole(const ReadConsoleResult& result) {
+  if (result.error) {
+    return DescribePageError(*result.error);
+  }
+  Json messages = Json::array();
+  for (const ConsoleMessage& message : result.console.messages) {
+    Json told = {{"number", message.number},
+                 {"level", NameOf(message.level)},
+                 {"text", message.text}};
+    if (const std::string place = PlaceOf(message); !place.empty()) {
+      told["at"] = place;
+    }
+    if (message.count > 1) {
+      told["count"] = message.count;
+    }
+    messages.push_back(std::move(told));
+  }
+  Json value = {{"messages", std::move(messages)},
+                {"last", result.console.last}};
+  if (result.console.left_out > 0) {
+    value["left_out"] = result.console.left_out;
+  }
+  if (result.console.lost > 0) {
+    value["lost"] = result.console.lost;
+  }
+  if (result.has_stopped) {
+    value["note"] =
+        "The page said something too long to listen on. Load it again with "
+        "tab.reload to hear more.";
+  }
+  return Succeeded(std::move(value));
+}
 
 CommandResult DescribeRun(const RunScriptResult& result) {
   if (result.page_error) {
@@ -178,7 +277,8 @@ CommandResult DescribeRun(const RunScriptResult& result) {
 
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services) {
-  if (registry.Register(RunCommand(services))) {
+  if (registry.Register(RunCommand(services)) ||
+      registry.Register(ConsoleCommand(services))) {
     std::abort();  // A mistake in a definition above.
   }
 }

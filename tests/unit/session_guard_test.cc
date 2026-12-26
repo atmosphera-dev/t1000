@@ -41,6 +41,7 @@ const std::vector<CommandCase> kCommands = {
     {"clipboard.read", PageUse::kSee, {{"session", "SESSION"}}},
     {"clipboard.write", PageUse::kAct, {{"session", "SESSION"}, {"text", "x"}}},
     {"command.list", PageUse::kNone, Json::object()},
+    {"console.read", PageUse::kSee, {{"tab", "TAB"}}},
     {"download.list", PageUse::kSee, {{"session", "SESSION"}}},
     {"download.read", PageUse::kSee, {{"session", "SESSION"}, {"download", 1}}},
     {"download.remove",

@@ -164,6 +164,12 @@ class SessionManager {
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
 
+  // What the page has said in its console. The first call for a tab turns on
+  // what is needed for that; it costs time in a page that says a lot.
+  void ReadConsole(const std::string& tab,
+                   const ConsoleQuery& query,
+                   std::function<void(const ReadConsoleResult&)> done);
+
   // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,
                      const std::string& ref,

@@ -1,0 +1,109 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "devtools/remote_value.h"
+
+#include <cstddef>
+
+namespace t1000 {
+namespace {
+
+std::string TextOf(const Json& object, const char* name) {
+  const auto found = object.find(name);
+  return found != object.end() && found->is_string() ? found->get<std::string>()
+                                                     : "";
+}
+
+// One of the properties in a preview.
+std::string DescribeProperty(const Json& property) {
+  const std::string type = TextOf(property, "type");
+  const std::string value = TextOf(property, "value");
+  if (type == "string") {
+    return "\"" + value + "\"";
+  }
+  return type == "function" ? "function" : value.empty() ? type : value;
+}
+
+std::string DescribePreview(const Json& preview) {
+  const bool is_list = TextOf(preview, "subtype") == "array";
+  std::string text;
+  const auto add = [&text](const std::string& part) {
+    text += (text.empty() ? "" : ", ") + part;
+  };
+  for (const Json& property : preview.value("properties", Json::array())) {
+    if (property.is_object()) {
+      add((is_list ? "" : TextOf(property, "name") + ": ") +
+          DescribeProperty(property));
+    }
+  }
+  for (const Json& entry : preview.value("entries", Json::array())) {
+    if (entry.is_object() && entry.contains("value")) {
+      const std::string value = DescribeProperty(
+          entry["value"].is_object() ? entry["value"] : Json::object());
+      add(entry.contains("key") && entry["key"].is_object()
+              ? DescribeProperty(entry["key"]) + " => " + value
+              : value);
+    }
+  }
+  if (preview.value("overflow", false)) {
+    add("...");
+  }
+  const std::string name = TextOf(preview, "description");
+  const std::string inside = is_list ? "[" + text + "]" : "{" + text + "}";
+  return name.empty() || name == "Object" || is_list ? inside
+                                                     : name + " " + inside;
+}
+
+}  // namespace
+
+std::string DescribeRemote(const Json& value) {
+  if (!value.is_object()) {
+    return "";
+  }
+  const std::string subtype = TextOf(value, "subtype");
+  if (subtype != "error" && subtype != "node" && value.contains("preview") &&
+      value["preview"].is_object()) {
+    return DescribePreview(value["preview"]);
+  }
+  if (const auto plain = value.find("value"); plain != value.end()) {
+    return plain->is_string() ? plain->get<std::string>() : ToText(*plain);
+  }
+  for (const char* name : {"unserializableValue", "description", "type"}) {
+    if (const std::string text = TextOf(value, name); !text.empty()) {
+      return text;
+    }
+  }
+  return "";
+}
+
+std::string DescribeArguments(const Json& arguments) {
+  if (!arguments.is_array() || arguments.empty()) {
+    return "";
+  }
+  size_t next = 1;
+  std::string text = DescribeRemote(arguments[0]);
+  if (arguments.size() > 1 && TextOf(arguments[0], "type") == "string") {
+    std::string filled;
+    for (size_t i = 0; i < text.size(); ++i) {
+      const char kind = text[i] == '%' && i + 1 < text.size() ? text[i + 1] : 0;
+      if (kind == '%') {
+        filled += '%';
+        ++i;
+      } else if (kind != 0 && next < arguments.size() &&
+                 std::string("sdifoOc").find(kind) != std::string::npos) {
+        // "%c" is only about how it looks.
+        const std::string value = DescribeRemote(arguments[next++]);
+        filled += kind == 'c' ? "" : value;
+        ++i;
+      } else {
+        filled += text[i];
+      }
+    }
+    text = filled;
+  }
+  for (; next < arguments.size(); ++next) {
+    text += " " + DescribeRemote(arguments[next]);
+  }
+  return text;
+}
+
+}  // namespace t1000

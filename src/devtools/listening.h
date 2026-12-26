@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_DEVTOOLS_LISTENING_H_
+#define T1000_DEVTOOLS_LISTENING_H_
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "commands/json.h"
+#include "devtools/channel.h"
+
+namespace t1000 {
+
+// Turns on the parts of a tab's developer tools that tell what its pages say.
+// They cost time in a page that says a lot, so they start when somebody asks
+// for the first time. The browser then hands over what it has kept since the
+// page has loaded, but of the objects in it only what they are called. So this
+// asks for the rest first.
+//
+// Used on the core thread only.
+class PageListening final : public std::enable_shared_from_this<PageListening> {
+ public:
+  using Event = std::pair<std::string, Json>;  // Method and parameters.
+  // The most old objects to ask for.
+  static constexpr size_t kMostObjects = 200;
+
+  // |hear| gets every event of the tools in the order in which things have
+  // happened, |start| before that the ID of the main frame.
+  PageListening(std::function<void(const std::string& main_frame)> start,
+                std::function<void(const Event&)> hear);
+  PageListening(const PageListening&) = delete;
+  PageListening& operator=(const PageListening&) = delete;
+
+  // Calls |done| when it listens, or cannot.
+  void Start(const std::shared_ptr<ToolsChannel>& channel,
+             std::function<void()> done);
+  // All events of the tools go through here.
+  void OnEvent(const std::string& method, const Json& parameters);
+  // The tools have ended, because of something the page has said. It would end
+  // new ones as well, so it does not listen again before the next page.
+  void OnToolsEnded();
+
+  bool has_stopped() const { return state_ == State::kBroken; }
+
+ private:
+  enum class State { kOff, kStarting, kOn, kBroken };
+
+  // Asks for what is missing in the events that are held.
+  void AskForObjects();
+  void PassOn();
+  void Settle(State state);
+
+  const std::function<void(const std::string&)> start_;
+  const std::function<void(const Event&)> hear_;
+  std::shared_ptr<ToolsChannel> channel_;
+  State state_ = State::kOff;
+  std::vector<std::function<void()>> waiting_;
+  std::vector<Event> held_;  // While it starts.
+  int asked_ = 0;            // Objects without an answer.
+};
+
+}  // namespace t1000
+
+#endif  // T1000_DEVTOOLS_LISTENING_H_

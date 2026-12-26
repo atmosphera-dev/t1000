@@ -9,12 +9,13 @@
 
 namespace t1000 {
 
-// Adds "page.run", for those who test pages.
+// Adds "page.run" and "console.read", for those who test pages.
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services);
 
-// What "page.run" says.
+// What these say.
 CommandResult DescribeRun(const RunScriptResult& result);
+CommandResult DescribeConsole(const ReadConsoleResult& result);
 
 }  // namespace t1000
 

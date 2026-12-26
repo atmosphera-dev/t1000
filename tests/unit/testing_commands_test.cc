@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <string>
 
 #include "session_command_test.h"
@@ -125,6 +126,133 @@ TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
   SessionCommandTest::Run();
   const Json other = {{"tab", accepted.value()["tab"]}, {"script", "opener"}};
   EXPECT_EQ(Ask("page.run", other).code(), "private-page");
+}
+
+class ConsoleCommandTest : public TestingCommandsTest {
+ protected:
+  void Log(const std::string& text) {
+    const double now = std::chrono::duration<double, std::milli>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+    Say({{"method", "Runtime.consoleAPICalled"},
+         {"params",
+          {{"type", "log"},
+           {"timestamp", now + shift_},
+           {"args", {{{"type", "string"}, {"value", text}}}}}}});
+  }
+  // Answers all commands to the developer tools that have no answer yet.
+  void AnswerAll() {
+    for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
+      const Json asked = Json::parse(page().tools_commands.at(1)[answered_]);
+      Say({{"id", asked["id"]},
+           {"result", {{"frameTree", {{"frame", {{"id", "F"}}}}}}}});
+    }
+  }
+  std::string Texts(const CallAnswer& answer) {
+    std::string texts;
+    for (const Json& message : answer.value()["messages"]) {
+      texts += message["text"].get<std::string>() + " ";
+    }
+    return texts;
+  }
+  CallAnswer Read(const Caller& caller = kAgent) {
+    const CallAnswer answer = CallAs(caller, "console.read", {{"tab", tab_}});
+    AnswerAll();
+    return answer;
+  }
+  size_t TimesAsked(const std::string& method) {
+    size_t count = 0;
+    for (const std::string& command : page().tools_commands.at(1)) {
+      count += Json::parse(command)["method"] == method ? 1 : 0;
+    }
+    return count;
+  }
+
+  size_t answered_ = 0;
+  double shift_ = 0;  // Of the time of the messages.
+};
+
+TEST_F(ConsoleCommandTest, ListensFromTheFirstCallOn) {
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 0u);
+  const CallAnswer first = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  const CallAnswer second = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  Log("from before");
+  EXPECT_EQ(first.code(), "none");
+  AnswerAll();
+  EXPECT_EQ(Texts(first), "from before ");
+  EXPECT_EQ(Texts(second), "from before ");
+  Log("later");
+  EXPECT_EQ(Texts(Read()), "from before later ");
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 1u);
+  EXPECT_EQ(TimesAsked("Log.enable"), 1u);
+}
+
+TEST_F(ConsoleCommandTest, KeepsPrivateMessagesFromAgents) {
+  Read();
+  shift_ = -60000;
+  Log("before");
+  shift_ = 0;
+  Blindfold(true, kPerson);
+  Log("secret");
+  Blindfold(false, kPerson);
+  Log("late secret");
+  AnswerAll();
+  DescribeAgain();
+  shift_ = 60000;
+  Log("after");
+  const CallAnswer told = Read();
+  EXPECT_EQ(Texts(told), "before after ");
+  EXPECT_EQ(told.value()["last"], 2);
+  EXPECT_EQ(Texts(Read(kPerson)), "before secret late secret after ");
+}
+
+TEST_F(ConsoleCommandTest, StopsWhereAPageBreaksTheTools) {
+  Read();
+  Log("before");
+  page().CloseTools(1);
+  SessionCommandTest::Run();
+  answered_ = page().tools_commands.at(1).size() - 1;  // Those of new tools.
+  const CallAnswer stopped = Read();
+  EXPECT_EQ(Texts(stopped), "before ");
+  EXPECT_TRUE(stopped.value().contains("note"));
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 1u);
+  Say({{"method", "Page.frameNavigated"},
+       {"params", {{"frame", {{"id", "F"}}}}}});
+  const CallAnswer next = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  Log("next");
+  AnswerAll();
+  EXPECT_EQ(Texts(next), "next ");
+  EXPECT_FALSE(next.value().contains("note"));
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 2u);
+}
+
+TEST(DescribeConsoleTest, TellsWhatThereIs) {
+  ReadConsoleResult result;
+  ConsoleMessage message;
+  message.number = 3;
+  message.level = ConsoleLevel::kError;
+  message.text = "no";
+  message.url = "http://a/app.js";
+  message.line = 10;
+  message.column = 5;
+  message.count = 2;
+  result.console.messages = {message, {}};
+  result.console.last = 7;
+  EXPECT_EQ(DescribeConsole(result).value,
+            Json::parse(R"({"last": 7, "messages": [
+                {"number": 3, "level": "error", "text": "no", "count": 2,
+                 "at": "http://a/app.js:10:5"},
+                {"number": 0, "level": "info", "text": ""}]})"));
+  result.console.messages.clear();
+  result.console.left_out = 4;
+  result.console.lost = 5;
+  result.has_stopped = true;
+  const Json value = DescribeConsole(result).value;
+  EXPECT_EQ(value["left_out"], 4);
+  EXPECT_EQ(value["lost"], 5);
+  EXPECT_TRUE(value.contains("note"));
+  result.error = PageError::kClosed;
+  EXPECT_EQ(DescribeConsole(result).error->code, "closed");
 }
 
 ScriptResult With(ScriptResult::Outcome outcome,

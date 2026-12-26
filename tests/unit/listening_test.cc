@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "devtools/listening.h"
+
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fake_tools.h"
+
+namespace t1000 {
+namespace {
+
+using Strings = std::vector<std::string>;
+
+class PageListeningTest : public testing::Test {
+ protected:
+  void Start(const std::string& name = "ready") {
+    listening_->Start(tools_.channel, [this, name] { log_.push_back(name); });
+  }
+  // The browser has turned everything on.
+  void TurnOn() {
+    EXPECT_EQ(tools_.Method(), "Page.getFrameTree");
+    tools_.Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+    EXPECT_EQ(tools_.Method(), "Runtime.enable");
+    tools_.Answer(Json::object());
+    EXPECT_EQ(tools_.Method(), "Log.enable");
+    tools_.Answer(Json::object());
+  }
+  void LogObject(const std::string& id) {
+    listening_->OnEvent("Runtime.consoleAPICalled",
+                        {{"args",
+                          {{{"type", "string"}, {"value", id}},
+                           {{"type", "object"}, {"objectId", id}}}}});
+  }
+  void Say(const std::string& method) {
+    listening_->OnEvent(method, Json::object());
+  }
+
+  FakeTools tools_;
+  Strings log_;
+  const std::shared_ptr<PageListening> listening_ =
+      std::make_shared<PageListening>(
+          [this](const std::string& frame) { log_.push_back("in " + frame); },
+          [this](const PageListening::Event& event) {
+            std::string text = event.first;
+            if (event.second.contains("args")) {
+              text = event.second["args"]
+                         .back()
+                         .value("preview", Json("?"))
+                         .dump();
+            }
+            log_.push_back(text);
+          });
+};
+
+TEST_F(PageListeningTest, HearsNothingBeforeItStarts) {
+  Say("Log.entryAdded");
+  EXPECT_TRUE(log_.empty());
+  Start("one");
+  Start("two");
+  Say("Log.entryAdded");
+  EXPECT_TRUE(log_.empty());
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "Log.entryAdded", "one", "two"}));
+  Say("Other.thing");
+  Start("three");
+  EXPECT_EQ(log_, (Strings{"in F", "Log.entryAdded", "one", "two",
+                           "Other.thing", "three"}));
+  EXPECT_TRUE(tools_.IsIdle());
+}
+
+TEST_F(PageListeningTest, AsksForTheContentOfOldObjects) {
+  Start();
+  LogObject("A");
+  Say("Log.entryAdded");
+  LogObject("B");
+  TurnOn();
+  EXPECT_EQ(log_, Strings{"in F"});
+  EXPECT_EQ(tools_.Method(), "Runtime.callFunctionOn");
+  EXPECT_EQ(tools_.Parameters()["objectId"], "A");
+  EXPECT_EQ(tools_.Parameters()["generatePreview"], true);
+  tools_.Answer({{"result", {{"preview", "content"}}}});
+  Say("Later.thing");
+  EXPECT_EQ(tools_.Parameters()["objectId"], "B");
+  tools_.Refuse();  // It is gone.
+  EXPECT_EQ(log_, (Strings{"in F", "\"content\"", "Log.entryAdded", "\"?\"",
+                           "Later.thing", "ready"}));
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
+}
+
+TEST_F(PageListeningTest, DoesNotAskForTooManyOldObjects) {
+  Start();
+  for (size_t i = 0; i < PageListening::kMostObjects + 9; ++i) {
+    LogObject("A");
+  }
+  TurnOn();
+  size_t asked = 0;
+  while (tools_.Method() == "Runtime.callFunctionOn") {
+    ++asked;
+    tools_.Answer(Json::object());
+  }
+  EXPECT_EQ(asked, PageListening::kMostObjects);
+  EXPECT_EQ(log_.size(), PageListening::kMostObjects + 11);
+}
+
+TEST_F(PageListeningTest, TriesAgainIfTheBrowserRefuses) {
+  Start();
+  tools_.Refuse();
+  tools_.Refuse();
+  tools_.Refuse();
+  EXPECT_EQ(log_, (Strings{"in ", "ready"}));
+  EXPECT_FALSE(listening_->has_stopped());
+  log_.clear();
+  Start();
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "ready"}));
+}
+
+TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
+  listening_->OnToolsEnded();
+  EXPECT_FALSE(listening_->has_stopped());
+  Start();
+  TurnOn();
+  listening_->OnToolsEnded();
+  EXPECT_TRUE(listening_->has_stopped());
+  log_.clear();
+  Start("no use");
+  EXPECT_TRUE(tools_.IsIdle());
+  Say("Log.entryAdded");
+  listening_->OnEvent("Page.frameNavigated",
+                      {{"frame", {{"id", "G"}, {"parentId", "F"}}}});
+  EXPECT_TRUE(listening_->has_stopped());
+  EXPECT_EQ(log_, Strings{"no use"});
+  listening_->OnEvent("Page.frameNavigated", {{"frame", {{"id", "F"}}}});
+  EXPECT_FALSE(listening_->has_stopped());
+  Start();
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"no use", "Page.frameNavigated", "in F", "ready"}));
+}
+
+TEST_F(PageListeningTest, ABreakWhileItStartsLosesNothing) {
+  Start();
+  Say("Log.entryAdded");
+  listening_->OnToolsEnded();
+  EXPECT_EQ(log_, (Strings{"Log.entryAdded", "ready"}));
+  EXPECT_TRUE(listening_->has_stopped());
+}
+
+}  // namespace
+}  // namespace t1000

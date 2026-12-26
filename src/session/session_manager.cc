@@ -12,12 +12,15 @@
 
 #include "devtools/arrivals.h"
 #include "devtools/channel.h"
+#include "devtools/console.h"
 #include "devtools/dialogs.h"
+#include "devtools/listening.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
+#include "session/blindfold_times.h"
 #include "session/crash_reports.h"
 #include "session/ids.h"
 #include "session/private_history.h"
@@ -159,6 +162,8 @@ struct Tab {
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   DialogReader dialogs;
+  std::shared_ptr<PageConsole> console;      // Null until somebody asks for it.
+  std::shared_ptr<PageListening> listening;  // The same.
   // Its page was there while a blindfold was on.
   bool is_private = false;
   // The first of the tabs that have opened each other. Their pages may be able
@@ -200,6 +205,7 @@ struct Session {
   std::optional<TaskQueue::TaskId> idle_timer;
   std::optional<TaskQueue::TaskId> close_timer;
   std::vector<CloseDone> closers;
+  BlindfoldTimes blindfolds;
 };
 
 EngineSessionOptions ForEngine(const SessionOptions& options) {
@@ -600,6 +606,7 @@ class SessionManager::State final : public SessionActions,
 
   void BlindfoldBegan(const std::string& handle) {
     if (Session* const session = FindSession(handle)) {
+      session->blindfolds.Begin(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
         if (tab.state != LifeState::kClosing) {
           tab.history->Begin(tab.tools);
@@ -640,6 +647,7 @@ class SessionManager::State final : public SessionActions,
 
   void BlindfoldEnded(const std::string& handle) {
     if (Session* const session = FindSession(handle)) {
+      session->blindfolds.End(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
         BeginAftermath(*session, tab);
       }
@@ -656,6 +664,36 @@ class SessionManager::State final : public SessionActions,
         },
         [this, done](PageError error) {
           Report(done, ReadPageResult{error, "", 0});
+        });
+  }
+
+  void ReadConsole(const std::string& handle,
+                   const ConsoleQuery& query,
+                   const std::function<void(const ReadConsoleResult&)>& done) {
+    const auto [session, tab] = FindTab(handle);
+    if (const auto error = WhyNoPage(handle, tab)) {
+      return Report(done, ReadConsoleResult{error, {}, false});
+    }
+    session->last_use = core_->Now();
+    const auto answer = [this, self = shared_from_this(), handle, query, done] {
+      const Tab* const same = FindTab(handle).second;
+      ReadConsoleResult result;
+      if (!same) {
+        result.error = PageError::kClosed;
+      } else {
+        result.console = same->console->Read(query);
+        result.has_stopped = same->listening->has_stopped();
+      }
+      Report(done, result);
+    };
+    // What the page has said until now comes before the answer to a script.
+    const auto heard = Within(kLongestTelling, answer);
+    StartListening(
+        *session, *tab, [this, self = shared_from_this(), handle, heard] {
+          if (Tab* const same = FindTab(handle).second) {
+            same->tools->Call("Runtime.evaluate", {{"expression", "0"}},
+                              [heard](const ToolsAnswer&) { heard(); });
+          }
         });
   }
 
@@ -1934,12 +1972,23 @@ class SessionManager::State final : public SessionActions,
         if (const auto dialog = same.dialogs.Hear(method, parameters)) {
           TellOfDialog(now, same, *dialog);
         }
+        if (same.listening) {
+          same.listening->OnEvent(method, parameters);
+        }
         if (method == "Inspector.targetCrashed") {
           PageCrashed(now, same, CrashReports::Source::kTools);
         } else if (method == "Inspector.targetReloadedAfterCrash") {
           same.crashes.Forget();
         } else if (method == "Page.frameNavigated") {
           PageLoadedAnew(now, same, parameters);
+        }
+      });
+    };
+    listener.lost = [this, in_tab](uint64_t count) {
+      in_tab([this, count](const Session& now, Tab& same) {
+        if (same.console &&
+            !IsFromBlindfold(now.handle, same.handle, SystemTimeMs())) {
+          same.console->Lose(count);
         }
       });
     };
@@ -1957,6 +2006,45 @@ class SessionManager::State final : public SessionActions,
             tools->End();  // They have not even opened.
           }
         });
+  }
+
+  // Calls |done| when the tools listen to what the page says, or cannot.
+  void StartListening(const Session& session,
+                      Tab& tab,
+                      std::function<void()> done) {
+    if (!tab.listening) {
+      tab.console = std::make_shared<PageConsole>(
+          [this, weak = weak_from_this(), name = session.handle,
+           handle = tab.handle](double time_ms) {
+            const auto state = weak.lock();
+            return !state || IsFromBlindfold(name, handle, time_ms);
+          });
+      tab.listening = std::make_shared<PageListening>(
+          [console = tab.console](const std::string& main_frame) {
+            console->SetMainFrame(main_frame);
+          },
+          [console = tab.console](const PageListening::Event& event) {
+            console->Hear(event.first, event.second);
+          });
+    }
+    tab.listening->Start(tab.tools, std::move(done));
+  }
+
+  // Whether what a page tells now, from |time_ms|, is from under a blindfold.
+  bool IsFromBlindfold(const std::string& session_handle,
+                       const std::string& handle,
+                       double time_ms) {
+    const auto [session, tab] = FindTab(handle);
+    return !tab || session->handle != session_handle ||
+           IsBlindfolded(PeriodOf(*session, *tab)) ||
+           session->blindfolds.Cover(time_ms);
+  }
+
+  // Milliseconds since 1970, as pages tell the time.
+  static double SystemTimeMs() {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
   }
 
   // An event of the tools tells that a frame has another document.
@@ -2018,6 +2106,9 @@ class SessionManager::State final : public SessionActions,
   // One message of more than 64 MiB is enough for Alloy to give up on them. If
   // they never said anything, a new start would not help either.
   void ToolsEnded(const Session& session, Tab& tab) {
+    if (tab.listening) {
+      tab.listening->OnToolsEnded();
+    }
     if (tab.state != LifeState::kClosing && tab.tools->has_heard()) {
       StartTools(session, tab);
     }
@@ -3001,6 +3092,15 @@ void SessionManager::ReadPage(const std::string& tab,
                               std::function<void(const ReadPageResult&)> done) {
   core_->Post([state = state_, tab, options, done = std::move(done)] {
     state->ReadPage(tab, options, done);
+  });
+}
+
+void SessionManager::ReadConsole(
+    const std::string& tab,
+    const ConsoleQuery& query,
+    std::function<void(const ReadConsoleResult&)> done) {
+  core_->Post([state = state_, tab, query, done = std::move(done)] {
+    state->ReadConsole(tab, query, done);
   });
 }
 

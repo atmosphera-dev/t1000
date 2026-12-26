@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "devtools/console.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
@@ -263,6 +264,16 @@ struct RunScriptResult {
   std::optional<PageError> page_error;
   std::optional<Error> error;
   ScriptResult script;  // Without an error.
+};
+
+// What a page says in its console.
+
+struct ReadConsoleResult {
+  std::optional<PageError> error;
+  ConsoleAnswer console;
+  // A message was too long for the developer tools. They hear nothing more of
+  // this page, only of the next one.
+  bool has_stopped = false;
 };
 
 // Watching a session.

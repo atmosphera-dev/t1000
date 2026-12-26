@@ -74,9 +74,12 @@ add_library(t1000_core STATIC
   src/core/utf8.cc
   src/devtools/arrivals.cc
   src/devtools/channel.cc
+  src/devtools/console.cc
   src/devtools/dialogs.cc
   src/devtools/element.cc
   src/devtools/inbox.cc
+  src/devtools/listening.cc
+  src/devtools/remote_value.cc
   src/devtools/script.cc
   src/engine/session_clock.cc
   src/engine/stream_start.cc
@@ -114,6 +117,7 @@ add_library(t1000_core STATIC
   src/serve/forcible_engine.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
+  src/session/blindfold_times.cc
   src/session/crash_reports.cc
   src/session/private_history.cc
   src/session/ids.cc

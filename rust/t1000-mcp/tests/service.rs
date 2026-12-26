@@ -11,11 +11,12 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 36] = [
+const TOOLS: [&str; 37] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
     "clipboard_write",
+    "console_read",
     "download_list",
     "download_read",
     "download_remove",

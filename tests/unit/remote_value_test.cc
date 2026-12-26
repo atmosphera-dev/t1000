@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "devtools/remote_value.h"
+
+#include <gtest/gtest.h>
+
+#include <string>
+
+namespace t1000 {
+namespace {
+
+std::string Value(const char* json) {
+  return DescribeRemote(Json::parse(json));
+}
+std::string Arguments(const char* json) {
+  return DescribeArguments(Json::parse(json));
+}
+
+TEST(RemoteValueTest, DescribesPlainValues) {
+  EXPECT_EQ(Value(R"js({"type":"string","value":"a \"b\""})js"), "a \"b\"");
+  EXPECT_EQ(Value(R"js({"type":"number","value":1.5,"description":"1.5"})js"),
+            "1.5");
+  EXPECT_EQ(Value(R"js({"type":"number","unserializableValue":"-0"})js"), "-0");
+  EXPECT_EQ(Value(R"js({"type":"object","subtype":"null","value":null})js"),
+            "null");
+  EXPECT_EQ(Value(R"js({"type":"undefined"})js"), "undefined");
+  EXPECT_EQ(Value("5"), "");
+}
+
+TEST(RemoteValueTest, DescribesObjectsWithTheirFirstProperties) {
+  EXPECT_EQ(Value(R"js({"type":"object","description":"Object","preview":{
+        "description":"Object","overflow":true,"properties":[
+        {"name":"a","type":"number","value":"1"},
+        {"name":"b","type":"string","value":"x"},
+        {"name":"c","type":"function","value":""},
+        {"name":"d","type":"object","value":"Shop"}]}})js"),
+            "{a: 1, b: \"x\", c: function, d: Shop, ...}");
+  EXPECT_EQ(Value(R"js({"type":"object","subtype":"array","preview":{
+        "subtype":"array","description":"Array(2)","properties":[
+        {"name":"0","type":"number","value":"1"},
+        {"name":"1","type":"undefined","value":"undefined"}]}})js"),
+            "[1, undefined]");
+  EXPECT_EQ(Value(R"js({"type":"object","subtype":"map","preview":{
+        "subtype":"map","description":"Map(1)","properties":[],"entries":[
+        {"key":{"type":"string","value":"a"},
+         "value":{"type":"number","value":"1"}}]}})js"),
+            "Map(1) {\"a\" => 1}");
+  // The description of an error has its text.
+  EXPECT_EQ(Value(R"js({"type":"object","subtype":"error",
+        "description":"Error: no\n    at x","preview":{"properties":[]}})js"),
+            "Error: no\n    at x");
+}
+
+TEST(RemoteValueTest, PutsArgumentsTogether) {
+  EXPECT_EQ(Arguments("[]"), "");
+  EXPECT_EQ(Arguments(R"js([{"type":"string","value":"a"},
+                          {"type":"number","value":2}])js"),
+            "a 2");
+  EXPECT_EQ(
+      Arguments(R"js([{"type":"string","value":"%c%s has %d of 100%%, %s"},
+                          {"type":"string","value":"color:red"},
+                          {"type":"string","value":"Ann"},
+                          {"type":"number","value":3}])js"),
+      "Ann has 3 of 100%, %s");
+  EXPECT_EQ(Arguments(R"js([{"type":"string","value":"100%s"}])js"), "100%s");
+}
+
+}  // namespace
+}  // namespace t1000
