@@ -163,7 +163,7 @@ TEST_F(LateNewsTest, KeepsLateLoadsPrivate) {
   Lift();
   Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
   Run();
-  ExpectPrivate("204");
+  ExpectPrivate("\"status\":204");
   Engine().OnNavigationComplete(1, 0, document_, -105);
   Run();
   ExpectPrivate("page.failed");
@@ -182,7 +182,7 @@ TEST_F(LateNewsTest, KeepsALoadPrivateThatIsAskedForAgain) {
   EXPECT_EQ(engine->sessions[0]->calls.back(), "go http://bank/");
   Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
   Run();
-  ExpectPrivate("204");
+  ExpectPrivate("\"status\":204");
 }
 
 TEST_F(LateNewsTest, KeepsLateFilesPrivate) {
