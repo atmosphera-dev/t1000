@@ -17,6 +17,9 @@ namespace {
 // Only a stuck test waits this long.
 constexpr std::chrono::seconds kPatience{60};
 
+// A browser may wait for some bytes before it shows any of them.
+constexpr size_t kHalfPage = 200'000;
+
 void Require(bool worked, const char* what) {
   if (!worked) {
     std::perror(what);
@@ -241,6 +244,12 @@ std::string PageServer::Response(const std::string& path,
     body = Page("link") + "<a href=/page/next style='position:fixed;inset:0'>";
   } else if (path == "/held") {
     body = Page("held");
+  } else if (path == "/half") {
+    body = Page("half") + "<p>There<p>" + std::string(kHalfPage, 'x') +
+           "<p>And here";
+  } else if (path.starts_with("/moved/")) {
+    status = "302 Found";
+    headers = "Location: " + path.substr(6) + "\r\n";
   } else if (path == "/set-cookie") {
     headers = "Set-Cookie: test=yes; Path=/\r\n";
     body = Page("set");
@@ -251,6 +260,7 @@ std::string PageServer::Response(const std::string& path,
   } else if (path == "/upload") {
     std::lock_guard lock(mutex_);
     uploads_.push_back(BodyOf(request));
+    body = Page("uploaded");
   } else {
     body = PageAt(path);
     if (body.empty()) {
@@ -310,13 +320,18 @@ void PageServer::Serve(int connection) {
       close(connection);
       return;
     }
-    if (path == "/held") {
+    const std::string response = Response(path, request);
+    const size_t at_once = path == "/half"   ? response.size() - kHalfPage / 2
+                           : path == "/held" ? 0
+                                             : response.size();
+    SendAll(connection, response.substr(0, at_once));
+    if (at_once < response.size()) {
       std::unique_lock lock(mutex_);
       held_ = true;
       changed_.notify_all();
       changed_.wait(lock, [this] { return released_; });
     }
-    SendAll(connection, Response(path, request));
+    SendAll(connection, response.substr(at_once));
   }
   close(connection);
 }

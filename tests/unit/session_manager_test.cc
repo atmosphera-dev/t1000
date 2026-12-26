@@ -156,6 +156,34 @@ class SessionManagerTest : public testing::Test {
     return answer;
   }
 
+  Answer<NavigationResult> Move(const std::string& tab, PageMove move) {
+    Answer<NavigationResult> answer;
+    manager_->Do([&](SessionActions& actions) {
+      actions.MovePage(tab, move, answer.Function());
+    });
+    Run();
+    return answer;
+  }
+
+  Answer<StopResult> StopLoading(const std::string& tab) {
+    Answer<StopResult> answer;
+    manager_->Do([&](SessionActions& actions) {
+      actions.StopLoading(tab, answer.Function());
+    });
+    Run();
+    return answer;
+  }
+
+  // In the first view of the first session.
+  void Tell(const NavigationState& state) {
+    Engine(0, [&](auto& events) { events.OnNavigationState(1, state); });
+  }
+
+  size_t CountCalls(const std::string& call) {
+    return static_cast<size_t>(
+        std::count(fake(0).calls.begin(), fake(0).calls.end(), call));
+  }
+
   Answer<CloseResult> CloseTab(const std::string& tab) {
     Answer<CloseResult> answer;
     manager_->CloseTab(tab, answer.Function());
@@ -718,6 +746,144 @@ TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {
   CloseTab(tab);
   ASSERT_TRUE(closed);
   EXPECT_TRUE(EndedAs(*closed, NavigationOutcome::kClosed));
+}
+
+// Going back and forward, loading again, and stopping.
+
+TEST_F(SessionManagerTest, GoesBackAndForwardAndLoadsAgain) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"http://a/", true, true, false});
+  uint64_t request = 0;
+  for (const auto& [move, call] : std::vector<std::pair<PageMove, std::string>>{
+           {PageMove::kBack, "back"},
+           {PageMove::kForward, "forward"},
+           {PageMove::kReload, "reload"},
+           {PageMove::kReloadWithoutCache, "reload without cache"}}) {
+    const auto answer = Move(tab, move);
+    EXPECT_EQ(fake(0).calls.back(), call);
+    EXPECT_FALSE(answer);
+    ++request;
+    Complete(0, 1, request, request, 200);
+    ASSERT_TRUE(answer);
+    EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
+    EXPECT_EQ(answer->move, move);
+    Tell({"http://a/", true, true, false});
+  }
+}
+
+TEST_F(SessionManagerTest, KnowsThatThereIsNoSuchPage) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"", false, false, false});
+  for (const auto move : {PageMove::kBack, PageMove::kForward,
+                          PageMove::kReload, PageMove::kReloadWithoutCache}) {
+    const auto answer = Move(tab, move);
+    ASSERT_TRUE(answer);
+    EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kNowhere));
+    EXPECT_EQ(answer->move, move);
+  }
+  EXPECT_EQ(fake(0).calls.size(), 2u) << "none for these";
+  Tell({"http://b/", true, false, false});
+  EXPECT_FALSE(Move(tab, PageMove::kBack));
+  EXPECT_EQ(Move("t-made-up", PageMove::kBack)->outcome,
+            NavigationOutcome::kUnknownTab);
+}
+
+// The engine tells where the tab is some time after a load has ended.
+TEST_F(SessionManagerTest, AsksTheEngineWhileItMayKnowMore) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"http://a/", false, false, false});
+  GoTo(tab, "http://b/");
+  Complete(0, 1, 1, 1, 200);
+  const auto back = Move(tab, PageMove::kBack);
+  EXPECT_FALSE(back);
+  Tell({"http://b/", true, false, true});
+  Complete(0, 1, 2, 2, 200);
+  EXPECT_TRUE(EndedAs(*back, NavigationOutcome::kLoaded));
+  // Here the engine has no page before, and it had not told so yet.
+  const auto nowhere = Move(tab, PageMove::kBack);
+  EXPECT_FALSE(nowhere);
+  Tell({"http://a/", false, true, false});
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*nowhere, NavigationOutcome::kNowhere));
+  // While it loads, there may be one in a moment.
+  Tell({"http://a/", false, true, true});
+  EXPECT_FALSE(Move(tab, PageMove::kBack));
+}
+
+TEST_F(SessionManagerTest, SendsOnlyAReloadAgainOverAnErrorPage) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  Tell({"http://a/", true, false, false});
+  const auto reload = Move(tab, PageMove::kReload);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_FALSE(reload);
+  EXPECT_EQ(CountCalls("reload"), 2u);
+  Complete(0, 1, 3, 2, -102);
+  EXPECT_TRUE(EndedAs(*reload, NavigationOutcome::kNetworkError));
+  // This one may have been counted, so a second one could go too far.
+  const auto back = Move(tab, PageMove::kBack);
+  Complete(0, 1, 4, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*back, NavigationOutcome::kAborted));
+  EXPECT_EQ(CountCalls("back"), 1u);
+}
+
+TEST_F(SessionManagerTest, StopsWhatIsLoading) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"", false, false, false});
+  EXPECT_FALSE(StopLoading(tab)->was_loading);
+  const auto going = GoTo(tab);
+  Tell({"", false, false, true});
+  const auto stop = StopLoading(tab);
+  const auto same = StopLoading(tab);
+  EXPECT_FALSE(stop);
+  EXPECT_EQ(CountCalls("stop"), 3u);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
+  EXPECT_FALSE(stop) << "the page has not said so yet";
+  Tell({"", false, false, false});
+  ASSERT_TRUE(stop);
+  ASSERT_TRUE(same);
+  EXPECT_TRUE(stop->was_loading);
+  GoTo(tab);
+  Tell({"", false, false, true});
+  Complete(0, 1, 2, 2, 200);
+  EXPECT_FALSE(StopLoading(tab)->was_loading) << "that is over";
+  EXPECT_EQ(StopLoading("t-made-up")->error, PageError::kUnknownTab);
+}
+
+TEST_F(SessionManagerTest, AStopIsNoReasonToSendARequestAgain) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  const auto going = GoTo(tab);
+  StopLoading(tab);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
+  EXPECT_EQ(CountCalls("go http://a/"), 2u);
+}
+
+TEST_F(SessionManagerTest, AStopDoesNotWaitForWhatComesLater) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  GoTo(tab);
+  const auto stop = StopLoading(tab);
+  const auto next = GoTo(tab, "http://b/");
+  Tell({"", false, false, true});
+  EXPECT_FALSE(stop);
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  EXPECT_TRUE(stop);
+  EXPECT_FALSE(next);
+  // Nor for a page that never says so, or that ends.
+  Complete(0, 1, 2, 1, 200);
+  Tell({"http://b/", false, false, true});
+  const auto unheard = StopLoading(tab);
+  EXPECT_FALSE(unheard);
+  Pass(std::chrono::seconds(10));
+  EXPECT_TRUE(unheard);
+  const auto last = StopLoading(tab);
+  CloseTab(tab);
+  EXPECT_EQ(last->error, PageError::kClosed);
 }
 
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
@@ -1515,6 +1681,46 @@ TEST_F(PageReadingTest, SaysThatThePageIsStillLoading) {
   EXPECT_FALSE(Shows(*Read(), "Still loading."));
   GoTo(tab_);
   EXPECT_TRUE(Shows(*Read(), "Still loading."));
+}
+
+// Nobody has to wait for the rest, and what is there is the page.
+TEST_F(PageReadingTest, APageThatWasStoppedIsAllThatComes) {
+  const auto going = GoTo(tab_);
+  PageUpdate half = Page(1, 1, "There");
+  half.frames[0].loaded = false;
+  Send(half);
+  EXPECT_TRUE(Shows(*Read(), "Still loading."));
+  StopLoading(tab_);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"There\""));
+  EXPECT_FALSE(Shows(*answer, "Still loading."));
+}
+
+// The browser counts the page anew as soon as it asks for the next one.
+TEST_F(PageReadingTest, KeepsTheTitleWhenTheNextPageIsStopped) {
+  Load(1);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Shop"); });
+  Send(Page(1, 1, "Save"));
+  GoTo(tab_);
+  Send(Page(2, 2, "Save"));
+  StopLoading(tab_);
+  Complete(0, 1, 2, 2, kNavigationAborted);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"Shop\""));
+}
+
+// The page got another number before it was described for the first time.
+TEST_F(PageReadingTest, KnowsTheTitleThatThePageIsDescribedWith) {
+  Load(1);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Shop"); });
+  GoTo(tab_);
+  Complete(0, 1, 2, 2, kNavigationAborted);
+  PageUpdate page = Page(2, 2, "Save");
+  page.frames[0].nodes[0].name = "Shop";
+  Send(page);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"Shop\""));
 }
 
 TEST_F(PageReadingTest, TellsTheTitleOfThisPageOnly) {

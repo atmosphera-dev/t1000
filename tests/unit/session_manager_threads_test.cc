@@ -87,6 +87,10 @@ class QuickSession final : public EngineSession {
     return 0;
   }
   void AnnounceClipboardChange() override {}
+  uint64_t GoBack(EngineViewId) override { return 0; }
+  uint64_t GoForward(EngineViewId) override { return 0; }
+  uint64_t Reload(EngineViewId, bool) override { return 0; }
+  void Stop(EngineViewId) override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
   void StartClock(EngineViewId) override {}

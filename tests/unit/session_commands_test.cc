@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -95,6 +96,42 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
                                       "tab.ended", "session.ended"}));
   EXPECT_EQ(Call("session.close", {{"session", session}}).code(), "");
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
+}
+
+TEST_F(SessionCommandsTest, HasTheButtonsBesideTheAddressBar) {
+  const std::string tab = OpenTab(OpenSession());
+  Engine(0).OnNavigationState(1, {"", false, false, false});
+  const Json in_tab = {{"tab", tab}};
+  EXPECT_EQ(Call("tab.back", in_tab).code(), "no-such-page");
+  EXPECT_EQ(Call("tab.reload", in_tab).code(), "no-such-page");
+  EXPECT_EQ(Call("tab.stop", in_tab).value(), Json({{"was_loading", false}}));
+
+  Engine(0).OnNavigationState(1, {"http://a/", true, true, false});
+  uint64_t request = 0;
+  for (const auto& [command, call] :
+       std::vector<std::pair<std::string, std::string>>{
+           {"tab.back", "back"},
+           {"tab.forward", "forward"},
+           {"tab.reload", "reload"}}) {
+    const CallAnswer answer = Call(command, in_tab);
+    EXPECT_EQ(engine->sessions[0]->calls.back(), call);
+    EXPECT_FALSE(answer);
+    ++request;
+    Engine(0).OnTitleChanged(1, request, call);
+    Engine(0).OnNavigationComplete(1, request, request, 200);
+    Run();
+    EXPECT_EQ(answer.value(), Json({{"status", 200}, {"title", call}}));
+  }
+  const CallAnswer fresh =
+      Call("tab.reload", {{"tab", tab}, {"ignore_cache", true}});
+  EXPECT_EQ(engine->sessions[0]->calls.back(), "reload without cache");
+  const CallAnswer stop = Call("tab.stop", in_tab);
+  EXPECT_FALSE(stop);
+  Engine(0).OnNavigationComplete(1, ++request, 0, kNavigationAborted);
+  Run();
+  EXPECT_EQ(fresh.code(), "stopped");
+  EXPECT_EQ(stop.value(), Json({{"was_loading", true}}));
+  EXPECT_EQ(Call("tab.stop", {{"tab", "t-0"}}).code(), "unknown-tab");
 }
 
 TEST_F(SessionCommandsTest, SaysInOneWordWhetherASessionIsProtected) {
@@ -244,6 +281,8 @@ TEST(DescribeNavigationTest, HasACodeForEveryError) {
       {NavigationOutcome::kNetworkError, "network-error"},
       {NavigationOutcome::kAborted, "aborted"},
       {NavigationOutcome::kCrashed, "crashed"},
+      {NavigationOutcome::kStopped, "stopped"},
+      {NavigationOutcome::kNowhere, "no-such-page"},
       {NavigationOutcome::kSuperseded, "superseded"},
       {NavigationOutcome::kClosed, "closed"},
       {NavigationOutcome::kRejected, "url-rejected"},
@@ -254,6 +293,24 @@ TEST(DescribeNavigationTest, HasACodeForEveryError) {
     NavigationResult navigation;
     navigation.outcome = outcome;
     EXPECT_EQ(CodeOf(DescribeNavigation(navigation)), code);
+  }
+  // What to do about these depends on what was asked for.
+  for (const auto outcome :
+       {NavigationOutcome::kAborted, NavigationOutcome::kNowhere}) {
+    std::set<std::string> messages;
+    for (const auto move :
+         {PageMove::kBack, PageMove::kForward, PageMove::kReload}) {
+      NavigationResult navigation;
+      navigation.outcome = outcome;
+      navigation.move = move;
+      const CommandResult result = DescribeNavigation(navigation);
+      EXPECT_EQ(CodeOf(result), outcome == NavigationOutcome::kAborted
+                                    ? "aborted"
+                                    : "no-such-page");
+      messages.insert(result.error->message);
+    }
+    EXPECT_EQ(messages.size(),
+              outcome == NavigationOutcome::kAborted ? 2u : 3u);
   }
   NavigationResult refused;
   refused.outcome = NavigationOutcome::kNetworkError;

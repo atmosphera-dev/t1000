@@ -235,6 +235,7 @@ add_executable(t1000_session_tests
   integration/engine_test.cc
   integration/feed_test.cc
   integration/input_test.cc
+  integration/navigation_test.cc
   integration/page_requests_test.cc
   integration/page_server.cc
   integration/page_test.cc

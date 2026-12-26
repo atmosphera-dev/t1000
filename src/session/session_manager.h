@@ -24,6 +24,14 @@ class SessionActions {
   virtual void GoToUrl(const std::string& tab,
                        const std::string& url,
                        std::function<void(const NavigationResult&)> done) = 0;
+  // Like GoToUrl().
+  virtual void MovePage(const std::string& tab,
+                        PageMove move,
+                        std::function<void(const NavigationResult&)> done) = 0;
+  // Stops whatever is loading, also what others have asked for, and completes
+  // when the page has stopped.
+  virtual void StopLoading(const std::string& tab,
+                           std::function<void(const StopResult&)> done) = 0;
   virtual void ResizeTab(const std::string& tab,
                          const ViewSize& size,
                          std::function<void(const ResizeTabResult&)> done) = 0;

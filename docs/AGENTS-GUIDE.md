@@ -82,6 +82,7 @@ where that takes time.
 | `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
 | `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
 | `tab_goto` | Goes to a URL |
+| `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |

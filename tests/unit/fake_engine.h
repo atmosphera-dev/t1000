@@ -36,9 +36,16 @@ class FakeEngineSession final : public EngineSession {
     return creates_views;
   }
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
-    calls.push_back("go " + url);
-    return accepts_urls ? ++requests_[view] : 0;
+    return Ask(view, "go " + url);
   }
+  uint64_t GoBack(EngineViewId view) override { return Ask(view, "back"); }
+  uint64_t GoForward(EngineViewId view) override {
+    return Ask(view, "forward");
+  }
+  uint64_t Reload(EngineViewId view, bool ignore_cache) override {
+    return Ask(view, ignore_cache ? "reload without cache" : "reload");
+  }
+  void Stop(EngineViewId) override { calls.push_back("stop"); }
   void ResizeView(EngineViewId, const ViewSize& size) override {
     calls.push_back("resize " + std::to_string(size.width) + "x" +
                     std::to_string(size.height));
@@ -108,6 +115,11 @@ class FakeEngineSession final : public EngineSession {
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
 
  private:
+  uint64_t Ask(EngineViewId view, const std::string& call) {
+    calls.push_back(call);
+    return accepts_urls ? ++requests_[view] : 0;
+  }
+
   const std::weak_ptr<EngineSessionEvents> events_;
   std::weak_ptr<PageRequests> page_requests_;
   std::map<EngineViewId, uint64_t> requests_;

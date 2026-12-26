@@ -112,6 +112,8 @@ enum class NavigationOutcome {
   // The request ended without a page, and no newer request or close caused it:
   // a download or an empty answer (204). |status| is kNavigationAborted.
   kAborted,
+  kStopped,     // By SessionActions::StopLoading().
+  kNowhere,     // There is no such page: none before or after this one.
   kCrashed,     // The page's process or the whole session crashed.
   kSuperseded,  // By a newer request in the same tab.
   kClosed,      // The session or the tab was closed.
@@ -120,8 +122,12 @@ enum class NavigationOutcome {
   kUnknownTab,
 };
 
+// Ways to load a page that the tab has or had.
+enum class PageMove { kBack, kForward, kReload, kReloadWithoutCache };
+
 struct NavigationResult {
   NavigationOutcome outcome = NavigationOutcome::kUnknownTab;
+  std::optional<PageMove> move;  // What was asked for. Nothing: a URL.
   int status = 0;
   uint64_t document = 0;  // 0 if the request never got one.
   std::string title;
@@ -198,6 +204,11 @@ struct PictureResult {
 struct CloseResult {
   bool known = false;   // There is or was such a thing.
   bool forced = false;  // Pages held up the end of the session for too long.
+};
+
+struct StopResult {
+  std::optional<PageError> error;  // Only the first three.
+  bool was_loading = false;
 };
 
 // Listing sessions.

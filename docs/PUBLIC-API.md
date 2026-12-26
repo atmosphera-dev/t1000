@@ -186,6 +186,10 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
+| `tab.back` | `tab`, `read`? | As `tab.goto` |
+| `tab.forward` | `tab`, `read`? | As `tab.goto` |
+| `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
+| `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
@@ -574,7 +578,8 @@ Commands have more codes. Those of the commands above:
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `set-by-person`, `only-agents`, `only-people` |
-| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `url-rejected` |
+| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
+| `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
 
 ## The end
 

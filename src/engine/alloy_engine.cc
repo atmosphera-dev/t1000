@@ -226,12 +226,11 @@ class ViewBridge final : public AlloyGuestViewHandler {
   void OnClosed(CefRefPtr<AlloyGuestView> view,
                 const CefString& reason) override;
 
-  // Not used:
-  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
-                                const CefString&,
-                                bool,
-                                bool,
-                                bool) override {}
+  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView> view,
+                                const CefString& url,
+                                bool can_go_back,
+                                bool can_go_forward,
+                                bool is_loading) override;
 
  private:
   // Starts the stream and the description of the page.
@@ -345,10 +344,25 @@ class AlloySession final : public EngineSession,
   }
 
   uint64_t Navigate(EngineViewId view, const std::string& url) override {
-    const auto found = views_.find(view);
-    return found != views_.end() && found->second.ready
-               ? found->second.view->Navigate(url)
-               : 0;
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->Navigate(url) : 0;
+  }
+  uint64_t GoBack(EngineViewId view) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->GoBack() : 0;
+  }
+  uint64_t GoForward(EngineViewId view) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->GoForward() : 0;
+  }
+  uint64_t Reload(EngineViewId view, bool ignore_cache) override {
+    AlloyGuestView* const ready = ReadyView(view);
+    return ready ? ready->Reload(ignore_cache) : 0;
+  }
+  void Stop(EngineViewId view) override {
+    if (AlloyGuestView* const ready = ReadyView(view)) {
+      ready->Stop();
+    }
   }
 
   void ResizeView(EngineViewId id, const ViewSize& size) override {
@@ -652,6 +666,14 @@ class AlloySession final : public EngineSession,
     EngineViewId opener;
   };
 
+  // Null if it is not ready, or gone.
+  AlloyGuestView* ReadyView(EngineViewId id) const {
+    const auto found = views_.find(id);
+    return found != views_.end() && found->second.ready
+               ? found->second.view.get()
+               : nullptr;
+  }
+
   // Sound and clock come together. False if the view cannot give them yet.
   bool StartMedia(EngineViewId id, View& view) {
     if (view.has_media) {
@@ -842,6 +864,20 @@ void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView> view,
     }
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
+    }
+  });
+}
+
+void ViewBridge::OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
+                                          const CefString& url,
+                                          bool can_go_back,
+                                          bool can_go_forward,
+                                          bool is_loading) {
+  bridge_.Post([id = id_, state = NavigationState{url.ToString(), can_go_back,
+                                                  can_go_forward, is_loading}](
+                   AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnNavigationState(id, state);
     }
   });
 }

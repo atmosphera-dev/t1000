@@ -82,14 +82,18 @@ const std::vector<CommandCase> kCommands = {
     {"session.list", PageUse::kFilter, Json::object()},
     {"session.open", PageUse::kNone, Json::object()},
     {"session.protection", PageUse::kNone, {{"session", "SESSION"}}},
+    {"tab.back", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
+    {"tab.forward", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.goto",
      PageUse::kAct,
      {{"tab", "TAB"}, {"url", "http://b/"}, {"read", true}}},
     {"tab.open", PageUse::kNone, {{"session", "SESSION"}}},
+    {"tab.reload", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.resize",
      PageUse::kAct,
      {{"tab", "TAB"}, {"width", 300}, {"height", 200}}},
+    {"tab.stop", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"wait",
      PageUse::kFilter,
      {{"tab", "TAB"}, {"until", "element"}, {"text", kSecret}}},
@@ -115,6 +119,7 @@ class SessionGuardTest : public SessionCommandTest,
                  .entries.back()
                  .event.details.at("popup");
     GoTo(kSecret, ThePage());
+    Engine().OnNavigationState(1, {"http://a/", true, true, false});
     Draw(1280, 800);
     Ask("page.read", {{"tab", tab_}});
   }
@@ -152,7 +157,9 @@ class SessionGuardTest : public SessionCommandTest,
       Engine().OnViewClosed(1, "closed");
     } else if (GetParam().name == "session.close") {
       Engine().OnClosed("closed");
-    } else if (GetParam().name == "tab.goto") {
+    } else if (GetParam().name == "tab.goto" || GetParam().name == "tab.back" ||
+               GetParam().name == "tab.forward" ||
+               GetParam().name == "tab.reload") {
       Load(kSecret, ThePage());
     } else if (GetParam().name == "tab.resize") {
       Engine().OnViewResized(1, {300, 200, 1});
