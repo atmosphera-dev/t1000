@@ -16,6 +16,7 @@
 #include "devtools/dialogs.h"
 #include "devtools/listening.h"
 #include "devtools/network.h"
+#include "devtools/page_loads.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
@@ -184,6 +185,7 @@ struct Tab {
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   DialogReader dialogs;
+  PageLoads page_loads;
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
@@ -476,11 +478,18 @@ class SessionManager::State final : public SessionActions,
   }
 
   void MovePage(const std::string& handle,
+                const std::string& caller,
                 PageMove move,
                 NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done, move);
     if (!tab) {
       return;
+    }
+    const bool is_reload =
+        move == PageMove::kReload || move == PageMove::kReloadWithoutCache;
+    if (is_reload && IsInputOfAgent(caller) && tab->is_private &&
+        !tab->url.empty()) {
+      return LoadWithoutReferrer(*session, *tab, move, std::move(done));
     }
     // While something is going on, only the engine knows what comes of it.
     const bool is_certain = !tab->navigation_is_behind &&
@@ -506,6 +515,45 @@ class SessionManager::State final : public SessionActions,
     request.done = std::move(done);
     request.move = move;
     SendRequest(*session, *tab, ask, std::move(request));
+  }
+
+  // The browser keeps the referrer when it reloads a page, but not when it goes
+  // to its address.
+  void LoadWithoutReferrer(Session& session,
+                           Tab& tab,
+                           PageMove move,
+                           NavigationDone done) {
+    const size_t end = std::min(tab.url.find('#'), tab.url.size());
+    const std::string fragment = tab.url.substr(end);
+    // With the fragment, it would stay on the page that is there.
+    const AskForPage ask = [url = tab.url.substr(0, end)](EngineSession& engine,
+                                                          EngineViewId view) {
+      return engine.Navigate(view, url);
+    };
+    Request request;
+    request.move = move;
+    request.done = std::move(done);
+    if (!fragment.empty() || move == PageMove::kReloadWithoutCache) {
+      // Only then can it be reloaded as it was asked for.
+      request.done = [this, weak = weak_from_this(), handle = tab.handle, move,
+                      fragment, done = std::move(request.done)](
+                         const NavigationResult& result) {
+        const auto state = weak.lock();
+        const Tab* const same = state ? FindTab(handle).second : nullptr;
+        if (result.outcome != NavigationOutcome::kLoaded || !same) {
+          return done(result);
+        }
+        same->tools->Call(
+            "Runtime.evaluate",
+            {{"expression",
+              fragment.empty() ? "0"
+                               : "location.replace(" + ToText(fragment) + ")"}},
+            [call = Within(kLongestTelling, [this, state, handle, move, done] {
+               MovePage(handle, "", move, done);
+             })](const ToolsAnswer&) { call(); });
+      };
+    }
+    SendRequest(session, tab, ask, std::move(request));
   }
 
   void StopLoading(const std::string& handle, StopDone done) override {
@@ -2169,8 +2217,9 @@ class SessionManager::State final : public SessionActions,
           PageCrashed(now, same, CrashReports::Source::kTools, period);
         } else if (method == "Inspector.targetReloadedAfterCrash") {
           same.crashes.Forget();
-        } else if (method == "Page.frameNavigated") {
-          PageLoadedAnew(now, same, parameters);
+        }
+        if (const auto kind = same.page_loads.Hear(method, parameters)) {
+          PageLoadedAnew(now, same, *kind);
         }
       });
     };
@@ -2258,19 +2307,15 @@ class SessionManager::State final : public SessionActions,
         .count();
   }
 
-  // An event of the tools tells that a frame has another document.
-  void PageLoadedAnew(Session& session, Tab& tab, const Json& event) {
-    const Json::json_pointer parent("/frame/parentId");
-    if (event.contains(parent)) {
-      return;
-    }
+  // The tab has another document. A new one ends the time in which agents may
+  // not look into it. One that is loaded again does not: it still knows which
+  // page led to it.
+  void PageLoadedAnew(Session& session, Tab& tab, PageLoads::Kind kind) {
     // From before the end of the blindfold, or maybe so.
     const bool is_late = tab.aftermath && !tab.aftermath->tools_caught_up;
-    // One that the browser had kept may have seen a blindfold.
-    const bool was_kept = event.value("type", "") == "BackForwardCacheRestore";
-    if (was_kept && PeriodOf(session.handle) > 0) {
-      BecomePrivate(session, tab);
-    } else if (!was_kept && !is_late) {
+    if (kind == PageLoads::Kind::kHistory && session.blindfolds.Overlap(0, 0)) {
+      BecomePrivate(session, tab);  // It may have been there under one.
+    } else if (kind == PageLoads::Kind::kNew && !is_late) {
       tab.is_private = false;
     }
   }

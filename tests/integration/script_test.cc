@@ -66,6 +66,26 @@ class ScriptTest : public SessionTest {
     return result.script.value ? result.script.value->dump() : "nothing";
   }
 
+  NavigationResult Reload(const std::string& caller = kAgent,
+                          PageMove move = PageMove::kReload) {
+    Pending<NavigationResult> loaded;
+    manager_->Do([tab = tab_, caller, move,
+                  done = loaded.Function()](SessionActions& actions) {
+      actions.MovePage(tab, caller, move, done);
+    });
+    return loaded.Get();
+  }
+
+  // Before that, the page to go back to may still vanish.
+  void WaitForCleanHistory() {
+    Pending<bool> clean;
+    manager_->Do(
+        [tab = tab_, done = clean.Function()](SessionActions& actions) {
+          actions.WaitForCleanHistory(tab, done);
+        });
+    EXPECT_TRUE(clean.Get());
+  }
+
   std::string RefOf(const std::string& start) {
     Pending<ReadPageResult> result;
     manager_->ReadPage(tab_, {}, result.Function());
@@ -280,6 +300,70 @@ TEST_F(ScriptTest, ABlindfoldEndsTheCallOfAnAgentAtOnce) {
 }
 
 // What a person typed there is still in the page.
+// A page knows the address of the one that led to it, also when it is loaded
+// again.
+TEST_F(ScriptTest, FindsNoPageThatLedHereUnderABlindfold) {
+  server_.SetPage("/secret",
+                  "<title>secret</title><a href=/page/next#here>x</a>");
+  Show("");
+  const std::string know = "[document.referrer, location.hash]";
+  const auto wait_for = [this](const std::string& script) {
+    for (int i = 0; i < 100; ++i) {
+      if (Run(script, "", kPerson).script.value == Json(true)) {
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    ADD_FAILURE() << script;
+  };
+  for (const PageMove move :
+       {PageMove::kReload, PageMove::kReloadWithoutCache}) {
+    core_->queue()->Post([this] { manager_->BlindfoldBegan(session_); });
+    ExpectLoads(tab_, "/secret", "secret");
+    Run("setTimeout(() => document.querySelector('a').click())", "", kPerson);
+    wait_for("document.title == 'next' && document.readyState == 'complete'");
+    core_->queue()->Post([this] { manager_->BlindfoldEnded(session_); });
+    EXPECT_EQ(Value(know), "refused");
+    // Neither of these changes who led to it.
+    EXPECT_EQ(Reload(kPerson).title, "next");
+    EXPECT_EQ(Value(know), "refused");
+    Run("window.old = true; setTimeout(() => location.reload())", "", kPerson);
+    wait_for("!window.old && document.readyState == 'complete'");
+    EXPECT_EQ(Value(know), "refused");
+
+    const NavigationResult loaded = Reload(kAgent, move);
+    EXPECT_EQ(loaded.outcome, NavigationOutcome::kLoaded);
+    EXPECT_EQ(loaded.status, 200);
+    EXPECT_EQ(loaded.title, "next");
+    EXPECT_EQ(loaded.move, move);
+    EXPECT_EQ(Value(know), "[\"\",\"#here\"]");
+    EXPECT_EQ(Reload().title, "next");
+    EXPECT_EQ(Value(know), "[\"\",\"#here\"]");
+  }
+}
+
+// Whoever goes back to a page gets it with what it knew.
+TEST_F(ScriptTest, FindsNoPageThatLedHereByGoingBack) {
+  server_.SetPage("/secret", "<title>secret</title><a href=/page/next>x</a>");
+  Show("");
+  core_->queue()->Post([this] { manager_->BlindfoldBegan(session_); });
+  ExpectLoads(tab_, "/secret", "secret");
+  Run("setTimeout(() => document.querySelector('a').click())", "", kPerson);
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  core_->queue()->Post([this] { manager_->BlindfoldEnded(session_); });
+  WaitForCleanHistory();
+  ExpectLoads(tab_, "/page/public", "public");
+  EXPECT_EQ(Value("document.referrer"), "\"\"");
+  Pending<NavigationResult> back;
+  manager_->Do([tab = tab_, done = back.Function()](SessionActions& actions) {
+    actions.MovePage(tab, kAgent, PageMove::kBack, done);
+  });
+  EXPECT_EQ(back.Get().title, "next");
+  EXPECT_EQ(Value("document.referrer"), "refused");
+  EXPECT_EQ(Reload().title, "next");
+  EXPECT_EQ(Value("document.referrer"), "\"\"");
+}
+
 // The browser tells a page which other ones of its site are in the tab's
 // history.
 TEST_F(ScriptTest, FindsNoAddressFromUnderABlindfold) {
@@ -295,12 +379,7 @@ TEST_F(ScriptTest, FindsNoAddressFromUnderABlindfold) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     core_->queue()->Post([this] { manager_->BlindfoldEnded(session_); });
     EXPECT_EQ(next.Get().outcome, NavigationOutcome::kLoaded);
-    Pending<bool> clean;
-    manager_->Do(
-        [tab = tab_, done = clean.Function()](SessionActions& actions) {
-          actions.WaitForCleanHistory(tab, done);
-        });
-    EXPECT_TRUE(clean.Get());
+    WaitForCleanHistory();
     const std::string found = Value(finds_one);
     std::cout << ms << " ms: " << found << std::endl;
     EXPECT_NE(found, "true") << ms;
@@ -318,11 +397,7 @@ TEST_F(ScriptTest, KeepsAgentsOutOfAPageThatHasSeenABlindfold) {
   core_->queue()->Post([this] { manager_->BlindfoldEnded(session_); });
   EXPECT_EQ(read_field(kAgent).error, RunScriptResult::Error::kPrivatePage);
   EXPECT_FALSE(read_field(kPerson).error);
-  Pending<NavigationResult> loaded;
-  manager_->Do([tab = tab_, done = loaded.Function()](SessionActions& actions) {
-    actions.MovePage(tab, PageMove::kReload, done);
-  });
-  EXPECT_EQ(loaded.Get().outcome, NavigationOutcome::kLoaded);
+  EXPECT_EQ(Reload().outcome, NavigationOutcome::kLoaded);
   EXPECT_FALSE(read_field(kAgent).error);
 }
 

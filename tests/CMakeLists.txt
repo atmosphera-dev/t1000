@@ -79,6 +79,7 @@ add_executable(t1000_core_tests
   unit/list_command_test.cc
   unit/listening_test.cc
   unit/network_test.cc
+  unit/page_loads_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
   unit/page_commands_test.cc

@@ -194,7 +194,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
-| `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
+| `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |

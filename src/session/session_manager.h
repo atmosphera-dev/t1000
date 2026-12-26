@@ -34,7 +34,10 @@ class SessionActions {
   virtual void GoToUrl(const std::string& tab,
                        const std::string& url,
                        std::function<void(const NavigationResult&)> done) = 0;
+  // A reload by an agent does not tell the page again who led to it, if that
+  // may be from under a blindfold.
   virtual void MovePage(const std::string& tab,
+                        const std::string& caller,
                         PageMove move,
                         std::function<void(const NavigationResult&)> done) = 0;
   // Stops whatever is loading, also what others have asked for, and completes
