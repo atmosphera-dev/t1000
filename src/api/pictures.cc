@@ -305,20 +305,31 @@ void PictureStream::Continue() {
     return;
   }
   if (core_->Now() < not_before_) {
-    timer_ = core_->PostDelayed(not_before_ - core_->Now(),
-                                [weak = weak_from_this()] {
-                                  if (const auto stream = weak.lock()) {
-                                    stream->timer_.reset();
-                                    stream->Continue();
-                                  }
-                                });
-    return;
+    return ContinueIn(not_before_ - core_->Now());
   }
   has_news_ = false;
   TabFeed::News news = feed_->Take(*subscriber_);
-  if (news.picture) {
-    Make(*std::move(news.picture), *period);
+  if (!news.picture) {
+    return;
   }
+  switch (host_.ask(*news.picture)) {
+    case PictureAnswer::kShow:
+      return Make(*std::move(news.picture), *period);
+    case PictureAnswer::kPrivate:
+      return;  // The feed will tell of the next one.
+    case PictureAnswer::kNotYetKnown:
+      Follow();
+      return ContinueIn(ShownPictures::kAskAgain);
+  }
+}
+
+void PictureStream::ContinueIn(TaskQueue::Duration time) {
+  timer_ = core_->PostDelayed(time, [weak = weak_from_this()] {
+    if (const auto stream = weak.lock()) {
+      stream->timer_.reset();
+      stream->Continue();
+    }
+  });
 }
 
 void PictureStream::End() {

@@ -456,6 +456,11 @@ CommandResult DescribeInput(const InputResult& result) {
                     "whether this arrived, before you try again.");
     case InputError::kCallerGone:
       return Failed("cancelled", "The caller went away.");
+    case InputError::kBlindfoldChanged:
+      return Failed("blindfold-changed",
+                    "Somebody turned a blindfold on or off before all of this "
+                    "had reached the page, so the rest was not passed on. Look "
+                    "at the page, and do it again.");
     case InputError::kExcluded:
       return AlwaysVisible(Failed(
           "helping",

@@ -407,13 +407,17 @@ Two messages tell what else happens to a subscription:
 | `pictures.ended` | `subscription` | The tab is gone. Nothing more comes |
 
 While a session has a blindfold, people go on seeing. For agents, `pictures.subscribe` ends as
-`blindfolded`, and those who watch already get no pictures until it is over.
+`blindfolded`, and those who watch already get no pictures until it is over. The first
+one after that was also drawn after that, and T1000 has the page drawn anew for it. The same
+holds for `page.screenshot`.
 
 A session does not end for lack of use while somebody watches one of its tabs.
 
 ## A person's input
 
-These messages pass on what a person does with a mouse and a keyboard. They are meant for
+These messages pass on what a person does with a mouse and a keyboard, so only clients of
+the kind `person` can send them. Agents get `only-people`: they have `page.act`,
+`page.click`, `page.type` and the other commands of `page.`. The messages are meant for
 the tab the person is looking at, so all of them have its `subscription`. Leave out the
 `id`: a moving mouse then costs one short message for each step, and nothing comes back.
 
@@ -448,7 +452,9 @@ After an `input.paste`, such a command and another paste wait until the page has
 a quarter of a second as a rule, and 2 seconds if the page does not want it.
 
 What is held when the client leaves or the subscription ends is let go of; input that was sent
-before `pictures.unsubscribe` still arrives. If your window loses
+before `pictures.unsubscribe` still arrives. If the client leaves, what still waits is dropped,
+also commands that wait behind input: after a `help.give-back` like that, the request for help
+is open again and a blindfold stays. If your window loses
 the keyboard, send `up` for the keys that are down.
 
 If something could not be passed on, this comes, because there is no answer that could say so:
@@ -463,8 +469,12 @@ A message with wrong parameters is not told about in this way. While you write a
 send an `id`: then you get an answer, once the browser has taken the input.
 
 What still waited is then dropped too, and held keys and buttons are let go of: `lost` is how
-many messages that were. The codes are those of `page.click` below, and `helping` for an
-agent while a person helps.
+many messages that were. With the code `page-changed` it is only this one that is lost: the
+input behind it goes on to the new page, and what is held stays down, unless it was the
+release of a key or a button that was lost. The codes are those of `page.click` below, and
+`blindfold-changed`: somebody else turned a blindfold on or off after T1000 got the input and
+before the page did. It was meant for the time before that, so it goes nowhere. Your own
+`blindfold.on` and `blindfold.off` keep their place among your input, and end nothing.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
@@ -537,7 +547,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
-| `pictures.*`, `input.*` | `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
+| `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
@@ -548,6 +558,6 @@ Commands have more codes. Those of the commands above:
 ## The end
 
 - If a client leaves, what its calls have set in motion goes on, and the answers go
-  nowhere.
+  nowhere. Input that waits, and calls behind it, are dropped.
 - If T1000 stops, all open calls end with `shutting-down`, and then T1000 closes the
   connections. Requests it has not read by then get no answer. The sessions are gone. Connect again once T1000 runs.

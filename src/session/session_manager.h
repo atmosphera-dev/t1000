@@ -38,6 +38,13 @@ class SessionActions {
       const std::string& caller,
       const TabInput& input,
       const std::function<void(const InputResult&)>& done) = 0;
+  // The same, but asks |check| before each step gets to the page.
+  virtual void SendInputIf(
+      const InputCheck& check,
+      const std::string& tab,
+      const std::string& caller,
+      const TabInput& input,
+      const std::function<void(const InputResult&)>& done) = 0;
   virtual void ActOnElement(
       const std::string& tab,
       const std::string& caller,
@@ -153,6 +160,12 @@ class SessionManager {
   // be kept, also when the tab has ended.
   void GetFeed(const std::string& tab,
                std::function<void(const std::shared_ptr<TabFeed>&)> done);
+
+  // For those who need PictureInfo::clock, see EngineSession::StartClock().
+  // Does nothing if there is no such open tab, like the next one.
+  void StartClock(const std::string& tab);
+  // Makes a new picture of the page, also if nothing has changed.
+  void DrawAgain(const std::string& tab);
 
   // Input. The operations of a session run one after the other, whoever sends
   // them, and each waits until its page has drawn something. |caller| tells

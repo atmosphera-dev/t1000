@@ -433,12 +433,24 @@ class SessionManager::State final : public SessionActions,
                  const std::string& caller,
                  const TabInput& input,
                  const InputDone& done) override {
+    SendInputIf([] { return std::nullopt; }, handle, caller, input, done);
+  }
+
+  void SendInputIf(const InputCheck& check,
+                   const std::string& handle,
+                   const std::string& caller,
+                   const TabInput& input,
+                   const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
     QueueInput(handle, caller, done, [&](Session&, Tab&) {
-      return MakeSteps(std::get<std::vector<Input>>(made));
+      auto steps = MakeSteps(std::get<std::vector<Input>>(made));
+      for (InputStep& step : steps) {
+        step = OnlyWhile(check, std::move(step));
+      }
+      return steps;
     });
   }
 
@@ -509,6 +521,20 @@ class SessionManager::State final : public SessionActions,
     }
     session->last_use = core_->Now();
     Report(done, tab->feed);
+  }
+
+  void StartClock(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->StartClock(tab->view);
+    }
+  }
+
+  void DrawAgain(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->DescribeAgain(tab->view);
+    }
   }
 
   void CloseTab(const std::string& handle, CloseDone done) {
@@ -1974,6 +2000,14 @@ void SessionManager::GetFeed(const std::string& tab, FeedDone done) {
   core_->Post([state = state_, tab, done = std::move(done)] {
     state->GetFeed(tab, done);
   });
+}
+
+void SessionManager::StartClock(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->StartClock(tab); });
+}
+
+void SessionManager::DrawAgain(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->DrawAgain(tab); });
 }
 
 void SessionManager::CloseTab(const std::string& tab, CloseDone done) {

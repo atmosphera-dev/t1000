@@ -436,7 +436,7 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
       }
       tabs.push_back(std::move(described));
     }
-    Json described = {
+    Json shown = {
         {"session", session.session},
         {"blindfold", sharing.HasBlindfold(session.session)},
         {"name", session.name},
@@ -446,13 +446,13 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         {"unused_seconds",
          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
              .count()}};
-    AddWhetherProtected(session.protection, described);
+    AddWhetherProtected(session.protection, shown);
     const HelpInfo help = sharing.Help(caller, session.session);
     if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
-      described["help"] = HelpJson(help);
-      described["help"].erase("note");  // For agents who have asked.
+      shown["help"] = HelpJson(help);
+      shown["help"].erase("note");  // For agents who have asked.
     }
-    list.push_back(std::move(described));
+    list.push_back(std::move(shown));
   }
   CommandResult result = Succeeded({{"sessions", std::move(list)}});
   result.is_private = has_private;

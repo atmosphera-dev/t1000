@@ -13,9 +13,11 @@
 #include "engine/alloy_page_update.h"
 #include "engine/cursor_name.h"
 #include "engine/landlock.h"
+#include "engine/session_clock.h"
 #include "engine/stream_start.h"
 #include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_integration.h"
+#include "include/alloy/alloy_guest_media.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/alloy/alloy_guest_stream.h"
 #include "include/internal/cef_types.h"
@@ -52,20 +54,38 @@ std::vector<std::string> CopyCapabilities(
   return available;
 }
 
+// Sound comes in packets of 10 ms, and up to 64 of them may wait.
+constexpr int kSoundRate = 48000;
+constexpr int kSoundFrames = kSoundRate / 100;
+constexpr uint32_t kSoundSlots = 64;
+constexpr uint64_t kSoundBudget =
+    kSoundSlots * kSoundFrames * 2 * sizeof(float);
+
+// How often the clocks are compared.
+constexpr int kComparisons = 5;
+
 // The most pictures a second that Alloy makes of a changing page.
 constexpr int kFrameRate = 30;
 
-PictureInfo DescribeFrame(AlloyGuestFrame& frame, double scale) {
+PictureInfo DescribeFrame(AlloyGuestFrame& frame,
+                          double scale,
+                          std::shared_ptr<const SessionClock> clock) {
   PictureInfo info;
   info.surface = frame.GetSurface() == 0 ? Surface::kPage : Surface::kDropDown;
   info.document = frame.GetDocumentId();
   info.generation = frame.GetGeneration();
   info.sequence = frame.GetSequence();
   info.capture_time_us = frame.GetCaptureTimeUs();
+  info.begin_time_us = info.capture_time_us;
+  if (frame.HasReferenceTime()) {
+    info.begin_time_us =
+        std::min(info.begin_time_us, frame.GetReferenceTimeUs());
+  }
   info.width = frame.GetWidth();
   info.height = frame.GetHeight();
   info.stride = frame.GetStride();
   info.scale = scale;
+  info.clock = std::move(clock);
   return info;
 }
 
@@ -125,8 +145,12 @@ class StreamBridge final : public AlloyGuestStreamHandler {
  public:
   StreamBridge(Bridge bridge,
                EngineViewId id,
-               std::shared_ptr<EngineViewStream> stream)
-      : bridge_(std::move(bridge)), id_(id), stream_(std::move(stream)) {}
+               std::shared_ptr<EngineViewStream> stream,
+               std::shared_ptr<const SessionClock> clock)
+      : bridge_(std::move(bridge)),
+        id_(id),
+        stream_(std::move(stream)),
+        clock_(std::move(clock)) {}
   StreamBridge(const StreamBridge&) = delete;
   StreamBridge& operator=(const StreamBridge&) = delete;
 
@@ -166,6 +190,7 @@ class StreamBridge final : public AlloyGuestStreamHandler {
   const Bridge bridge_;
   const EngineViewId id_;
   const std::shared_ptr<EngineViewStream> stream_;
+  const std::shared_ptr<const SessionClock> clock_;
   double scale_ = 1;  // Used on the stream's thread only.
 
   IMPLEMENT_REFCOUNTING(StreamBridge);
@@ -179,11 +204,13 @@ class ViewBridge final : public AlloyGuestViewHandler {
              EngineViewId id,
              std::function<void(AlloyGuestView&)> prepare,
              std::shared_ptr<EngineViewStream> stream,
+             std::shared_ptr<const SessionClock> clock,
              StreamStart::View kind = StreamStart::View::kOrdinary)
       : bridge_(std::move(bridge)),
         id_(id),
         prepare_(std::move(prepare)),
         stream_(std::move(stream)),
+        clock_(std::move(clock)),
         start_(kind) {}
   ViewBridge(const ViewBridge&) = delete;
   ViewBridge& operator=(const ViewBridge&) = delete;
@@ -207,6 +234,7 @@ class ViewBridge final : public AlloyGuestViewHandler {
   const EngineViewId id_;
   const std::function<void(AlloyGuestView&)> prepare_;
   const std::shared_ptr<EngineViewStream> stream_;
+  const std::shared_ptr<const SessionClock> clock_;
   // Used on the session's own thread only:
   StreamStart start_;
   bool followed_ = false;
@@ -231,6 +259,30 @@ class PageBridge final : public AlloyGuestAccessibilityHandler {
   const EngineViewId id_;
 
   IMPLEMENT_REFCOUNTING(PageBridge);
+};
+
+// Alloy calls this one on another thread of its own.
+class MediaBridge final : public AlloyGuestMediaHandler {
+ public:
+  MediaBridge(Bridge bridge, EngineViewId id)
+      : bridge_(std::move(bridge)), id_(id) {}
+  MediaBridge(const MediaBridge&) = delete;
+  MediaBridge& operator=(const MediaBridge&) = delete;
+
+  void OnClockSample(int64_t offset_us,
+                     uint64_t uncertainty_us,
+                     uint64_t generation) override;
+  // Nobody listens.
+  void OnAudioPacket(CefRefPtr<AlloyGuestAudioPacket>) override {}
+  void OnStreamState(const CefString&, uint64_t) override {}
+  void OnUnavailable() override {}
+  void OnClosed() override {}
+
+ private:
+  const Bridge bridge_;
+  const EngineViewId id_;
+
+  IMPLEMENT_REFCOUNTING(MediaBridge);
 };
 
 // Used on the core thread only, except that it may be destroyed elsewhere once
@@ -271,7 +323,7 @@ class AlloySession final : public EngineSession,
     if (!session_ ||
         !session_->CreateView(size.width, size.height,
                               new ViewBridge(Link(), view, Preparation(view),
-                                             std::move(stream)))) {
+                                             std::move(stream), clock_))) {
       return false;
     }
     views_.emplace(view, View(size, streams));
@@ -303,7 +355,7 @@ class AlloySession final : public EngineSession,
         !popup.mapped().popup->Attach(
             size.width, size.height, size.scale,
             new ViewBridge(Link(), view, Preparation(view), std::move(stream),
-                           StreamStart::View::kPopup))) {
+                           clock_, StreamStart::View::kPopup))) {
       return false;
     }
     views_.emplace(view, View(size, streams));
@@ -380,6 +432,17 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  // All views of a session have the same clock.
+  void StartClock(EngineViewId id) override {
+    const auto found = views_.find(id);
+    if (clock_->ToMachineTime(0) || found == views_.end() ||
+        !StartMedia(id, found->second)) {
+      return;
+    }
+    comparisons_ = 0;
+    CompareClocks(id);
+  }
+
   void RequestPage(EngineViewId view) override {
     const auto found = views_.find(view);
     if (found != views_.end() && found->second.view) {
@@ -391,6 +454,19 @@ class AlloySession final : public EngineSession,
 
   // For the bridges:
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
+
+  // Each comparison takes a way to the guest and back, and the shortest one
+  // says the most.
+  void ClocksCompared(
+      EngineViewId id,
+      const std::optional<std::pair<int64_t, uint64_t>>& found) {
+    if (found) {
+      clock_->Set(found->first, found->second);
+    }
+    if (comparisons_ < kComparisons) {
+      CompareClocks(id);
+    }
+  }
 
   void ViewCreated(EngineViewId id, const CefRefPtr<AlloyGuestView>& view) {
     const auto found = views_.find(id);
@@ -546,12 +622,36 @@ class AlloySession final : public EngineSession,
     bool described = false;  // Alloy has begun to describe its page.
     bool ready = false;
     bool closing = false;
+    bool has_media = false;  // Its sound and clock are on.
   };
 
   struct Popup {
     CefRefPtr<AlloyGuestPopup> popup;
     EngineViewId opener;
   };
+
+  // Sound and clock come together. False if the view cannot give them yet.
+  bool StartMedia(EngineViewId id, View& view) {
+    if (view.has_media) {
+      return true;
+    }
+    const auto media = view.view ? view.view->GetMedia() : nullptr;
+    view.has_media =
+        media && media->Start(new MediaBridge(Link(), id), kSoundRate,
+                              CEF_CHANNEL_LAYOUT_STEREO, kSoundFrames,
+                              kSoundSlots, kSoundBudget);
+    return view.has_media;
+  }
+
+  void CompareClocks(EngineViewId id) {
+    const auto found = views_.find(id);
+    const auto media = found != views_.end() && found->second.view
+                           ? found->second.view->GetMedia()
+                           : nullptr;
+    if (media && media->SynchronizeClock()) {
+      ++comparisons_;
+    }
+  }
 
   void ReportWhenReady(EngineViewId id, View& view) {
     if (view.ready || view.closing || !view.described || !view.configured) {
@@ -581,6 +681,8 @@ class AlloySession final : public EngineSession,
 
   const std::shared_ptr<TaskQueue> core_;
   const std::weak_ptr<EngineSessionEvents> events_;
+  const std::shared_ptr<SessionClock> clock_ = std::make_shared<SessionClock>();
+  int comparisons_ = 0;  // Of the clocks.
   std::weak_ptr<PageRequests> requests_;
   CefRefPtr<AlloyGuestSession> session_;
   std::map<EngineViewId, View> views_;
@@ -642,6 +744,18 @@ void PageBridge::OnUnavailable() {
       [id = id_](AlloySession& session) { session.PageUpdateLost(id); });
 }
 
+void MediaBridge::OnClockSample(int64_t offset_us,
+                                uint64_t uncertainty_us,
+                                uint64_t generation) {
+  // Generation 0 stands for a comparison that failed.
+  const auto found = generation > 0
+                         ? std::optional(std::pair(offset_us, uncertainty_us))
+                         : std::nullopt;
+  bridge_.Post([id = id_, found](AlloySession& session) {
+    session.ClocksCompared(id, found);
+  });
+}
+
 void ViewBridge::Follow(AlloyGuestView& view) {
   followed_ = true;
   const CefRefPtr<PageBridge> page = new PageBridge(bridge_, id_);
@@ -654,7 +768,7 @@ void ViewBridge::Follow(AlloyGuestView& view) {
     return;
   }
   const CefRefPtr<AlloyGuestStream> stream = view.GetStream();
-  if (!stream || !stream->Start(new StreamBridge(bridge_, id_, stream_),
+  if (!stream || !stream->Start(new StreamBridge(bridge_, id_, stream_, clock_),
                                 kPictureSlots, kPictureBudget)) {
     bridge_.Post(
         [id = id_](AlloySession& session) { session.StreamUnavailable(id); });
@@ -712,7 +826,7 @@ void StreamBridge::OnConfigured(uint64_t generation,
 }
 
 void StreamBridge::OnFrame(CefRefPtr<AlloyGuestFrame> frame) {
-  stream_->OnPicture(DescribeFrame(*frame, scale_),
+  stream_->OnPicture(DescribeFrame(*frame, scale_, clock_),
                      [&frame](uint8_t* pixels, size_t size) {
                        return frame->ReadPixels(pixels, size, 0) == size;
                      });

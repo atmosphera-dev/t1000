@@ -18,6 +18,8 @@
 #include "api/server.h"
 #include "api_client.h"
 #include "api_web_client.h"
+#include "commands/help_commands.h"
+#include "commands/session_guard.h"
 #include "live_test.h"
 #include "temporary_directory.h"
 
@@ -170,6 +172,10 @@ TEST_F(LiveTabsTest, OnlyPeopleSeeUnderABlindfold) {
   EXPECT_EQ(Do(claude, "pictures.subscribe", {{"tab", tab_}}).code(),
             "blindfolded");
   Blindfold(false, kPerson);
+  EXPECT_EQ(Said(kAgent), Lines{}) << "it was drawn under the blindfold";
+  EXPECT_EQ(Asked("describe again"), 1) << "or nothing new might ever come";
+  Pass(std::chrono::milliseconds(1));
+  DrawLater();
   EXPECT_EQ(Said(kAgent), Lines{"picture"});
 }
 
@@ -183,6 +189,55 @@ TEST_F(LiveTabsTest, GivingBackEndsTheBlindfoldForWhoWatches) {
   DrawLater();
   EXPECT_EQ(Said(kAgent), Lines{});
   CallAs(kPerson, "help.give-back", {{"session", session_}});
+  EXPECT_EQ(Said(kAgent), Lines{});
+  Pass(std::chrono::milliseconds(1));
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, AnAgentThatComesLaterGetsNoPrivatePictureEither) {
+  OpenTab();
+  GoTo("A page");
+  Blindfold(true);
+  DrawLater();
+  Blindfold(false);
+  Pass(std::chrono::minutes(5));
+  Watch(Client(kAgent));
+  EXPECT_EQ(Said(kAgent), Lines{});
+  // People see it: for them there was no blindfold.
+  Watch(Client(kPerson));
+  EXPECT_EQ(Said(kPerson), Lines{"picture"});
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, APictureThatComesLateIsStillPrivate) {
+  OpenTab();
+  GoTo("A page");
+  Watch(Client(kAgent));
+  Blindfold(true);
+  Blindfold(false);
+  Pass(std::chrono::milliseconds(10));
+  Draw(1280, 800, 1, 0, std::chrono::milliseconds(20));
+  EXPECT_EQ(Said(kAgent), Lines{});
+  Draw(1280, 800, 1, 0, std::chrono::milliseconds(5));
+  EXPECT_EQ(Said(kAgent), Lines{"picture"});
+}
+
+TEST_F(LiveTabsTest, WaitsUntilTheEngineKnowsWhenAPictureWasDrawn) {
+  OpenTab();
+  GoTo("A page");
+  session_clock_ = std::make_shared<SessionClock>();
+  Watch(Client(kAgent));
+  Blindfold(true);
+  Blindfold(false);
+  EXPECT_EQ(Asked("start clock"), 0) << "nothing depends on it yet";
+  Pass(std::chrono::seconds(1));
+  DrawLater();
+  EXPECT_EQ(Said(kAgent), Lines{});
+  EXPECT_GT(Asked("start clock"), 0);
+  session_clock_->Set(0, 0);
+  Pass(std::chrono::seconds(1));
   EXPECT_EQ(Said(kAgent), Lines{"picture"});
 }
 
@@ -243,7 +298,8 @@ class LiveServerTest : public testing::Test {
         Events().OnStateChanged("ACTIVE");
       });
     });
-    registry_ = std::make_shared<CommandRegistry>(core_.queue(), events_);
+    registry_ = std::make_shared<CommandRegistry>(
+        core_.queue(), events_, std::make_shared<SessionGuard>(services_));
     server_ = std::make_unique<ApiServer>(
         core_.queue(), registry_, events_,
         LiveTabs::Create(services_, *events_, background_.queue()),
@@ -289,6 +345,46 @@ class LiveServerTest : public testing::Test {
   std::promise<std::string> tab_;
   uint64_t sequence_ = 0;
 };
+
+TEST_F(LiveServerTest, KeepsTheOrderOfCommandsAndInput) {
+  RegisterHelpCommands(*registry_, services_);
+  const std::string tab = tab_.get_future().get();
+  UnixTestClient client(runtime_.path() / "t1000/api.sock");
+  client.SayHello("ann", "person");
+  const auto request = [](int id, const char* method, const Json& parameters) {
+    return Json{{"id", id}, {"method", method}, {"params", parameters}};
+  };
+  const Json watch =
+      client.Ask(request(1, "pictures.subscribe", {{"tab", tab}}));
+  const Json id = watch["result"]["subscription"];
+  ASSERT_TRUE(id.is_number()) << watch;
+  std::promise<std::string> found;
+  On([&] { found.set_value(services_.manager->SessionOf(tab)); });
+  const std::string session = found.get_future().get();
+  // Both are there before the core gets to the first one.
+  std::promise<void> go_on;
+  On([waits = go_on.get_future().share()] { waits.wait(); });
+  client.Send(request(2, "blindfold.on", {{"session", session}}));
+  client.Send({{"method", "input.paste"},
+               {"params", {{"subscription", id}, {"text", "hunter2"}}}});
+  client.Send(request(3, "events.subscribe",
+                      {{"prefixes", Json::array({"nothing."})}}));
+  // The connection answers this one itself.
+  EXPECT_EQ(client.Read().value_or(Json())["id"], 3);
+  go_on.set_value();
+  const Json turned_on = client.Read().value_or(Json());
+  EXPECT_EQ(turned_on["id"], 2) << turned_on;
+  EXPECT_TRUE(turned_on.contains("result")) << turned_on;
+  // A paste from before the blindfold would have been refused.
+  std::promise<ClipboardContents> clipboard;
+  On([&] {
+    services_.manager->GetFiles(
+        session, [&](const std::shared_ptr<SessionFiles>& files) {
+          clipboard.set_value(*files->ReadClipboard(kPerson).contents);
+        });
+  });
+  EXPECT_EQ(clipboard.get_future().get().formats["text/plain"], "hunter2");
+}
 
 TEST_F(LiveServerTest, SendsFilesOnTheUnixSocket) {
   const std::string tab = tab_.get_future().get();

@@ -89,6 +89,7 @@ add_executable(t1000_core_tests
   unit/registry_threads_test.cc
   unit/schema_test.cc
   unit/service_test.cc
+  unit/session_clock_test.cc
   unit/session_commands_test.cc
   unit/session_files_test.cc
   unit/session_guard_test.cc
@@ -97,6 +98,7 @@ add_executable(t1000_core_tests
   unit/session_manager_threads_test.cc
   unit/settled_test.cc
   unit/sharing_test.cc
+  unit/shown_pictures_test.cc
   unit/stop_signals_test.cc
   unit/stream_start_test.cc
   unit/tab_feed_test.cc
