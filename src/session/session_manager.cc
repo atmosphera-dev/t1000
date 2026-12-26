@@ -14,6 +14,7 @@
 #include "devtools/channel.h"
 #include "devtools/console.h"
 #include "devtools/dialogs.h"
+#include "devtools/emulation.h"
 #include "devtools/listening.h"
 #include "devtools/network.h"
 #include "page/bounds.h"
@@ -169,6 +170,7 @@ struct Tab {
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   std::shared_ptr<ElementReader> elements;  // The same.
   DialogReader dialogs;
+  std::optional<TabEmulation> emulation;
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
@@ -592,6 +594,56 @@ class SessionManager::State final : public SessionActions,
     const auto start = Within(kLongestTelling, run);
     if (!tab->arrivals->WhenThere(start)) {
       start();
+    }
+  }
+
+  void Emulate(const std::string& handle,
+               const std::string& caller,
+               const Emulation& wanted,
+               const std::function<void(const EmulateResult&)>& done) override {
+    const auto [session, tab] = FindTab(handle);
+    if (const auto error = WhyNoPage(handle, tab)) {
+      return Report(done, EmulateResult{error, EmulationProblem::kNone});
+    }
+    session->last_use = core_->Now();
+    if (!wanted.language.empty() && !IsLanguage(wanted.language)) {
+      return Report(
+          done, EmulateResult{std::nullopt, EmulationProblem::kBadLanguage});
+    }
+    t1000::Emulate(
+        tab->tools, wanted,
+        [this, self = shared_from_this(), handle, caller, wanted,
+         done](EmulationProblem problem) {
+          Tab* const same = FindTab(handle).second;
+          if (!same) {
+            return Report(done, EmulateResult{PageError::kClosed, problem});
+          }
+          if (problem != EmulationProblem::kNone) {
+            // A part of it is in force.
+            t1000::Emulate(
+                same->tools,
+                same->emulation ? same->emulation->what : Emulation(),
+                [this, self, done, problem](EmulationProblem) {
+                  Report(done, EmulateResult{std::nullopt, problem});
+                });
+            return;
+          }
+          same->emulation.reset();
+          if (wanted != Emulation()) {
+            same->emulation = TabEmulation{wanted, caller};
+          }
+          Report(done, EmulateResult{});
+        });
+  }
+
+  void EndEmulations(const std::string& caller) {
+    for (auto& [handle, session] : sessions_) {
+      for (auto& [view, tab] : session.tabs) {
+        if (tab.emulation && tab.emulation->by == caller) {
+          tab.emulation.reset();
+          t1000::Emulate(tab.tools, Emulation(), [](EmulationProblem) {});
+        }
+      }
     }
   }
 
@@ -2194,6 +2246,10 @@ class SessionManager::State final : public SessionActions,
             tools->End();  // They have not even opened.
           }
         });
+    if (tab.emulation) {
+      // It belonged to the tools before these.
+      t1000::Emulate(tab.tools, tab.emulation->what, [](EmulationProblem) {});
+    }
   }
 
   // Calls |done| when the tools listen to what the page says, or cannot.
@@ -3184,7 +3240,8 @@ class SessionManager::State final : public SessionActions,
           {tab.handle, tab.state, tab.title,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
            tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
-           !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period)});
+           !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
+           tab.emulation});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -3301,6 +3358,10 @@ void SessionManager::ReadPage(const std::string& tab,
   core_->Post([state = state_, tab, options, done = std::move(done)] {
     state->ReadPage(tab, options, done);
   });
+}
+
+void SessionManager::EndEmulations(const std::string& caller) {
+  state_->EndEmulations(caller);
 }
 
 void SessionManager::ReadElement(

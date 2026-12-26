@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/acting.h"
+#include "commands/emulation_json.h"
 #include "commands/schema.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -224,6 +225,66 @@ CommandDefinition ElementCommand(const SessionServices& services) {
                          [reply](const ReadElementResult& result) {
                            reply(DescribeElement(result));
                          });
+  };
+  return command;
+}
+
+Emulation EmulationFrom(const Json& given) {
+  using Color = Emulation::ColorScheme;
+  using Network = Emulation::Network;
+  const std::string color = given.value("color_scheme", "");
+  const std::string network = given.value("network", "");
+  Emulation wanted;
+  wanted.color_scheme = color == "dark"    ? Color::kDark
+                        : color == "light" ? Color::kLight
+                                           : Color::kAsIs;
+  wanted.reduced_motion = given.value("reduced_motion", false);
+  wanted.touch = given.value("touch", false);
+  wanted.network = network == "offline" ? Network::kOffline
+                   : network == "slow"  ? Network::kSlow
+                                        : Network::kAsIs;
+  wanted.language = given.value("language", "");
+  return wanted;
+}
+
+CommandDefinition EmulateCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "tab.emulate";
+  command.description =
+      "Lets a tab pretend something about its user or their machine, to see "
+      "how a page takes it: a dark theme, no network, another language. Each "
+      "call replaces the one before, and one with only the tab ends it all. "
+      "For the size of a phone take tab.resize.";
+  Json color = TextProperty("What the user prefers.");
+  color["enum"] = {"light", "dark"};
+  Json network = TextProperty(
+      "\"slow\" is like a phone in a bad place, \"offline\" no network at "
+      "all.");
+  network["enum"] = {"slow", "offline"};
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"color_scheme", std::move(color)},
+       {"reduced_motion", FlagProperty("The user does not want animations.")},
+       {"touch", FlagProperty("There is a touch screen. What you click still "
+                              "comes as clicks of a mouse.")},
+       {"network", std::move(network)},
+       {"language",
+        TextProperty("What the user reads, like de-DE. The page finds it when "
+                     "it asks for that, but dates and numbers stay as they "
+                     "are.")}},
+      {"tab"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], caller = InputCaller(call.caller),
+         wanted = EmulationFrom(call.parameters),
+         reply](SessionActions& actions) {
+          actions.Emulate(tab, caller, wanted,
+                          [reply, wanted](const EmulateResult& result) {
+                            reply(DescribeEmulation(result, wanted));
+                          });
+        });
   };
   return command;
 }
@@ -538,6 +599,34 @@ CommandResult DescribeRequest(const ReadRequestResult& result,
   return Succeeded(std::move(value));
 }
 
+CommandResult DescribeEmulation(const EmulateResult& result,
+                                const Emulation& wanted) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  switch (result.problem) {
+    case EmulationProblem::kNone:
+      break;
+    case EmulationProblem::kBadLanguage:
+      return Failed("bad-parameters",
+                    "This is no name of a language. Write it like de or "
+                    "de-DE.");
+    case EmulationProblem::kRefused:
+      return Failed("refused",
+                    "The browser did not do it. Nothing has "
+                    "changed.");
+    case EmulationProblem::kEnded:
+      return DescribePageError(PageError::kClosed);
+  }
+  Json value = {{"emulates", EmulationJson(wanted)}};
+  if (wanted != Emulation()) {
+    value["note"] =
+        "The page may have looked at this before. Load it again with "
+        "tab.reload to be sure.";
+  }
+  return Succeeded(std::move(value));
+}
+
 CommandResult DescribeElement(const ReadElementResult& result) {
   if (result.page_error) {
     return DescribePageError(*result.page_error);
@@ -632,7 +721,8 @@ CommandResult DescribeRun(const RunScriptResult& result) {
 
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services) {
-  if (registry.Register(RunCommand(services)) ||
+  if (registry.Register(EmulateCommand(services)) ||
+      registry.Register(RunCommand(services)) ||
       registry.Register(ElementCommand(services)) ||
       registry.Register(ConsoleCommand(services)) ||
       registry.Register(ListRequestsCommand(services)) ||

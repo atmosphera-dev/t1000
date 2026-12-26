@@ -13,6 +13,7 @@
 
 #include "devtools/console.h"
 #include "devtools/element_reader.h"
+#include "devtools/emulation.h"
 #include "devtools/network.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
@@ -220,6 +221,17 @@ struct StopResult {
 
 // Listing sessions.
 
+// What a tab pretends, and who wants it to, see InputCaller().
+struct TabEmulation {
+  Emulation what;
+  std::string by;
+};
+
+struct EmulateResult {
+  std::optional<PageError> page_error;
+  EmulationProblem problem = EmulationProblem::kNone;
+};
+
 struct TabInfo {
   std::string tab;
   LifeState state = LifeState::kStarting;
@@ -233,6 +245,7 @@ struct TabInfo {
   // with, as long as the tab is not there, or if the load has failed. Else "".
   std::string asked_url;
   bool asked_url_is_private = false;
+  std::optional<TabEmulation> emulation;
 };
 
 struct SessionInfo {

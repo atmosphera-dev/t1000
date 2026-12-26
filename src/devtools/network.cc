@@ -91,6 +91,10 @@ Headers WithoutSecrets(Headers headers) {
 
 }  // namespace
 
+Json NetworkBuffers() {
+  return {{"maxTotalBufferSize", 50 << 20}, {"maxResourceBufferSize", 8 << 20}};
+}
+
 const std::vector<std::string>& RequestKinds() {
   static const std::vector<std::string> kKinds = {
       "document", "stylesheet", "image",     "media", "font",

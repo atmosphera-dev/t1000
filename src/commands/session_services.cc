@@ -55,6 +55,7 @@ void LetGoOf(const SessionServices& services, const Caller& caller) {
   services.sharing->CallerGone(caller);
   services.told->Forget(caller);
   services.manager->ReleaseAllInput(InputCaller(caller));
+  services.manager->EndEmulations(InputCaller(caller));
 }
 
 }  // namespace t1000

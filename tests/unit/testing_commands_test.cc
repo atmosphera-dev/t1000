@@ -191,6 +191,88 @@ TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
   EXPECT_EQ(Ask("page.run", other).code(), "private-page");
 }
 
+class EmulateCommandTest : public TestingCommandsTest {
+ protected:
+  void SetUp() override {
+    TestingCommandsTest::SetUp();
+    answered_ = page().tools_commands.at(1).size();
+  }
+  // Answers what has been asked since, and refuses |refused|.
+  void AnswerAll(const std::string& refused = "") {
+    for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
+      const Json asked = Json::parse(page().tools_commands.at(1)[answered_]);
+      Json answer = {{"id", asked["id"]}};
+      if (asked["method"] == refused) {
+        answer["error"] = {{"message", "no"}};
+      } else {
+        answer["result"] = Json::object();
+      }
+      Say(answer);
+    }
+  }
+  CallAnswer Emulate(Json parameters, const std::string& refused = "") {
+    parameters["tab"] = tab_;
+    const CallAnswer answer = Ask("tab.emulate", parameters);
+    AnswerAll(refused);
+    return answer;
+  }
+  Json Listed() {
+    return Ask("session.list")
+        .value()["sessions"][0]["tabs"][0]
+        .value("emulates", Json());
+  }
+
+  size_t answered_ = 0;
+};
+
+TEST_F(EmulateCommandTest, ShowsWhatATabPretendsUntilItEnds) {
+  EXPECT_TRUE(Listed().is_null());
+  const CallAnswer dark =
+      Emulate({{"color_scheme", "dark"}, {"language", "de"}});
+  EXPECT_EQ(dark.value()["emulates"],
+            Json({{"color_scheme", "dark"}, {"language", "de"}}));
+  EXPECT_EQ(Listed(), Json({{"color_scheme", "dark"},
+                            {"language", "de"},
+                            {"by", kAgent.label}}));
+  // Each one replaces the one before.
+  Emulate({{"touch", true}});
+  EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
+  EXPECT_EQ(Emulate(Json::object()).value(),
+            Json({{"emulates", Json::object()}}));
+  EXPECT_TRUE(Listed().is_null());
+}
+
+TEST_F(EmulateCommandTest, KeepsWhatThereWasIfSomethingIsWrong) {
+  Emulate({{"touch", true}});
+  const CallAnswer wrong =
+      Emulate({{"color_scheme", "dark"}}, "Emulation.setEmulatedMedia");
+  EXPECT_EQ(wrong.code(), "refused");
+  EXPECT_NE(ToText(LatestCommand()["params"]).find("offline"),
+            std::string::npos)
+      << "it has put the old one back";
+  EXPECT_EQ(Emulate({{"language", "german"}}).code(), "bad-parameters");
+  EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
+}
+
+TEST_F(EmulateCommandTest, EndsWithItsAgentAndSurvivesNewTools) {
+  Emulate({{"touch", true}});
+  const auto times = [this] {
+    size_t count = 0;
+    for (const std::string& command : page().tools_commands.at(1)) {
+      count += command.find("\"maxTouchPoints\"") != std::string::npos ? 1 : 0;
+    }
+    return count;
+  };
+  EXPECT_EQ(times(), 1u);
+  page().CloseTools(1);
+  SessionCommandTest::Run();
+  EXPECT_EQ(times(), 2u) << "the new ones know nothing of it";
+  LetGoOf(services, {"another"});
+  EXPECT_FALSE(Listed().is_null());
+  LetGoOf(services, kAgent);
+  EXPECT_TRUE(Listed().is_null());
+}
+
 TEST_F(TestingCommandsTest, ReadsAnElement) {
   Ask("page.read", {{"tab", tab_}});
   const CallAnswer answer = Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});

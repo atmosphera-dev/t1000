@@ -24,6 +24,11 @@ inline std::string InputCaller(const Caller& caller) {
   return (caller.kind == CallerKind::kPerson ? "person " : "agent ") +
          caller.label;
 }
+// The label of that caller.
+inline std::string NameInInput(const std::string& name) {
+  const size_t space = name.find(' ');
+  return space == std::string::npos ? name : name.substr(space + 1);
+}
 inline bool IsInputOfAgent(const std::string& name) {
   return name.starts_with("agent ");
 }

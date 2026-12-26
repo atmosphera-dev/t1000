@@ -64,6 +64,7 @@ add_executable(t1000_core_tests
   unit/downloads_test.cc
   unit/element_reader_test.cc
   unit/element_test.cc
+  unit/emulation_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
@@ -263,6 +264,7 @@ add_executable(t1000_session_tests
   integration/engine_history_test.cc
   integration/console_test.cc
   integration/element_test.cc
+  integration/emulation_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc

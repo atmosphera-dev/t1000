@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "commands/acting.h"
+#include "commands/emulation_json.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -607,6 +608,10 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         }
         has_private |= tab.title_is_private || tab.url_is_private ||
                        tab.asked_url_is_private;
+      }
+      if (tab.emulation) {
+        described["emulates"] = EmulationJson(tab.emulation->what);
+        described["emulates"]["by"] = NameInInput(tab.emulation->by);
       }
       tabs.push_back(std::move(described));
     }

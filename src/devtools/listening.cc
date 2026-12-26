@@ -4,6 +4,8 @@
 
 #include <cstddef>
 
+#include "devtools/network.h"
+
 namespace t1000 {
 namespace {
 
@@ -47,11 +49,7 @@ void PageListening::Start(const std::shared_ptr<ToolsChannel>& channel,
                    }
                  });
   channel_->Call("Runtime.enable", Json::object(), nullptr);
-  // One message may have 64 MiB, and a text can get longer in JSON.
-  channel_->Call(
-      "Network.enable",
-      {{"maxTotalBufferSize", 50 << 20}, {"maxResourceBufferSize", 8 << 20}},
-      nullptr);
+  channel_->Call("Network.enable", NetworkBuffers(), nullptr);
   channel_->Call("Log.enable", Json::object(),
                  [weak](const ToolsAnswer& answer) {
                    const auto alive = weak.lock();

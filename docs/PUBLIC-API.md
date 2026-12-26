@@ -190,6 +190,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
+| `tab.emulate` | `tab`, `color_scheme`? (`light` or `dark`), `reduced_motion`?, `touch`?, `network`? (`slow` or `offline`), `language`? | `emulates`: what the tab pretends from now on. Replaces what was there before; with only `tab` it ends. It also ends when the client leaves that has asked for it |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
@@ -250,6 +251,8 @@ when that is over, they get the one the page has then. A
 `state` is `starting`, `open` or `closing`.
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
+A tab that pretends something has `emulates`: the parameters of `tab.emulate`, and `by`,
+who wanted it.
 
 `popup` is a handle as well, from the event `popup.offered`. `download` and `picker` are
 numbers in their session, from the events `download.started` and `filepicker.opened`.
@@ -587,6 +590,7 @@ Commands have more codes. Those of the commands above:
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
+| `tab.emulate` | `bad-parameters`, `refused` |
 | `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
 | `element.read` | `private-page`, `out-of-reach`, `no-answer` |
 | `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large` |

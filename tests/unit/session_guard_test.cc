@@ -101,6 +101,11 @@ const std::vector<CommandCase> kCommands = {
     {"session.protection", PageUse::kNone, {{"session", "SESSION"}}},
     {"tab.back", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
+    // The tab of these tests has no developer tools.
+    {"tab.emulate",
+     PageUse::kAct,
+     {{"tab", "TAB"}, {"color_scheme", "dark"}},
+     "refused"},
     {"tab.forward", PageUse::kAct, {{"tab", "TAB"}, {"read", true}}},
     {"tab.goto",
      PageUse::kAct,

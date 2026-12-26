@@ -71,6 +71,14 @@ class SessionActions {
       const std::string& caller,
       const RunScriptOptions& options,
       const std::function<void(const RunScriptResult&)>& done) = 0;
+  // From now on the tab pretends this, also for the pages after this one. If
+  // that is nothing, it stops. It also stops when |caller| goes away, see
+  // SessionManager::EndEmulations(). With a problem, all stays as it was.
+  virtual void Emulate(
+      const std::string& tab,
+      const std::string& caller,
+      const Emulation& wanted,
+      const std::function<void(const EmulateResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.
   virtual void AgentActs(const std::string& tab) = 0;
@@ -163,6 +171,10 @@ class SessionManager {
   void ReadPage(const std::string& tab,
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
+
+  // No tab pretends anything any more because of |caller|, who is gone. On the
+  // core thread only.
+  void EndEmulations(const std::string& caller);
 
   // One element as those see it who build the page.
   void ReadElement(const std::string& tab,

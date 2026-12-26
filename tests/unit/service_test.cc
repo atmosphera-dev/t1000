@@ -205,22 +205,29 @@ TEST_F(ServiceTest, ListsTheCommands) {
   for (const Json& command : list["commands"]) {
     names.push_back(command["name"]);
   }
-  EXPECT_EQ(names,
-            (Lines{"blindfold.off",   "blindfold.on",  "clipboard.read",
-                   "clipboard.write", "command.list",  "console.read",
-                   "download.list",   "download.read", "download.remove",
-                   "element.read",    "events.read",   "files.answer",
-                   "files.refuse",    "help.ask",      "help.give-back",
-                   "help.status",     "help.take",     "help.withdraw",
-                   "network.list",    "network.read",  "one.run",
-                   "page.act",        "page.click",    "page.drag",
-                   "page.press",      "page.read",     "page.run",
-                   "page.screenshot", "page.scroll",   "page.type",
-                   "popup.accept",    "popup.refuse",  "session.close",
-                   "session.list",    "session.open",  "session.protection",
-                   "tab.back",        "tab.close",     "tab.forward",
-                   "tab.goto",        "tab.open",      "tab.reload",
-                   "tab.resize",      "tab.stop",      "wait"}));
+  EXPECT_EQ(names, (Lines{"blindfold.off",   "blindfold.on",
+                          "clipboard.read",  "clipboard.write",
+                          "command.list",    "console.read",
+                          "download.list",   "download.read",
+                          "download.remove", "element.read",
+                          "events.read",     "files.answer",
+                          "files.refuse",    "help.ask",
+                          "help.give-back",  "help.status",
+                          "help.take",       "help.withdraw",
+                          "network.list",    "network.read",
+                          "one.run",         "page.act",
+                          "page.click",      "page.drag",
+                          "page.press",      "page.read",
+                          "page.run",        "page.screenshot",
+                          "page.scroll",     "page.type",
+                          "popup.accept",    "popup.refuse",
+                          "session.close",   "session.list",
+                          "session.open",    "session.protection",
+                          "tab.back",        "tab.close",
+                          "tab.emulate",     "tab.forward",
+                          "tab.goto",        "tab.open",
+                          "tab.reload",      "tab.resize",
+                          "tab.stop",        "wait"}));
 }
 
 TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {

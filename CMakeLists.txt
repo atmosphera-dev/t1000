@@ -51,6 +51,7 @@ add_library(t1000_core STATIC
   src/commands/acting.cc
   src/commands/base64.cc
   src/commands/command.cc
+  src/commands/emulation_json.cc
   src/commands/event_bus.cc
   src/commands/event_json.cc
   src/commands/file_commands.cc
@@ -78,6 +79,7 @@ add_library(t1000_core STATIC
   src/devtools/dialogs.cc
   src/devtools/element.cc
   src/devtools/element_reader.cc
+  src/devtools/emulation.cc
   src/devtools/inbox.cc
   src/devtools/listening.cc
   src/devtools/network.cc

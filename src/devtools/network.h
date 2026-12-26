@@ -37,6 +37,10 @@ struct NetworkRequest {
   std::string tools_id;  // For the developer tools.
 };
 
+// The parameters of "Network.enable": how much the browser keeps for later. One
+// message may have 64 MiB, and a text can get longer in JSON.
+Json NetworkBuffers();
+
 // The names for NetworkRequest::kind.
 const std::vector<std::string>& RequestKinds();
 

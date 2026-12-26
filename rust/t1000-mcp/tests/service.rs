@@ -11,7 +11,7 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 40] = [
+const TOOLS: [&str; 41] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -45,6 +45,7 @@ const TOOLS: [&str; 40] = [
     "session_open",
     "tab_back",
     "tab_close",
+    "tab_emulate",
     "tab_forward",
     "tab_goto",
     "tab_open",

@@ -9,13 +9,15 @@
 
 namespace t1000 {
 
-// Adds "page.run", "element.read", "console.read", "network.list" and
-// "network.read", for those who test pages.
+// Adds "tab.emulate", "page.run", "element.read", "console.read",
+// "network.list" and "network.read", for those who test pages.
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services);
 
 // What these say.
 CommandResult DescribeRun(const RunScriptResult& result);
+CommandResult DescribeEmulation(const EmulateResult& result,
+                                const Emulation& wanted);
 CommandResult DescribeElement(const ReadElementResult& result);
 CommandResult DescribeConsole(const ReadConsoleResult& result);
 CommandResult DescribeRequests(const ListRequestsResult& result);
