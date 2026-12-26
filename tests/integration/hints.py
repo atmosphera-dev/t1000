@@ -26,9 +26,16 @@ EXAMPLES = {
     # What an answer says.
     "Done", "events", "file", "given-back", "withdrawn",
 }
-NO_COMMANDS = {"a.png", "b.png", "photo.png", "libcef.so", "sessions.max"}
+NO_COMMANDS = {"a.png", "b.png", "example.com", "photo.png", "libcef.so", "sessions.max"}
 
 LITERAL = r'"((?:[^"\\\n]|\\.)*)"'
+CHARACTER = r"'(?:[^'\\\n]|\\.)+'"
+
+
+def without_comments(code):
+    """C++ without // comments, but with everything inside of its strings."""
+    return re.sub(rf"{LITERAL}|{CHARACTER}|//.*",
+                  lambda part: "" if part[0].startswith("//") else part[0], code)
 
 
 def sentences():
@@ -37,7 +44,8 @@ def sentences():
         for file in sorted((SOURCES / directory).glob("*.cc")):
             if file.name in OTHERS:
                 continue
-            code = re.sub(r"^\s*#include.*$|//.*$", "", file.read_text(), flags=re.MULTILINE)
+            code = re.sub(r"^\s*#include.*$", "", without_comments(file.read_text()),
+                          flags=re.MULTILINE)
             for literals in re.finditer(rf"{LITERAL}(?:\s*{LITERAL})*", code):
                 text = "".join(re.findall(LITERAL, literals[0]))
                 if " " in text:
@@ -55,6 +63,16 @@ def names_in(text):
     names |= set(re.findall(r'\bwith (?:its |an? |the )?(?!larger)([a-z_]+) "', text))
     dotted = set(re.findall(r"\b[a-z]+\.[a-z][a-z-]*\b", text))
     return names - EXAMPLES - dotted, dotted - NO_COMMANDS
+
+
+def uses_in(text, commands):
+    """Each of |commands| that |text| says to call with something, and the names of that.
+
+    Finds `page.act with "press"`, `wait with until "gone"` and the like.
+    """
+    either = "|".join(re.escape(name) for name in sorted(commands, key=len, reverse=True))
+    for use in re.finditer(rf"\b({either}) (?:with|and) ((?:[^.,;]|\.(?=\w))*)", text):
+        yield use[1], names_in("with " + use[2])[0]
 
 
 def names_of(commands):

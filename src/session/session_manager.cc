@@ -1785,6 +1785,7 @@ class SessionManager::State final : public SessionActions,
     info.name = session.options.name;
     info.storage = session.options.storage;
     info.state = session.state;
+    info.allow_unprotected = session.options.allow_unprotected;
     info.protection = session.protection;
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back({tab.handle, tab.state, tab.title,

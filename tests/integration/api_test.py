@@ -149,6 +149,9 @@ class ApiTest(ApiTestCase):
         self.assert_stops(service)
         parameters = hints.names_of(commands)
         tools = {command["name"].replace(".", "_") for command in commands}
+        by_name = {name: command for command in commands
+                   for name in (command["name"], command["name"].replace(".", "_"))}
+        uses = 0
         document = (EXAMPLES.parent / "PUBLIC-API.md").read_text()
         commands = {command["name"] for command in commands}
         sentences = list(hints.sentences())
@@ -160,6 +163,10 @@ class ApiTest(ApiTestCase):
                 self.assertEqual(names - parameters - known, set())
                 self.assertEqual({name for name in dotted - commands
                                   if f"`{name}`" not in document}, set())
+                for name, used in hints.uses_in(text, by_name):
+                    self.assertEqual(used - hints.names_of([by_name[name]]), set(), name)
+                    uses += 1
+        self.assertGreater(uses, 5)
 
     def test_names_in_hints_are_found(self):
         for text, names in {
@@ -171,6 +178,22 @@ class ApiTest(ApiTestCase):
                 "Without it: 1. Nothing here.": set()}.items():
             self.assertEqual(hints.names_in(text), (names, set()))
         self.assertEqual(hints.names_in("See page.read."), (set(), {"page.read"}))
+
+    def test_what_a_hint_says_to_use_with_a_command_is_found(self):
+        for text, uses in {
+                'Go there with tab.goto.': [],
+                'Wait until it ends: wait with until "event" and event "download.ended".':
+                    [("wait", {"until", "event"})],
+                'page.act with "press" is one step; tab_goto with read: true, too.':
+                    [("page.act", {"press"}), ("tab_goto", {"read"})],
+                'Use page.act and "focus".': [("page.act", {"focus"})]}.items():
+            commands = ["page.act", "tab.goto", "tab_goto", "wait"]
+            self.assertEqual(list(hints.uses_in(text, commands)), uses, text)
+
+    def test_only_comments_are_no_hints(self):
+        code = """a("Like \\"http://a/b\\"."); // Not "this".\nb('"'); // Nor "this"."""
+        self.assertEqual(hints.without_comments(code),
+                         """a("Like \\"http://a/b\\"."); \nb('"'); """)
 
     def test_the_example_opens_a_page(self):
         service = self.serve_api()

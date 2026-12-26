@@ -47,14 +47,18 @@ Json ProtectionJson(const ProtectionReached& protection) {
 }
 
 // Agents read this at every start, so the texts are only in session.protection.
-void AddWhetherProtected(const ProtectionReached& protection, Json& session) {
+void AddWhetherProtected(const ProtectionReached& protection,
+                         bool allow_unprotected,
+                         Json& session) {
   const bool is_protected = protection.filesystem == kWriteProtection;
   session["protected"] = is_protected;
   if (!is_protected) {
     // The manager never settles for less than was asked for.
-    session["why_unprotected"] = protection.filesystem.empty()
-                                     ? "It has not started yet."
-                                     : "It was opened with allow_unprotected.";
+    session["why_unprotected"] =
+        protection.filesystem.empty() ? "It has not started yet."
+        : allow_unprotected
+            ? "It was opened with allow_unprotected."
+            : "This machine cannot protect it, so it is closing.";
   }
 }
 
@@ -368,7 +372,8 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
     return DescribeOpenError(opened);
   }
   CommandResult result = Succeeded({{"session", opened.session}});
-  AddWhetherProtected(opened.protection, result.value);
+  // One that has opened without protection was allowed to.
+  AddWhetherProtected(opened.protection, true, result.value);
   return result;
 }
 
@@ -458,7 +463,7 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         {"unused_seconds",
          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
              .count()}};
-    AddWhetherProtected(session.protection, shown);
+    AddWhetherProtected(session.protection, session.allow_unprotected, shown);
     const HelpInfo help = sharing.Help(caller, session.session);
     if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
       shown["help"] = HelpJson(help);
