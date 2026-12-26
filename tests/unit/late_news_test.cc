@@ -243,6 +243,9 @@ TEST_F(LateNewsTest, ACrashDoesNotTellOfAFailureBefore) {
   DescribeAgain();
   Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
   Run();
+  ExpectPublic("tab.crashed");
+  EXPECT_FALSE(Has(emitted_, "page.failed"));
+  EXPECT_FALSE(Has(emitted_, "-105"));
   emitted_.clear();
   const Json tab =
       CallAs(kPerson, "session.list").value()["sessions"][0]["tabs"][0];

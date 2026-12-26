@@ -462,6 +462,9 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
             is_person || !tab.title_is_private ? tab.title : "";
         if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
           described["url"] = tab.url;
+          if (tab.url_document != 0) {
+            described["document"] = tab.url_document;
+          }
         }
         has_private |= tab.title_is_private || tab.url_is_private;
         if (is_person) {
@@ -573,6 +576,9 @@ void ForwardNews(SessionManager& manager,
           case SessionNews::Kind::kAddressAsked:
             event.name = "tab.address";
             event.data["url"] = news.text;
+            if (news.document != 0) {
+              event.data["document"] = news.document;
+            }
             break;
           case SessionNews::Kind::kTitleChanged:
             event.name = "tab.title";

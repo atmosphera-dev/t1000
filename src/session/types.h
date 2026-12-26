@@ -214,6 +214,8 @@ struct TabInfo {
   // with. The page may have gone elsewhere since.
   std::string url;
   bool url_is_private = false;  // That was under a blindfold.
+  // The page that came of it, as in PictureInfo. 0 until it is there.
+  uint64_t url_document = 0;
   // As the events about them say. Empty until the engine has told of one.
   std::string cursor;
   bool cursor_is_private = false;  // It is from under a blindfold.
@@ -289,14 +291,17 @@ struct SessionNews {
   enum class Kind {
     kSessionOpened,  // |text| is its name.
     kTabOpened,
-    kAddressAsked,  // |text| is the URL. See TabInfo.
+    // |text| is the URL. Comes again with the |document| when that is there.
+    // See TabInfo.
+    kAddressAsked,
     kTitleChanged,  // |text| is the title.
   };
   Kind kind = Kind::kSessionOpened;
   std::string session;
   std::string tab;  // Empty for kSessionOpened.
   std::string text;
-  uint64_t period = 0;  // As in SessionEvent.
+  uint64_t period = 0;    // As in SessionEvent.
+  uint64_t document = 0;  // For kAddressAsked, or 0.
 };
 
 using ObserverId = uint64_t;

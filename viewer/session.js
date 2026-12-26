@@ -11,6 +11,7 @@ function newTab(tab) {
     tab,
     title: "",
     url: "", // Last asked for. Links may have led elsewhere since.
+    document: null, // The number of the page that came of it, once it is there.
     cursor: "default", // A CSS name for the mouse pointer.
     crashed: false,
     loadError: null, // Chromium's number.
@@ -30,10 +31,11 @@ function newSession(session, name) {
   };
 }
 
-// An open request for help. |helper| is null until somebody takes it. |isMine|:
-// this connection has.
-function newHelp(reason, askedBy, helper, caller) {
+// An open request for help, with its number. |helper| is null until somebody takes
+// it. |isMine|: this connection has.
+function newHelp({ request, reason, askedBy }, helper, caller) {
   return {
+    request,
     reason,
     askedBy,
     helper,
@@ -49,8 +51,7 @@ export function readSessions({ sessions }, caller) {
     blindfold: known.blindfold,
     help: known.help
       ? newHelp(
-          known.help.reason,
-          known.help.asked_by,
+          { ...known.help, askedBy: known.help.asked_by },
           known.help.helper ?? null,
           caller,
         )
@@ -59,6 +60,7 @@ export function readSessions({ sessions }, caller) {
       ...newTab(tab.tab),
       title: tab.title ?? "",
       url: tab.url ?? "",
+      document: tab.document ?? null,
       cursor: readCursor(tab.cursor ?? "default"),
       crashed: tab.crashed ?? false,
       loadError: tab.load_error ?? null,
@@ -72,7 +74,11 @@ function readCursor(cursor) {
 }
 
 const TAB_CHANGES = {
-  "tab.address": ({ url }) => ({ url, crashed: false, loadError: null }),
+  // Comes when somebody asks for it, and with the |document| when that is there.
+  "tab.address": ({ url, document = null }) =>
+    document === null
+      ? { url, document, crashed: false, loadError: null }
+      : { url, document },
   "tab.title": ({ title }) => ({ title }),
   "tab.cursor": ({ cursor }) => ({ cursor: readCursor(cursor) }),
   "tab.crashed": () => ({ crashed: true }),
@@ -81,19 +87,20 @@ const TAB_CHANGES = {
 };
 
 const SESSION_CHANGES = {
-  "help.asked": (_, { reason, by }) => ({
-    help: newHelp(reason, by, null, null),
+  "help.asked": (_, { request, reason, by }) => ({
+    help: newHelp({ request, reason, askedBy: by }, null, null),
     hasWithdrawn: false,
   }),
   "help.taken": ({ help }, { by }, caller) => ({
-    help: help && newHelp(help.reason, help.askedBy, by, caller),
+    help: help && newHelp(help, by, caller),
   }),
   "help.left": ({ help }) => ({
-    help: help && newHelp(help.reason, help.askedBy, null, null),
+    help: help && newHelp(help, null, null),
   }),
   "help.given-back": () => ({ help: null }),
   "help.withdrawn": () => ({ help: null, hasWithdrawn: true }),
-  "tab.address": () => ({ hasWithdrawn: false }),
+  "tab.address": (_, { document }) =>
+    document === undefined ? { hasWithdrawn: false } : {},
   "blindfold.on": () => ({ blindfold: true }),
   "blindfold.off": () => ({ blindfold: false }),
 };
@@ -144,6 +151,7 @@ export function applyEvent(sessions, name, data, caller) {
 //   problem     why T1000 refuses the connection, or null
 //   isKnown     false until T1000 has told what there is, also after the
 //               connection was lost: the sessions are then those from before
+//   isBehind    events were lost, and T1000 has not told yet what there is now
 //   sessions    a list of |session|, |name|, |blindfold|, |help| and |tabs|, see
 //               newSession(), newHelp() and newTab()
 //   pending     the actions that T1000 has not answered yet, as {method, session}
@@ -167,6 +175,7 @@ export class Sessions {
       connection: connection.state,
       problem: connection.problem,
       isKnown: false,
+      isBehind: false,
       sessions: [],
       pending: [],
       failure: null,
@@ -201,9 +210,12 @@ export class Sessions {
 
   // Also ends the blindfold. T1000 first carries out all input that was sent before.
   // What of it has failed is known by then, and |mayGoOn()| says whether to give back
-  // all the same.
+  // all the same. It is about the request that is open now, not about one that the
+  // agent makes meanwhile.
   giveBack(session, mayGoOn) {
-    return this.#act("help.give-back", session, mayGoOn);
+    const known = this.#state.sessions.find((one) => one.session === session);
+    const request = known?.help?.request;
+    return this.#act("help.give-back", session, mayGoOn, { request });
   }
 
   turnBlindfoldOn(session) {
@@ -223,7 +235,12 @@ export class Sessions {
   #onConnection() {
     const { state, problem } = this.#connection;
     this.#early = null;
-    this.#change({ connection: state, problem, isKnown: false });
+    this.#change({
+      connection: state,
+      problem,
+      isKnown: false,
+      isBehind: false,
+    });
     if (state === "open" && this.#stopListening) {
       this.#ignoreLoss(
         this.#connection.call("events.subscribe", { prefixes: EVENTS }),
@@ -248,7 +265,7 @@ export class Sessions {
     for (const [name, data] of early) {
       sessions = applyEvent(sessions, name, data, caller);
     }
-    this.#change({ sessions, isKnown: true });
+    this.#change({ sessions, isKnown: true, isBehind: false });
   }
 
   // The answer, or null if there is none because the connection has ended. Then
@@ -267,6 +284,7 @@ export class Sessions {
   #onEvent(name, data) {
     if (name === "events.dropped") {
       this.#list();
+      this.#change({ isBehind: true });
       return;
     }
     this.#early?.push([name, data]);
@@ -277,7 +295,7 @@ export class Sessions {
     }
   }
 
-  async #act(method, session, mayGoOn = null) {
+  async #act(method, session, mayGoOn = null, more = {}) {
     const action = { method, session };
     this.#change({ pending: [...this.#state.pending, action], failure: null });
     let failure = null;
@@ -289,7 +307,7 @@ export class Sessions {
         await this.#connection.call("help.status", { session });
       }
       if (!mayGoOn || mayGoOn()) {
-        await this.#connection.call(method, { session });
+        await this.#connection.call(method, { session, ...more });
         isDone = true;
       }
     } catch ({ code, message }) {

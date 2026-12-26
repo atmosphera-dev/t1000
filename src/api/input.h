@@ -54,6 +54,11 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
                                                      const Json& parameters,
                                                      const FindPicture& find);
 
+// Tells a client that |lost| messages for |subscription| came to nothing.
+ApiMessage InputFailed(uint64_t subscription,
+                       const CommandError& error,
+                       int lost);
+
 // Puts the single steps of a person together to what an agent can use: a click,
 // a drag, a text.
 class InputNotes {

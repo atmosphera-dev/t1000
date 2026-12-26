@@ -18,6 +18,15 @@ JournalEvent EventBy(const char* kind, const Caller& caller) {
   return event;
 }
 
+// |request| is its number.
+JournalEvent HelpEvent(const char* kind,
+                       const Caller& caller,
+                       uint64_t request) {
+  JournalEvent event = EventBy(kind, caller);
+  event.details["request"] = std::to_string(request);
+  return event;
+}
+
 // How many entries that a blindfold hides were taken out.
 uint64_t RemoveHidden(std::vector<JournalEntry>& entries) {
   return std::erase_if(entries, [](const JournalEntry& entry) {
@@ -153,8 +162,8 @@ std::optional<SharingError> Sharing::AskForHelp(const Caller& caller,
   request->number = session->help ? session->help->number + 1 : 1;
   request->reason = reason;
   request->asked_by = caller.label;
+  JournalEvent event = HelpEvent("help.asked", caller, request->number);
   session->help = std::move(request);
-  JournalEvent event = EventBy("help.asked", caller);
   event.details["reason"] = reason;
   journals_->Add(handle, std::move(event));
   return std::nullopt;
@@ -179,7 +188,7 @@ std::optional<SharingError> Sharing::TakeHelp(const Caller& caller,
   }
   help.state = HelpState::kTaken;
   help.helper = caller;
-  journals_->Add(handle, EventBy("help.taken", caller));
+  journals_->Add(handle, HelpEvent("help.taken", caller, help.number));
   if (!help.taken_period) {
     help.taken_period = session->period;
     help.taken_entry = journals_->Last(handle);
@@ -191,7 +200,8 @@ std::optional<SharingError> Sharing::TakeHelp(const Caller& caller,
 }
 
 std::optional<SharingError> Sharing::GiveBack(const Caller& caller,
-                                              const std::string& handle) {
+                                              const std::string& handle,
+                                              std::optional<uint64_t> request) {
   if (caller.kind != CallerKind::kPerson) {
     return SharingError::kOnlyPeople;
   }
@@ -202,13 +212,16 @@ std::optional<SharingError> Sharing::GiveBack(const Caller& caller,
   if (!HelpIsOpen(*session)) {
     return SharingError::kNoHelpRequest;
   }
+  if (request && *request != session->help->number) {
+    return SharingError::kOtherRequest;
+  }
   if (session->help->helper != caller) {
     return session->help->helper ? SharingError::kTakenByOther
                                  : SharingError::kNotTaken;
   }
   LiftBlindfold(handle, *session, caller);
   EndHelp(handle, *session, HelpState::kGivenBack,
-          EventBy("help.given-back", caller));
+          HelpEvent("help.given-back", caller, session->help->number));
   return std::nullopt;
 }
 
@@ -225,7 +238,7 @@ std::optional<SharingError> Sharing::WithdrawHelp(const Caller& caller,
     return SharingError::kNoHelpRequest;
   }
   EndHelp(handle, *session, HelpState::kWithdrawn,
-          EventBy("help.withdrawn", caller));
+          HelpEvent("help.withdrawn", caller, session->help->number));
   return std::nullopt;
 }
 
@@ -274,7 +287,7 @@ void Sharing::CallerGone(const Caller& caller) {
     if (help && help->state == HelpState::kTaken && help->helper == caller) {
       help->state = HelpState::kWaiting;
       help->helper.reset();
-      journals_->Add(handle, EventBy("help.left", caller));
+      journals_->Add(handle, HelpEvent("help.left", caller, help->number));
     }
   }
 }

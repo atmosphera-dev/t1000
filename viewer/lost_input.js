@@ -11,6 +11,13 @@ export function describeLostInput({ code, message }) {
         "The page changed at that moment, so your last click or key did not " +
         "count. Look at it again."
       );
+    case "unknown-subscription":
+    case "no-picture":
+    case "closed":
+      return (
+        "The page was not there at that moment, so your last click or key did " +
+        "not count."
+      );
     case "blindfold-changed":
       return (
         "Somebody turned the blindfold on or off, so what you did last did " +

@@ -46,6 +46,9 @@ function makeElement(name, className, ...content) {
   return element;
 }
 
+const HEADING = "Last address the agent asked for";
+const CHANGING = "Changing: not the address of this page";
+
 export class AddressView {
   #element;
   #shown = "[]";
@@ -55,7 +58,12 @@ export class AddressView {
   }
 
   // |lines| are from addressLines() or wholeAddress(). None hide the view.
-  render(lines) {
+  // |isChanging|: the page on the screen may have another address.
+  render(lines, isChanging) {
+    this.#element.querySelector("p").textContent = isChanging
+      ? CHANGING
+      : HEADING;
+    this.#element.classList.toggle("changing", isChanging);
     const shown = JSON.stringify(lines);
     if (shown === this.#shown) {
       return; // Or a selection in it would be lost.
