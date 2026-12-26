@@ -59,6 +59,15 @@ async fn an_agent_opens_a_page() {
     assert_eq!(result, json!({"status": 200, "title": "A page"}));
     let list = agent.result("session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["tabs"][0]["title"], "A page");
+    // Every agent reads this at each start, so it has to be short.
+    assert_eq!(list["sessions"][0]["protected"], true);
+    let opened = agent.result("session_open", json!({})).await;
+    let other = json!({"session": opened["session"]});
+    assert_eq!(
+        opened,
+        json!({"session": opened["session"], "protected": true})
+    );
+    agent.result("session_close", other).await;
 
     let error = agent.error("tab_goto", json!({"tab": tab})).await;
     assert_eq!(
@@ -454,6 +463,10 @@ async fn a_blindfold_hides_what_the_person_does() {
     assert!(!heard.contains(SECRET), "{heard}");
     assert!(!heard.contains("account"), "{heard}");
     assert!(heard.contains("help.given-back"), "{heard}");
+    // The plugin does not hear its own answers, which hold all the others.
+    let again = agent.heard().await;
+    assert!(!again.contains("\"command\":\"person.heard\""), "{again}");
+    assert!(!again.contains("\"result\":{\"heard\""), "{again}");
     t1000.stop().await;
     let log = home.log();
     assert!(log.contains("agents can connect"), "{log}");
@@ -571,6 +584,31 @@ async fn an_agent_buys_something() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_starts_the_server_after_the_page_was_refused() {
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    for round in 0..20 {
+        let port = Pages::free_port().await;
+        let page = json!({"tab": tab, "url": format!("http://127.0.0.1:{port}/")});
+        let refused = agent.error("tab_goto", page.clone()).await;
+        assert!(refused.ends_with("(error: network-error)"), "{refused}");
+        let pages = Pages::start_at(port).await;
+        // About now the browser loads its error page again by itself.
+        tokio::time::sleep(std::time::Duration::from_millis(970 + 3 * round)).await;
+        assert_eq!(page["url"], pages.url("/"));
+        let loaded = agent.call("tab_goto", page).await;
+        let loaded = loaded.structured_content.unwrap();
+        assert_eq!(loaded["title"], "A page", "round {round}: {loaded}");
+    }
+    let in_session = json!({"session": session});
+    agent.result("session_close", in_session).await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn an_agent_downloads_and_uploads() {
     let pages = Pages::start().await;
     let home = Home::new();
@@ -594,9 +632,11 @@ async fn an_agent_downloads_and_uploads() {
     let report = agent.page("download_read", report).await;
     assert_eq!(report, "month,sum\njune,7\n");
 
-    // Alloy counts the page as a new one after a download, so the references
-    // from before are stale.
-    let page = agent.page("page_read", json!({"tab": tab})).await;
+    // The page is still the same one, with its title and its references.
+    let after = agent.page("page_read", json!({"tab": tab})).await;
+    assert!(after.starts_with("Page: \"Files\""), "{after}");
+    let photo = "button \"Your photo";
+    assert_eq!(reference(&after, photo), reference(&page, photo));
     press(&page, "Your photo").await;
     let opened = json!({"tab": tab, "until": "event", "event": "filepicker.opened"});
     let opened = agent.result("wait", opened).await;
@@ -657,5 +697,34 @@ async fn an_agent_decides_about_popups() {
     assert_eq!(agent.page("popup_refuse", refuse).await, "Done.");
     let list = agent.result("session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["tabs"].as_array().unwrap().len(), 2);
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn two_agents_of_one_name_both_hear_the_news() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let one = home.connect_through_stdio("twin", current()).await;
+    let two = home
+        .connect_through_stdio("twin", ClientLifecycleMode::Initialize)
+        .await;
+    let (session, tab) = one.open_tab().await;
+    let look = json!({"session": session});
+    for agent in [&one, &two] {
+        agent.result("help_status", look.clone()).await;
+    }
+    let files = json!({"tab": tab, "url": pages.url("/files"), "read": true});
+    let page = one.page("tab_goto", files).await;
+    let link = reference(&page, "Download the report");
+    let press = json!({"tab": tab, "ref": link, "action": "press"});
+    one.result("page_act", press).await;
+    let ended = json!({"tab": tab, "until": "event", "event": "download.ended"});
+    one.result("wait", ended).await;
+    let news = two.result("help_status", look).await["events"].to_string();
+    for event in ["page.loaded", "download.started", "download.ended"] {
+        assert!(news.contains(event), "{news}");
+    }
     t1000.stop().await;
 }

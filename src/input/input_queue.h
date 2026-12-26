@@ -117,8 +117,8 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
 
   // From now on nothing gets through of the callers for whom |excluded| is
   // true. What they are doing or waiting for ends at once with an error, and
-  // what they hold is released before anything else happens. Null lets all in
-  // again.
+  // what they hold is released before any other operation begins. One of
+  // another caller that is already running ends first. Null lets all in again.
   void Exclude(std::function<bool(const std::string& caller)> excluded);
 
   // News:

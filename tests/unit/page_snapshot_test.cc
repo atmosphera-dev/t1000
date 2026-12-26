@@ -528,20 +528,15 @@ TEST_F(SnapshotTest, NoDeeperThanAsked) {
         Named("button", "Save")});
   options_.max_depth = 1;
   EXPECT_EQ(Body(),
-            "- list\n"
-            "- button \"Save\" [ref=e1]\n"
-            "\n"
-            "4 lines nested deeper left out. Raise max_depth, or take a "
-            "snapshot of one element by passing its reference as root.\n");
+            "- list\n- button \"Save\" [ref=e1]\n\n4 lines nested deeper left "
+            "out. Read the page with a larger \"depth\", or one element with "
+            "its reference as \"ref\".\n");
   options_.max_depth = 2;
-  EXPECT_EQ(Body(),
-            "- list\n"
-            "  - listitem\n"
-            "  - listitem: c\n"
-            "- button \"Save\" [ref=e1]\n"
-            "\n"
-            "2 lines nested deeper left out. Raise max_depth, or take a "
-            "snapshot of one element by passing its reference as root.\n");
+  EXPECT_EQ(
+      Body(),
+      "- list\n  - listitem\n  - listitem: c\n- button \"Save\" [ref=e1]\n\n2 "
+      "lines nested deeper left out. Read the page with a larger \"depth\", or "
+      "one element with its reference as \"ref\".\n");
   options_.max_depth = 3;
   EXPECT_NE(Body().find("- link \"b\""), std::string::npos);
 }
@@ -551,11 +546,9 @@ TEST_F(SnapshotTest, NoLongerThanAsked) {
         New("button", "4")});
   options_.max_characters = 48;
   EXPECT_EQ(Body(),
-            "- button \"One\" [ref=e1]\n"
-            "- button \"Two\" [ref=e2]\n"
-            "\n"
-            "2 lines cut here. Raise max_characters, or take a snapshot of one "
-            "element by passing its reference as root.\n");
+            "- button \"One\" [ref=e1]\n- button \"Two\" [ref=e2]\n\n2 lines "
+            "cut here. Read the page with a larger \"characters\", or one "
+            "element with its reference as \"ref\".\n");
   options_.max_characters = 1000;
   EXPECT_EQ(Body(),
             "- button \"One\" [ref=e1]\n"
@@ -568,8 +561,8 @@ TEST_F(SnapshotTest, CountsTheEndOfALineToo) {
   Load({New("button", "One"), Text(std::string(500, 'x'))});
   const std::string button = "- button \"One\" [ref=e1]\n";
   const std::string cut =
-      " cut here. Raise max_characters, or take a snapshot of one element by "
-      "passing its reference as root.\n";
+      " cut here. Read the page with a larger \"characters\", or one element "
+      "with its reference as \"ref\".\n";
   options_.max_characters = button.size() - 1;
   EXPECT_EQ(Body(), "\n2 lines" + cut);
   options_.max_characters = button.size();
@@ -581,10 +574,9 @@ TEST_F(SnapshotTest, CountsTheEndOfALineToo) {
 TEST_F(SnapshotTest, CutsALongTextInside) {
   options_.max_characters = 12;
   EXPECT_EQ(BodyOf({Text("\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5")}),
-            "- text: \u05d0\u05d1\u05d2\u05d3...\n"
-            "\n"
-            "1 line cut here. Raise max_characters, or take a snapshot of one "
-            "element by passing its reference as root.\n");
+            "- text: \u05d0\u05d1\u05d2\u05d3...\n\n1 line cut here. Read the "
+            "page with a larger \"characters\", or one element with its "
+            "reference as \"ref\".\n");
 }
 
 TEST_F(SnapshotTest, CutsLongNamesUnlessAskedForThem) {
@@ -592,11 +584,9 @@ TEST_F(SnapshotTest, CutsLongNamesUnlessAskedForThem) {
   Load({New("button", name), New("button", "Save")});
   EXPECT_EQ(Body(),
             "- button \"" + std::string(300, 'n') +
-                "...\" [ref=e1] [+10 characters]\n"
-                "- button \"Save\" [ref=e2]\n"
-                "\n"
-                "Long names or values are cut. Take a snapshot of the element "
-                "to see all of it, by passing its reference as root.\n");
+                "...\" [ref=e1] [+10 characters]\n- button \"Save\" "
+                "[ref=e2]\n\nLong names or values are cut. Read the element "
+                "with its reference as \"ref\" to see all of it.\n");
   EXPECT_EQ(Body("e1"), "- button \"" + name + "\" [ref=e1]\n");
 }
 
