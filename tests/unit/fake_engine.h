@@ -111,8 +111,8 @@ class FakeEngineSession final : public EngineSession {
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
   void StartSound(EngineViewId) override { calls.push_back("start sound"); }
 
-  // The latest tools of the view break, or it closes.
-  void CloseTools(EngineViewId view) {
+  // Also when they break, or the view closes.
+  void CloseTools(EngineViewId view) override {
     open_tools.erase(view);
     tools.at(view).back()->OnToolsClosed();
   }

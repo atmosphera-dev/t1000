@@ -283,17 +283,19 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
       result.tells = TellsOfLoad(navigation.load);
       return reply(result);
     }
-    ReadSettledPage(services, tab,
-                    [navigation, reply](const ReadPageResult& page) {
-                      CommandResult result = DescribePage(page);
-                      // An error says nothing about the load.
-                      if (!result.error) {
-                        // The text starts with the title.
-                        result.value["status"] = navigation.status;
-                        result.tells = TellsOfLoad(navigation.load);
-                      }
-                      reply(result);
-                    });
+    ReadSettledPage(
+        services, tab,
+        [navigation, reply](const ReadPageResult& page) {
+          CommandResult result = DescribePage(page);
+          // An error says nothing about the load, and the text of another page
+          // has another status. The text starts with the title.
+          if (!result.error && !page.is_another) {
+            result.value["status"] = navigation.status;
+            result.tells = TellsOfLoad(navigation.load);
+          }
+          reply(result);
+        },
+        navigation.document);
   };
 }
 

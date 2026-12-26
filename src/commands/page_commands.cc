@@ -236,11 +236,15 @@ void WithArea(const SessionServices& services,
 
 void ReadSettledPage(const SessionServices& services,
                      const std::string& tab,
-                     std::function<void(const ReadPageResult&)> done) {
-  WhenPageSettled(services.core, services.manager, tab, {},
-                  [manager = services.manager, tab, done = std::move(done)] {
-                    manager->ReadPage(tab, {}, done);
-                  });
+                     std::function<void(const ReadPageResult&)> done,
+                     uint64_t document) {
+  ReadPageOptions options;
+  options.document = document;
+  WhenPageSettled(
+      services.core, services.manager, tab, {},
+      [manager = services.manager, tab, options, done = std::move(done)] {
+        manager->ReadPage(tab, options, done);
+      });
 }
 
 ReadPageOptions PageOptionsFrom(const Json& parameters) {
