@@ -53,6 +53,7 @@ add_executable(t1000_core_tests
   unit/byte_store_test.cc
   unit/compose_test.cc
   unit/config_test.cc
+  unit/crash_reports_test.cc
   unit/crop_test.cc
   unit/delivery_queue_test.cc
   unit/downloads_test.cc
@@ -112,6 +113,8 @@ add_executable(t1000_core_tests
   unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
+  unit/tools_channel_test.cc
+  unit/tools_inbox_test.cc
   unit/utf8_test.cc
   unit/view_geometry_test.cc
   unit/wait_commands_test.cc

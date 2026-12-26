@@ -81,6 +81,14 @@ class FakeEngineSession final : public EngineSession {
   void AnnounceClipboardChange() override {
     calls.push_back("clipboard changed");
   }
+  void OpenTools(EngineViewId view,
+                 std::shared_ptr<EngineToolsReceiver> receiver) override {
+    tools[view].push_back(std::move(receiver));
+  }
+  bool SendToTools(EngineViewId view, const std::string& message) override {
+    tools_commands[view].push_back(message);
+    return true;
+  }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
   void DescribeAgain(EngineViewId view) override {
     calls.push_back("describe again");
@@ -118,6 +126,11 @@ class FakeEngineSession final : public EngineSession {
   std::vector<std::pair<EngineViewId, uint64_t>> catch_ups;
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
+  // For each view, those that were opened one after the other, and all that was
+  // sent to them.
+  std::map<EngineViewId, std::vector<std::shared_ptr<EngineToolsReceiver>>>
+      tools;
+  std::map<EngineViewId, std::vector<std::string>> tools_commands;
 
  private:
   uint64_t Ask(EngineViewId view, const std::string& call) {

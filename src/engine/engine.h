@@ -98,6 +98,18 @@ class EngineViewStream {
   virtual void OnSound(const SoundInfo&, const SampleReader&) {}
 };
 
+// Takes what the developer tools of one view say. Called on a thread of the
+// engine's, one call at a time, in the order things happened.
+class EngineToolsReceiver {
+ public:
+  virtual ~EngineToolsReceiver() = default;
+
+  // A message of the DevTools protocol: an answer or an event, as JSON.
+  virtual void OnToolsMessage(std::string_view message) = 0;
+  // The last call: the view has closed, or the engine cannot go on with this.
+  virtual void OnToolsClosed() = 0;
+};
+
 // The events of one session. OnClosed() is the last one, after everything the
 // session owned is gone.
 class EngineSessionEvents {
@@ -226,6 +238,15 @@ class EngineSession {
                              const Input& input) = 0;
   // Tells the pages of all views that the clipboard has changed.
   virtual void AnnounceClipboardChange() = 0;
+
+  // Connects |receiver| with the developer tools of a view, which may still be
+  // starting. A page can hardly tell. Once it is closed, this works again.
+  virtual void OpenTools(EngineViewId view,
+                         std::shared_ptr<EngineToolsReceiver> receiver) = 0;
+  // |message| is a command of the DevTools protocol, as JSON. The engine
+  // answers those it does not allow with an error. False if the tools are not
+  // open. Without a page, commands wait for one.
+  virtual bool SendToTools(EngineViewId view, const std::string& message) = 0;
 
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
