@@ -12,6 +12,7 @@ const TAB = {
   title: "",
   url: "",
   asked: false,
+  document: null,
   cursor: "default",
   crashed: false,
   loadError: null,
@@ -25,10 +26,20 @@ const SESSION = {
   tabs: [],
 };
 const HELP = {
+  request: 4,
   reason: "Log in.",
   askedBy: "agent #1",
   helper: null,
   isMine: false,
+};
+
+// As T1000 tells of it.
+const TAKEN = {
+  state: "taken",
+  request: 4,
+  reason: "Log in.",
+  asked_by: "agent #1",
+  helper: ME,
 };
 
 // |events| are [name, data] without the session.
@@ -75,13 +86,26 @@ async function followed(more) {
 }
 
 test("reads the list", () => {
-  const help = { state: "taken", reason: "Log in.", asked_by: "agent #1" };
+  const help = {
+    state: "taken",
+    request: 4,
+    reason: "Log in.",
+    asked_by: "agent #1",
+  };
   const read = (helper) =>
     readSessions(
       listed({
         blindfold: true,
         help: { ...help, ...helper },
-        tabs: [{ tab: "t", title: "Shop", url: "http://a/", asked: true }],
+        tabs: [
+          {
+            tab: "t",
+            title: "Shop",
+            url: "http://a/",
+            asked: true,
+            document: 7,
+          },
+        ],
       }),
       ME,
     );
@@ -90,7 +114,9 @@ test("reads the list", () => {
       ...SESSION,
       blindfold: true,
       help: HELP,
-      tabs: [{ ...TAB, title: "Shop", url: "http://a/", asked: true }],
+      tabs: [
+        { ...TAB, title: "Shop", url: "http://a/", asked: true, document: 7 },
+      ],
     },
   ]);
   assert.deepEqual(read({ helper: ME })[0].help, {
@@ -183,10 +209,23 @@ test("knows whether a tab is where somebody asked for", () => {
   assert.equal(tab(off, crashed, before).crashed, true);
   assert.equal(tab(off, failed, off).loadError, null);
   assert.equal(tab(off, crashed, off).crashed, false);
+  // With a page there, it is no news that somebody asks.
+  const there = [off[0], { ...off[1], document: 7 }];
+  assert.deepEqual(tab(off, failed, there), {
+    ...TAB,
+    url: "http://off/",
+    asked: true,
+    document: 7,
+    loadError: -105,
+  });
+  assert.equal(tab(there, before).document, null);
 });
 
 test("follows a request for help", () => {
-  const asked = ["help.asked", { reason: "Log in.", by: "agent #1" }];
+  const asked = [
+    "help.asked",
+    { request: 4, reason: "Log in.", by: "agent #1" },
+  ];
   const help = (...events) => after([asked, ...events])[0].help;
   assert.deepEqual(help(), HELP);
   const mine = { ...HELP, helper: ME, isMine: true };
@@ -202,7 +241,10 @@ test("follows a request for help", () => {
 });
 
 test("remembers a withdrawn request until the agent goes on", () => {
-  const asked = ["help.asked", { reason: "Log in.", by: "agent #1" }];
+  const asked = [
+    "help.asked",
+    { request: 4, reason: "Log in.", by: "agent #1" },
+  ];
   const has = (...events) => after([asked, ...events])[0].hasWithdrawn;
   const withdrawn = ["help.withdrawn", { by: "agent #1" }];
   assert.equal(has(), false);
@@ -211,6 +253,11 @@ test("remembers a withdrawn request until the agent goes on", () => {
   const address = (asked) => ["tab.address", { tab: "t", url: "", asked }];
   assert.equal(has(withdrawn, address(true)), false);
   assert.equal(has(withdrawn, address(false)), true, "that was a link");
+  const there = [
+    "tab.address",
+    { tab: "t", url: "", asked: true, document: 7 },
+  ];
+  assert.equal(has(withdrawn, there), true, "asked for before that");
   assert.equal(has(["help.given-back", { by: ME }]), false);
 });
 
@@ -284,12 +331,18 @@ test("asks again after events were dropped", async () => {
   const { connection, sessions } = await followed();
   connection.tell("event", "events.dropped", { count: 3 });
   assert.deepEqual(connection.takeSent(), [["session.list", undefined]]);
+  assert.equal(sessions.state.isBehind, true);
   // What it knows still counts until then.
   connection.tell("event", "blindfold.on", { session: "s", by: ME });
   assert.equal(sessions.state.sessions[0].blindfold, true);
   await connection.answer("session.list", listed({ name: "late" }));
   const [session] = sessions.state.sessions;
   assert.deepEqual([session.name, session.blindfold], ["late", true]);
+  assert.equal(sessions.state.isBehind, false);
+  // Nor is it behind on another connection, which asks for all of it.
+  connection.tell("event", "events.dropped", { count: 3 });
+  await connection.change("lost");
+  assert.equal(sessions.state.isBehind, false);
 });
 
 test("keeps what it knew while the connection is lost", async () => {
@@ -320,9 +373,12 @@ test("passes on what a person does about help", async () => {
     turnBlindfoldOff: "blindfold.off",
   };
   for (const [name, method] of Object.entries(actions)) {
-    const { connection, sessions, states } = await followed();
+    const { connection, sessions, states } = await followed({ help: TAKEN });
     const done = sessions[name]("s");
-    assert.deepEqual(connection.takeSent(), [[method, { session: "s" }]]);
+    const more = name === "giveBack" ? { request: 4 } : {};
+    assert.deepEqual(connection.takeSent(), [
+      [method, { session: "s", ...more }],
+    ]);
     assert.deepEqual(states.at(-1).pending, [{ method, session: "s" }]);
     await connection.answer(method);
     assert.equal(await done, true);
@@ -336,7 +392,8 @@ test("waits for all input before it lets agents see", async () => {
     ["giveBack", "help.give-back"],
     ["turnBlindfoldOff", "blindfold.off"],
   ]) {
-    const { connection, sessions } = await followed();
+    const { connection, sessions } = await followed({ help: TAKEN });
+    const more = name === "giveBack" ? { request: 4 } : {};
     let isFine = true;
     const done = sessions[name]("s", () => isFine);
     assert.deepEqual(connection.takeSent(), [
@@ -344,7 +401,9 @@ test("waits for all input before it lets agents see", async () => {
     ]);
     assert.deepEqual(sessions.state.pending, [{ method, session: "s" }]);
     await connection.answer("help.status");
-    assert.deepEqual(connection.takeSent(), [[method, { session: "s" }]]);
+    assert.deepEqual(connection.takeSent(), [
+      [method, { session: "s", ...more }],
+    ]);
     await connection.answer(method);
     assert.equal(await done, true);
 
@@ -359,6 +418,20 @@ test("waits for all input before it lets agents see", async () => {
     assert.deepEqual(sessions.state.pending, []);
     assert.equal(sessions.state.failure, null);
   }
+});
+
+test("gives back the request that was open when the person said so", async () => {
+  const { connection, sessions } = await followed({ help: TAKEN });
+  sessions.giveBack("s", () => true);
+  const by = "agent #1";
+  connection.tell("event", "help.withdrawn", { session: "s", by });
+  const asked = { session: "s", by, reason: "Again.", request: 5 };
+  connection.tell("event", "help.asked", asked);
+  connection.takeSent();
+  await connection.answer("help.status");
+  assert.deepEqual(connection.takeSent(), [
+    ["help.give-back", { session: "s", request: 4 }],
+  ]);
 });
 
 test("says why an action failed, until the next one", async () => {
@@ -379,6 +452,7 @@ test("says why an action failed, until the next one", async () => {
 test("hears nothing after it has stopped", async () => {
   const { connection, sessions, states } = await followed();
   connection.tell("event", "events.dropped", { count: 1 });
+  states.length = 0;
   sessions.stop();
   await connection.answer("session.list", { sessions: [] });
   await connection.change("lost");

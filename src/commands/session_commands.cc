@@ -64,8 +64,11 @@ void AddWhetherProtected(const ProtectionReached& protection,
 }
 
 // What a viewer that comes later has missed. Agents hear of it when it happens,
-// and have no use for the cursor.
+// and have no use for the cursor. They never get the document, see TabInfo.
 void AddForViewers(const TabInfo& tab, Json& described) {
+  if (tab.document != 0) {
+    described["document"] = tab.document;
+  }
   if (!tab.cursor.empty()) {
     described["cursor"] = tab.cursor;
   }
@@ -605,7 +608,8 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                        tab.asked_url_is_private;
         if (is_person) {
           AddForViewers(tab, described);
-          has_private |= tab.cursor_is_private || tab.trouble_is_private;
+          has_private |= tab.cursor_is_private || tab.trouble_is_private ||
+                         tab.document != 0;
         }
       }
       tabs.push_back(std::move(described));
@@ -711,6 +715,7 @@ void ForwardNews(SessionManager& manager,
             event.name = "tab.opened";
             return events->Emit(event);
           case SessionNews::Kind::kAddressChanged:
+          case SessionNews::Kind::kDocumentFound:
             event.name = "tab.address";
             event.data["url"] = news.text;
             event.data["asked"] = news.asked;
@@ -725,7 +730,18 @@ void ForwardNews(SessionManager& manager,
             sharing->Period(news.session) != news.period) {
           event.readers = EventReaders::kPeople;
         }
-        events->Emit(event);
+        if (news.document == 0) {
+          return events->Emit(event);
+        }
+        Event for_people = event;
+        for_people.data["document"] = news.document;
+        for_people.readers = EventReaders::kPeople;
+        events->Emit(for_people);
+        if (event.readers == EventReaders::kAll &&
+            news.kind != SessionNews::Kind::kDocumentFound) {
+          event.readers = EventReaders::kOthers;
+          events->Emit(event);
+        }
       });
 }
 

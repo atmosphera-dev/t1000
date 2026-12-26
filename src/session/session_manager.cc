@@ -16,6 +16,7 @@
 #include "page/scrolling.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
+#include "session/address_document.h"
 #include "session/crash_reports.h"
 #include "session/ids.h"
 #include "session/private_history.h"
@@ -142,7 +143,9 @@ struct Tab {
   // The request for it has ended. If it has worked, the engine tells in a
   // moment where the tab is now.
   bool asked_is_over = false;
+  AddressDocument address_document;
   uint64_t announced_url_period = 0;  // Of the address told last.
+  uint64_t announced_document = 0;
   std::vector<std::pair<NavigationDone, NavigationResult>> loads;  // For then.
   std::optional<TaskQueue::TaskId> loads_timer;
   std::string cursor;
@@ -445,6 +448,7 @@ class SessionManager::State final : public SessionActions,
     tab->asked_url = url;
     tab->asked_url_period = PeriodOf(session->handle);
     tab->asked_is_over = false;
+    tab->address_document.Ask();
     tab->trouble = Trouble();
     AnnounceAddress(*session, *tab);
   }
@@ -926,6 +930,8 @@ class SessionManager::State final : public SessionActions,
                         const std::string& title) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         tab.title_document = document;
+        tab.address_document.Found(document);
+        state.AnnounceDocument(session, tab);
         // Agents have not heard of one from under a blindfold, so it is news
         // for them when it comes again.
         const uint64_t before =
@@ -945,6 +951,8 @@ class SessionManager::State final : public SessionActions,
     void OnNavigationState(EngineViewId view,
                            const NavigationState& navigation) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        const bool elsewhere = navigation.url != tab.url;
+        tab.address_document.Move(elsewhere, navigation.is_loading);
         state.NavigationTold(session, tab, navigation);
       });
     }
@@ -1425,6 +1433,7 @@ class SessionManager::State final : public SessionActions,
     return true;
   }
 
+  // The engine has told this, or has nothing newer to tell for now.
   void NavigationTold(Session& session,
                       Tab& tab,
                       const NavigationState& navigation) {
@@ -1451,6 +1460,7 @@ class SessionManager::State final : public SessionActions,
     if ((has_gone || was_asked) && tab.asked_url.empty()) {
       AnnounceAddress(session, tab);
     }
+    AnnounceDocument(session, tab);
     tab.asked_is_over = false;
     LookAtStops(tab);
     ReportLoads(tab);
@@ -1475,12 +1485,32 @@ class SessionManager::State final : public SessionActions,
                    [view = tab.view](State& state, Session& late) {
                      const auto found = late.tabs.find(view);
                      if (found != late.tabs.end()) {
-                       // It has nothing new to tell, or is late.
+                       // It has nothing new to tell, or is late. So this says
+                       // nothing about the page, see AddressDocument.
                        const NavigationState same = found->second.navigation;
                        state.NavigationTold(late, found->second, same);
                        found->second.navigation_is_behind = true;
                      }
                    });
+  }
+
+  // The number of the page at the address that AnnounceAddress() tells, or 0.
+  static uint64_t DocumentOf(const Tab& tab) {
+    if (tab.asked_url.empty()) {
+      return tab.url.empty() ? 0 : tab.address_document.Current();
+    }
+    return IsSameAddress(tab.asked_url, tab.url)
+               ? tab.address_document.SinceAsked()
+               : 0;
+  }
+
+  // If it is known now, and nobody has been told.
+  void AnnounceDocument(const Session& session, Tab& tab) {
+    const uint64_t document = DocumentOf(tab);
+    if (tab.state == LifeState::kOpen && document != 0 &&
+        document != tab.announced_document) {
+      TellAddress(SessionNews::Kind::kDocumentFound, session, tab);
+    }
   }
 
   // The one that a person would see now.
@@ -1490,12 +1520,17 @@ class SessionManager::State final : public SessionActions,
       return;
     }
     tab.announced_url_period = asked ? tab.asked_url_period : tab.url_period;
+    TellAddress(SessionNews::Kind::kAddressChanged, session, tab);
+  }
+
+  void TellAddress(SessionNews::Kind kind, const Session& session, Tab& tab) {
+    const bool asked = !tab.asked_url.empty();
+    tab.announced_document = DocumentOf(tab);
     AnnounceNews(
-        SessionNews::Kind::kAddressChanged, session, tab.handle,
-        asked ? tab.asked_url : tab.url,
+        kind, session, tab.handle, asked ? tab.asked_url : tab.url,
         PeriodToTell({tab.announced_url_period, tab.announced_url_period},
                      PeriodOf(session.handle)),
-        asked);
+        asked, tab.announced_document);
   }
 
   // Whether the tab still loads what |stop| was meant for. A request that came
@@ -1534,12 +1569,17 @@ class SessionManager::State final : public SessionActions,
     tab.navigation_is_behind = true;
     bool wakes_readers = false;
     if (status == kNavigationAborted) {
+      tab.address_document.GoOnAs(document);
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
       wakes_readers = document != 0;
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
     }
+    if (status != kNavigationAborted && status != kNavigationCrashed) {
+      tab.address_document.Found(document);
+    }
+    AnnounceDocument(session, tab);
     const bool is_latest =
         request >= tab.latest_request || tab.requests.empty();
     if (is_latest && tab.tells_navigation &&
@@ -2595,8 +2635,9 @@ class SessionManager::State final : public SessionActions,
                     const std::string& tab,
                     const std::string& text,
                     uint64_t period,
-                    bool asked = false) {
-    SessionNews news{kind, session.handle, tab, text, asked, period};
+                    bool asked = false,
+                    uint64_t document = 0) {
+    SessionNews news{kind, session.handle, tab, text, asked, period, document};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->news_observers_) {
@@ -2665,8 +2706,9 @@ class SessionManager::State final : public SessionActions,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
            tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
-           tab.cursor, IsBlindfolded(tab.cursor_period), tab.trouble.crashed,
-           tab.trouble.load_error, IsPrivate(tab.trouble)});
+           DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
+           tab.trouble.crashed, tab.trouble.load_error,
+           IsPrivate(tab.trouble)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
