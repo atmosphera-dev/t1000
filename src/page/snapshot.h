@@ -18,7 +18,8 @@ struct SnapshotOptions {
   // Leaves out what is nested deeper. 1 is just the outermost elements, 0 means
   // no limit.
   size_t max_depth = 0;
-  // Of everything below the header.
+  // Of everything below the header, but for our hints at the end, which say
+  // what is cut.
   size_t max_characters = 30000;
 };
 
@@ -45,7 +46,8 @@ struct SnapshotHeader {
 // starts with a dash; the others are ours.
 //
 // Elements that are told get a reference from |refs| if one can act on them or
-// scroll them, and so do headings and landmarks.
+// scroll them, and so do headings and landmarks, and those whose name or value
+// is cut, since the whole of it takes a snapshot of the element.
 std::string DescribePage(const PageTree& tree,
                          const NodePlace& root,
                          const SnapshotHeader& header,

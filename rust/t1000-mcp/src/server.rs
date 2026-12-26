@@ -318,7 +318,7 @@ fn caller_of(context: &RequestContext<RoleServer>, clients: &Clients) -> Caller 
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "mcp-client".to_owned());
     Caller {
-        label: clients.label(name, headers),
+        label: clients.label(&name, headers),
         kind: CallerKind::Agent,
     }
 }

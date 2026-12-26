@@ -20,6 +20,7 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/websocket.hpp>
 
+#include "api/adopt.h"
 #include "api/protocol.h"
 #include "api/viewer_files.h"
 
@@ -370,7 +371,8 @@ std::shared_ptr<ApiConnection> ServeWebClient(
       getpeername(client.get(), reinterpret_cast<sockaddr*>(&peer), &size) ==
           0 &&
       peer.ss_family == AF_INET6;
-  tcp::socket socket(io, is_v6 ? tcp::v6() : tcp::v4(), client.Release());
+  tcp::socket socket =
+      Adopt<tcp::socket>(io, is_v6 ? tcp::v6() : tcp::v4(), std::move(client));
   const auto carrier = std::make_shared<WebClient>(
       io, std::move(socket), std::move(access), limits, host);
   carrier->Start();

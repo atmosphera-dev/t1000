@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <string>
 #include <thread>
 #include <utility>
@@ -167,10 +168,18 @@ class ApiServer::State final : private ApiHost {
     return "";
   }
 
-  void Listen(UniqueFd socket, Listener::OnClient on_client) {
-    listeners_.push_back(std::make_unique<Listener>(
-        loop_->io, std::move(socket), std::move(on_client),
-        [this] { return CutOldestStranger(); }));
+  // |serve| may throw. That ends the one client, never the thread.
+  void Listen(UniqueFd socket, Listener::OnClient serve) {
+    const auto on_client = [this, serve = std::move(serve)](UniqueFd client) {
+      try {
+        serve(std::move(client));
+      } catch (const std::exception& problem) {
+        Log("could not serve a client: " + std::string(problem.what()));
+      }
+    };
+    listeners_.push_back(
+        std::make_unique<Listener>(loop_->io, std::move(socket), on_client,
+                                   [this] { return CutOldestStranger(); }));
   }
 
   size_t CountStrangers() {

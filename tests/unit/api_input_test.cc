@@ -837,7 +837,7 @@ TEST_F(LiveInputTest, WhatWasSentBeforeTheEndStillArrives) {
   Key("down", "A", "KeyA");
   Do(ann_, "pictures.unsubscribe", {{"subscription", id_}});
   EXPECT_EQ(Sent(), (Lines{"key down 16 S", "key down 65 S", "char 65 S",
-                           "key up 65", "key up 16"}));
+                           "key up 65 S", "key up 16"}));
 }
 
 TEST_F(LiveInputTest, AClickIsForThePageThatThePersonSaw) {

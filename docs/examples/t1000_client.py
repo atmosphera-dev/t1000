@@ -23,13 +23,19 @@ class T1000Error(Exception):
         self.details = error["data"].get("details")
 
 
+def runtime_directory(environment):
+    """Where T1000 has its socket. A path that is not absolute does not count."""
+    path = environment.get("XDG_RUNTIME_DIR", "")
+    return path if os.path.isabs(path) else f"/run/user/{os.getuid()}"
+
+
 class LocalSocket:
     """Carries messages over T1000's Unix socket."""
 
     def __init__(self, path=None):
-        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.socket.connect(path or os.path.join(runtime, "t1000", "api.sock"))
+        self.socket.connect(path or os.path.join(runtime_directory(os.environ),
+                                                 "t1000", "api.sock"))
         self.buffer = b""
         self.files = []  # Descriptors that came along, the oldest first.
 

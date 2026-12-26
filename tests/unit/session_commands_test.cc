@@ -119,6 +119,19 @@ TEST_F(SessionCommandsTest, SaysWhyASessionIsNotProtected) {
   EXPECT_EQ(list[0]["why_unprotected"], opened_["why_unprotected"]);
 }
 
+TEST_F(SessionCommandsTest, SaysThatASessionClosesForLackOfProtection) {
+  Call("session.open");
+  engine->sessions[0]->accepts = false;
+  Engine(0).OnPrepared({"unavailable", "", "", "", ""}, {});
+  Run();
+  const Json list = Call("session.list").value()["sessions"];
+  ASSERT_EQ(list.size(), 1u);
+  EXPECT_EQ(list[0]["state"], "closing");
+  EXPECT_EQ(list[0]["protected"], false);
+  EXPECT_EQ(list[0]["why_unprotected"],
+            "This machine cannot protect it, so it is closing.");
+}
+
 TEST_F(SessionCommandsTest, TellsTheProtectionInFullWhenAsked) {
   const std::string session = OpenSession();
   EXPECT_EQ(Call("session.protection", {{"session", session}}).value(),

@@ -23,6 +23,11 @@ message(STATUS "using ${T1000_ALLOY_SDK}")
 add_custom_target(program)
 t1000_use_runtime_layout(program)
 """
+# With a real program, whose place it writes down for each configuration.
+PROGRAM_PROJECT = PROJECT.replace("NONE", "C").replace(
+    "add_custom_target(program)", "add_executable(program main.c)") + """
+file(GENERATE OUTPUT place-$<CONFIG>.txt CONTENT "$<TARGET_FILE:program>")
+"""
 
 
 # The same for every stand-in SDK, as in archives made with fixed file dates.
@@ -139,6 +144,59 @@ class AlloySdkTest(CMakeTest):
         os.utime(template, (later, later))
         self.build()
         self.assertEqual(staged.read_text(), "B")
+
+    def staged_files(self):
+        dist = self.work / "build/dist"
+        return {str(path.relative_to(dist)): path.read_text()
+                for path in dist.rglob("*") if path.is_file()}
+
+    def test_a_build_stages_whatever_changed_in_an_own_sdk(self):
+        write_sdk(self.other)
+        self.assertEqual(self.configure(f"-DALLOY_SDK_DIR={self.other}")[0], 0)
+        self.build()
+        staged = self.staged_files()
+
+        pack = self.other / "Resources/locales/en.pak"
+        pack.write_text("B")
+        later = pack.stat().st_mtime + 1  # As above.
+        os.utime(pack, (later, later))
+        self.build()
+        staged["Resources/locales/en.pak"] = "B"
+        self.assertEqual(self.staged_files(), staged)
+
+        # One with an old date, as archives have it.
+        added = self.other / "Resources/locales/de.pak"
+        added.write_text("A")
+        os.utime(added, (FILE_TIME, FILE_TIME))
+        self.build()
+        staged["Resources/locales/de.pak"] = "A"
+        self.assertEqual(self.staged_files(), staged)
+
+        added.unlink()
+        self.build()
+        del staged["Resources/locales/de.pak"]
+        self.assertEqual(self.staged_files(), staged)
+
+    def test_a_build_without_a_change_stages_nothing(self):
+        write_sdk(self.other)
+        self.assertEqual(self.configure(f"-DALLOY_SDK_DIR={self.other}")[0], 0)
+        self.build()
+        staged = self.work / "build/dist/lib/libcef.so"
+        staged.write_text("not copied again")
+        self.build()
+        self.assertEqual(staged.read_text(), "not copied again")
+
+    def test_a_program_is_beside_the_runtime_in_every_configuration(self):
+        write_sdk(self.default, archive=PIN["sha256"])
+        (self.project / "CMakeLists.txt").write_text(PROGRAM_PROJECT)
+        (self.project / "main.c").write_text("int main(void) { return 0; }\n")
+        build = self.work / "build"
+        code, _ = self.cmake("-S", self.project, "-B", build,
+                             "-G", "Ninja Multi-Config")
+        self.assertEqual(code, 0)
+        for configuration in ("Debug", "Release"):
+            place = (build / f"place-{configuration}.txt").read_text()
+            self.assertEqual(place, str(build / "dist/lib/program"))
 
 
 class StageAlloyRuntimeTest(CMakeTest):

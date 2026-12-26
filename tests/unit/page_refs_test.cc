@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "page/snapshot.h"
 #include "page_builder.h"
 
 namespace t1000 {
@@ -210,6 +211,54 @@ TEST_F(ElementRefsTest, SeesAnotherTextInsideAsAChange) {
   // Naming it is not telling anybody about it.
   EXPECT_EQ(refs_.RefFor(tree_, tree_.Find("main", 2)), ref);
   EXPECT_TRUE(refs_.Resolve(tree_, ref).changed);
+}
+
+// What the line of a snapshot tells and what counts as a change agree.
+TEST_F(ElementRefsTest, SeesWhatIsToldOnTheLineOfAControlAsAChange) {
+  const auto button = [](Element inside) {
+    return MakeFrame("main",
+                     Make(1, "rootWebArea", "",
+                          {Make(2, "button", "Buy", {std::move(inside)})}));
+  };
+  const auto text = [](const std::string& role) {
+    return [role](const std::string& words) {
+      return Make(3, role, "", {Make(4, "staticText", words)});
+    };
+  };
+  const auto name = [](const std::string& role) {
+    return [role](const std::string& words) { return Make(3, role, words); };
+  };
+  uint64_t sequence = 2;
+  for (const std::function<Element(const std::string&)>& inside :
+       {std::function<Element(const std::string&)>(text("genericContainer")),
+        {text("heading")},
+        {text("list")},
+        {name("image")},
+        {name("heading")}}) {
+    Send(WholePage(sequence++, {button(inside("10 USD"))}));
+    const std::string ref = RefFor(2);
+    const std::string before =
+        DescribeElement(tree_, tree_.Find("main", 2), refs_);
+    EXPECT_NE(before.find("10 USD"), std::string::npos) << before;
+    Send(WholePage(sequence++, {button(inside("10 USD"))}));
+    EXPECT_FALSE(refs_.Resolve(tree_, ref).changed) << before;
+    Send(WholePage(sequence++, {button(inside("20 USD"))}));
+    EXPECT_TRUE(refs_.Resolve(tree_, ref).changed) << before;
+  }
+}
+
+TEST_F(ElementRefsTest, AControlInsideOfAnotherIsNoChangeOfThat) {
+  const auto page = [](const std::string& words) {
+    return MakeFrame("main",
+                     Make(1, "rootWebArea", "",
+                          {Make(2, "tab", "Mail",
+                                {Make(3, "button", words,
+                                      {Make(4, "staticText", words)})})}));
+  };
+  Send(WholePage(2, {page("Close")}));
+  const std::string ref = RefFor(2);
+  Send(WholePage(3, {page("Pin")}));
+  EXPECT_FALSE(refs_.Resolve(tree_, ref).changed);
 }
 
 }  // namespace

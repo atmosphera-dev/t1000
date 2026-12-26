@@ -316,9 +316,9 @@ TEST_F(ApiServerTest, AnswersEveryCallItHasTakenBeforeItStops) {
         client.Send(Request(i, "a.b"));
       }
     });
-    int answers = 0;
-    ASSERT_TRUE(client.Read());
-    ++answers;
+    // The threads have to end, whatever comes.
+    int answers = client.Read() ? 1 : 0;
+    EXPECT_EQ(answers, 1);
     // As the service does it.
     std::thread stopper([this, &registry] {
       registry->RefuseNewCalls();
