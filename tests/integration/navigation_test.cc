@@ -26,7 +26,7 @@ class NavigationTest : public SessionTest {
     Pending<NavigationResult> result;
     manager_->Do(
         [tab = tab_, move, done = result.Function()](SessionActions& actions) {
-          actions.MovePage(tab, move, done);
+          actions.MovePage(tab, move, done, nullptr);
         });
     return result;
   }

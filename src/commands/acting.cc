@@ -13,19 +13,29 @@ void Act(const SessionServices& services,
          const CommandCall& call,
          const CommandDone& reply,
          std::function<void(SessionActions&)> act) {
-  services.manager->Do([sharing = services.sharing, caller = call.caller,
-                        session = call.session,
-                        tab = call.parameters.value("tab", ""), reply,
+  services.manager->Do([check = CheckOfActing(services, call), reply,
                         act = std::move(act)](SessionActions& actions) {
+    if (const auto refusal = check(actions)) {
+      return reply(*refusal);
+    }
+    act(actions);
+  });
+}
+
+ActingCheck CheckOfActing(const SessionServices& services,
+                          const CommandCall& call) {
+  return [sharing = services.sharing, caller = call.caller,
+          session = call.session, tab = call.parameters.value("tab", "")](
+             SessionActions& actions) -> std::optional<CommandResult> {
     if (const auto problem =
             sharing->Check(caller, session, SessionUse::kAct)) {
-      return reply(AlwaysVisible(DescribeSharingError(*problem)));
+      return AlwaysVisible(DescribeSharingError(*problem));
     }
     if (caller.kind == CallerKind::kAgent) {
       actions.AgentActs(tab);
     }
-    act(actions);
-  });
+    return std::nullopt;
+  };
 }
 
 }  // namespace t1000

@@ -207,8 +207,10 @@ std::string PageServer::Response(const std::string& path,
                                  const std::string& request) {
   std::string status = "200 OK";
   std::string headers;
-  std::string body;
-  if (path.starts_with("/page/")) {
+  std::string body = PageAt(path);
+  if (!body.empty()) {
+    // What the test has set comes before everything else.
+  } else if (path.starts_with("/page/")) {
     body = Page(path.substr(6));
   } else if (path == "/quarters") {
     body = QuartersPage();
@@ -262,11 +264,8 @@ std::string PageServer::Response(const std::string& path,
     uploads_.push_back(BodyOf(request));
     body = Page("uploaded");
   } else {
-    body = PageAt(path);
-    if (body.empty()) {
-      status = "404 Not Found";
-      body = Page("missing");
-    }
+    status = "404 Not Found";
+    body = Page("missing");
   }
   return "HTTP/1.1 " + status + "\r\n" + headers +
          "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"

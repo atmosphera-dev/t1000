@@ -118,4 +118,9 @@ RoleInfo LookUpRole(std::string_view role) {
                                : found->second;
 }
 
+bool IsControl(RoleKind kind) {
+  return kind == RoleKind::kControl || kind == RoleKind::kField ||
+         kind == RoleKind::kChoice;
+}
+
 }  // namespace t1000

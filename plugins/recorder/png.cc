@@ -41,6 +41,17 @@ std::string HashParts(
   return text;
 }
 
+// Frees what FFmpeg has allocated, however its user ends.
+struct Free {
+  void operator()(AVCodecContext* context) const {
+    avcodec_free_context(&context);
+  }
+  void operator()(AVFrame* frame) const { av_frame_free(&frame); }
+  void operator()(AVPacket* packet) const { av_packet_free(&packet); }
+};
+template <typename T>
+using Owned = std::unique_ptr<T, Free>;
+
 // |row| of |picture| as it is seen.
 void CopyRow(const Picture& picture, int row, std::vector<uint8_t>& to) {
   Picture one = picture;
@@ -73,9 +84,9 @@ std::optional<std::string> EncodePng(const Picture& picture) {
   if (!codec || !IsUsable(picture)) {
     return std::nullopt;
   }
-  AVCodecContext* encoder = Allocated(avcodec_alloc_context3(codec));
-  AVFrame* frame = Allocated(av_frame_alloc());
-  AVPacket* packet = Allocated(av_packet_alloc());
+  const Owned<AVCodecContext> encoder(Allocated(avcodec_alloc_context3(codec)));
+  const Owned<AVFrame> frame(Allocated(av_frame_alloc()));
+  const Owned<AVPacket> packet(Allocated(av_packet_alloc()));
   frame->width = encoder->width = picture.width;
   frame->height = encoder->height = picture.height;
   encoder->pix_fmt = AV_PIX_FMT_RGB24;
@@ -83,18 +94,15 @@ std::optional<std::string> EncodePng(const Picture& picture) {
   encoder->time_base = {1, 1};
   encoder->thread_count = 1;
   std::optional<std::string> png;
-  if (avcodec_open2(encoder, codec, nullptr) >= 0 &&
-      av_frame_get_buffer(frame, 0) >= 0) {
+  if (avcodec_open2(encoder.get(), codec, nullptr) >= 0 &&
+      av_frame_get_buffer(frame.get(), 0) >= 0) {
     CopyColors(picture, *frame);
-    if (avcodec_send_frame(encoder, frame) >= 0 &&
-        avcodec_send_frame(encoder, nullptr) >= 0 &&
-        avcodec_receive_packet(encoder, packet) >= 0) {
+    if (avcodec_send_frame(encoder.get(), frame.get()) >= 0 &&
+        avcodec_send_frame(encoder.get(), nullptr) >= 0 &&
+        avcodec_receive_packet(encoder.get(), packet.get()) >= 0) {
       png.emplace(reinterpret_cast<const char*>(packet->data), packet->size);
     }
   }
-  av_packet_free(&packet);
-  av_frame_free(&frame);
-  avcodec_free_context(&encoder);
   return png;
 }
 

@@ -151,7 +151,11 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> GoTo(const std::string& tab,
                                 const std::string& url = "http://a/") {
     Answer<NavigationResult> answer;
-    manager_->GoToUrl(tab, url, answer.Function());
+    manager_->Do(
+        [this, tab, url, done = answer.Function()](SessionActions& actions) {
+          actions.GoToUrl(tab, url, done,
+                          [this](SessionActions&) { return may_go_again_; });
+        });
     Run();
     return answer;
   }
@@ -159,7 +163,8 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> Move(const std::string& tab, PageMove move) {
     Answer<NavigationResult> answer;
     manager_->Do([&](SessionActions& actions) {
-      actions.MovePage(tab, move, answer.Function());
+      actions.MovePage(tab, move, answer.Function(),
+                       [this](SessionActions&) { return may_go_again_; });
     });
     Run();
     return answer;
@@ -313,6 +318,7 @@ class SessionManagerTest : public testing::Test {
       std::make_shared<TaskQueue>(clock_.AsClock());
   std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
   std::vector<SessionEvent> events_;
+  bool may_go_again_ = true;
   std::string log_;
   std::optional<SessionManager> manager_;
 };
@@ -729,6 +735,29 @@ TEST_F(SessionManagerTest, SendsNothingElseAgain) {
   Complete(0, 1, 8, 0, kNavigationAborted);
   EXPECT_TRUE(EndedAs(*last, NavigationOutcome::kAborted));
   EXPECT_EQ(sent(), 8);
+}
+
+TEST_F(SessionManagerTest, AsksBeforeItSendsARequestAgain) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  may_go_again_ = false;
+  const size_t calls = fake(0).calls.size();
+  const auto refused = GoTo(tab);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  ASSERT_TRUE(refused);
+  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
+  Answer<NavigationResult> nobody_to_ask;
+  manager_->GoToUrl(tab, "http://b/", nobody_to_ask.Function());
+  Run();
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  ASSERT_TRUE(nobody_to_ask);
+  EXPECT_TRUE(EndedAs(*nobody_to_ask, NavigationOutcome::kAborted));
+  const auto reload = Move(tab, PageMove::kReload);
+  Complete(0, 1, 4, 0, kNavigationAborted);
+  ASSERT_TRUE(reload);
+  EXPECT_TRUE(EndedAs(*reload, NavigationOutcome::kAborted));
+  EXPECT_EQ(fake(0).calls.size(), calls + 3);
 }
 
 TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {
@@ -2497,6 +2526,28 @@ TEST_F(PageInputTest, WaitsWhileThePageIsDescribedAnew) {
   const auto& sent = fake(0).inputs.back();
   EXPECT_EQ(sent.geometry, 2u);
   EXPECT_EQ(std::get<ElementInput>(sent.input).frame_incarnation, 5u);
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, AsksForAPageWhoseDescriptionWasLostTwice) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  for (int i = 0; i < 2; ++i) {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  }
+  const auto requests = [this] {
+    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
+                      "request page");
+  };
+  const auto before = requests();
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_TRUE(AcceptAll().empty());
+  EXPECT_EQ(requests(), before + 1);
+  ChangeGeometry(1);
+  EXPECT_EQ(requests(), before + 1) << "one is on its way";
+  Describe(1, {Make(2, "button", "Save")});
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
   ASSERT_TRUE(answer);
   EXPECT_FALSE(answer->error);
 }

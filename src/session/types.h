@@ -233,6 +233,7 @@ struct SessionInfo {
   std::string name;
   StorageMode storage = StorageMode::kMemory;
   LifeState state = LifeState::kStarting;
+  bool allow_unprotected = false;  // As asked for.
   ProtectionReached protection;
   std::vector<TabInfo> tabs;  // In the order they were opened.
   // Time since last use. Zero while somebody watches.

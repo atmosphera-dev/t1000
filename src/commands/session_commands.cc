@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,14 +49,18 @@ Json ProtectionJson(const ProtectionReached& protection) {
 }
 
 // Agents read this at every start, so the texts are only in session.protection.
-void AddWhetherProtected(const ProtectionReached& protection, Json& session) {
+void AddWhetherProtected(const ProtectionReached& protection,
+                         bool allow_unprotected,
+                         Json& session) {
   const bool is_protected = protection.filesystem == kWriteProtection;
   session["protected"] = is_protected;
   if (!is_protected) {
     // The manager never settles for less than was asked for.
-    session["why_unprotected"] = protection.filesystem.empty()
-                                     ? "It has not started yet."
-                                     : "It was opened with allow_unprotected.";
+    session["why_unprotected"] =
+        protection.filesystem.empty() ? "It has not started yet."
+        : allow_unprotected
+            ? "It was opened with allow_unprotected."
+            : "This machine cannot protect it, so it is closing.";
   }
 }
 
@@ -250,15 +256,31 @@ Json ReadProperty() {
   return FlagProperty("Also return the page, as page.read does.");
 }
 
-// Answers a command that has the parameter "read" when its page has loaded or
-// failed.
-std::function<void(const NavigationResult&)> AnswerWhenLoaded(
-    const SessionServices& services,
-    const CommandCall& call,
-    const CommandDone& reply) {
-  return [services, tab = call.parameters["tab"],
-          read = call.parameters.value("read", false),
-          reply](const NavigationResult& navigation) {
+// What a command that loads a page and has the parameter "read" gives to
+// SessionActions.
+struct PageLoad {
+  // Answers when the page has loaded or failed.
+  std::function<void(const NavigationResult&)> done;
+  SessionActions::MayGoAgain may_go_again;
+};
+
+PageLoad LoadFor(const SessionServices& services,
+                 const CommandCall& call,
+                 const CommandDone& reply) {
+  // Why the request could not be sent again, if it was that.
+  const auto refusal = std::make_shared<std::optional<CommandResult>>();
+  PageLoad load;
+  load.may_go_again = [check = CheckOfActing(services, call),
+                       refusal](SessionActions& actions) {
+    *refusal = check(actions);
+    return !*refusal;
+  };
+  load.done = [services, tab = call.parameters["tab"],
+               read = call.parameters.value("read", false), reply,
+               refusal](const NavigationResult& navigation) {
+    if (*refusal) {
+      return reply(**refusal);
+    }
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
       result.tells = TellsOfLoad(navigation.load);
@@ -276,6 +298,7 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
                       reply(result);
                     });
   };
+  return load;
 }
 
 CommandDefinition GoToUrlCommand(const SessionServices& services) {
@@ -297,8 +320,9 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
                                 call.parameters["tab"], call.parameters["url"]);
     Act(services, call, reply,
         [tab = call.parameters["tab"], url = call.parameters["url"],
-         done = AnswerWhenLoaded(services, call, reply)](
-            SessionActions& actions) { actions.GoToUrl(tab, url, done); });
+         load = LoadFor(services, call, reply)](SessionActions& actions) {
+          actions.GoToUrl(tab, url, load.done, load.may_go_again);
+        });
   };
   return command;
 }
@@ -320,8 +344,9 @@ CommandDefinition MoveCommand(const SessionServices& services,
                                        const CommandDone& reply) {
     Act(services, call, reply,
         [tab = call.parameters["tab"], move = choose(call.parameters),
-         done = AnswerWhenLoaded(services, call, reply)](
-            SessionActions& actions) { actions.MovePage(tab, move, done); });
+         load = LoadFor(services, call, reply)](SessionActions& actions) {
+          actions.MovePage(tab, move, load.done, load.may_go_again);
+        });
   };
   return command;
 }
@@ -458,7 +483,8 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
     return DescribeOpenError(opened);
   }
   CommandResult result = Succeeded({{"session", opened.session}});
-  AddWhetherProtected(opened.protection, result.value);
+  // One that has opened without protection was allowed to.
+  AddWhetherProtected(opened.protection, true, result.value);
   return result;
 }
 
@@ -587,7 +613,7 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         {"unused_seconds",
          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
              .count()}};
-    AddWhetherProtected(session.protection, shown);
+    AddWhetherProtected(session.protection, session.allow_unprotected, shown);
     const HelpInfo help = sharing.Help(caller, session.session);
     if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
       shown["help"] = HelpJson(help);
