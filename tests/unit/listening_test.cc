@@ -55,7 +55,11 @@ class PageListeningTest : public testing::Test {
                          .dump();
             }
             log_.push_back(text);
-          });
+          },
+          [this](uint64_t count) {
+            log_.push_back("lost " + std::to_string(count));
+          },
+          50'000);
 };
 
 TEST_F(PageListeningTest, HearsNothingBeforeItStarts) {
@@ -72,6 +76,44 @@ TEST_F(PageListeningTest, HearsNothingBeforeItStarts) {
   EXPECT_EQ(log_, (Strings{"in F", "Log.entryAdded", "one", "two",
                            "Other.thing", "three"}));
   EXPECT_TRUE(tools_.IsIdle());
+}
+
+// A page may say a lot before the browser has turned everything on.
+TEST_F(PageListeningTest, HoldsOnlySoMuchWhileItStarts) {
+  const auto say_much = [this](const std::string& method) {
+    listening_->OnEvent(method, {{"text", std::string(20'000, 'x')}});
+  };
+  Start();
+  say_much("one");
+  listening_->OnEvent("Page.frameNavigated", {{"frame", {{"id", "F"}}}});
+  listening_->OnEvent(
+      "Runtime.executionContextCreated",
+      {{"context", {{"auxData", {{"isDefault", true}, {"frameId", "F"}}}}}});
+  for (const char* method : {"two", "three", "four", "five"}) {
+    say_much(method);
+  }
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "lost 1", "Page.frameNavigated",
+                           "Runtime.executionContextCreated", "lost 2", "four",
+                           "five", "ready"}));
+}
+
+TEST_F(PageListeningTest, HoldsALastOneOfAnySize) {
+  Start();
+  Say("small");
+  listening_->OnEvent("large", {{"text", std::string(100'000, 'x')}});
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "lost 1", "large", "ready"}));
+}
+
+TEST_F(PageListeningTest, PassesOnWhatItHeldIfItCannotStart) {
+  Start();
+  Say("Log.entryAdded");
+  tools_.channel->End();
+  tools_.queue->RunDue();
+  listening_->OnToolsEnded();
+  EXPECT_EQ(log_, (Strings{"in ", "Log.entryAdded", "ready"}));
+  EXPECT_TRUE(listening_->has_stopped());
 }
 
 TEST_F(PageListeningTest, AsksForTheContentOfOldObjects) {

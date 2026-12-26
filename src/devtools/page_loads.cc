@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
 
@@ -27,23 +29,22 @@ PageLoads::Kind KindOf(const std::string& type) {
 std::optional<PageLoads::Kind> PageLoads::Hear(const std::string& method,
                                                const Json& parameters) {
   if (method == "Page.frameStartedNavigating") {
-    open_.emplace_back(parameters.value("loaderId", ""),
-                       KindOf(parameters.value("navigationType", "")));
+    open_.emplace_back(TextOf(parameters, "loaderId"),
+                       KindOf(TextOf(parameters, "navigationType")));
     if (open_.size() > kMostOpen) {
       open_.pop_front();
     }
     return std::nullopt;
   }
-  const Json frame = method == "Page.frameNavigated"
-                         ? parameters.value("frame", Json())
-                         : Json();
-  if (!frame.is_object() || frame.contains("parentId")) {
+  const Json& frame = Inside(parameters, {"frame"});
+  if (method != "Page.frameNavigated" || !frame.is_object() ||
+      frame.contains("parentId")) {
     return std::nullopt;
   }
-  if (parameters.value("type", "") == "BackForwardCacheRestore") {
+  if (TextOf(parameters, "type") == "BackForwardCacheRestore") {
     return Kind::kHistory;  // One that the browser had kept.
   }
-  const std::string load = frame.value("loaderId", "");
+  const std::string load = TextOf(frame, "loaderId");
   const auto found =
       std::find_if(open_.begin(), open_.end(),
                    [&load](const auto& open) { return open.first == load; });

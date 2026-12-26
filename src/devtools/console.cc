@@ -6,21 +6,11 @@
 #include <utility>
 
 #include "core/utf8.h"
+#include "devtools/fields.h"
 #include "devtools/remote_value.h"
 
 namespace t1000 {
 namespace {
-
-std::string TextOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_string() ? found->get<std::string>()
-                                                     : "";
-}
-
-double TimeOf(const Json& object) {
-  const auto found = object.find("timestamp");
-  return found != object.end() && found->is_number() ? found->get<double>() : 0;
-}
 
 ConsoleLevel LevelOfCall(const std::string& type) {
   return type == "error" || type == "assert" ? ConsoleLevel::kError
@@ -36,21 +26,20 @@ ConsoleLevel LevelOfEntry(const std::string& level) {
                               : ConsoleLevel::kInfo;
 }
 
-// A number that the tools count from 0, if it is there.
+// A number that the tools count from 0, from 1. 0 if it is not there.
 int FromOne(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_number_integer()
-             ? found->get<int>() + 1
-             : 0;
+  const double number = NumberOf(object, name);
+  return Inside(object, {name}).is_number() && number >= 0 ? AsInt(number + 1)
+                                                           : 0;
 }
 
 // The first place in the "stackTrace" of |object|, if there is one.
 void TakePlace(const Json& object, ConsoleMessage& message) {
-  const Json::json_pointer first("/stackTrace/callFrames/0");
-  if (object.contains(first) && object[first].is_object()) {
-    message.url = TextOf(object[first], "url");
-    message.line = FromOne(object[first], "lineNumber");
-    message.column = FromOne(object[first], "columnNumber");
+  const Json& frames = AsList(Inside(object, {"stackTrace", "callFrames"}));
+  if (!frames.empty()) {
+    message.url = TextOf(frames[0], "url");
+    message.line = FromOne(frames[0], "lineNumber");
+    message.column = FromOne(frames[0], "columnNumber");
   }
 }
 
@@ -67,17 +56,15 @@ void PageConsole::Hear(const std::string& method, const Json& parameters) {
   } else if (method == "Log.entryAdded") {
     HearEntry(parameters);
   } else if (method == "Runtime.executionContextCreated") {
-    const Json::json_pointer data("/context/auxData");
-    if (parameters.contains(data) && parameters[data].is_object() &&
-        parameters[data].value("isDefault", false) &&
-        TextOf(parameters[data], "frameId") == main_frame_ &&
+    const Json& data = Inside(parameters, {"context", "auxData"});
+    if (FlagOf(data, "isDefault") && TextOf(data, "frameId") == main_frame_ &&
         !std::exchange(browser_has_told_, false)) {
       StartPage();
       page_has_told_ = true;
     }
   } else if (method == "Page.frameNavigated") {
-    const Json::json_pointer parent("/frame/parentId");
-    if (!parameters.contains(parent) && !std::exchange(page_has_told_, false)) {
+    if (!ObjectOf(parameters, "frame").contains("parentId") &&
+        !std::exchange(page_has_told_, false)) {
       StartPage();
       browser_has_told_ = true;
     }
@@ -167,17 +154,16 @@ void PageConsole::HearCall(const Json& parameters) {
   ConsoleMessage message;
   message.level = LevelOfCall(type);
   message.text = (type == "assert" ? "Assertion failed: " : "") +
-                 DescribeArguments(parameters.value("args", Json::array()));
+                 DescribeArguments(ListOf(parameters, "args"));
   TakePlace(parameters, message);
-  Add(std::move(message), TimeOf(parameters));
+  Add(std::move(message), NumberOf(parameters, "timestamp"));
 }
 
 void PageConsole::HearError(const Json& parameters) {
-  const Json details = parameters.value("exceptionDetails", Json::object());
+  const Json& details = ObjectOf(parameters, "exceptionDetails");
   ConsoleMessage message;
   message.level = ConsoleLevel::kError;
-  const std::string thrown =
-      DescribeRemote(details.value("exception", Json::object()));
+  const std::string thrown = DescribeRemote(ObjectOf(details, "exception"));
   // Without the stack, of which the first place is told.
   message.text = TextOf(details, "text");
   if (!thrown.empty()) {
@@ -187,17 +173,17 @@ void PageConsole::HearError(const Json& parameters) {
   message.line = FromOne(details, "lineNumber");
   message.column = FromOne(details, "columnNumber");
   TakePlace(details, message);
-  Add(std::move(message), TimeOf(parameters));
+  Add(std::move(message), NumberOf(parameters, "timestamp"));
 }
 
 void PageConsole::HearEntry(const Json& parameters) {
-  const Json entry = parameters.value("entry", Json::object());
+  const Json& entry = ObjectOf(parameters, "entry");
   ConsoleMessage message;
   message.level = LevelOfEntry(TextOf(entry, "level"));
   message.text = TextOf(entry, "text");
   message.url = TextOf(entry, "url");
   message.line = FromOne(entry, "lineNumber");
-  Add(std::move(message), TimeOf(entry));
+  Add(std::move(message), NumberOf(entry, "timestamp"));
 }
 
 void PageConsole::StartPage() {

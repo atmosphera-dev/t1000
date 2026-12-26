@@ -160,6 +160,32 @@ TEST_F(RunScriptTest, SaysThatAResultIsNoJson) {
   EXPECT_EQ(result_->error, "TypeError: circular");
 }
 
+TEST_F(RunScriptTest, SaysThatAResultIsNoJsonWithoutAReason) {
+  Start("a");
+  Compiles();
+  Returns({{"problem", ""}});
+  EXPECT_EQ(result_->outcome, Outcome::kNotJson);
+  EXPECT_NE(result_->error, "");
+}
+
+TEST_F(RunScriptTest, ReleasesAnElementThatIsFoundTooLate) {
+  ScriptOrder order;
+  order.script = "element.id";
+  order.element = ElementPath{{{1, 12}}};
+  const auto give_up = RunScript(
+      tools_.queue, tools_.channel, order,
+      [](const ScriptResult&) { ADD_FAILURE() << "nobody wants it"; });
+  give_up();
+  tools_.Answer({{"result", {{"objectId", "D"}}}});
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
+  tools_.Answer(Json::object());
+  tools_.Answer({{"node", {{"backendNodeId", 1}}}});
+  tools_.Answer({{"object", {{"objectId", "E"}}}});
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
+  tools_.Answer(Json::object());
+  EXPECT_TRUE(tools_.IsIdle());
+}
+
 TEST_F(RunScriptTest, SaysWhereItFailed) {
   const std::string script = "const a = 1;\na.b.c;";
   Start(script);

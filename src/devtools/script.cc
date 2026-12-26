@@ -3,10 +3,14 @@
 #include "devtools/script.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
-#include <regex>
+#include <limits>
+#include <optional>
+#include <system_error>
 #include <utility>
 
+#include "devtools/fields.h"
 #include "devtools/inbox.h"
 
 namespace t1000 {
@@ -79,13 +83,6 @@ int LinesBefore() {
   return static_cast<int>(std::count(start.begin(), start.end(), '\n')) + 1;
 }
 
-std::string TextAt(const Json& object, const char* place) {
-  const Json::json_pointer pointer(place);
-  return object.contains(pointer) && object[pointer].is_string()
-             ? object[pointer].get<std::string>()
-             : "";
-}
-
 struct ScriptStack {
   std::string text;
   // The first place in the script itself. 0 if there is none.
@@ -93,28 +90,72 @@ struct ScriptStack {
   int column = 0;
 };
 
-// |stack| of |lines| lines of the script, without those that are ours.
+// The digits at |place| in |text|, behind which it is then. The largest number
+// there is if they are more.
+int TakeNumber(const std::string& text, size_t& place) {
+  int number = 0;
+  const auto read =
+      std::from_chars(text.data() + place, text.data() + text.size(), number);
+  place = static_cast<size_t>(read.ptr - text.data());
+  return read.ec == std::errc::result_out_of_range
+             ? std::numeric_limits<int>::max()
+             : number;
+}
+
+// Where a line of a stack names a place in our function, like "page.run:7:3".
+struct PlaceInLine {
+  size_t start = 0;
+  size_t end = 0;
+  int line = 0;
+  int column = 0;
+};
+
+std::optional<PlaceInLine> FindPlace(const std::string& text) {
+  const std::string name = std::string(kSource) + ":";
+  const auto is_digit = [&text](size_t place) {
+    return place < text.size() && text[place] >= '0' && text[place] <= '9';
+  };
+  for (size_t start = text.find(name); start != std::string::npos;
+       start = text.find(name, start + 1)) {
+    PlaceInLine found;
+    found.start = start;
+    found.end = start + name.size();
+    if (start == 0 || (text[start - 1] != ' ' && text[start - 1] != '(') ||
+        !is_digit(found.end)) {
+      continue;
+    }
+    found.line = TakeNumber(text, found.end);
+    if (found.end >= text.size() || text[found.end] != ':' ||
+        !is_digit(found.end + 1)) {
+      continue;
+    }
+    ++found.end;
+    found.column = TakeNumber(text, found.end);
+    return found;
+  }
+  return std::nullopt;
+}
+
+// |stack| of |lines| lines of the script, without those that are ours. The page
+// may have made it, with any numbers.
 ScriptStack ReadStack(const std::string& stack, int lines) {
-  static const std::regex kPlace("([ (])page\\.run:([0-9]+):([0-9]+)");
   ScriptStack read;
   size_t start = 0;
   while (start < stack.size()) {
     const size_t end = std::min(stack.find('\n', start), stack.size());
     std::string line = stack.substr(start, end - start);
     start = end + 1;
-    std::smatch place;
-    if (std::regex_search(line, place, kPlace)) {
-      const int number = std::stoi(place[2]) - LinesBefore();
+    if (const auto place = FindPlace(line)) {
+      const int number = place->line - LinesBefore();
       if (number < 1 || number > lines) {
         continue;
       }
       if (read.line == 0) {
         read.line = number;
-        read.column = std::stoi(place[3]);
+        read.column = place->column;
       }
-      line = place.prefix().str() + place[1].str() +
-             "script:" + std::to_string(number) + ":" + place[3].str() +
-             place.suffix().str();
+      line = line.substr(0, place->start) + "script:" + std::to_string(number) +
+             ":" + std::to_string(place->column) + line.substr(place->end);
     }
     read.text += (read.text.empty() ? "" : "\n") + line;
   }
@@ -129,13 +170,13 @@ int CountLines(const std::string& script) {
 ScriptResult ReadError(const Json& details, const std::string& script) {
   ScriptResult result;
   result.outcome = Outcome::kThrew;
-  const std::string description = TextAt(details, "/exception/description");
+  const std::string description =
+      AsText(Inside(details, {"exception", "description"}));
   const size_t stack = description.find("\n    at ");
   result.error = description.substr(0, stack);
   if (result.error.empty()) {  // Something else than an error was thrown.
-    const Json::json_pointer value("/exception/value");
-    result.error = details.contains(value) ? ToText(details[value])
-                                           : TextAt(details, "/text");
+    const Json& value = Inside(details, {"exception", "value"});
+    result.error = value.is_null() ? TextOf(details, "text") : ToText(value);
   }
   const int lines = CountLines(script);
   if (stack != std::string::npos) {
@@ -145,10 +186,11 @@ ScriptResult ReadError(const Json& details, const std::string& script) {
     result.column = read.column;
   } else if (details.contains("lineNumber")) {
     // It could not even be read. A missing end is found only behind it.
-    const int line = details.value("lineNumber", 0) + 1 - LinesBefore();
+    const double line = NumberOf(details, "lineNumber") + 1 - LinesBefore();
     if (line >= 1 && line <= lines) {
-      result.line = line;
-      result.column = details.value("columnNumber", 0) + 1;
+      result.line = static_cast<int>(line);
+      result.column =
+          AsInt(std::max(0.0, NumberOf(details, "columnNumber")) + 1);
     }
   }
   return result;
@@ -162,21 +204,27 @@ ScriptResult ReadValue(const Json& value,
                      script);
   }
   ScriptResult result;
-  if (const std::string problem = TextAt(value, "/problem"); !problem.empty()) {
+  if (value.contains("problem")) {
     result.outcome = Outcome::kNotJson;
-    result.error = problem;
+    result.error = TextOf(value, "problem");
+    if (result.error.empty()) {
+      result.error = "it cannot be turned into JSON";
+    }
     return result;
   }
   if (!value.is_object() || !value.contains("json")) {
     return result;
   }
-  result.characters = value.value("length", size_t{0});
-  const std::string text = TextAt(value, "/json");
-  if (result.characters <= most_characters) {
-    result.value = ReadToolsJson(text);
-  }
-  if (!result.value) {
+  result.characters = CountOf(value, "length");
+  const std::string text = TextOf(value, "json");
+  if (result.characters > most_characters) {
     result.cut = text;
+    return result;
+  }
+  result.value = ReadToolsJson(text);
+  if (!result.value) {  // The page's JSON.stringify() may be its own.
+    result.outcome = Outcome::kNotJson;
+    result.error = "it is nested too deeply, or is no JSON";
   }
   return result;
 }
@@ -222,6 +270,9 @@ class Runner : public std::enable_shared_from_this<Runner> {
     group_ = channel_->NewObjectGroup();
     FindElement(channel_, *order_.element, group_,
                 [self = shared_from_this()](const ElementInTools& found) {
+                  if (!self->done_) {
+                    return self->ReleaseElement();  // It came too late.
+                  }
                   switch (found.state) {
                     case ElementInTools::State::kFound:
                       self->object_ = found.object;
@@ -316,8 +367,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
            {{"value", name}}}},
          {"returnByValue", true}},
         [name, function](Runner& self, const Json& result) {
-          const Json::json_pointer value("/result/value");
-          if (!result.contains(value) || result[value] != true) {
+          if (!AsFlag(Inside(result, {"result", "value"}))) {
             // A frame of the same site, but not of the same origin.
             return self.RunWithoutLimit(function);
           }
@@ -353,12 +403,10 @@ class Runner : public std::enable_shared_from_this<Runner> {
 
   void Returned(const Json& result) {
     const auto error = result.find("exceptionDetails");
-    const Json::json_pointer value("/result/value");
-    Finish(
-        error != result.end()
-            ? ReadError(*error, order_.script)
-            : ReadValue(result.contains(value) ? result[value] : Json::object(),
-                        order_.script, order_.most_characters));
+    Finish(error != result.end()
+               ? ReadError(*error, order_.script)
+               : ReadValue(Inside(result, {"result", "value"}), order_.script,
+                           order_.most_characters));
   }
 
   // The browser has stopped the script if it was busy, unless that began only
@@ -371,10 +419,10 @@ class Runner : public std::enable_shared_from_this<Runner> {
       self->timer_.reset();
       self->Finish(WithOutcome(Outcome::kStuck));
     });
-    channel_->Call("Runtime.evaluate", {{"expression", "0"}},
-                   [self = shared_from_this()](const ToolsAnswer&) {
-                     self->Finish(WithOutcome(Outcome::kTooLong));
-                   });
+    command_ = channel_->Call("Runtime.evaluate", {{"expression", "0"}},
+                              [self = shared_from_this()](const ToolsAnswer&) {
+                                self->Finish(WithOutcome(Outcome::kTooLong));
+                              });
   }
 
   void Finish(const ScriptResult& result) {
@@ -386,11 +434,15 @@ class Runner : public std::enable_shared_from_this<Runner> {
       core_->Cancel(*std::exchange(timer_, std::nullopt));
     }
     channel_->Forget(command_);
+    ReleaseElement();
+    done(result);
+  }
+
+  void ReleaseElement() {
     if (order_.element) {
       channel_->Call("Runtime.releaseObjectGroup", {{"objectGroup", group_}},
                      nullptr);
     }
-    done(result);
   }
 
   const std::shared_ptr<TaskQueue> core_;

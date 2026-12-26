@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fake_clock.h"
@@ -193,6 +194,22 @@ TEST_F(InputArrivalsTest, ALateAnswerIsStillGood) {
   Send(2, TextInput{"b"});
   ASSERT_TRUE(WhenThere());
   EXPECT_EQ(Expected(), "[0,0,0,0,2]");
+}
+
+// The one before may have been given up, and its answer still come.
+TEST_F(InputArrivalsTest, OnlyTheLatestWaitSaysWhatThereIs) {
+  Start();
+  Send(1, TextInput{"a"});
+  ASSERT_TRUE(WhenThere("one"));
+  Send(2, TextInput{"b"});
+  ASSERT_TRUE(WhenThere("two"));
+  EXPECT_EQ(Expected(), "[0,0,0,0,2]");
+  std::swap(sent_.front(), sent_.back());
+  AnswerCounts({0, 0, 0, 0, 1});
+  EXPECT_EQ(log_, Strings{"one"});
+  Send(3, TextInput{"c"});
+  ASSERT_TRUE(WhenThere("three"));
+  EXPECT_EQ(Expected(), "[0,0,0,0,3]");
 }
 
 TEST_F(InputArrivalsTest, ForgetsWhatWasForAnotherPage) {

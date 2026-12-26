@@ -42,7 +42,7 @@ class FakeTools {
     ASSERT_FALSE(asked_.empty());
     message["id"] = asked_.front()["id"];
     asked_.pop_front();
-    channel->inbox()->OnToolsMessage(message.dump());
+    channel->inbox()->OnToolsMessage(ToText(message));
     queue->RunDue();
   }
 

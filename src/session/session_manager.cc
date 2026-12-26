@@ -2265,11 +2265,7 @@ class SessionManager::State final : public SessionActions,
     };
     listener.lost = [this, in_tab](uint64_t count) {
       in_tab([this, count](const Session& now, Tab& same) {
-        if (same.console &&
-            !IsFromBlindfold(now.handle, same.handle, SystemTimeMs())) {
-          same.console->Lose(count);
-          same.network->Lose(count);
-        }
+        LoseEvents(now.handle, same.handle, count);
       });
     };
     tab.arrivals = std::make_shared<InputArrivals>(tab.tools);
@@ -2327,7 +2323,26 @@ class SessionManager::State final : public SessionActions,
          network = tab.network](const PageListening::Event& event) {
           console->Hear(event.first, event.second);
           network->Hear(event.first, event.second);
+        },
+        [this, weak = weak_from_this(), name = session.handle,
+         handle = tab.handle](uint64_t count) {
+          if (const auto state = weak.lock()) {
+            LoseEvents(name, handle, count);
+          }
         });
+  }
+
+  // So many events of the tools were dropped. Agents do not hear of those from
+  // under a blindfold.
+  void LoseEvents(const std::string& session,
+                  const std::string& handle,
+                  uint64_t count) {
+    Tab* const tab = FindTab(handle).second;
+    if (tab && tab->console &&
+        !IsFromBlindfold(session, handle, SystemTimeMs())) {
+      tab->console->Lose(count);
+      tab->network->Lose(count);
+    }
   }
 
   // Whether what a page tells now, from |time_ms|, is from under a blindfold.

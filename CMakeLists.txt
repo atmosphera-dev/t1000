@@ -110,6 +110,7 @@ add_library(t1000_core STATIC
   src/devtools/console.cc
   src/devtools/dialogs.cc
   src/devtools/element.cc
+  src/devtools/fields.cc
   src/devtools/inbox.cc
   src/devtools/listening.cc
   src/devtools/network.cc

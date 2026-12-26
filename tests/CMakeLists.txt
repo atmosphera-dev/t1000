@@ -67,6 +67,7 @@ add_executable(t1000_core_tests
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
+  unit/fields_test.cc
   unit/file_commands_test.cc
   unit/forcible_engine_test.cc
   unit/gestures_test.cc
@@ -79,6 +80,7 @@ add_executable(t1000_core_tests
   unit/late_news_test.cc
   unit/list_command_test.cc
   unit/listening_test.cc
+  unit/nasty_messages_test.cc
   unit/network_test.cc
   unit/page_loads_test.cc
   unit/page_actions_test.cc
