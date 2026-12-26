@@ -7,6 +7,7 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "session_command_test.h"
 
@@ -168,6 +169,47 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
   EXPECT_EQ(answer.code(), "blindfolded");
   EXPECT_NE(answer.error().message.find("was not run"), std::string::npos);
   Say({{"id", waiting["id"]}, {"result", Json::object()}});
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("steal()"), std::string::npos) << command;
+  }
+}
+
+// Without a blindfold just then: the browser brings a page back that has seen
+// one.
+TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
+  const auto navigate = [this](const std::string& type) {
+    Say({{"method", "Page.frameNavigated"},
+         {"params", {{"frame", {{"id", "F"}}}, {"type", type}}}});
+  };
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  const std::vector<std::string> asked = page().tools_commands.at(1);
+  for (const std::string& command : asked) {
+    Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
+  }
+  DescribeAgain();
+  navigate("Navigation");
+  const CallAnswer running = Run("await later()");
+  Answer(Json::object());
+  EXPECT_EQ(running.code(), "none");
+  navigate("BackForwardCacheRestore");
+  EXPECT_EQ(running.code(), "private-page");
+
+  // One that still waits for what was typed before.
+  navigate("Navigation");
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
+  const CallAnswer waiting = Run("steal()");
+  EXPECT_EQ(waiting.code(), "none");
+  navigate("BackForwardCacheRestore");
+  EXPECT_EQ(waiting.code(), "private-page");
   Pass(std::chrono::seconds(5));
   for (const std::string& command : page().tools_commands.at(1)) {
     EXPECT_EQ(command.find("steal()"), std::string::npos) << command;

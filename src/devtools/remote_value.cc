@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "devtools/remote_value.h"
 
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -75,19 +76,32 @@ std::string DescribePreview(const Json& preview) {
 
 // The number at the start of |text|, as parseInt() and parseFloat() find it.
 std::string NumberIn(const std::string& text, bool is_whole) {
-  const size_t start = text.find_first_not_of(" \t\n");
+  const size_t start = text.find_first_not_of(" \t\n\r\v\f");
+  if (start == std::string::npos) {
+    return "NaN";
+  }
+  const bool has_sign = text[start] == '+' || text[start] == '-';
+  const std::string sign = text[start] == '-' ? "-" : "";
+  const std::string digits = text.substr(start + (has_sign ? 1 : 0));
+  if (!is_whole && digits.starts_with("Infinity")) {
+    return sign + "Infinity";
+  }
+  // C++ also knows "inf", "nan" and a second sign.
+  const bool begins_well =
+      !digits.empty() && (std::isdigit(static_cast<unsigned char>(digits[0])) ||
+                          (!is_whole && digits[0] == '.'));
   double number = 0;
-  if (start == std::string::npos ||
-      std::from_chars(text.data() + start, text.data() + text.size(), number)
-              .ec != std::errc() ||
-      !std::isfinite(number)) {
+  const auto read = std::from_chars(
+      digits.data(), digits.data() + digits.size(), number,
+      is_whole ? std::chars_format::fixed : std::chars_format::general);
+  if (!begins_well || read.ec != std::errc()) {
     return "NaN";
   }
   const double whole = std::trunc(number);
-  if ((is_whole || whole == number) && std::fabs(whole) < 1e15) {
-    return std::to_string(static_cast<long long>(whole));
+  if ((is_whole || whole == number) && whole < 1e15) {
+    return sign + std::to_string(static_cast<long long>(whole));
   }
-  return Json(is_whole ? whole : number).dump();
+  return sign + Json(is_whole ? whole : number).dump();
 }
 
 }  // namespace

@@ -182,6 +182,22 @@ TEST_F(RunScriptTest, SaysWhereItFailed) {
   EXPECT_EQ(result_->stack, "    at script:2:5\n    at http://a/app.js:7:1");
 }
 
+// The page tells it like a result, but shortened.
+TEST_F(RunScriptTest, ReadsWhatWasThrown) {
+  const std::string script = "buy()";
+  Start(script);
+  const std::string run = tools_.Parameters()["expression"];
+  Compiles();
+  Returns({{"thrown", "TypeError: no\n    at page.run:" +
+                          std::to_string(FirstLine(run, script)) +
+                          ":3\n    at http://a/app.js:7:1"}});
+  EXPECT_EQ(result_->outcome, Outcome::kThrew);
+  EXPECT_EQ(result_->error, "TypeError: no");
+  EXPECT_EQ(result_->line, 1);
+  EXPECT_EQ(result_->column, 3);
+  EXPECT_EQ(result_->stack, "    at script:1:3\n    at http://a/app.js:7:1");
+}
+
 TEST_F(RunScriptTest, SaysWhereItCannotBeRead) {
   const std::string script = "const a = 1;\nconst = 2;";
   Start(script);

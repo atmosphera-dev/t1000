@@ -91,6 +91,19 @@ TEST(RemoteValueTest, TurnsArgumentsIntoNumbers) {
   EXPECT_EQ(format("f", number(3)), "3");
   EXPECT_EQ(format("f", {{"type", "undefined"}}), "NaN");
   EXPECT_EQ(format("s", number(1.9)), "1.9");
+  const Json infinity = {{"type", "number"},
+                         {"unserializableValue", "Infinity"}};
+  EXPECT_EQ(format("f", infinity), "Infinity");
+  EXPECT_EQ(format("f", text("-Infinity!")), "-Infinity");
+  EXPECT_EQ(format("d", infinity), "NaN");
+  EXPECT_EQ(format("f", text("\r +2.5")), "2.5");
+  EXPECT_EQ(format("d", text("+7")), "7");
+  EXPECT_EQ(format("f", text("+-7")), "NaN");
+  EXPECT_EQ(format("f", text("inf")), "NaN");
+  EXPECT_EQ(format("f", text("nan")), "NaN");
+  EXPECT_EQ(format("f", text(".5")), "0.5");
+  EXPECT_EQ(format("d", text("1e3")), "1") << "parseInt() knows no exponents";
+  EXPECT_EQ(format("f", text("1e3")), "1000");
 }
 
 }  // namespace

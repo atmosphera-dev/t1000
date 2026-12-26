@@ -31,23 +31,36 @@ constexpr const char* kStart = R"js((script => async (element, limit) => {
         kind => item instanceof kind);
     return isList ? [...item] : item;
   };
-  // Neither must an error be longer than a message.
-  const cut = 1000;
+  // Neither must an error be longer than a message. The page has made it, so
+  // any part of it may be, and may fail. So it goes the way of a result.
+  const most = 1000;
+  const describe = error => {
+    try {
+      const stack = error?.stack;
+      if (typeof stack === 'string') {
+        const places = stack.indexOf('\n    at ');
+        return places < 0 ? stack.slice(0, most) :
+            stack.slice(0, places).slice(0, most) +
+            stack.slice(places, places + 9 * most);
+      }
+      const text = JSON.stringify(error, show) ?? String(error);
+      return text.slice(0, most);
+    } catch {
+      return 'something that cannot be shown';
+    }
+  };
   let value;
   try {
     value = await script(element);
   } catch (error) {
-    const text = typeof error === 'object' && error && !error.stack ?
-        JSON.stringify(error) : String(error?.stack ?? error);
-    if (text && text.length > 100 * cut) throw text.slice(0, cut);
-    throw error;
+    return {thrown: describe(error)};
   }
   try {
     const text = JSON.stringify(value, show);
     return text === undefined ? {} :
         {json: text.slice(0, limit), length: text.length};
   } catch (error) {
-    return {problem: String(error).slice(0, cut)};
+    return {problem: describe(error).split('\n')[0]};
   }
 })(async element => )js";
 
@@ -141,7 +154,13 @@ ScriptResult ReadError(const Json& details, const std::string& script) {
   return result;
 }
 
-ScriptResult ReadValue(const Json& value, size_t most_characters) {
+ScriptResult ReadValue(const Json& value,
+                       const std::string& script,
+                       size_t most_characters) {
+  if (value.is_object() && value.contains("thrown")) {
+    return ReadError({{"exception", {{"description", value["thrown"]}}}},
+                     script);
+  }
   ScriptResult result;
   if (const std::string problem = TextAt(value, "/problem"); !problem.empty()) {
     result.outcome = Outcome::kNotJson;
@@ -339,7 +358,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
         error != result.end()
             ? ReadError(*error, order_.script)
             : ReadValue(result.contains(value) ? result[value] : Json::object(),
-                        order_.most_characters));
+                        order_.script, order_.most_characters));
   }
 
   // The browser has stopped the script if it was busy, unless that began only
