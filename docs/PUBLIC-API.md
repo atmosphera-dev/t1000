@@ -205,6 +205,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements with `return`. `value`: what it returned, as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |
+| `page.measure` | `tab` | `times` in milliseconds since the load began: `first_byte`, `first_paint`, `ready` (the document), `loaded`, `largest_paint`; those that have not happened are missing. `largest`: `element` and `url` of the largest picture or text. `shifts`: `score` (as in "cumulative layout shift") and the `worst` ones with `score`, `ms` and `elements`. `scripts`: `blocked_ms` (how long the page could not answer its user) and the `busiest` functions with `name`, `url`, `ms` and `times`. `memory`: `script_bytes`, `elements` (how many) |
 | `element.read` | `tab`, `ref`, `styles`? (CSS properties, like `color, margin-top`), `characters`? | `html`, and for a long one `cut` and `characters` (of all of it). `box`: `x`, `y`, `width` and `height` in CSS pixels with the border, and `margin`, `border` and `padding` if there are any. `styles`: for each property `value`, `rule` (the selector, or `style` for the attribute), `at` (address and line) and `inherited` |
 | `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
 | `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `bytes`, `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
@@ -594,6 +595,7 @@ Commands have more codes. Those of the commands above:
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `tab.emulate` | `bad-parameters`, `refused` |
 | `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
+| `page.measure` | `private-page`, `no-answer` |
 | `element.read` | `private-page`, `out-of-reach`, `no-answer` |
 | `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large` |
 | `page.screenshot` | `no-picture`, `picture-failed` |

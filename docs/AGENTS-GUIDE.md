@@ -96,6 +96,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
+| `page_measure` | Load times, jumping layout, busy scripts and memory of a page |
 | `element_read` | HTML, place and styles of an element, with the rules that set them |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
 | `network_list`, `network_read` | What the page has loaded, with status, headers and content |
@@ -131,6 +132,12 @@ something goes on, and can still change the page.
 `element_read` tells why an element looks as it does: which rule sets its color or its
 margin, and in which line of which file.
 
+`page_measure` tells how fast a page was there and what it costs. Browsers call a page
+good if its `largest_paint` comes within 2500 ms and its layout shifts have a `score` of
+at most 0.1. `scripts` has only what ran while the page was busy for more than 50 ms.
+Times differ from load to load, so measure a change several times. For a phone in a bad
+place, take `tab_resize` and `tab_emulate` before it.
+
 `tab_emulate` lets a tab pretend something about its user: dark or light theme, no
 animations, a touch screen, a slow network or none, another language. With the language
 dates and numbers keep their form, and another time zone is not possible yet.
@@ -151,8 +158,8 @@ while a blindfold was on are not shown to agents. After a blindfold agents also 
 get the values of cookies and logins in headers: a person may have logged in under it,
 and the header of a Basic login holds the password they typed.
 
-None of these tools reaches into frames from another site. `page_run` and
-`element_read` do not reach into a page that was open while a blindfold was on, or into
+None of these tools reaches into frames from another site. `page_run`,
+`page_measure` and `element_read` do not reach into a page that was open while a blindfold was on, or into
 the pages it has opened: load it again first, with `tab_reload`. But a script that was
 left in a page **before** the blindfold goes on running and can see what a person types
 there. So before you ask a person for something private, open the page in a new tab in

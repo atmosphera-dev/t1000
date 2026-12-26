@@ -11,7 +11,7 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 42] = [
+const TOOLS: [&str; 43] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -33,6 +33,7 @@ const TOOLS: [&str; 42] = [
     "page_act",
     "page_click",
     "page_drag",
+    "page_measure",
     "page_press",
     "page_read",
     "page_run",
@@ -370,6 +371,8 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
 
     agent.result("tab_reload", in_tab.clone()).await;
     agent.result("page_run", look.clone()).await;
+    let measured = agent.result("page_measure", in_tab.clone()).await;
+    assert!(measured["times"]["loaded"].is_u64(), "{measured}");
     let failed = json!({"tab": tab, "failed": true, "text": "/stock"});
     let list = agent.result("network_list", failed.clone()).await;
     assert_eq!(list["requests"][0]["status"], 500, "{list}");

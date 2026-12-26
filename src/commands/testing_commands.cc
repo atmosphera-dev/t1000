@@ -229,6 +229,26 @@ CommandDefinition ElementCommand(const SessionServices& services) {
   return command;
 }
 
+CommandDefinition MeasureCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "page.measure";
+  command.description =
+      "Measures how fast a page was there and what it costs: load times, the "
+      "largest picture or text, what jumped around while it loaded, which "
+      "scripts kept it busy, and memory. Load the page anew before it, with "
+      "tab.reload, if somebody has used it already.";
+  command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 const CommandDone& reply) {
+    manager->MeasurePage(call.parameters["tab"], InputCaller(call.caller),
+                         [reply](const MeasurePageResult& result) {
+                           reply(DescribeMeasures(result));
+                         });
+  };
+  return command;
+}
+
 Emulation EmulationFrom(const Json& given) {
   using Color = Emulation::ColorScheme;
   using Network = Emulation::Network;
@@ -520,6 +540,48 @@ Json StylesJson(const std::vector<ElementStyle>& styles) {
   return told;
 }
 
+CommandResult DescribeNoReading(ReadElementResult::Error error) {
+  if (error == ReadElementResult::Error::kPrivatePage) {
+    return PrivatePage();
+  }
+  return Failed("no-answer",
+                "The page is too busy to answer. Try again in a moment.");
+}
+
+void AddText(Json& to, const char* name, const std::string& text) {
+  if (!text.empty()) {
+    to[name] = text;
+  }
+}
+
+// Scores are small: 0.1 is much.
+double RoundScore(double score) {
+  return std::round(score * 10000) / 10000;
+}
+
+Json ShiftsJson(const PageMeasures& measures) {
+  Json worst = Json::array();
+  for (const LayoutShift& shift : measures.shifts) {
+    worst.push_back({{"score", RoundScore(shift.score)},
+                     {"ms", std::llround(shift.at_ms)},
+                     {"elements", shift.elements}});
+  }
+  return {{"score", RoundScore(measures.shift_score)},
+          {"worst", std::move(worst)}};
+}
+
+Json ScriptsJson(const PageMeasures& measures) {
+  Json busiest = Json::array();
+  for (const BusyScript& script : measures.scripts) {
+    Json told = {{"ms", std::llround(script.ms)}, {"times", script.times}};
+    AddText(told, "name", script.name);
+    AddText(told, "url", script.url);
+    busiest.push_back(std::move(told));
+  }
+  return {{"blocked_ms", std::llround(measures.blocked_ms)},
+          {"busiest", std::move(busiest)}};
+}
+
 }  // namespace
 
 CommandResult DescribeRequests(const ListRequestsResult& result) {
@@ -627,16 +689,50 @@ CommandResult DescribeEmulation(const EmulateResult& result,
   return Succeeded(std::move(value));
 }
 
+CommandResult DescribeMeasures(const MeasurePageResult& result) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  if (result.error) {
+    return DescribeNoReading(*result.error);
+  }
+  const PageMeasures& measures = result.measures;
+  Json times = Json::object();
+  const auto add = [&times](const char* name, std::optional<double> ms) {
+    if (ms) {
+      times[name] = std::llround(*ms);
+    }
+  };
+  add("first_byte", measures.first_byte_ms);
+  add("first_paint", measures.first_paint_ms);
+  add("ready", measures.ready_ms);
+  add("loaded", measures.loaded_ms);
+  Json value = {{"times", nullptr},
+                {"shifts", ShiftsJson(measures)},
+                {"scripts", ScriptsJson(measures)},
+                {"memory", {{"elements", measures.elements}}}};
+  if (const auto& largest = measures.largest_paint) {
+    add("largest_paint", largest->at_ms);
+    value["largest"] = Json::object();
+    AddText(value["largest"], "element", largest->element);
+    AddText(value["largest"], "url", largest->url);
+  }
+  value["times"] = std::move(times);
+  if (measures.script_bytes) {
+    value["memory"]["script_bytes"] = std::llround(*measures.script_bytes);
+  }
+  if (!measures.loaded_ms) {
+    value["note"] = "The page is still loading, so this will change.";
+  }
+  return Succeeded(std::move(value));
+}
+
 CommandResult DescribeElement(const ReadElementResult& result) {
   if (result.page_error) {
     return DescribePageError(*result.page_error);
   }
-  if (result.error == ReadElementResult::Error::kPrivatePage) {
-    return PrivatePage();
-  }
-  if (result.error == ReadElementResult::Error::kNoAnswer) {
-    return Failed("no-answer",
-                  "The page is too busy to answer. Try again in a moment.");
+  if (result.error) {
+    return DescribeNoReading(*result.error);
   }
   switch (result.element.state) {
     case ElementInTools::State::kGone:
@@ -723,6 +819,7 @@ void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   if (registry.Register(EmulateCommand(services)) ||
       registry.Register(RunCommand(services)) ||
+      registry.Register(MeasureCommand(services)) ||
       registry.Register(ElementCommand(services)) ||
       registry.Register(ConsoleCommand(services)) ||
       registry.Register(ListRequestsCommand(services)) ||

@@ -37,6 +37,10 @@ struct ToolsListener {
   std::function<void()> ended;  // The last one.
 };
 
+// The world of T1000's own scripts in a page. They share the page's elements,
+// but neither sees what the other has made.
+inline constexpr const char* kToolsWorld = "t1000";
+
 using ToolsListenerId = uint64_t;
 using ToolsCommandId = int;
 

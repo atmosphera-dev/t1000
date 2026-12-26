@@ -17,6 +17,7 @@
 #include "devtools/emulation.h"
 #include "devtools/listening.h"
 #include "devtools/login.h"
+#include "devtools/measures.h"
 #include "devtools/network.h"
 #include "page/bounds.h"
 #include "page/refs.h"
@@ -880,6 +881,39 @@ class SessionManager::State final : public SessionActions,
                           *details = element;
                           told();
                         });
+  }
+
+  void MeasurePage(const std::string& handle,
+                   const std::string& caller,
+                   const std::function<void(const MeasurePageResult&)>& done) {
+    using Error = ReadElementResult::Error;
+    const auto [session, tab] = FindTab(handle);
+    MeasurePageResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    session->last_use = core_->Now();
+    if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
+      result.error = Error::kPrivatePage;
+      return Report(done, result);
+    }
+    // Until there is an answer.
+    result.error = Error::kNoAnswer;
+    const auto answer = std::make_shared<MeasurePageResult>(result);
+    const auto told = Within(std::chrono::seconds(10),
+                             [this, answer, done] { Report(done, *answer); });
+    t1000::MeasurePage(
+        tab->tools,
+        [answer, told](ToolsAnswer::State state, const PageMeasures& measures) {
+          if (state == ToolsAnswer::State::kDone) {
+            answer->error.reset();
+            answer->measures = measures;
+          } else if (state == ToolsAnswer::State::kEnded) {
+            answer->page_error = PageError::kClosed;
+          }
+          told();
+        });
   }
 
   void ReadConsole(const std::string& handle,
@@ -3468,6 +3502,15 @@ void SessionManager::ReadPage(const std::string& tab,
 
 void SessionManager::EndEmulations(const std::string& caller) {
   state_->EndEmulations(caller);
+}
+
+void SessionManager::MeasurePage(
+    const std::string& tab,
+    const std::string& caller,
+    std::function<void(const MeasurePageResult&)> done) {
+  core_->Post([state = state_, tab, caller, done = std::move(done)] {
+    state->MeasurePage(tab, caller, done);
+  });
 }
 
 void SessionManager::ReadElement(

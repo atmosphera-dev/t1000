@@ -363,6 +363,35 @@ TEST_F(TestingCommandsTest, TellsNobodyAPassword) {
   EXPECT_EQ(ToText(journal).find("hunter2"), std::string::npos) << journal;
 }
 
+TEST_F(TestingCommandsTest, MeasuresAPage) {
+  const CallAnswer answer = Ask("page.measure", {{"tab", tab_}});
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 7}});
+  EXPECT_EQ(LatestMethod(), "Runtime.evaluate");
+  EXPECT_EQ(LatestCommand()["params"]["contextId"], 7);
+  Answer({{"result",
+           {{"value",
+             {{"firstByte", 12.4},
+              {"loaded", 0},
+              {"largest", {{"at", 80}, {"element", "img.big"}, {"url", ""}}},
+              {"elements", 9}}}}}});
+  Answer(Json::object());
+  Answer({{"metrics", {{{"name", "JSHeapUsedSize"}, {"value", 1000}}}}});
+  const Json value = answer.value();
+  EXPECT_EQ(value["times"], Json({{"first_byte", 12}, {"largest_paint", 80}}));
+  EXPECT_EQ(value["largest"], Json({{"element", "img.big"}}));
+  EXPECT_EQ(value["memory"], Json({{"elements", 9}, {"script_bytes", 1000}}));
+  EXPECT_EQ(value["shifts"]["score"], 0);
+  EXPECT_TRUE(value.contains("note")) << "it has not loaded yet";
+
+  const CallAnswer busy = Ask("page.measure", {{"tab", tab_}});
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(busy.code(), "no-answer");
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  EXPECT_EQ(Ask("page.measure", {{"tab", tab_}}).code(), "private-page");
+}
+
 TEST_F(TestingCommandsTest, ReadsAnElement) {
   Ask("page.read", {{"tab", tab_}});
   const CallAnswer answer = Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});

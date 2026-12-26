@@ -184,6 +184,11 @@ class SessionManager {
   // core thread only.
   void EndEmulations(const std::string& caller);
 
+  // How the tab's page has loaded, and what it costs.
+  void MeasurePage(const std::string& tab,
+                   const std::string& caller,
+                   std::function<void(const MeasurePageResult&)> done);
+
   // One element as those see it who build the page.
   void ReadElement(const std::string& tab,
                    const std::string& caller,

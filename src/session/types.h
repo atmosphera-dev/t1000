@@ -15,6 +15,7 @@
 #include "devtools/element_reader.h"
 #include "devtools/emulation.h"
 #include "devtools/login.h"
+#include "devtools/measures.h"
 #include "devtools/network.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
@@ -302,6 +303,14 @@ struct ReadElementResult {
   std::optional<PageError> page_error;
   std::optional<Error> error;
   ElementDetails element;  // Without an error.
+};
+
+// Measuring how a page loads.
+
+struct MeasurePageResult {
+  std::optional<PageError> page_error;
+  std::optional<ReadElementResult::Error> error;
+  PageMeasures measures;  // Without an error.
 };
 
 // A server that asks for a user name and a password by HTTP.

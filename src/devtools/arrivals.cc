@@ -7,8 +7,6 @@
 namespace t1000 {
 namespace {
 
-constexpr const char* kWorld = "t1000";
-
 // How long an event may take, in milliseconds. The page's own time: it does not
 // run while the page is busy.
 constexpr int kLongestWay = 300;
@@ -194,7 +192,8 @@ void InputArrivals::FindFrame() {
 }
 
 void InputArrivals::MakeWorld() {
-  Ask("Page.createIsolatedWorld", {{"frameId", frame_}, {"worldName", kWorld}},
+  Ask("Page.createIsolatedWorld",
+      {{"frameId", frame_}, {"worldName", kToolsWorld}},
       [this](const ToolsAnswer& answer) {
         const int context = answer.result.value("executionContextId", 0);
         if (context == 0) {
