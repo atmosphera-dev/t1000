@@ -28,7 +28,7 @@ class ToldEvents {
   void Act(const Caller& caller, const std::string& session);
 
   // What |caller| has not been told yet. It has been after this, except for
-  // what a blindfold hides for now.
+  // what a blindfold hides for now. Nothing for a stranger.
   JournalPage TakeNew(const Caller& caller, const std::string& session);
 
   // The newest entry from before the last Act() of |caller|, or from before the

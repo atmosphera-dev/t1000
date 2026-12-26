@@ -4,6 +4,7 @@
 //! every tool is one command, with its description and its schema.
 
 mod access;
+mod clients;
 mod core;
 mod result;
 mod server;

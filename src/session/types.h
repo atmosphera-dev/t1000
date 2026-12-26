@@ -126,6 +126,9 @@ struct NavigationResult {
   int status = 0;
   uint64_t document = 0;  // 0 if the request never got one.
   std::string title;
+  // The same as in the event that tells of this load, and in no other. 0 if
+  // there is no such event.
+  uint64_t load = 0;
 };
 
 // Reading a page.
@@ -258,6 +261,7 @@ struct SessionEvent {
   uint64_t period = 0;
   // For kPageLoaded, as in NavigationResult: a negative one is an error.
   int status = 0;
+  uint64_t load = 0;  // Also for kTabCrashed. See NavigationResult.
   // For kTabEnded and kSessionEnded:
   EndReason reason = EndReason::kClosed;
   std::string engine_reason;

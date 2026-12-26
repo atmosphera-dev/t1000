@@ -112,7 +112,25 @@ PageTree::Outcome PageTree::Apply(PageUpdate update) {
   focused_ = update.focused;
   frames_ = std::move(frames);
   hosts_ = std::move(*hosts);
+  FindFirstDocument();
   return Outcome::kApplied;
+}
+
+// Another page has another main frame and other nodes. So one that was stopped
+// while it loaded, which also ends a navigation, is not taken for the one
+// before.
+void PageTree::FindFirstDocument() {
+  const NodePlace root = Root();
+  if (!root) {
+    return;
+  }
+  std::pair<std::string, int32_t> now(root.frame->id, root.node->id);
+  const bool goes_on = document_ == without_page_ && now == root_;
+  if (!goes_on && document_ != numbered_) {
+    first_document_ = document_;
+  }
+  numbered_ = document_;
+  root_ = std::move(now);
 }
 
 bool PageTree::HasAllFrames() const {
