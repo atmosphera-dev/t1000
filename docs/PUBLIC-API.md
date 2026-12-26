@@ -288,13 +288,13 @@ pages; these have no `number`. Agents get what is left.
 What a session keeps from under a blindfold stays hidden from agents when that is over:
 addresses, downloads, file pickers and popups. An event about a call by a person who gets
 such a thing has `hidden` instead of the result for them. The clipboard is emptied when the
-blindfold ends, if its content was copied under it. A person who still needs the text
-copies it again.
+blindfold ends, if its content was copied under it. A copy that is still under way when a
+blindfold begins or ends is lost. A person who still needs the text copies it again.
 
 While the blindfold is on, a page gets such content only for a person: the last input of
-its tab must be a person's, and no agent may have acted on the tab since the copy. To all
-other pages the clipboard is empty. A person who wants to paste there copies it again. An
-agent can still paste what it has written itself with `clipboard.write`.
+its tab must be a person's, and no agent may have acted on the tab since the copy began.
+To all other pages the clipboard is empty. A person who wants to paste there copies it
+again. An agent can still paste what it has written itself with `clipboard.write`.
 
 T1000 believes a client that says it is a person. So do not give the API's token, or
 the account that T1000 runs as, to an agent that must not see what a blindfold hides.

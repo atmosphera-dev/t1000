@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/acting.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -195,8 +196,8 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error. If a person is helping there, this ends their help, and what "
-      "they did on the page is lost.";
+      "error. If a person is helping there, the page they work on is lost, but "
+      "they still help until they give the session back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -226,35 +227,40 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
        {"read", FlagProperty("Also return the page, as page.read does.")}},
       {"tab", "url"});
   command.page_use = PageUse::kAct;
-  command.handler = [services](const CommandCall& call, CommandDone reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     const std::string tab = call.parameters["tab"];
     const bool read = call.parameters.value("read", false);
     const uint64_t before = services.sharing->LastEntry(call.session);
-    const auto answer = [tab, before, reply = std::move(reply)](
-                            CommandResult result, NavigationOutcome outcome) {
+    const auto answer = [tab, before, reply](CommandResult result,
+                                             NavigationOutcome outcome) {
       result.tells = FirstOf(EventOf(outcome), tab, before);
       reply(result);
     };
-    if (call.caller.kind == CallerKind::kAgent) {
-      services.manager->AgentActed(tab);
-    }
-    services.manager->GoToUrl(
-        tab, call.parameters["url"],
-        [services, tab, read, answer](const NavigationResult& navigation) {
-          if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
-            return answer(DescribeNavigation(navigation), navigation.outcome);
-          }
-          ReadSettledPage(
-              services, tab, [navigation, answer](const ReadPageResult& page) {
-                CommandResult result = DescribePage(page);
-                if (!result.error) {
-                  // The text starts with the title.
-                  result.value["status"] = navigation.status;
+    Act(services, call, reply,
+        [services, tab, url = call.parameters["url"], read,
+         answer](SessionActions& actions) {
+          actions.GoToUrl(
+              tab, url,
+              [services, tab, read,
+               answer](const NavigationResult& navigation) {
+                if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
+                  return answer(DescribeNavigation(navigation),
+                                navigation.outcome);
                 }
-                // An error says nothing about the load.
-                answer(std::move(result), result.error
-                                              ? NavigationOutcome::kAborted
-                                              : navigation.outcome);
+                ReadSettledPage(
+                    services, tab,
+                    [navigation, answer](const ReadPageResult& page) {
+                      CommandResult result = DescribePage(page);
+                      if (!result.error) {
+                        // The text starts with the title.
+                        result.value["status"] = navigation.status;
+                      }
+                      // An error says nothing about the load.
+                      answer(std::move(result),
+                             result.error ? NavigationOutcome::kAborted
+                                          : navigation.outcome);
+                    });
               });
         });
   };

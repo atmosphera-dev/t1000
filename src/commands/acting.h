@@ -1,0 +1,27 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_COMMANDS_ACTING_H_
+#define T1000_COMMANDS_ACTING_H_
+
+#include <functional>
+
+#include "commands/command.h"
+#include "commands/session_services.h"
+
+namespace t1000 {
+
+// Calls |act| in the task in which the action of |call| takes effect, unless
+// its caller may not act there any more: then |reply| gets the reason.
+//
+// The guard has checked the call when it came in, but the work comes in a later
+// task, and a person may have been asked for help since. So whatever a command
+// with PageUse::kAct does to a session goes through here, right before it is
+// done, however long the command has waited.
+void Act(const SessionServices& services,
+         const CommandCall& call,
+         const CommandDone& reply,
+         std::function<void(SessionActions&)> act);
+
+}  // namespace t1000
+
+#endif  // T1000_COMMANDS_ACTING_H_

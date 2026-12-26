@@ -231,6 +231,22 @@ TEST_F(InputCommandsTest, APersonWhoHelpsHasThePageForThemselves) {
   EXPECT_EQ(after.code(), "");
 }
 
+TEST_F(InputCommandsTest, NothingMoreGetsOutOnceAPersonHasTakenThePage) {
+  Do("page.press", {{"keys", "a"}});
+  Sent();
+  const CallAnswer click = Do("page.click", {{"x", 5}, {"y", 6}});
+  const auto& inputs = engine->sessions[0]->inputs;
+  ASSERT_EQ(inputs.size(), seen_ + 1) << "the move, but not the button";
+  services.sharing->AskForHelp(kAgent, session_, "?");
+  services.sharing->TakeHelp(kPerson, session_);
+  // The browser has taken it, which comes before any other task runs.
+  Engine().OnInputDone(1, inputs.size(), "accepted");
+  EXPECT_EQ(inputs.size(), seen_ + 1);
+  Run();
+  EXPECT_EQ(click.code(), "helping");
+  EXPECT_EQ(inputs.size(), seen_ + 1);
+}
+
 TEST_F(InputCommandsTest, TheAgentsInputWaitsUntilHelpIsWithdrawn) {
   Ask("help.ask", {{"session", session_}, {"reason", "?"}});
   CallAs(kPerson, "help.take", {{"session", session_}});

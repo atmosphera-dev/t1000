@@ -7,7 +7,6 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,8 +69,8 @@ struct ClipboardView {
 //
 // Pages get what was copied under it only as long as it lasts, and only for a
 // person: the last input of their tab was a person's, and no agent has acted on
-// the tab since the copy. The second is because a page may read the clipboard
-// some time after the input that made it do so.
+// the tab since the copy began. The second is because a page may read the
+// clipboard some time after the input that made it do so.
 class SessionFiles final : public PageRequests {
  public:
   struct Callbacks {
@@ -151,13 +150,13 @@ class SessionFiles final : public PageRequests {
                     const PickerOffer& offer,
                     PickerAnswer answer) override;
   void OnFilePickerGone(EngineViewId view, uint64_t request) override;
-  std::optional<uint64_t> OnClipboardOffer(
+  std::optional<CopyStart> OnClipboardOffer(
       EngineViewId view,
       const ClipboardOffer& offer) override;
-  void OnClipboardWrite(EngineViewId view,
+  bool OnClipboardWrite(EngineViewId view,
                         const ClipboardOffer& offer,
                         ClipboardContents contents,
-                        uint64_t began) override;
+                        const CopyStart& start) override;
   void OnClipboardLost(const ClipboardOffer& offer) override;
   void OnClipboardRead(EngineViewId view,
                        ClipboardBuffer buffer,
@@ -178,6 +177,7 @@ class SessionFiles final : public PageRequests {
   struct Tab {
     std::string handle;
     bool person_was_last = false;  // To act on it.
+    uint64_t last_agents_act = 0;  // By |agents_acts_|. 0: there was none.
   };
   struct Buffer {
     ClipboardContents contents;
@@ -185,8 +185,7 @@ class SessionFiles final : public PageRequests {
     uint64_t version = 1;
     // An agent has written it with a command, so it knows it.
     bool is_from_agent = false;
-    // Where an agent has acted since then.
-    std::set<EngineViewId> agent_views;
+    uint64_t agents_acts = 0;  // See CopyStart.
   };
   using Details = std::map<std::string, std::string>;
 
@@ -200,6 +199,7 @@ class SessionFiles final : public PageRequests {
   bool Finds(const Caller& caller, DownloadId download) const;
   // Null if there is none for |caller|.
   const Picker* FindPicker(const Caller& caller, PickerId picker) const;
+  CopyStart Now() const;
   bool MayPaste(EngineViewId view, const Buffer& buffer) const;
   // Passes on the result of a step, and tells if the step made it fail.
   bool AfterStep(const std::string& download, bool worked);
@@ -208,12 +208,13 @@ class SessionFiles final : public PageRequests {
   Picker TakePicker(PickerId id, std::string_view state, Details details = {});
   void SetClipboard(ClipboardBuffer buffer,
                     ClipboardContents contents,
-                    const Periods& periods,
+                    const CopyStart& start,
                     bool is_from_agent = false);
 
   const Callbacks callbacks_;
   bool ended_ = false;
   std::map<EngineViewId, Tab> tabs_;
+  uint64_t agents_acts_ = 0;
   Downloads downloads_;
   std::map<PickerId, Picker> pickers_;
   PickerId last_picker_ = 0;
