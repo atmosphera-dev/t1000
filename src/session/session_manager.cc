@@ -167,6 +167,7 @@ struct Tab {
   std::optional<Aftermath> aftermath;
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
+  std::shared_ptr<ElementReader> elements;  // The same.
   DialogReader dialogs;
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
@@ -695,6 +696,45 @@ class SessionManager::State final : public SessionActions,
         [this, done](PageError error) {
           Report(done, ReadPageResult{error, "", 0});
         });
+  }
+
+  void ReadElement(const std::string& handle,
+                   const std::string& caller,
+                   const ReadElementOptions& options,
+                   const std::function<void(const ReadElementResult&)>& done) {
+    const auto [session, tab] = FindTab(handle);
+    ReadElementResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    session->last_use = core_->Now();
+    if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
+      result.error = ReadElementResult::Error::kPrivatePage;
+      return Report(done, result);
+    }
+    const RefResult found = Resolve(*tab, options.ref);
+    result.page_error = ErrorOf(found.state);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    // Set by the answer, and without it when time is up.
+    const auto details = std::make_shared<std::optional<ElementDetails>>();
+    const auto told = Within(std::chrono::seconds(10), [this, details, done] {
+      ReadElementResult answer;
+      if (*details) {
+        answer.element = **details;
+      } else {
+        answer.error = ReadElementResult::Error::kNoAnswer;
+      }
+      Report(done, answer);
+    });
+    tab->elements->Read({PathTo(tab->page, found.place), options.styles,
+                         options.most_characters},
+                        [details, told](const ElementDetails& element) {
+                          *details = element;
+                          told();
+                        });
   }
 
   void ReadConsole(const std::string& handle,
@@ -2117,6 +2157,7 @@ class SessionManager::State final : public SessionActions,
         if (const auto dialog = same.dialogs.Hear(method, parameters)) {
           TellOfDialog(now, same, *dialog);
         }
+        same.elements->OnEvent(method, parameters);
         if (same.listening) {
           same.listening->OnEvent(method, parameters);
         }
@@ -2139,6 +2180,7 @@ class SessionManager::State final : public SessionActions,
       });
     };
     tab.arrivals = std::make_shared<InputArrivals>(tab.tools);
+    tab.elements = std::make_shared<ElementReader>(tab.tools);
     listener.ended = [this, in_tab] {
       in_tab([&](const Session& now, Tab& same) { ToolsEnded(now, same); });
     };
@@ -3258,6 +3300,16 @@ void SessionManager::ReadPage(const std::string& tab,
                               std::function<void(const ReadPageResult&)> done) {
   core_->Post([state = state_, tab, options, done = std::move(done)] {
     state->ReadPage(tab, options, done);
+  });
+}
+
+void SessionManager::ReadElement(
+    const std::string& tab,
+    const std::string& caller,
+    const ReadElementOptions& options,
+    std::function<void(const ReadElementResult&)> done) {
+  core_->Post([state = state_, tab, caller, options, done = std::move(done)] {
+    state->ReadElement(tab, caller, options, done);
   });
 }
 

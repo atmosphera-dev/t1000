@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "devtools/console.h"
+#include "devtools/element_reader.h"
 #include "devtools/network.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
@@ -269,6 +270,24 @@ struct RunScriptResult {
   std::optional<Error> error;
   bool has_begun = false;  // For kBlindfold: the script may still be running.
   ScriptResult script;     // Without an error.
+};
+
+// Looking at an element.
+
+struct ReadElementOptions {
+  std::string ref;
+  std::vector<std::string> styles;  // See DetailsQuery.
+  size_t most_characters = 5000;
+};
+
+struct ReadElementResult {
+  enum class Error {
+    kPrivatePage,  // As for a script.
+    kNoAnswer,     // The page is too busy.
+  };
+  std::optional<PageError> page_error;
+  std::optional<Error> error;
+  ElementDetails element;  // Without an error.
 };
 
 // What a page says in its console.

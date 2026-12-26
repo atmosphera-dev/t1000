@@ -11,7 +11,7 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 39] = [
+const TOOLS: [&str; 40] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -20,6 +20,7 @@ const TOOLS: [&str; 39] = [
     "download_list",
     "download_read",
     "download_remove",
+    "element_read",
     "events_read",
     "files_answer",
     "files_refuse",
@@ -349,6 +350,19 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
     let error = said["messages"].to_string();
     assert!(error.contains("no stock"), "{said}");
     assert!(error.contains("/stock-page:3:"), "it says where: {said}");
+    let color = async || {
+        let page = agent.page("page_read", in_tab.clone()).await;
+        let heading = json!({"tab": tab, "ref": reference(&page, "heading \"Stock"),
+            "styles": "color"});
+        let read = agent.result("element_read", heading).await;
+        read["styles"]["color"].clone()
+    };
+    let wrong = color().await;
+    let where_it_is = pages.url("/stock.css:2");
+    assert_eq!(
+        wrong,
+        json!({"value": "rgb(255, 0, 0)", "rule": "h1", "at": where_it_is})
+    );
     let first = agent.result("network_list", in_tab.clone()).await;
     assert!(first["note"].to_string().contains("tab.reload"), "{first}");
 
@@ -367,8 +381,9 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
     assert_eq!(told["value"], "The shelf is gone");
 
     pages.repair();
-    agent.result("tab_reload", in_tab).await;
+    agent.result("tab_reload", in_tab.clone()).await;
     assert_eq!(agent.result("page_run", look).await["value"], 3);
+    assert_eq!(color().await["value"], "rgb(0, 128, 0)");
     let list = agent.result("network_list", failed).await;
     assert_eq!(list["requests"], json!([]));
     let said = agent.result("console_read", errors).await;

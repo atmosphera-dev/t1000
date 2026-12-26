@@ -94,6 +94,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
+| `element_read` | HTML, place and styles of an element, with the rules that set them |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
 | `network_list`, `network_read` | What the page has loaded, with status, headers and content |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
@@ -125,6 +126,9 @@ If a blindfold begins before a script has ended, the call ends at once and nothi
 the result is told. But the script itself cannot be stopped: one that waits for
 something goes on, and can still change the page.
 
+`element_read` tells why an element looks as it does: which rule sets its color or its
+margin, and in which line of which file.
+
 `console_read` lists the messages and errors of the page, also those from before the
 first call. A page that writes thousands of messages gets slower from then on. After
 you have changed the page, `tab_reload` and read again. With `after` you get only what
@@ -138,11 +142,12 @@ while a blindfold was on are not shown to agents. After a blindfold agents also 
 get the values of cookies and logins in headers: a person may have logged in under it,
 and the header of a Basic login holds the password they typed.
 
-None of these tools reaches into frames from another site. Scripts do not reach into a page that
-was open while a blindfold was on, or into the pages it has opened: load it again
-first, with `tab_reload`. But a script that was left in a page **before** the blindfold goes on
-running and can see what a person types there. So before you ask a person for something
-private, open the page in a new tab in which no scripts were run.
+None of these tools reaches into frames from another site. `page_run` and
+`element_read` do not reach into a page that was open while a blindfold was on, or into
+the pages it has opened: load it again first, with `tab_reload`. But a script that was
+left in a page **before** the blindfold goes on running and can see what a person types
+there. So before you ask a person for something private, open the page in a new tab in
+which no scripts were run.
 
 ## Dialogs of a page
 

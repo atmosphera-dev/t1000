@@ -52,9 +52,9 @@ const OPENER: &str = "<!doctype html><title>Opener</title>
 const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
 <script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
 
-/// Needs "/stock", see [`super::Pages::repair`].
-const STOCK: &str = "<!doctype html><title>Stock</title><p id=left></p>
-<script>const stock = fetch('/stock').then(async answer => {
+/// Needs "/stock" and "/stock.css", see [`super::Pages::repair`].
+const STOCK: &str = "<!doctype html><title>Stock</title><link rel=stylesheet href=/stock.css>
+<h1>Stock</h1><p id=left></p><script>const stock = fetch('/stock').then(async answer => {
 if (!answer.ok) throw new Error('no stock');
 return left.textContent = (await answer.json()).count;
 });</script>";
@@ -79,6 +79,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
             return (headers, SECRET.to_owned());
         }
         "/paste" => PASTE.to_owned(),
+        "/stock.css" => return ("Content-Type: text/css\r\n", String::new()),
         "/stock-page" => STOCK.to_owned(),
         "/ticker" => TICKER.to_owned(),
         "/report.csv" => {

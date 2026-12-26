@@ -203,6 +203,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements with `return`. `value`: what it returned, as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |
+| `element.read` | `tab`, `ref`, `styles`? (CSS properties, like `color, margin-top`), `characters`? | `html`, and for a long one `cut` and `characters` (of all of it). `box`: `x`, `y`, `width` and `height` in CSS pixels with the border, and `margin`, `border` and `padding` if there are any. `styles`: for each property `value`, `rule` (the selector, or `style` for the attribute), `at` (address and line) and `inherited` |
 | `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
 | `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `bytes`, `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
 | `network.read` | `tab`, `request`, `part`? (`headers`, `sent` or `received`), `characters`? | For `headers` the request as above, with the headers `sent` and `received`. For the others `text` or `base64`, and for a long text `cut` and `characters` (of all of it) |
@@ -587,6 +588,7 @@ Commands have more codes. Those of the commands above:
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
+| `element.read` | `private-page`, `out-of-reach`, `no-answer` |
 | `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
 | `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |

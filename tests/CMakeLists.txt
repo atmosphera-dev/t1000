@@ -62,6 +62,7 @@ add_executable(t1000_core_tests
   unit/delivery_queue_test.cc
   unit/dialogs_test.cc
   unit/downloads_test.cc
+  unit/element_reader_test.cc
   unit/element_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
@@ -117,6 +118,7 @@ add_executable(t1000_core_tests
   unit/shown_pictures_test.cc
   unit/stop_signals_test.cc
   unit/stream_start_test.cc
+  unit/styles_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/tab_pictures_test.cc
@@ -260,6 +262,7 @@ T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
 add_executable(t1000_session_tests
   integration/engine_history_test.cc
   integration/console_test.cc
+  integration/element_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc

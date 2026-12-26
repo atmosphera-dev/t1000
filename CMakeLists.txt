@@ -77,11 +77,13 @@ add_library(t1000_core STATIC
   src/devtools/console.cc
   src/devtools/dialogs.cc
   src/devtools/element.cc
+  src/devtools/element_reader.cc
   src/devtools/inbox.cc
   src/devtools/listening.cc
   src/devtools/network.cc
   src/devtools/remote_value.cc
   src/devtools/script.cc
+  src/devtools/styles.cc
   src/engine/session_clock.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc

@@ -164,6 +164,12 @@ class SessionManager {
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
 
+  // One element as those see it who build the page.
+  void ReadElement(const std::string& tab,
+                   const std::string& caller,
+                   const ReadElementOptions& options,
+                   std::function<void(const ReadElementResult&)> done);
+
   // What the page has said in its console. The first call for a tab turns on
   // what is needed for that; it costs time in a page that says a lot.
   void ReadConsole(const std::string& tab,

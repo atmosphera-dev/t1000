@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/testing_commands.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "commands/acting.h"
 #include "commands/schema.h"
@@ -19,6 +22,21 @@ namespace {
 
 constexpr int kMostSeconds = 300;
 constexpr int kMostCharacters = 1000000;
+
+CommandResult PrivatePage() {
+  return Failed("private-page",
+                "This page, or one that it belongs to, was open while a "
+                "blindfold was on, so agents may not look into it with "
+                "scripts. Load it again with tab.reload; if another tab "
+                "opened this one, or this one another, load that again, too.");
+}
+
+CommandResult OutOfReach() {
+  return Failed("out-of-reach",
+                "This element is in a frame from another site, and scripts do "
+                "not reach into it. page.read and page.act do. To test the "
+                "frame's page, open its address in a tab of its own.");
+}
 
 CommandResult DescribeThrown(const ScriptResult& result) {
   Json details = Json::object();
@@ -87,10 +105,7 @@ CommandResult DescribeScript(const ScriptResult& result) {
     case ScriptResult::Outcome::kNoElement:
       return DescribePageError(PageError::kStaleReference);
     case ScriptResult::Outcome::kOutOfReach:
-      return Failed("out-of-reach",
-                    "This element is in a frame from another site, and scripts "
-                    "do not reach into it. page.read and page.act do. To test "
-                    "the frame's page, open its address in a tab of its own.");
+      return OutOfReach();
     case ScriptResult::Outcome::kEnded:
       return Failed("closed",
                     "The tab was closed before the script had ended.");
@@ -161,6 +176,54 @@ CommandDefinition RunCommand(const SessionServices& services) {
                               reply(DescribeRun(result));
                             });
         });
+  };
+  return command;
+}
+
+// The names in a text like "color, margin-top".
+std::vector<std::string> NamesIn(const std::string& text) {
+  constexpr const char* kBetween = ", \t\n;";
+  std::vector<std::string> names;
+  size_t start = text.find_first_not_of(kBetween);
+  while (start != std::string::npos) {
+    const size_t end =
+        std::min(text.find_first_of(kBetween, start), text.size());
+    names.push_back(text.substr(start, end - start));
+    start = text.find_first_not_of(kBetween, end);
+  }
+  return names;
+}
+
+CommandDefinition ElementCommand(const SessionServices& services) {
+  const ReadElementOptions standard;
+  CommandDefinition command;
+  command.name = "element.read";
+  command.description =
+      "Shows how an element is built: its HTML, its place and size, and the "
+      "styles that the page gives it, each with the rule that sets it and "
+      "where that rule is. For finding out why something looks wrong.";
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"ref", TextProperty("The element, as page.read has shown it.")},
+       {"styles",
+        TextProperty("Only these CSS properties, also if the page has not set "
+                     "them, with commas between. Without it: all that the page "
+                     "has set.")},
+       {"characters", CharactersProperty(standard.most_characters)}},
+      {"tab", "ref"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager, standard](
+                        const CommandCall& call, const CommandDone& reply) {
+    const Json& given = call.parameters;
+    ReadElementOptions options;
+    options.ref = given["ref"];
+    options.styles = NamesIn(given.value("styles", ""));
+    options.most_characters =
+        given.value("characters", standard.most_characters);
+    manager->ReadElement(given["tab"], InputCaller(call.caller), options,
+                         [reply](const ReadElementResult& result) {
+                           reply(DescribeElement(result));
+                         });
   };
   return command;
 }
@@ -356,6 +419,46 @@ CommandDefinition ReadRequestCommand(const SessionServices& services) {
   return command;
 }
 
+Json SidesJson(const std::array<double, 4>& sides) {
+  return {{"top", sides[0]},
+          {"right", sides[1]},
+          {"bottom", sides[2]},
+          {"left", sides[3]}};
+}
+
+Json BoxJson(const ElementBox& box) {
+  Json told = {
+      {"x", box.x}, {"y", box.y}, {"width", box.width}, {"height", box.height}};
+  const auto add = [&told](const char* name,
+                           const std::array<double, 4>& sides) {
+    if (sides != std::array<double, 4>{}) {
+      told[name] = SidesJson(sides);
+    }
+  };
+  add("margin", box.margin);
+  add("border", box.border);
+  add("padding", box.padding);
+  return told;
+}
+
+Json StylesJson(const std::vector<ElementStyle>& styles) {
+  Json told = Json::object();
+  for (const ElementStyle& style : styles) {
+    Json one = {{"value", style.value}};
+    if (!style.rule.empty()) {
+      one["rule"] = style.rule;
+    }
+    if (!style.at.empty()) {
+      one["at"] = style.at;
+    }
+    if (style.is_inherited) {
+      one["inherited"] = true;
+    }
+    told[style.name] = std::move(one);
+  }
+  return told;
+}
+
 }  // namespace
 
 CommandResult DescribeRequests(const ListRequestsResult& result) {
@@ -435,6 +538,41 @@ CommandResult DescribeRequest(const ReadRequestResult& result,
   return Succeeded(std::move(value));
 }
 
+CommandResult DescribeElement(const ReadElementResult& result) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  if (result.error == ReadElementResult::Error::kPrivatePage) {
+    return PrivatePage();
+  }
+  if (result.error == ReadElementResult::Error::kNoAnswer) {
+    return Failed("no-answer",
+                  "The page is too busy to answer. Try again in a moment.");
+  }
+  switch (result.element.state) {
+    case ElementInTools::State::kGone:
+      return DescribePageError(PageError::kStaleReference);
+    case ElementInTools::State::kOutOfReach:
+      return OutOfReach();
+    case ElementInTools::State::kEnded:
+      return DescribePageError(PageError::kClosed);
+    case ElementInTools::State::kFound:
+      break;
+  }
+  const ElementDetails& element = result.element;
+  Json value = {{"html", element.html}, {"styles", StylesJson(element.styles)}};
+  if (CountUtf16(element.html) < element.characters) {
+    value["cut"] = true;
+    value["characters"] = element.characters;
+  }
+  if (element.box) {
+    value["box"] = BoxJson(*element.box);
+  } else {
+    value["note"] = "It takes no place on the page.";
+  }
+  return Succeeded(std::move(value));
+}
+
 CommandResult DescribeConsole(const ReadConsoleResult& result) {
   if (result.error) {
     return DescribePageError(*result.error);
@@ -478,12 +616,7 @@ CommandResult DescribeRun(const RunScriptResult& result) {
       return Failed("no-page",
                     "The tab has no page yet. Go to one with tab.goto.");
     case RunScriptResult::Error::kPrivatePage:
-      return Failed("private-page",
-                    "This page, or one that it belongs to, was open while a "
-                    "blindfold was on, so agents may not look into it with "
-                    "scripts. Load it again with tab.reload; if another tab "
-                    "opened this one, or this one another, load that again, "
-                    "too.");
+      return PrivatePage();
     case RunScriptResult::Error::kBlindfold:
       return AlwaysVisible(Failed(
           "blindfolded",
@@ -500,6 +633,7 @@ CommandResult DescribeRun(const RunScriptResult& result) {
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   if (registry.Register(RunCommand(services)) ||
+      registry.Register(ElementCommand(services)) ||
       registry.Register(ConsoleCommand(services)) ||
       registry.Register(ListRequestsCommand(services)) ||
       registry.Register(ReadRequestCommand(services))) {

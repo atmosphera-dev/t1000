@@ -191,6 +191,53 @@ TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
   EXPECT_EQ(Ask("page.run", other).code(), "private-page");
 }
 
+TEST_F(TestingCommandsTest, ReadsAnElement) {
+  Ask("page.read", {{"tab", tab_}});
+  const CallAnswer answer = Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});
+  Answer({{"result", {{"objectId", "D"}}}});
+  Answer({{"node", {{"backendNodeId", 1}}}});
+  EXPECT_EQ(LatestMethod(), "DOM.resolveNode");
+  EXPECT_EQ(LatestCommand()["params"]["backendNodeId"], 2);
+  EXPECT_EQ(answer.code(), "none");
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(answer.code(), "no-answer");
+  EXPECT_EQ(Ask("element.read", {{"tab", tab_}, {"ref", "e9"}}).code(),
+            "unknown-reference");
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  EXPECT_EQ(Ask("element.read", {{"tab", tab_}, {"ref", "e1"}}).code(),
+            "private-page");
+}
+
+TEST(DescribeElementTest, TellsWhatIsKnown) {
+  ReadElementResult result;
+  result.element.html = "<p>ä</p>";
+  result.element.characters = 8;
+  EXPECT_EQ(DescribeElement(result).value,
+            Json({{"html", "<p>ä</p>"},
+                  {"styles", Json::object()},
+                  {"note", "It takes no place on the page."}}));
+  result.element.characters = 9;
+  result.element.box = ElementBox{1, 2, 3, 4, {5, 6, 7, 8}, {}, {}};
+  result.element.styles = {{"color", "red", "p", "http://a/x.css:3", true},
+                           {"top", "auto", "", "", false}};
+  EXPECT_EQ(DescribeElement(result).value, Json::parse(R"js({
+      "html": "<p>ä</p>", "cut": true, "characters": 9,
+      "box": {"x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0,
+              "margin": {"top": 5.0, "right": 6.0, "bottom": 7.0,
+                         "left": 8.0}},
+      "styles": {"color": {"value": "red", "rule": "p",
+                           "at": "http://a/x.css:3", "inherited": true},
+                 "top": {"value": "auto"}}})js"));
+  const auto code = [&result](ElementInTools::State state) {
+    result.element.state = state;
+    return DescribeElement(result).error->code;
+  };
+  EXPECT_EQ(code(ElementInTools::State::kGone), "stale-reference");
+  EXPECT_EQ(code(ElementInTools::State::kOutOfReach), "out-of-reach");
+  EXPECT_EQ(code(ElementInTools::State::kEnded), "closed");
+}
+
 class ConsoleCommandTest : public TestingCommandsTest {
  protected:
   void Log(const std::string& text) {
