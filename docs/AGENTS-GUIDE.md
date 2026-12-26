@@ -75,6 +75,10 @@ A ref means the same element until that is gone from the page. A result says tha
 the browser has done something, not that the page has reacted to it: use `wait`
 where that takes time.
 
+What an agent has typed and clicked is in the page before its next `page_act` begins.
+T1000 cannot make sure of that in a frame from another site: there, look with
+`page_read` or `wait` whether the text has arrived.
+
 ## The tools
 
 | Tool | What it does |

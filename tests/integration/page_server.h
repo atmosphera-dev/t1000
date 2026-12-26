@@ -51,6 +51,8 @@ class PageServer {
   ~PageServer();
 
   std::string Url(const std::string& path) const;
+  // The same path at an address that is another site for a browser.
+  std::string UrlOfOtherSite(const std::string& path) const;
 
   // |html| is what |path| shows from now on.
   void SetPage(const std::string& path, const std::string& html);

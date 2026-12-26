@@ -165,6 +165,10 @@ std::string PageServer::Url(const std::string& path) const {
   return "http://localhost:" + std::to_string(port_) + path;
 }
 
+std::string PageServer::UrlOfOtherSite(const std::string& path) const {
+  return "http://127.0.0.1:" + std::to_string(port_) + path;
+}
+
 void PageServer::SetPage(const std::string& path, const std::string& html) {
   std::lock_guard lock(mutex_);
   pages_[path] = html;

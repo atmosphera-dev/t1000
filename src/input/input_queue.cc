@@ -11,8 +11,6 @@
 namespace t1000 {
 namespace {
 
-constexpr std::string_view kAccepted = "accepted";
-
 // Alloy refuses what was meant for the view, page or element as it was before a
 // change. Nothing of it has reached the page then.
 bool IsOutdated(const std::string& outcome) {
@@ -173,7 +171,7 @@ void InputQueue::Receipt(EngineViewId view,
   }
   running_->receipt = 0;
   running_->detail = outcome;
-  if (outcome == kAccepted) {
+  if (outcome == kInputAccepted) {
     NoteHolds(*running_);
     if (std::holds_alternative<FocusInput>(running_->sent)) {
       focused_[view] = running_->document;

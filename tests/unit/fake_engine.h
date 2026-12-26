@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/json.h"
 #include "engine/engine.h"
 
 namespace t1000 {
@@ -80,6 +81,11 @@ class FakeEngineSession final : public EngineSession {
   }
   bool SendToTools(EngineViewId view, const std::string& message) override {
     tools_commands[view].push_back(message);
+    if (refuses_tools) {
+      const int id = Json::parse(message).at("id");
+      tools.at(view).back()->OnToolsMessage(
+          Json{{"id", id}, {"error", {{"message", "not allowed"}}}}.dump());
+    }
     return true;
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
@@ -119,6 +125,7 @@ class FakeEngineSession final : public EngineSession {
   std::map<EngineViewId, std::vector<std::shared_ptr<EngineToolsReceiver>>>
       tools;
   std::map<EngineViewId, std::vector<std::string>> tools_commands;
+  bool refuses_tools = true;  // Else the test has to answer.
 
  private:
   const std::weak_ptr<EngineSessionEvents> events_;

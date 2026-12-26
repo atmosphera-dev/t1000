@@ -10,6 +10,7 @@
 #include <set>
 #include <utility>
 
+#include "devtools/arrivals.h"
 #include "devtools/channel.h"
 #include "page/bounds.h"
 #include "page/refs.h"
@@ -109,6 +110,7 @@ struct Tab {
   std::optional<TaskQueue::TaskId> follow_timer;
   std::optional<Aftermath> aftermath;
   std::shared_ptr<ToolsChannel> tools;
+  std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   CrashReports crashes;
 };
 
@@ -478,10 +480,15 @@ class SessionManager::State final : public SessionActions,
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
-    QueueInput(handle, caller, done, [&](Session&, Tab&) {
-      auto steps = MakeSteps(std::get<std::vector<Input>>(made));
+    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
+      const auto& inputs = std::get<std::vector<Input>>(made);
+      auto steps = MakeSteps(inputs);
       for (InputStep& step : steps) {
         step = OnlyWhile(check, std::move(step));
+      }
+      if (IsInputOfAgent(caller) &&
+          std::any_of(inputs.begin(), inputs.end(), InputArrivals::KindOf)) {
+        steps.insert(steps.begin(), UntilWatched(session.handle, tab.view));
       }
       return steps;
     });
@@ -496,7 +503,10 @@ class SessionManager::State final : public SessionActions,
                                       "the value is too long or not UTF-8"});
     }
     QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
-      return StepsFor(session.handle, tab.view, operation);
+      std::vector<InputStep> steps =
+          StepsFor(session.handle, tab.view, operation);
+      steps.insert(steps.begin(), UntilInputIsThere(session.handle, tab.view));
+      return steps;
     });
   }
 
@@ -756,6 +766,9 @@ class SessionManager::State final : public SessionActions,
     void OnInputDone(EngineViewId view,
                      uint64_t input,
                      const std::string& outcome) override {
+      ForTab(view, [&](State&, Session&, Tab& tab) {
+        tab.arrivals->Receipt(input, outcome == kInputAccepted);
+      });
       ForSession([&](State&, Session& session) {
         session.input->Receipt(view, input, outcome);
       });
@@ -883,8 +896,10 @@ class SessionManager::State final : public SessionActions,
                   uint64_t geometry,
                   const Input& input) override {
       session().files->OnActed(view, IsInputOfPerson(caller));
-      return session().engine->SendInput(
+      const uint64_t number = session().engine->SendInput(
           view, caller.empty() ? "t1000" : caller, document, geometry, input);
+      session().tabs.at(view).arrivals->Sent(number, document, input);
+      return number;
     }
 
    private:
@@ -957,6 +972,57 @@ class SessionManager::State final : public SessionActions,
                    : AskAgain{InputError::kStaleReference};
       }
       return is_current ? step(tab.page, found.place) : AskAgain();
+    };
+  }
+
+  // Input from now on is noted, so that UntilInputIsThere() can wait for it.
+  // Only that of agents: nobody else does the next thing within milliseconds.
+  InputStep UntilWatched(const std::string& session, EngineViewId view) {
+    static constexpr TaskQueue::Duration kLongest =
+        std::chrono::milliseconds(500);
+    return [this, session, view]() -> StepResult {
+      Session& now = sessions_.at(session);
+      Tab& tab = now.tabs.at(view);
+      const std::shared_ptr<InputArrivals> arrivals = tab.arrivals;
+      if (!arrivals->Watch(CurrentDocument(tab), Waking(now, view))) {
+        return NothingToDo();
+      }
+      return AskAgain{InputError::kNoAnswer, kLongest, false,
+                      [arrivals] { arrivals->GiveUpWatching(); }};
+    };
+  }
+
+  // The page gets what is done to an element on another way than keys and
+  // clicks, and faster. This step waits for those that were sent before.
+  InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
+    static constexpr TaskQueue::Duration kLongest = std::chrono::seconds(2);
+    enum class Wait { kNotBegun, kRuns, kOver };
+    const auto wait = std::make_shared<Wait>(Wait::kNotBegun);
+    return [this, session, view, wait]() -> StepResult {
+      Session& now = sessions_.at(session);
+      if (*wait == Wait::kNotBegun) {
+        const bool waits = now.tabs.at(view).arrivals->WhenThere(
+            [wait, wake = Waking(now, view)] {
+              *wait = Wait::kOver;
+              wake();
+            });
+        *wait = waits ? Wait::kRuns : Wait::kOver;
+      }
+      if (*wait == Wait::kOver) {
+        return NothingToDo();
+      }
+      return AskAgain{InputError::kNoAnswer, kLongest, false,
+                      [wait] { *wait = Wait::kOver; }};
+    };
+  }
+
+  // Lets the input queue ask its step again.
+  static std::function<void()> Waking(const Session& session,
+                                      EngineViewId view) {
+    return [weak = std::weak_ptr(session.input), view] {
+      if (const auto input = weak.lock()) {
+        input->Changed(view);
+      }
     };
   }
 
@@ -1333,12 +1399,13 @@ class SessionManager::State final : public SessionActions,
         }
       });
     };
+    tab.arrivals = std::make_shared<InputArrivals>(tab.tools);
     listener.ended = [this, in_tab] {
       in_tab([&](const Session& now, Tab& same) { ToolsEnded(now, same); });
     };
     tab.tools->Listen(std::move(listener));
-    tab.tools->Call("Page.enable", Json::object(), nullptr);
     session.engine->OpenTools(tab.view, tab.tools->inbox());
+    tab.tools->Call("Page.enable", Json::object(), nullptr);
   }
 
   // One message of more than 64 MiB is enough for Alloy to give up on them. If

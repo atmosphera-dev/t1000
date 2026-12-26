@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#ifndef T1000_DEVTOOLS_ARRIVALS_H_
+#define T1000_DEVTOOLS_ARRIVALS_H_
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "commands/json.h"
+#include "devtools/channel.h"
+#include "engine/input.h"
+
+namespace t1000 {
+
+// Tells whether a page has got the input that was sent to it. The engine takes
+// input before the page does, and brings scripts and what is done to elements
+// to the page on ways of their own, where these can overtake keys and clicks.
+//
+// Listeners count the keys, buttons and texts that arrive. They are in a world
+// of their own, so the page cannot find them. They do not reach into frames of
+// another origin, and a page may keep an event from them; so whoever waits must
+// be ready to go on after a while.
+//
+// Belongs to one channel. Used on the core thread only. Functions given to it
+// run in tasks of their own.
+class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
+ public:
+  // Down and up of keys, down and up of buttons, texts.
+  using Counts = std::array<int, 5>;
+  // What to count it as, or nothing: moves and the wheel are not waited for.
+  static std::optional<size_t> KindOf(const Input& input);
+
+  explicit InputArrivals(std::shared_ptr<ToolsChannel> channel);
+  InputArrivals(const InputArrivals&) = delete;
+  InputArrivals& operator=(const InputArrivals&) = delete;
+
+  // Starts to count what arrives in |document|, if it does not do so yet, and
+  // calls |ready| when it does or it turns out that it cannot. False if there
+  // is nothing to wait for.
+  bool Watch(uint64_t document, std::function<void()> ready);
+  // Nobody waits for Watch() any more, also not the next time.
+  void GiveUpWatching();
+
+  // What the engine gets, and what it said to that.
+  void Sent(uint64_t number, uint64_t document, const Input& input);
+  void Receipt(uint64_t number, bool accepted);
+
+  // Calls |done| when everything that the engine accepted is there, or it is
+  // no use to wait any longer. False if nothing is missing.
+  bool WhenThere(std::function<void()> done);
+
+ private:
+  enum class State { kNothing, kAsking, kWatching, kUseless };
+
+  void FindFrame();
+  void MakeWorld();
+  void Install(int context);
+  void Settle(State state);
+  // Calls |then| with the answer, unless the page has changed meanwhile.
+  void Ask(const std::string& method,
+           Json parameters,
+           std::function<void(const ToolsAnswer&)> then);
+
+  const std::shared_ptr<ToolsChannel> channel_;
+  uint64_t document_ = 0;
+  uint64_t round_ = 0;  // Grows with every document it watches.
+  State state_ = State::kNothing;
+  std::vector<std::function<void()>> watchers_;
+  std::string frame_;  // The main one. It stays when the page changes.
+  int context_ = 0;
+  std::map<uint64_t, size_t> sent_;  // Kinds of those without a receipt.
+  Counts expected_{};
+  // Of those, what the engine accepted after the latest WhenThere().
+  Counts since_{};
+  bool is_missing_ = false;
+  using Wait = std::vector<std::function<void()>>;
+  std::shared_ptr<Wait> latest_wait_;  // Null if it is over.
+};
+
+}  // namespace t1000
+
+#endif  // T1000_DEVTOOLS_ARRIVALS_H_

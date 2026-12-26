@@ -36,6 +36,9 @@ inline constexpr std::string_view kEngineStateFailed = "FAILED";
 inline constexpr int kNavigationAborted = -3;
 inline constexpr int kNavigationCrashed = -10000;
 
+// The outcome of input that the engine has taken, see OnInputDone().
+inline constexpr std::string_view kInputAccepted = "accepted";
+
 enum class StorageMode { kMemory, kStateless };
 
 struct EngineSessionOptions {
@@ -154,8 +157,9 @@ class EngineSessionEvents {
   // For those who send input. The generation the view has now; see
   // EngineViewStream::OnGeometry().
   virtual void OnViewGeometry(EngineViewId, uint64_t) {}
-  // Once for each number that SendInput() returned: "accepted", or why the
-  // engine did not pass it on. Accepted does not mean that the page reacted.
+  // Once for each number that SendInput() returned: kInputAccepted, or why the
+  // engine did not pass it on. Accepted does not mean that the page has it yet,
+  // see InputArrivals.
   virtual void OnInputDone(EngineViewId,
                            uint64_t /*input*/,
                            const std::string& /*outcome*/) {}

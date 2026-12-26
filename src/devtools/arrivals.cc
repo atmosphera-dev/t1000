@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "devtools/arrivals.h"
+
+#include <utility>
+
+namespace t1000 {
+namespace {
+
+constexpr const char* kWorld = "t1000";
+
+// How long an event may take, in milliseconds. The page's own time: it does not
+// run while the page is busy.
+constexpr int kLongestWay = 300;
+
+// Puts the listeners there, unless they are already. The numbers are those of
+// InputArrivals::Counts.
+constexpr const char* kInstall = R"js((() => {
+  if (globalThis.t1000Input) return t1000Input.seen;
+  const kinds = ['keydown', 'keyup', 'pointerdown', 'pointerup'];
+  const text = 4;
+  const seen = [0, 0, 0, 0, 0];
+  const waiting = new Set();
+  let typed = null;  // What the key that is down is about to put in.
+  const count = kind => {
+    ++seen[kind];
+    for (const check of [...waiting]) check();
+  };
+  const hear = event => {
+    if (!event.isTrusted) return;
+    if (event.type === 'keypress') {
+      typed = event.key;
+    } else if (event.type === 'beforeinput') {
+      if (event.data !== null && event.data !== typed) count(text);
+      typed = null;
+    } else {
+      typed = null;
+      count(kinds.indexOf(event.type));
+    }
+  };
+  const inside = element => {
+    try {
+      return element.contentDocument || null;
+    } catch {
+      return null;
+    }
+  };
+  const known = new WeakSet();
+  const watch = page => {
+    if (!page || known.has(page)) return;
+    known.add(page);
+    for (const type of [...kinds, 'keypress', 'beforeinput']) {
+      page.defaultView.addEventListener(type, hear, true);
+    }
+    page.addEventListener('load', event => watch(inside(event.target)), true);
+    for (const frame of page.querySelectorAll('iframe, frame, object')) {
+      watch(inside(frame));
+    }
+  };
+  // Whether keys go to a frame that these listeners cannot reach.
+  const isAway = () => {
+    let page = document;
+    while (page) {
+      const element = page.activeElement;
+      if (!element || !/^(iframe|frame|object)$/i.test(element.tagName)) {
+        return false;
+      }
+      page = inside(element);
+    }
+    return true;
+  };
+  const wait = (expected, limit) => new Promise(done => {
+    const end = () => {
+      waiting.delete(check);
+      done(seen);
+    };
+    const check = () => {
+      const missing = expected.map((count, kind) => seen[kind] < count);
+      const isButton = missing[2] || missing[3];
+      if (!missing.includes(true) || (!isButton && isAway())) end();
+    };
+    waiting.add(check);
+    setTimeout(end, limit);
+    check();
+  });
+  globalThis.t1000Input = {seen, wait};
+  watch(document);
+  return seen;
+})())js";
+
+// The value of a script that was run, or null.
+Json ValueOf(const ToolsAnswer& answer) {
+  const auto failed = answer.result.find("exceptionDetails");
+  const auto result = answer.result.find("result");
+  if (answer.state != ToolsAnswer::State::kDone ||
+      failed != answer.result.end() || result == answer.result.end() ||
+      !result->is_object()) {
+    return nullptr;
+  }
+  return result->value("value", Json());
+}
+
+std::optional<InputArrivals::Counts> ReadCounts(const Json& value) {
+  InputArrivals::Counts counts{};
+  if (!value.is_array() || value.size() != counts.size()) {
+    return std::nullopt;
+  }
+  for (size_t kind = 0; kind < counts.size(); ++kind) {
+    if (!value[kind].is_number_integer()) {
+      return std::nullopt;
+    }
+    counts[kind] = value[kind];
+  }
+  return counts;
+}
+
+Json Script(const std::string& script, int context) {
+  return {{"expression", script},
+          {"contextId", context},
+          {"awaitPromise", true},
+          {"returnByValue", true}};
+}
+
+}  // namespace
+
+std::optional<size_t> InputArrivals::KindOf(const Input& input) {
+  if (const auto* const key = std::get_if<KeyInput>(&input)) {
+    switch (key->kind) {
+      case KeyInput::Kind::kDown:
+        return 0;
+      case KeyInput::Kind::kUp:
+        return 1;
+      case KeyInput::Kind::kCharacter:
+        return std::nullopt;  // Part of the key that is down.
+    }
+  }
+  if (const auto* const pointer = std::get_if<PointerInput>(&input)) {
+    switch (pointer->kind) {
+      case PointerInput::Kind::kDown:
+        return 2;
+      case PointerInput::Kind::kUp:
+        return 3;
+      case PointerInput::Kind::kMove:
+        return std::nullopt;
+    }
+  }
+  return std::holds_alternative<TextInput>(input) ? std::optional<size_t>(4)
+                                                  : std::nullopt;
+}
+
+InputArrivals::InputArrivals(std::shared_ptr<ToolsChannel> channel)
+    : channel_(std::move(channel)) {}
+
+bool InputArrivals::Watch(uint64_t document, std::function<void()> ready) {
+  if (document == 0) {
+    return false;
+  }
+  if (document != document_) {
+    document_ = document;
+    ++round_;
+    context_ = 0;
+    sent_.clear();
+    is_missing_ = false;
+    state_ = State::kAsking;
+    if (frame_.empty()) {
+      FindFrame();
+    } else {
+      MakeWorld();
+    }
+  }
+  if (state_ == State::kAsking) {
+    watchers_.push_back(std::move(ready));
+    return true;
+  }
+  return false;
+}
+
+void InputArrivals::GiveUpWatching() {
+  if (state_ == State::kAsking) {
+    state_ = State::kUseless;  // Unless there is a late answer.
+    watchers_.clear();
+  }
+}
+
+void InputArrivals::FindFrame() {
+  Ask("Page.getFrameTree", Json::object(), [this](const ToolsAnswer& answer) {
+    const Json::json_pointer id("/frameTree/frame/id");
+    frame_ = answer.result.value(id, "");
+    if (frame_.empty()) {
+      return Settle(State::kUseless);
+    }
+    MakeWorld();
+  });
+}
+
+void InputArrivals::MakeWorld() {
+  Ask("Page.createIsolatedWorld", {{"frameId", frame_}, {"worldName", kWorld}},
+      [this](const ToolsAnswer& answer) {
+        const int context = answer.result.value("executionContextId", 0);
+        if (context == 0) {
+          frame_.clear();  // Looks for it again with the next page.
+          return Settle(State::kUseless);
+        }
+        Install(context);
+      });
+}
+
+void InputArrivals::Install(int context) {
+  Ask("Runtime.evaluate", Script(kInstall, context),
+      [this, context](const ToolsAnswer& answer) {
+        const auto counts = ReadCounts(ValueOf(answer));
+        if (!counts) {
+          return Settle(State::kUseless);
+        }
+        context_ = context;
+        expected_ = *counts;
+        Settle(State::kWatching);
+      });
+}
+
+void InputArrivals::Settle(State state) {
+  state_ = state;
+  for (const auto& ready : std::exchange(watchers_, {})) {
+    ready();
+  }
+}
+
+void InputArrivals::Ask(const std::string& method,
+                        Json parameters,
+                        std::function<void(const ToolsAnswer&)> then) {
+  channel_->Call(method, std::move(parameters),
+                 [weak = weak_from_this(), round = round_,
+                  then = std::move(then)](const ToolsAnswer& answer) {
+                   const auto alive = weak.lock();
+                   if (alive && alive->round_ == round) {
+                     then(answer);
+                   }
+                 });
+}
+
+void InputArrivals::Sent(uint64_t number,
+                         uint64_t document,
+                         const Input& input) {
+  const auto kind = KindOf(input);
+  if (kind && state_ == State::kWatching && document == document_) {
+    sent_[number] = *kind;
+  }
+}
+
+void InputArrivals::Receipt(uint64_t number, bool accepted) {
+  const auto sent = sent_.extract(number);
+  if (!sent.empty() && accepted) {
+    ++expected_[sent.mapped()];
+    ++since_[sent.mapped()];
+    is_missing_ = true;
+  }
+}
+
+bool InputArrivals::WhenThere(std::function<void()> done) {
+  if (!is_missing_ && latest_wait_) {
+    latest_wait_->push_back(std::move(done));
+    return true;
+  }
+  if (!is_missing_ || state_ != State::kWatching) {
+    return false;
+  }
+  since_ = {};
+  is_missing_ = false;
+  latest_wait_ = std::make_shared<Wait>(1, std::move(done));
+  const std::string script = "t1000Input.wait(" + Json(expected_).dump() + "," +
+                             std::to_string(kLongestWay) + ")";
+  channel_->Call("Runtime.evaluate", Script(script, context_),
+                 [weak = weak_from_this(), round = round_,
+                  wait = latest_wait_](const ToolsAnswer& answer) {
+                   const auto alive = weak.lock();
+                   if (alive && alive->latest_wait_ == wait) {
+                     alive->latest_wait_ = nullptr;
+                   }
+                   const auto counts = ReadCounts(ValueOf(answer));
+                   if (alive && alive->round_ == round && counts) {
+                     // Something may have been lost, or a person may have
+                     // typed.
+                     for (size_t kind = 0; kind < counts->size(); ++kind) {
+                       alive->expected_[kind] =
+                           (*counts)[kind] + alive->since_[kind];
+                     }
+                   }
+                   for (const auto& call : *wait) {
+                     call();
+                   }
+                 });
+  return true;
+}
+
+}  // namespace t1000

@@ -46,6 +46,7 @@ add_executable(t1000_core_tests
   unit/api_protocol_test.cc
   unit/api_server_test.cc
   unit/api_websocket_test.cc
+  unit/arrivals_test.cc
   unit/base64_test.cc
   unit/byte_store_test.cc
   unit/compose_test.cc
