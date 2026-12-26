@@ -657,7 +657,7 @@ TEST_F(LiveInputTest, APasteEndsWithTheBlindfoldUnderWhichItCame) {
     AcceptInput();
     ASSERT_EQ(failures_.size(), 1u);
     EXPECT_EQ(failures_[0]["code"], "blindfold-changed");
-    EXPECT_EQ(failures_[0]["lost"], 2) << "with the text behind it";
+    EXPECT_EQ(failures_[0]["lost"], 3) << "with what is around it";
     EXPECT_EQ(clipboard(kPerson), Json({{"empty", true}}));
     AcceptInput();
     failures_.clear();
@@ -666,6 +666,85 @@ TEST_F(LiveInputTest, APasteEndsWithTheBlindfoldUnderWhichItCame) {
   Send("input.paste", {{"text", "open"}});
   AcceptInput();
   EXPECT_EQ(clipboard(kAgent)["text"], "open");
+}
+
+TEST_F(LiveInputTest, WhatWaitsEndsWithTheBlindfoldUnderWhichItCame) {
+  for (const bool blindfold : {true, false}) {
+    Blindfold(blindfold, kPerson);
+    Pointer("down", 1);
+    Send("input.text", {{"text", "hunter2"}});
+    Type("a", "KeyA");
+    // By somebody else.
+    Blindfold(!blindfold, kPerson);
+    AcceptInput();
+    for (const std::string& line : Sent()) {
+      EXPECT_FALSE(line.starts_with("text") || line.starts_with("char"))
+          << line;
+    }
+    ASSERT_EQ(failures_.size(), 1u);
+    EXPECT_EQ(failures_[0]["code"], "blindfold-changed");
+    EXPECT_EQ(failures_[0]["lost"], 4);
+    failures_.clear();
+    EXPECT_EQ(Noted(), Lines{});
+  }
+}
+
+TEST_F(LiveInputTest, OneThatIsUnderWayStopsToo) {
+  Pointer("move", 1);  // Gives the page the focus.
+  Sent();
+  Blindfold(true, kPerson);
+  Key("down", "a", "KeyA");
+  Blindfold(false, kPerson);
+  // The key is down by now, but its letter does not follow.
+  EXPECT_EQ(Sent(), (Lines{"key down 65", "key up 65"}));
+  EXPECT_EQ(Noted(), Lines{});
+}
+
+TEST_F(LiveInputTest, TheClientsOwnBlindfoldIsNoSurprise) {
+  Type("a", "KeyA");
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [this] { Blindfold(true, kPerson); });
+  Send("input.text", {{"text", "hunter2"}});
+  Send("input.paste", {{"text", "4711"}});
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [this] { Blindfold(false, kPerson); });
+  Type("b", "KeyB");
+  for (int i = 0; i < 4; ++i) {
+    AcceptInput();
+    Pass(seconds(2));  // The page does not read the paste.
+  }
+  EXPECT_EQ(failures_.size(), 0u);
+  EXPECT_EQ(Noted(), (Lines{R"(input.type {"text":"a"})",
+                            R"(input.type {"text":"b"})"}));
+}
+
+TEST_F(LiveInputTest, WhoLeavesTakesAlongWhatWaits) {
+  Pointer("move", 1);  // Gives the page the focus.
+  Sent();
+  Blindfold(true, kPerson);
+  Key("down", "a", "KeyA");
+  Send("input.text", {{"text", "hunter2"}});
+  Send("input.paste", {{"text", "hunter2"}});
+  bool called = false;
+  live_->CallInOrder(kPerson, {{"session", session_}},
+                     [&called] { called = true; });
+  live_->Forget(kPerson);
+  LetGoOf(services, kPerson);
+  Run();
+  EXPECT_EQ(Sent(), (Lines{"key down 65", "key up 65"}));
+  Pass(seconds(30));
+  EXPECT_FALSE(called) << "nobody has seen whether the text is in";
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}}).value(),
+            Json({{"empty", true}}));
+}
+
+TEST_F(LiveInputTest, WhoLeavesTakesAlongAPasteThatIsUnderWay) {
+  Send("input.paste", {{"text", "hunter2"}}, false);
+  live_->Forget(kPerson);
+  Run();
+  EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}}).value(),
+            Json({{"empty", true}}));
 }
 
 TEST_F(LiveInputTest, LetsGoWhenTheSubscriptionEnds) {

@@ -143,25 +143,24 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
     CommandDone done;
     std::function<void()> task;  // Instead of all the others.
     int messages = 1;
-    uint64_t period = 0;  // Of the session when this came, see Sharing.
-  };
-  // What became of an item.
-  struct Outcome {
-    std::optional<CommandResult> problem;
-    // What is behind it was meant for a state that has not come about.
-    bool drops_others = false;
+    // Of the session when this came, see Sharing. If somebody else ends that
+    // before the page has got this, it does not get it any more.
+    uint64_t period = 0;
   };
 
   void Advance();
+  void RunInLine(const std::function<void()>& task);
   // Whether |item| has to wait until the page has the text of a paste.
   static bool WaitsForClipboard(const Item& item);
   // Nobody needs the text of paste number |paste| any more.
   void EndPaste(uint64_t paste);
   void EndPasteIn(TaskQueue::Duration time);  // The one under way.
   void Start(Item item);
-  static Outcome OutcomeOf(const InputResult& result);
-  void Send(const Item& item, std::function<void(const Outcome&)> done);
-  void Done(const Item& item, uint64_t period, const Outcome& outcome);
+  // Why input that came in |period| must not get to the page now, or nothing.
+  std::optional<InputError> WhyNotNow(uint64_t period) const;
+  void Send(const Item& item,
+            const std::function<void(const InputResult&)>& done);
+  void Done(const Item& item, const InputResult& result);
   void Fail(const Item& item, const CommandResult& problem, bool drops_others);
   // What the client holds in one tab.
   struct Held {

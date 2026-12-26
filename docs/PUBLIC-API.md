@@ -458,7 +458,9 @@ After an `input.paste`, such a command and another paste wait until the page has
 a quarter of a second as a rule, and 2 seconds if the page does not want it.
 
 What is held when the client leaves or the subscription ends is let go of; input that was sent
-before `pictures.unsubscribe` still arrives. If your window loses
+before `pictures.unsubscribe` still arrives. If the client leaves, what still waits is dropped,
+also commands that wait behind input: after a `help.give-back` like that, the request for help
+is open again and a blindfold stays. If your window loses
 the keyboard, send `up` for the keys that are down.
 
 If something could not be passed on, this comes, because there is no answer that could say so:
@@ -476,8 +478,9 @@ What still waited is then dropped too, and held keys and buttons are let go of: 
 many messages that were. With the code `page-changed` it is only this one that is lost: the
 input behind it goes on to the new page, and what is held stays down, unless it was the
 release of a key or a button that was lost. The codes are those of `page.click` below, and
-`blindfold-changed` for an `input.paste`: a blindfold was turned on or off after T1000 got
-the text and before the page could have it. The text is then nowhere; paste it again.
+`blindfold-changed`: somebody else turned a blindfold on or off after T1000 got the input and
+before the page did. It was meant for the time before that, so it goes nowhere. Your own
+`blindfold.on` and `blindfold.off` keep their place among your input, and end nothing.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
@@ -561,6 +564,6 @@ Commands have more codes. Those of the commands above:
 ## The end
 
 - If a client leaves, what its calls have set in motion goes on, and the answers go
-  nowhere.
+  nowhere. Input that waits, and calls behind it, are dropped.
 - If T1000 stops, all open calls end with `shutting-down`, and then T1000 closes the
   connections. Requests it has not read by then get no answer. The sessions are gone. Connect again once T1000 runs.
