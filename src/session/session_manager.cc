@@ -10,11 +10,13 @@
 #include <set>
 #include <utility>
 
+#include "devtools/channel.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
+#include "session/crash_reports.h"
 #include "session/ids.h"
 
 namespace t1000 {
@@ -85,6 +87,8 @@ struct Tab {
   std::map<PageFollowerId, Follower> followers;
   // Runs while somebody follows a page that is not known.
   std::optional<TaskQueue::TaskId> follow_timer;
+  std::shared_ptr<ToolsChannel> tools;
+  CrashReports crashes;
 };
 
 // Undecided.
@@ -1084,7 +1088,11 @@ class SessionManager::State final : public SessionActions,
     }
     const bool is_told =
         status != kNavigationAborted && tab.state == LifeState::kOpen;
-    const uint64_t load = is_told ? NewId() : 0;
+    const bool crashed = status == kNavigationCrashed;
+    const uint64_t load =
+        !is_told  ? 0
+        : crashed ? PageCrashed(session, tab, CrashReports::Source::kLoad)
+                  : NewId();
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
@@ -1098,18 +1106,14 @@ class SessionManager::State final : public SessionActions,
       Report(found->second.done, std::move(result));
       tab.requests.erase(found);
     }
-    if (is_told) {
-      SessionEvent event;
-      event.kind = status == kNavigationCrashed
-                       ? SessionEvent::Kind::kTabCrashed
-                       : SessionEvent::Kind::kPageLoaded;
-      event.session = session.handle;
+    if (is_told && !crashed) {
+      SessionEvent event = EventOf(SessionEvent::Kind::kPageLoaded, session);
       event.tab = tab.handle;
       event.status = status;
       event.load = load;
       Announce(std::move(event));
     }
-    if (status != kNavigationCrashed) {
+    if (!crashed) {
       ShowPage(session, tab);
     }
   }
@@ -1181,6 +1185,67 @@ class SessionManager::State final : public SessionActions,
     tab.url_period = popup.period;
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
+    StartTools(session, tab);
+  }
+
+  // Connects the tab with its developer tools. With only the domain "Page" they
+  // cost nothing worth mentioning, and they tell of a crash at any time.
+  void StartTools(const Session& session, Tab& tab) {
+    tab.tools = ToolsChannel::Create(
+        core_, [engine = std::weak_ptr(session.engine),
+                view = tab.view](const std::string& message) {
+          const auto alive = engine.lock();
+          return alive && alive->SendToTools(view, message);
+        });
+    const auto in_tab = [this, weak = weak_from_this(),
+                         handle = tab.handle](const auto& action) {
+      const auto state = weak.lock();
+      if (state) {
+        const auto [found_session, found_tab] = FindTab(handle);
+        if (found_tab) {
+          action(*found_session, *found_tab);
+        }
+      }
+    };
+    ToolsListener listener;
+    listener.event = [this, in_tab](const std::string& method, const Json&) {
+      in_tab([&](const Session& now, Tab& same) {
+        if (method == "Inspector.targetCrashed") {
+          PageCrashed(now, same, CrashReports::Source::kTools);
+        } else if (method == "Inspector.targetReloadedAfterCrash") {
+          same.crashes.Forget();
+        }
+      });
+    };
+    listener.ended = [this, in_tab] {
+      in_tab([&](const Session& now, Tab& same) { ToolsEnded(now, same); });
+    };
+    tab.tools->Listen(std::move(listener));
+    tab.tools->Call("Page.enable", Json::object(), nullptr);
+    session.engine->OpenTools(tab.view, tab.tools->inbox());
+  }
+
+  // One message of more than 64 MiB is enough for Alloy to give up on them. If
+  // they never said anything, a new start would not help either.
+  void ToolsEnded(const Session& session, Tab& tab) {
+    if (tab.state != LifeState::kClosing && tab.tools->has_heard()) {
+      StartTools(session, tab);
+    }
+  }
+
+  // Tells it once, whoever says it first. Returns the ID of the crash.
+  uint64_t PageCrashed(const Session& session,
+                       Tab& tab,
+                       CrashReports::Source source) {
+    const CrashReports::Crash crash = tab.crashes.Report(source, NewId());
+    if (crash.is_new && tab.state == LifeState::kOpen) {
+      SessionEvent event = EventOf(SessionEvent::Kind::kTabCrashed, session);
+      event.tab = tab.handle;
+      event.status = kNavigationCrashed;
+      event.load = crash.id;
+      Announce(std::move(event));
+    }
+    return crash.id;
   }
 
   void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
@@ -1589,6 +1654,7 @@ class SessionManager::State final : public SessionActions,
     }
     session.files->RemoveTab(tab.view);
     session.input->EndView(tab.view);
+    tab.tools->End();
     ended_.emplace(tab.handle, session.handle);
     tabs_.erase(tab.handle);
     session.tabs.erase(EngineViewId(tab.view));

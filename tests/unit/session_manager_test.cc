@@ -111,6 +111,20 @@ class SessionManagerTest : public testing::Test {
     });
   }
 
+  // As the latest developer tools of the view.
+  void SayInTools(size_t session,
+                  EngineViewId view,
+                  const std::string& method) {
+    fake(session).tools.at(view).back()->OnToolsMessage(
+        R"({"method":")" + method + R"(","params":{}})");
+    Run();
+  }
+
+  void EndTools(size_t session, EngineViewId view) {
+    fake(session).tools.at(view).back()->OnToolsClosed();
+    Run();
+  }
+
   Answer<OpenSessionResult> StartSession(const SessionOptions& options = {}) {
     Answer<OpenSessionResult> answer;
     manager_->OpenSession(options, answer.Function());
@@ -792,6 +806,65 @@ TEST_F(SessionManagerTest, TellsOfACrashWithoutARequest) {
   Complete(0, 1, 0, 3, kNavigationCrashed);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
+}
+
+TEST_F(SessionManagerTest, TheToolsTellOfACrashAtAnyTime) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
+  EXPECT_EQ(events_[0].session, session);
+  EXPECT_EQ(events_[0].tab, tab);
+  SayInTools(0, 1, "Inspector.targetReloadedAfterCrash");
+  const auto next = GoTo(tab);
+  Complete(0, 1, 1, 4, 200);
+  EXPECT_TRUE(EndedAs(*next, NavigationOutcome::kLoaded));
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  EXPECT_EQ(events_.size(), 3u);
+}
+
+TEST_F(SessionManagerTest, TellsOnceOfACrashThatBothReport) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = GoTo(tab);
+  Complete(0, 1, 1, 3, kNavigationCrashed);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].load, first->load);
+  const auto second = GoTo(tab);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  Complete(0, 1, 2, 4, kNavigationCrashed);
+  ASSERT_EQ(events_.size(), 2u);
+  EXPECT_EQ(events_[1].load, second->load);
+  EXPECT_NE(first->load, second->load);
+}
+
+TEST_F(SessionManagerTest, OpensTheToolsAgainIfTheyBreak) {
+  const std::string tab = OpenTab(OpenSession());
+  const std::string enable = R"({"id":1,"method":"Page.enable","params":{}})";
+  EXPECT_EQ(fake(0).tools_commands[1], (Calls{enable}));
+  SayInTools(0, 1, "Page.any");
+  EndTools(0, 1);
+  EXPECT_EQ(fake(0).tools[1].size(), 2u);
+  EXPECT_EQ(fake(0).tools_commands[1], (Calls{enable, enable}));
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  EXPECT_EQ(events_.size(), 1u);
+  // These have not said anything, so that would go on forever.
+  EndTools(0, 1);
+  EndTools(0, 1);
+  EXPECT_EQ(fake(0).tools[1].size(), 3u);
+}
+
+TEST_F(SessionManagerTest, AClosedTabHasNoTools) {
+  const std::string tab = OpenTab(OpenSession());
+  SayInTools(0, 1, "Page.any");
+  CloseTab(tab);
+  EndTools(0, 1);
+  EndView(0, 1);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  EXPECT_EQ(fake(0).tools[1].size(), 1u);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabEnded);
 }
 
 TEST_F(SessionManagerTest, ASessionCrashEndsEverythingInItAndNothingElse) {

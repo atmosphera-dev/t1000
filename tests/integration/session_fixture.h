@@ -228,19 +228,11 @@ class SessionTest : public testing::Test {
 
   // |result| is that of a request in |tab| that met the end of the renderer. It
   // |may_load| if it can get a new one in time.
-  void ExpectCrash(const std::string& tab,
-                   const NavigationResult& result,
-                   bool may_load) {
+  void ExpectCrash(const std::string& tab, const NavigationResult& result) {
     std::cout << "at the crash: " << testing::PrintToString(result)
               << std::endl;
-    std::vector<NavigationOutcome> allowed{NavigationOutcome::kCrashed};
-    if (may_load) {
-      allowed.push_back(NavigationOutcome::kLoaded);
-    }
-    EXPECT_TRUE(EndedAsOneOf(result, allowed));
-    if (result.outcome == NavigationOutcome::kCrashed) {
-      EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
-    }
+    EXPECT_TRUE(EndedAs(result, NavigationOutcome::kCrashed));
+    EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
   }
 
   std::shared_ptr<TabFeed> FeedOf(const std::string& tab) {
@@ -323,9 +315,30 @@ class SessionTest : public testing::Test {
     return found;
   }
 
+  // False if there are fewer in time.
+  bool WaitForEvents(SessionEvent::Kind kind, size_t count) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, kPatience,
+                             [&] { return CountLocked(kind) >= count; });
+  }
+
+  size_t CountEvents(SessionEvent::Kind kind) {
+    std::lock_guard lock(mutex_);
+    return CountLocked(kind);
+  }
+
   size_t EventCount() {
     std::lock_guard lock(mutex_);
     return events_.size();
+  }
+
+  // Requires |mutex_|.
+  size_t CountLocked(SessionEvent::Kind kind) const {
+    size_t count = 0;
+    for (const SessionEvent& event : events_) {
+      count += event.kind == kind ? 1 : 0;
+    }
+    return count;
   }
 
   PageServer server_;

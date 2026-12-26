@@ -256,8 +256,9 @@ TEST_F(SessionTest, ATabSurvivesTheEndOfItsRenderer) {
   Pending<NavigationResult> held = StartGoingTo(tab, "/held");
   ASSERT_TRUE(server_.WaitForHeldRequest());
   EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  ExpectCrash(tab, held.Get(), /*may_load=*/false);
+  ExpectCrash(tab, held.Get());
   ExpectLoads(tab, "/page/after", "after");
+  EXPECT_EQ(CountEvents(SessionEvent::Kind::kTabCrashed), 1u);
 }
 
 TEST_F(SessionTest, ATabWithoutARequestSurvivesTheEndOfItsRenderer) {
@@ -265,9 +266,12 @@ TEST_F(SessionTest, ATabWithoutARequestSurvivesTheEndOfItsRenderer) {
   ASSERT_NE(session, "");
   const std::string tab = OpenTab(session);
   ExpectLoads(tab, "/page/before", "before");
-  EXPECT_GT(KillRenderers(Children().at(0)), 0u);
-  ExpectCrash(tab, GoTo(tab, "/page/next"), /*may_load=*/true);
-  ExpectLoads(tab, "/page/after", "after");
+  for (const size_t crashes : {1, 2, 3}) {
+    EXPECT_GT(KillRenderers(Children().at(0)), 0u);
+    EXPECT_TRUE(WaitForEvents(SessionEvent::Kind::kTabCrashed, crashes));
+    ExpectLoads(tab, "/page/after", "after");
+  }
+  EXPECT_EQ(CountEvents(SessionEvent::Kind::kTabCrashed), 3u);
 }
 
 TEST_F(SessionTest, ASessionCrashLeavesTheOtherSessionAlone) {
