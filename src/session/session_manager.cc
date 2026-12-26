@@ -68,6 +68,7 @@ struct Aftermath {
 struct Request {
   NavigationDone done;
   std::string url;
+  SessionActions::MayGoAgain may_go_again;  // May be null.
   bool over_error_page = false;
   bool sent_again = false;
 };
@@ -337,7 +338,8 @@ class SessionManager::State final : public SessionActions,
 
   void GoToUrl(const std::string& handle,
                const std::string& url,
-               NavigationDone done) override {
+               NavigationDone done,
+               MayGoAgain may_go_again) override {
     const auto [session, tab] = FindTab(handle);
     if (!tab) {
       return Report(done, Unfinished(ended_.contains(handle)
@@ -355,7 +357,8 @@ class SessionManager::State final : public SessionActions,
       return Report(done, Unfinished(NavigationOutcome::kRejected));
     }
     tab->latest_request = request;
-    tab->requests[request] = {std::move(done), url, tab->shows_error};
+    tab->requests[request] = {std::move(done), url, std::move(may_go_again),
+                              tab->shows_error};
     tab->url = url;
     tab->url_period = PeriodOf(session->handle);
     AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
@@ -938,11 +941,13 @@ class SessionManager::State final : public SessionActions,
                         const std::string& ref,
                         ElementStep step) {
     return [this, session, view, ref, step = std::move(step)]() -> StepResult {
-      const Tab& tab = sessions_.at(session).tabs.at(view);
+      Session& owner = sessions_.at(session);
+      Tab& tab = owner.tabs.at(view);
       const RefResult found = Resolve(tab, ref);
       if (found.state == RefState::kUnknown) {
         return InputResult{InputError::kUnknownReference, ""};
       }
+      RequestLostPage(owner, tab);
       // While the page is described anew, it may just not be there yet.
       const bool is_current = !tab.aftermath && !tab.page.stale() &&
                               tab.page.Root() &&
@@ -1154,6 +1159,10 @@ class SessionManager::State final : public SessionActions,
     const auto found = tab.requests.find(id);
     if (found == tab.requests.end() || id < tab.latest_request ||
         !found->second.over_error_page || found->second.sent_again) {
+      return false;
+    }
+    const MayGoAgain& may_go_again = found->second.may_go_again;
+    if (!may_go_again || !may_go_again(*this)) {
       return false;
     }
     const uint64_t next = session.engine->Navigate(tab.view, found->second.url);
@@ -1488,9 +1497,7 @@ class SessionManager::State final : public SessionActions,
   // After |page_limit| those who follow the page have to make do with what is
   // known of it, like its readers.
   void WaitForAllOfThePage(Session& session, Tab& tab) {
-    if (tab.page.stale() && !tab.page_requested) {
-      RequestPage(session, tab);
-    }
+    RequestLostPage(session, tab);
     tab.follow_timer =
         StartTimer(options_.page_limit, session.handle,
                    [view = tab.view, document = tab.page.document()](
@@ -1605,9 +1612,7 @@ class SessionManager::State final : public SessionActions,
     if (IsPageKnown(*tab)) {
       return read(*session, *tab);
     }
-    if (tab->page.stale() && !tab->page_requested) {
-      RequestPage(*session, *tab);
-    }
+    RequestLostPage(*session, *tab);
     const uint64_t id = NewId();
     PageReader& reader = tab->readers[id];
     reader.read = std::move(read);
@@ -1697,6 +1702,14 @@ class SessionManager::State final : public SessionActions,
       RequestPage(session, tab);
     }
     ShowPage(session, tab);  // Asks again after a while.
+  }
+
+  // For somebody who needs the page: asks for it if an update was lost and
+  // nobody has asked since.
+  void RequestLostPage(Session& session, Tab& tab) {
+    if (tab.page.stale() && !tab.page_requested) {
+      RequestPage(session, tab);
+    }
   }
 
   void RequestPage(Session& session, Tab& tab) {
@@ -1999,6 +2012,7 @@ class SessionManager::State final : public SessionActions,
     info.name = session.options.name;
     info.storage = session.options.storage;
     info.state = session.state;
+    info.allow_unprotected = session.options.allow_unprotected;
     info.protection = session.protection;
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back(
@@ -2089,7 +2103,7 @@ void SessionManager::GoToUrl(const std::string& tab,
                              const std::string& url,
                              NavigationDone done) {
   core_->Post([state = state_, tab, url, done = std::move(done)] {
-    state->GoToUrl(tab, url, done);
+    state->GoToUrl(tab, url, done, nullptr);
   });
 }
 

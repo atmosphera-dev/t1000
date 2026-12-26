@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "history.h"
 
+#include <locale.h>
 #include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <climits>
+#include <cwchar>
+#include <cwctype>
 #include <utility>
 
 #include "png.h"
@@ -24,14 +28,22 @@ std::string ResultName(uint64_t step) {
   return std::to_string(step) + ".json";
 }
 
-std::string ToLower(std::string text) {
-  for (char& c : text) {
-    if (c >= 'A' && c <= 'Z') {
-      c += 'a' - 'A';
-    }
+// While it is there, this thread knows the letters of all scripts, whatever
+// locale T1000 runs in. If the system lacks them, nothing changes.
+class AllLetters {
+ public:
+  AllLetters() {
+    static const locale_t letters =
+        newlocale(LC_CTYPE_MASK, "C.UTF-8", nullptr);
+    before_ = uselocale(letters);  // Null only asks.
   }
-  return text;
-}
+  AllLetters(const AllLetters&) = delete;
+  AllLetters& operator=(const AllLetters&) = delete;
+  ~AllLetters() { uselocale(before_); }
+
+ private:
+  locale_t before_;
+};
 
 bool IsHash(const Json& json) {
   if (!json.is_string()) {
@@ -376,6 +388,32 @@ void HistoryWriter::Change(const std::function<void(HistoryStatus&)>& change) {
   }
 }
 
+std::string ToLower(const std::string& text) {
+  const AllLetters letters;
+  std::string lower;
+  std::mbstate_t state{};
+  for (size_t at = 0; at < text.size();) {
+    wchar_t letter = 0;
+    const size_t size =
+        std::mbrtowc(&letter, text.data() + at, text.size() - at, &state);
+    std::array<char, MB_LEN_MAX> bytes{};
+    std::mbstate_t written{};
+    // A zero has the size 0, and what is no letter at all a huge one.
+    const bool is_letter = size != 0 && size <= text.size() - at;
+    const size_t length =
+        is_letter ? std::wcrtomb(bytes.data(), std::towlower(letter), &written)
+                  : 0;
+    if (length == 0 || length > bytes.size()) {
+      lower += text[at++];
+      state = {};
+      continue;
+    }
+    lower.append(bytes.data(), length);
+    at += size;
+  }
+  return lower;
+}
+
 std::optional<HistoryReader> HistoryReader::Open(const std::string& folder) {
   auto index = ReadIndex(folder);
   if (!index) {
@@ -383,23 +421,23 @@ std::optional<HistoryReader> HistoryReader::Open(const std::string& folder) {
   }
   HistoryReader reader(folder, std::move(*index));
   if (!reader.ReadLines()) {
-    return std::nullopt;
+    reader.problem_ = DescribeErrno("read", folder + "/" + kSteps);
   }
   return reader;
 }
 
 HistoryReader::HistoryReader(std::string folder, RecordingIndex index)
-    : folder_(std::move(folder)),
-      index_(std::move(index)),
-      file_(OpenInside(folder_, kSteps)) {}
+    : folder_(std::move(folder)), index_(std::move(index)) {}
 
 bool HistoryReader::ReadLines() {
-  // There is no file if the recording has only video, or no steps yet.
-  return !file_ ||
-         recorder::ReadLines(file_.get(),
-                             [this](int64_t start, const std::string& line) {
-                               AddLine(start, line);
-                             });
+  file_ = OpenInside(folder_, kSteps);
+  if (!file_) {
+    // There is none if the recording has only video, or no steps yet.
+    return errno == ENOENT;
+  }
+  return recorder::ReadLines(
+      file_.get(),
+      [this](int64_t start, const std::string& line) { AddLine(start, line); });
 }
 
 void HistoryReader::AddLine(int64_t start, const std::string& text) {

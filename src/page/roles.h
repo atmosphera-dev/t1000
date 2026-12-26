@@ -32,6 +32,9 @@ struct RoleInfo {
 // |role| is one of Chromium's.
 RoleInfo LookUpRole(std::string_view role);
 
+// Something to act on, with or without a value.
+bool IsControl(RoleKind kind);
+
 }  // namespace t1000
 
 #endif  // T1000_PAGE_ROLES_H_

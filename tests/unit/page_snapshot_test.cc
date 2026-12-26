@@ -567,16 +567,44 @@ TEST_F(SnapshotTest, CountsTheEndOfALineToo) {
   EXPECT_EQ(Body(), "\n2 lines" + cut);
   options_.max_characters = button.size();
   EXPECT_EQ(Body(), button + "\n1 line" + cut);
-  options_.max_characters = button.size() + 10;
+  options_.max_characters = button.size() + 14;
   EXPECT_EQ(Body(), button + "- text: xx...\n\n1 line" + cut);
 }
 
 TEST_F(SnapshotTest, CutsALongTextInside) {
-  options_.max_characters = 12;
+  options_.max_characters = 14;
   EXPECT_EQ(BodyOf({Text("\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5")}),
-            "- text: \u05d0\u05d1\u05d2\u05d3...\n\n1 line cut here. Read the "
+            "- text: \u05d0\u05d1...\n\n1 line cut here. Read the "
             "page with a larger \"characters\", or one element with its "
             "reference as \"ref\".\n");
+}
+
+TEST_F(SnapshotTest, KeepsToTheLimitWhereverItCuts) {
+  Load({New("button", "One"), Text(std::string(500, 'x'))});
+  for (size_t limit = 1; limit < 60; ++limit) {
+    options_.max_characters = limit;
+    const std::string body = Body();
+    // An empty line comes before the hints.
+    const size_t end = body.starts_with("\n") ? 0 : body.find("\n\n") + 1;
+    EXPECT_LE(end, limit) << body;
+  }
+}
+
+TEST_F(SnapshotTest, CutNamesAndValuesCanBeAskedFor) {
+  const std::string name(310, 'n');
+  const std::string value(1010, 'v');
+  Element meter = New("meter", "Load");
+  meter.node.value = value;
+  Load({New("image", name), meter, New("image", std::string(300, 'n'))});
+  const std::string body = Body();
+  EXPECT_TRUE(body.starts_with("- img \"" + std::string(300, 'n') +
+                               "...\" [ref=e1] [+10 characters]\n"
+                               "- meter \"Load\" [ref=e2] [+10 characters]"))
+      << body;
+  EXPECT_EQ(body.find("[ref=e3]"), std::string::npos) << "nothing is cut";
+  EXPECT_EQ(Body("e1"), "- img \"" + name + "\" [ref=e1]\n");
+  EXPECT_EQ(Body("e2"), "- meter \"Load\" [ref=e2]: \"" + value + "\"\n");
+  EXPECT_EQ(FindElement(tree_, {"img", ""}, refs_)->ref, "e1");
 }
 
 TEST_F(SnapshotTest, CutsLongNamesUnlessAskedForThem) {
