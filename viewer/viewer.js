@@ -94,21 +94,18 @@ function noteLostInput(failure) {
 }
 
 // Lets the agent see the page again, unless something the person did there got
-// lost: then they hear of it, and decide.
+// lost: then they hear of it, and decide. Only once all input has arrived or failed,
+// or they would have to decide again for what comes a moment later.
 async function letAgentSee(method, action) {
   const { session } = entry.session;
-  const isDecided = () => lostInput.mayDo(method, session);
   input.detach(); // What is held goes up before.
-  if (isDecided()) {
-    await sessions[action](session, () => {
-      // More may have got lost until now.
-      const goesOn = isDecided();
-      if (goesOn) {
-        lostInput.forget(session);
-      }
-      return goesOn;
-    });
-  }
+  await sessions[action](session, () => {
+    const goesOn = lostInput.mayDo(method, session);
+    if (goesOn) {
+      lostInput.forget(session);
+    }
+    return goesOn;
+  });
   render(sessions.state);
 }
 

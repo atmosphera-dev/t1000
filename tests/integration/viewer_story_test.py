@@ -41,14 +41,18 @@ const send = () => {
 </script>""" % PASSWORD
 REVIEW = SHOP.replace("Sign in", "Review your order") + "<form><b>Welcome back, Sam</b></form>"
 
-# Fields and the keyboard: each shows in the title what has happened to it.
-KEYS = """<!doctype html><title>start</title><style>html { background: #fff }</style>
+# Shows by its color what the keyboard has done to it: blue once the first field has an
+# "a", lime when the second one gets the keyboard, and red when the first one does after that.
+KEYS = """<!doctype html><title>keys</title><style>html { background: #fff }</style>
 <input id="one"><input id="two"><script>
-for (const field of document.querySelectorAll("input")) {
-  field.onfocus = () => document.title = `on ${field.id}`;
-  field.oninput = () => document.title = `${field.id}: ${field.value}`;
-}
-document.querySelector("#one").focus();
+const [one, two] = document.querySelectorAll("input");
+const color = value => document.documentElement.style.background = value;
+one.focus();
+one.oninput = () => { if (one.value == "a") color("blue"); };
+two.onfocus = () => {
+  color("lime");
+  one.onfocus = () => color("red");
+};
 </script>"""
 
 BUTTON = """<!doctype html><title>button</title>
@@ -260,20 +264,20 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertTrue(self.seen(".hint"))
 
         # Now Tab is for the page, and so is a shortcut with the same keys.
-        titles = "document.querySelector('#menu').textContent"
         self.type("a")
-        self.until(f"{titles}.includes('one: a')")
+        self.until_drawn(640, 600, (0, 0, 255))
         self.press("Tab")
-        self.until(f"{titles}.includes('on two')")
+        self.until_drawn(640, 600, (0, 255, 0))
         self.press("ControlLeft", "AltLeft", "ShiftLeft", "KeyB")
         self.assertEqual(self.focused(), "TEXTAREA")
         self.press("ControlLeft", "AltLeft", "ShiftLeft")
         self.assertEqual(self.focused(), "H1")
         self.assertFalse(self.seen(".hint"))
-        # Nothing is held any more.
+        # A click beside the fields, so Tab begins again with the first one. If anything
+        # were still held, it would do something else.
         self.click_in_page(640, 600)
-        self.press("ShiftLeft", "Tab")
-        self.until(f"{titles}.includes('on two')")
+        self.press("Tab")
+        self.until_drawn(640, 600, (255, 0, 0))
         self.assert_no_errors()
         self.assert_stops(service)
 
