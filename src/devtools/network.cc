@@ -76,13 +76,15 @@ std::string WithoutValues(const std::string& cookies, char between) {
 }
 
 // Without what somebody has got who logged in under a blindfold.
-Headers WithoutSecrets(Headers headers) {
+// The address of the page before may be such a thing, too.
+Headers WithoutSecrets(Headers headers, bool is_page) {
   for (auto& [name, value] : headers) {
     if (name == "cookie") {
       value = WithoutValues(value, ';');
     } else if (name == "set-cookie") {
       value = WithoutValues(value, '\n');
-    } else if (name == "authorization" || name == "proxy-authorization") {
+    } else if (name == "authorization" || name == "proxy-authorization" ||
+               (name == "referer" && is_page)) {
       value = "...";
     }
   }
@@ -236,8 +238,9 @@ NetworkRequest NetworkLog::Show(const Entry& entry, bool has_private) const {
   NetworkRequest request = entry.request;
   request.number = has_private ? entry.order : entry.public_order;
   if (!has_private && surroundings_.had_blindfold(0, 0)) {
-    request.sent = WithoutSecrets(std::move(request.sent));
-    request.received = WithoutSecrets(std::move(request.received));
+    const bool is_page = request.kind == "document";
+    request.sent = WithoutSecrets(std::move(request.sent), is_page);
+    request.received = WithoutSecrets(std::move(request.received), is_page);
   }
   return request;
 }

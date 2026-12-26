@@ -31,6 +31,7 @@ enum class SharingError {
   kNoHelpRequest,  // None is open.
   kTakenByOther,   // Another person has the help request.
   kNotTaken,       // By this caller.
+  kOtherRequest,   // The one meant is over, and there is another one.
   kOnlyAgents,
   kOnlyPeople,
   kSessionEnded,
@@ -100,8 +101,11 @@ class Sharing {
                                          const std::string& reason);
   std::optional<SharingError> TakeHelp(const Caller& caller,
                                        const std::string& session);
-  std::optional<SharingError> GiveBack(const Caller& caller,
-                                       const std::string& session);
+  // |request| is the number of the one that is meant. Without it: the open one.
+  std::optional<SharingError> GiveBack(
+      const Caller& caller,
+      const std::string& session,
+      std::optional<uint64_t> request = std::nullopt);
   std::optional<SharingError> WithdrawHelp(const Caller& caller,
                                            const std::string& session);
   // About the latest request, or an empty answer.

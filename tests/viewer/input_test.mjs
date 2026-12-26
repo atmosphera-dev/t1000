@@ -303,6 +303,11 @@ test("sends nothing without a picture", () => {
   person.mouse("wheel", { deltaMode: 0, deltaX: 0, deltaY: 1 });
   person.key("keydown", "a", "KeyA");
   person.fire(person.keyboard, "compositionend", { data: "a" });
+  // The click, the key and the text.
+  assert.deepEqual(
+    person.failures.map(({ subscription, code }) => [subscription, code]),
+    Array(3).fill([null, "no-picture"]),
+  );
   person.shown = PICTURE;
   person.mouse("mouseup", { detail: 1 });
   person.key("keyup", "a", "KeyA");
@@ -370,6 +375,15 @@ test("goes on holding when only the page has changed", () => {
   assert.equal(person.failures.length, 1);
   person.key("keyup", "Shift", "ShiftLeft");
   assert.deepEqual(person.sent(), ["key up Shift ShiftLeft"]);
+});
+
+test("does not complain about a picture without a connection", async () => {
+  const person = new Person();
+  person.shown = null;
+  await person.connection.change("lost");
+  person.mouse("mousedown", { detail: 1 });
+  person.key("keydown", "a", "KeyA");
+  assert.deepEqual(person.failures, []);
 });
 
 test("holds nothing any more after the connection was lost", async () => {

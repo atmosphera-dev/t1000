@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   chooseEntry,
   describeSituation,
+  isAddressChanging,
   labelOf,
   listEntries,
   requestElsewhere,
@@ -203,6 +204,9 @@ test("is busy only with what has not happened yet", () => {
   const blindfold = true;
   assert.deepEqual(busy({ help: WAITING }, "help.take"), [true, false]);
   assert.deepEqual(busy({ help: MINE }, "help.give-back"), [true, false]);
+  // The agent has withdrawn that one and asks again.
+  assert.deepEqual(busy({ help: WAITING }, "help.give-back"), [true, false]);
+  assert.deepEqual(busy({ help: OTHER }, "help.give-back"), [false, false]);
   assert.deepEqual(busy({ help: MINE }, "blindfold.on"), [false, true]);
   assert.deepEqual(busy({ help: MINE, blindfold }, "blindfold.off"), [
     false,
@@ -219,6 +223,18 @@ test("is busy only with what has not happened yet", () => {
     false,
   ]);
   assert.deepEqual(busy({ help: MINE }, "blindfold.off"), [false, false]);
+});
+
+test("knows when the address may not be that of the page", () => {
+  const isChanging = (document, picture, isBehind = false) =>
+    isAddressChanging({ isBehind }, { ...TAB, document }, picture);
+  assert.equal(isChanging(7, { document: 7 }), false);
+  assert.equal(isChanging(7, { document: 6 }), true);
+  assert.equal(isChanging(7, { document: 8 }), true);
+  assert.equal(isChanging(null, { document: 7 }), true);
+  assert.equal(isChanging(7, null), false);
+  assert.equal(isChanging(7, { document: 7 }, true), true);
+  assert.equal(isChanging(7, null, true), true);
 });
 
 test("passes on input only where it belongs", () => {

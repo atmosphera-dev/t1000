@@ -140,9 +140,7 @@ and the header of a Basic login holds the password they typed.
 
 None of these tools reaches into frames from another site. Scripts do not reach into a page that
 was open while a blindfold was on, or into the pages it has opened: load it again
-first, with `tab_reload`. After that, `document.referrer` can still name the page before
-it, if a person followed a link under the blindfold; after `tab_goto` to the same address
-it does not. A script that was left in a page **before** the blindfold goes on
+first, with `tab_reload`. A script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 

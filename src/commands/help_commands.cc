@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/help_commands.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -161,11 +162,22 @@ CommandDefinition GiveBackCommand(const SessionServices& services) {
       "any blindfold.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
-        return sharing.GiveBack(call.caller, call.session);
+        std::optional<uint64_t> request;
+        if (call.parameters.contains("request")) {
+          request = call.parameters["request"];
+        }
+        return sharing.GiveBack(call.caller, call.session, request);
       },
       [](Sharing&, const CommandCall&) {
         return Json{{"state", StateName(HelpState::kGivenBack)}};
       });
+  command.schema = ObjectSchema(
+      {{"session", SessionProperty()},
+       {"request",
+        NumberProperty("The number of the request you are done with, from "
+                       "help.status or an event. If another one is open by "
+                       "then, it stays open. Without it: the open one.")}},
+      {"session"});
   command.audience = Audience::kPerson;
   return command;
 }
@@ -205,6 +217,7 @@ Json HelpJson(const HelpInfo& help) {
   if (help.state == HelpState::kNone) {
     return json;
   }
+  json["request"] = help.number;
   json["reason"] = help.reason;
   json["asked_by"] = help.asked_by;
   if (!help.helper.empty()) {

@@ -332,6 +332,19 @@ TEST_F(NetworkLogTest, HidesTheValuesOfLoginsAfterABlindfold) {
   EXPECT_EQ(log_.Find("r1", true)->sent.at("authorization"), "Bearer hunter2");
 }
 
+// A reload names the page before the one that is loaded.
+TEST_F(NetworkLogTest, HidesWhoLedToAPageAfterABlindfold) {
+  const Json request = {{"headers", {{"Referer", "http://bank/secret"}}}};
+  Send("page", "Document", {{"request", request}});
+  Send("part", "Fetch", {{"request", request}});
+  EXPECT_EQ(log_.Find("r1", false)->sent.at("referer"), "http://bank/secret");
+  blindfold_from_ = 100;
+  blindfold_to_ = 200;
+  EXPECT_EQ(log_.Find("r1", false)->sent.at("referer"), "...");
+  EXPECT_EQ(log_.Find("r2", false)->sent.at("referer"), "http://bank/secret")
+      << "this is the page itself";
+}
+
 TEST_F(NetworkLogTest, KeepsTheNewest) {
   for (size_t i = 0; i < NetworkLog::kMostRequests + 5; ++i) {
     Load(std::to_string(i));

@@ -17,7 +17,7 @@ from chromium import Chromium
 from viewer_page_test import free_port
 from viewer_test import ViewerTestCase
 
-PASSWORD = "larch-4711"
+PASSWORD = "larch-moss"
 REASON = "Please enter the password for this shop. I will go on with the order afterwards."
 
 SHOP = """<!doctype html><meta charset="utf-8"><title>Sign in</title><style>
@@ -68,6 +68,20 @@ HELPERS = """window.until = test => new Promise(resolve => {
 window.boxOf = selector => {
   const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
   return { x, y, width, height };
+};
+// Keeps the messages of T1000 from the page for which |test| is true, until letGo().
+window.hold = test => { window.isHeld = test; };
+window.letGo = () => {
+  window.isHeld = () => false;
+  for (const hear of window.held.splice(0)) hear();
+};
+window.held = [];
+window.isHeld = () => false;
+window.WebSocket = class extends WebSocket {
+  set onmessage(hear) {
+    window.say = message => hear({ data: JSON.stringify(message) });
+    super.onmessage = event => isHeld(event.data) ? held.push(() => hear(event)) : hear(event);
+  }
 };
 window.isSeen = selector => {
   const element = document.querySelector(selector);
@@ -165,6 +179,7 @@ class ViewerStoryTestCase(ViewerTestCase):
 
 
 GREEN = (47, 74, 60)
+CHANGING = "Changing: not the address of this page"
 
 
 class ViewerStoryTest(ViewerStoryTestCase):
@@ -206,7 +221,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertIn("Welcome back, Sam", page)
         known = json.dumps([page, agent.events, agent.call("events.read", session=session),
                             agent.call("help.status", session=session)])
-        self.assertNotIn("4711", known)
+        self.assertNotIn("moss", known)
         self.assertNotIn("larch-", known)
         self.assert_no_errors()
         self.assert_stops(service)
@@ -430,7 +445,9 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until("!isSeen('.message')")
         self.until("document.querySelector('.text').textContent"
                    ".startsWith('The last address did not load.')")
-        self.assertEqual(self.text("#address p"), "Last address the agent asked for")
+        # Once the picture of the page about it is there.
+        self.until("document.querySelector('#address > p').textContent"
+                   " === 'Last address asked for'")
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -463,6 +480,153 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.click_on(".give-back")
         self.until_title("The agent is working")
         self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_does_not_give_back_when_the_tab_was_gone(self):
+        service = self.serve_viewer()
+        agent, session, tab = self.visit("/keys", "Quick")
+        agent.call("help.ask", session=session, reason="Click.")
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.until_drawn(640, 600, (255, 255, 255))
+        self.click_on(".help")
+        self.until_title("You are helping")
+        # The person clicks before they see that the tab is gone.
+        self.browser.run("hold(() => true)")
+        self.connect("other", "person").call("tab.close", tab=tab)
+        self.click_in_page(640, 400)
+        self.click_on(".give-back")
+        self.browser.run("letGo()")
+        self.until_failure("Not given back. The page was not there at that moment")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "taken")
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_giving_back_one_request_does_not_end_the_next(self):
+        service = self.serve_viewer()
+        agent, session, _ = self.visit("/review", "Again")
+        agent.call("help.ask", session=session, reason="First.")
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.click_on(".help")
+        self.until_title("You are helping")
+        # Only the answers are late, so the page still waits for its first question.
+        self.browser.run("hold(data => typeof data === 'string' && 'id' in JSON.parse(data))")
+        self.click_on(".give-back")
+        self.until("document.querySelector('.give-back').ariaDisabled === 'true'")
+        agent.call("help.withdraw", session=session)
+        agent.call("blindfold.on", session=session)
+        agent.call("help.ask", session=session, reason="Second.")
+        self.until("document.querySelector('blockquote').textContent === 'Second.'")
+        self.click_on(".help")
+        self.browser.run("letGo()")
+        self.until("document.querySelector('.help').ariaDisabled === 'false'")
+        status = agent.call("help.status", session=session)
+        self.assertEqual((status["state"], status["request"]), ("waiting", 2))
+        self.assertEqual(agent.call("session.list")["sessions"][0]["blindfold"], True)
+        self.click_on(".help")
+        self.until_title("You are helping")
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def until_address(self, path, title="Address"):
+        self.until(f"""[...document.querySelectorAll("dt")].some(name =>
+            name.textContent === "path" && name.nextElementSibling.textContent
+                === {json.dumps(path)})
+            && document.querySelector("#address > p").textContent === {json.dumps(title)}""")
+
+    def test_says_when_the_address_is_not_that_of_the_picture(self):
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/review")
+        self.open_viewer()
+        self.until_drawn(20, 20, GREEN)
+        self.until_address("/review")
+        # The new picture is late.
+        self.browser.run("hold(data => typeof data !== 'string')")
+        agent.call("tab.goto", tab=tab, url=self.server.url("/keys"))
+        self.until_address("/keys", CHANGING)
+        self.browser.run("getSelection().selectAllChildren(document.querySelector('dd'))")
+        self.browser.run("letGo()")
+        self.until_address("/keys")
+        self.assertEqual(self.browser.run("String(getSelection())"), "http://")
+        # The new address is late.
+        self.browser.run("hold(data => typeof data === 'string')")
+        agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
+        self.until_drawn(20, 20, GREEN)
+        self.until_address("/keys", CHANGING)
+        self.browser.run("letGo()")
+        self.until_address("/review")
+        # Some news are lost, until there is another list.
+        self.browser.run("hold(data => typeof data === 'string')")
+        self.browser.run("""say({ jsonrpc: "2.0", method: "event",
+            params: { name: "events.dropped", data: { count: 1 } } })""")
+        self.until_address("/review", CHANGING)
+        self.assertFalse(self.browser.run("document.querySelector('textarea').disabled"))
+        self.browser.run("letGo()")
+        self.until_address("/review")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_knows_the_address_behind_a_link(self):
+        self.server.pages["/link"] = """<!doctype html><title>link</title>
+            <a href="/keys" style="position: absolute; inset: 0">Go</a>"""
+        service = self.serve_viewer()
+        _, _, tab = self.visit("/link")
+        self.open_viewer()
+        self.until_address("/link")
+        self.until_drawn(640, 600, (255, 255, 255))
+        self.browser.run("hold(data => typeof data !== 'string')")
+        self.click_in_page(640, 400)
+        self.until_address("/keys", CHANGING)
+        self.browser.run("letGo()")
+        self.until_address("/keys")
+        # And the way back.
+        self.connect("other", "person").call("tab.back", tab=tab)
+        self.until_address("/link")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_knows_the_address_behind_a_redirect(self):
+        self.server.redirects = {"/old": "/older", "/older": "/review"}
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/keys")
+        self.open_viewer()
+        self.until_address("/keys")
+        agent.call("tab.goto", tab=tab, url=self.server.url("/old"))
+        self.until_address("/review")
+        self.until_drawn(20, 20, GREEN)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_knows_the_address_while_the_page_still_loads(self):
+        self.server.pages["/slow"] = """<!doctype html><title>slow</title>
+            <style>html { background: #2f4a3c }</style><img src="/held">"""
+        self.server.redirects = {"/old": "/slow"}
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/keys")
+        self.open_viewer()
+        self.until_address("/keys")
+        # What is there after a redirect is told when it has loaded.
+        for path, title in (("/slow", "Last address asked for"), ("/old", CHANGING)):
+            with self.subTest(path):
+                self.server.held.clear()
+                self.server.release.clear()
+                agent.start("tab.goto", tab=tab, url=self.server.url(path))
+                self.assertTrue(self.server.held.wait(HANG_SECONDS))
+                self.until_drawn(20, 20, GREEN)
+                self.until_address(path, title)
+                self.server.release.set()
+                agent.finish()
+                self.until_address("/slow")
+                agent.call("tab.goto", tab=tab, url=self.server.url("/keys"))
+                self.until_address("/keys")
         self.assert_no_errors()
         self.assert_stops(service)
 

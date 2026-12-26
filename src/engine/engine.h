@@ -251,6 +251,8 @@ class EngineSession {
   // answers those it does not allow with an error. False if the tools are not
   // open. Without a page, commands wait for one.
   virtual bool SendToTools(EngineViewId view, const std::string& message) = 0;
+  // Ends the tools of the view, which their receiver hears.
+  virtual void CloseTools(EngineViewId view) = 0;
 
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;

@@ -285,7 +285,7 @@ class HelpTest(ViewerTestCase):
         self.server.pages["/bank"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)").replace(
             "</button>", """</button>
             <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
-               href="data:text/plain,4711" download="statement.txt">Statement</a>""")
+               href="data:text/plain,moss" download="statement.txt">Statement</a>""")
         service = self.serve_api()
         agent = self.connect("agent")
         session, tab = self.show(agent, "/form")
@@ -319,7 +319,7 @@ class HelpTest(ViewerTestCase):
         # People find all of it afterwards but the clipboard, and agents nothing.
         (download,) = viewer.call("download.list", session=session)["downloads"]
         self.assertEqual(viewer.call("download.read", session=session,
-                                     download=download["download"])["text"], "4711")
+                                     download=download["download"])["text"], "moss")
         self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], there)
         self.assertEqual(viewer.call("clipboard.read", session=session), {"empty": True})
         agent.call("page.read", tab=tab)
@@ -328,7 +328,8 @@ class HelpTest(ViewerTestCase):
         found = [agent.call("session.list"), agent.call("download.list", session=session),
                  agent.call("clipboard.read", session=session),
                  agent.call("events.read", session=session), agent.events]
-        for secret in ("/bank", "statement", "4711", "llo W"):
+        # None of them can be in the name of a tab, which has only a to f.
+        for secret in ("/bank", "statement", "moss", "llo W"):
             self.assertNotIn(secret, str(found))
         # The connection of the person goes on as before.
         person.wait_for((1, 2, 3))
@@ -423,6 +424,22 @@ class HelpTest(ViewerTestCase):
         self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
         self.assertIn("This is open", self.press(agent, tab, "Back", 1))
         self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
+
+    def test_agents_hear_of_popups_again_when_the_next_page_is_there(self):
+        agent, person, session, tab = self.serve_steps()
+        self.server.pages["/held"] = """<!doctype html><title>held</title>
+            <button onclick="window.open('/start')">Open</button>"""
+        person.call("blindfold.on", session=session)
+        person.start("tab.goto", tab=tab, url=self.server.url("/held"))
+        self.assertTrue(self.server.held.wait(60))
+        self.connect("second", "person").call("blindfold.off", session=session)
+        agent.call("page.read", tab=tab)
+        self.server.release.set()
+        person.finish()
+        text = agent.call("page.read", tab=tab)["text"]
+        agent.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", text)[0], action="press")
+        heard = agent.call("wait", tab=tab, until="event", event="popup.offered", seconds=20)
+        self.assertEqual(heard["url"], self.server.url("/start"))
 
     def test_a_page_may_arrive_at_any_moment(self):
         agent, person, session, tab = self.serve_steps()

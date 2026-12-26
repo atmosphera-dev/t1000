@@ -547,7 +547,8 @@ TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
   const CallAnswer refused = Ask("tab.goto", {{"tab", tab_}, {"url", "x"}});
   EXPECT_EQ(refused.code(), "url-rejected");
   EXPECT_EQ(EventsWith(refused), Names{"page.loaded"});
-  // The page goes on to another one by itself before it is read.
+  // The page goes on to another one by itself before it is read. That one is in
+  // the answer, so both loads are news.
   engine->sessions[0]->accepts_urls = true;
   const CallAnswer moved =
       Ask("tab.goto", {{"tab", tab_}, {"url", "http://c/"}, {"read", true}});
@@ -556,9 +557,10 @@ TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
   Engine().OnNavigationComplete(1, 0, document_, 404);
   Show({});
   Pass(std::chrono::seconds(1));
-  EXPECT_EQ(moved.value()["status"], 200);
-  ASSERT_EQ(EventsWith(moved), Names{"page.loaded"});
-  EXPECT_EQ(moved.value()["events"][0]["status"], 404);
+  EXPECT_FALSE(moved.value().contains("status"));
+  ASSERT_EQ(EventsWith(moved), (Names{"page.loaded", "page.loaded"}));
+  EXPECT_EQ(moved.value()["events"][0]["status"], 200);
+  EXPECT_EQ(moved.value()["events"][1]["status"], 404);
 }
 
 TEST_F(SessionGuardRulesTest, ALoadJustBeforeANavigationIsNews) {

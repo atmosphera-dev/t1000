@@ -38,6 +38,9 @@ void Act(const SessionServices& services,
   services.manager->Do([services, call = std::move(later), reply,
                         act = std::move(act),
                         tab_of = std::move(tab_of)](SessionActions& actions) {
+    if (call.is_open && !call.is_open()) {
+      return;  // Cancelled, perhaps while it waited for the history.
+    }
     if (const auto refusal = CheckActing(services, call, actions)) {
       return reply(*refusal);
     }
@@ -51,9 +54,7 @@ void Act(const SessionServices& services,
       if (!in_time) {
         return reply(PrivateHistoryLeft());
       }
-      if (!call.is_open || call.is_open()) {
-        Act(services, call, reply, act, tab_of);
-      }
+      Act(services, call, reply, act, tab_of);
     });
   });
 }

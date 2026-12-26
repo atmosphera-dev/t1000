@@ -174,7 +174,7 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> Move(const std::string& tab, PageMove move) {
     Answer<NavigationResult> answer;
     manager_->Do([&](SessionActions& actions) {
-      actions.MovePage(tab, move, answer.Function());
+      actions.MovePage(tab, "", move, answer.Function());
     });
     Run();
     return answer;

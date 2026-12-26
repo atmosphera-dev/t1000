@@ -27,6 +27,7 @@ import { SessionMenu } from "./session_menu.js";
 import {
   chooseEntry,
   describeSituation,
+  isAddressChanging,
   labelOf,
   listEntries,
   requestElsewhere,
@@ -42,6 +43,7 @@ const byId = (id) => document.getElementById(id);
 let entry = null; // What is shown, see listEntries().
 let pictures = null; // Of its tab, or null.
 let watched = null; // That tab.
+let drawn = null; // The number of the page on the screen, or null.
 let problem = null; // Why there are no pictures of a tab, as {tab, message}.
 let suffixes = null; // Null until they are here.
 
@@ -95,7 +97,11 @@ const input = new PersonInput({
 function noteLostInput(failure) {
   // A lost connection says so itself.
   if (!["connection-lost", "not-connected"].includes(failure.code)) {
-    lostInput.note(sessionsBySubscription.get(failure.subscription), failure);
+    const session =
+      failure.subscription === null
+        ? entry?.session.session
+        : sessionsBySubscription.get(failure.subscription);
+    lostInput.note(session, failure);
     render(sessions.state);
   }
 }
@@ -137,7 +143,6 @@ function render(state) {
     entry?.id,
   );
   status.render(situation, problemOf(state));
-  addressView.render(addressTitle(tab), tab?.url ? linesOf(tab.url) : []);
   if (isOpen) {
     input.attach();
   } else {
@@ -145,6 +150,18 @@ function render(state) {
   }
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
   watch(tab?.tab ?? null, entry?.session.session);
+  showAddress(state);
+}
+
+function showAddress(state) {
+  const tab = entry?.tab ?? null;
+  const picture = pictures?.current ?? null;
+  const isChanging = tab !== null && isAddressChanging(state, tab, picture);
+  addressView.render(
+    addressTitle(tab, isChanging),
+    tab?.url ? linesOf(tab.url) : [],
+    isChanging,
+  );
 }
 
 function linesOf(url) {
@@ -174,6 +191,7 @@ function watch(tab, session) {
   pictures?.stop();
   page.clear();
   watched = tab;
+  drawn = null;
   pictures =
     tab &&
     new TabPictures({
@@ -181,9 +199,13 @@ function watch(tab, session) {
       tab,
       ...page.limits(),
       onSize: (size) => page.setSize(size),
-      onPicture({ image, subscription }) {
+      onPicture({ image, subscription, document: shown }) {
         sessionsBySubscription.set(subscription, session);
         page.draw(image);
+        if (shown !== drawn) {
+          drawn = shown;
+          showAddress(sessions.state);
+        }
       },
       onEnd: (error) => {
         // Without an error the tab is gone, and the list says so.

@@ -39,7 +39,8 @@ struct PictureOptions {
   std::string tab;
   PictureFormat format = PictureFormat::kJpeg;
   PictureLimits limits = {};
-  int rate = 30;  // The most in a second.
+  int rate = 30;                // The most in a second.
+  bool tells_document = false;  // Only to people, see TabInfo.
 };
 
 // "max_width" and "max_height".

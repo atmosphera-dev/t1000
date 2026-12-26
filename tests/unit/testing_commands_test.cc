@@ -43,6 +43,23 @@ class TestingCommandsTest : public SessionCommandTest {
     page().tools.at(1).back()->OnToolsMessage(message.dump());
     SessionCommandTest::Run();
   }
+  // The tab gets another document. |type| is how, see PageLoads.
+  void Arrive(const std::string& type) {
+    const std::string load = "L" + std::to_string(++loads_);
+    Say({{"method", "Page.frameStartedNavigating"},
+         {"params", {{"loaderId", load}, {"navigationType", type}}}});
+    Say({{"method", "Page.frameNavigated"},
+         {"params",
+          {{"type", "Navigation"},
+           {"frame", {{"id", "F"}, {"loaderId", load}}}}}});
+  }
+  // Nothing from under a blindfold is on its way any more.
+  void AnswerAllTools() {
+    const std::vector<std::string> asked = page().tools_commands.at(1);
+    for (const std::string& command : asked) {
+      Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
+    }
+  }
   // The answers to a script that returns 3.
   void ReturnThree() {
     Answer(Json::object());
@@ -52,6 +69,8 @@ class TestingCommandsTest : public SessionCommandTest {
     return Json::parse(page().tools_commands.at(1).back());
   }
   std::string LatestMethod() { return LatestCommand()["method"]; }
+
+  int loads_ = 0;
 };
 
 TEST_F(TestingCommandsTest, RunsAScript) {
@@ -91,27 +110,60 @@ TEST_F(TestingCommandsTest, KeepsOutOfAPageThatHasSeenABlindfold) {
   const CallAnswer by_person = Run("1", kPerson);
   EXPECT_NE(by_person.code(), "private-page");
   // From before the end of the blindfold.
-  const Json gone = {{"method", "Page.frameNavigated"},
-                     {"params", {{"frame", {{"id", "F"}}}}}};
-  Say(gone);
+  Arrive("differentDocument");
   EXPECT_EQ(Run("1").code(), "private-page");
-  const auto& commands = page().tools_commands.at(1);
-  for (const std::string& command : commands) {
-    Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
-  }
+  AnswerAllTools();
   // Only a frame of the page.
   Say({{"method", "Page.frameNavigated"},
        {"params", {{"frame", {{"id", "G"}, {"parentId", "F"}}}}}});
   EXPECT_EQ(Run("1").code(), "private-page");
-  Say(gone);
+  // It still knows who led to it.
+  Arrive("reload");
+  EXPECT_EQ(Run("1").code(), "private-page");
+  Arrive("differentDocument");
   const CallAnswer answer = Run("1 + 2");
   ReturnThree();
   EXPECT_EQ(answer.value()["value"], 3);
-  // One that the browser had kept.
-  Say({{"method", "Page.frameNavigated"},
-       {"params",
-        {{"frame", {{"id", "F"}}}, {"type", "BackForwardCacheRestore"}}}});
+  Arrive("reload");
+  EXPECT_NE(Run("1").code(), "private-page");
+  // So does one that somebody goes back to.
+  Arrive("historyDifferentDocument");
   EXPECT_EQ(Run("1").code(), "private-page");
+}
+
+TEST_F(TestingCommandsTest, AnAgentReloadsAPrivatePageWithoutItsReferrer) {
+  page().events()->OnNavigationState(1, {"http://a/#top", false, false, false});
+  SessionCommandTest::Run();
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  const auto latest = [this] { return page().calls.back(); };
+  CallAs(kPerson, "tab.reload", {{"tab", tab_}});
+  EXPECT_EQ(latest(), "reload");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+
+  const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
+  EXPECT_EQ(latest(), "go http://a/");
+  Arrive("differentDocument");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+  Pass(std::chrono::milliseconds(300));  // For the state of the browser.
+  // The rest of the address gets there without another load. Then it is
+  // reloaded as such.
+  EXPECT_EQ(LatestCommand()["params"]["expression"],
+            "location.replace(\"#top\")");
+  Answer(Json::object());
+  EXPECT_EQ(latest(), "reload");
+  EXPECT_EQ(answer.code(), "none");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(answer.value()["status"], 200);
+
+  Ask("tab.reload", {{"tab", tab_}});
+  EXPECT_EQ(latest(), "reload") << "it is not private any more";
 }
 
 // A script belongs to the time in which it was accepted.
@@ -178,26 +230,19 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
 // Without a blindfold just then: the browser brings a page back that has seen
 // one.
 TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
-  const auto navigate = [this](const std::string& type) {
-    Say({{"method", "Page.frameNavigated"},
-         {"params", {{"frame", {{"id", "F"}}}, {"type", type}}}});
-  };
   Blindfold(true, kPerson);
   Blindfold(false, kPerson);
-  const std::vector<std::string> asked = page().tools_commands.at(1);
-  for (const std::string& command : asked) {
-    Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
-  }
+  AnswerAllTools();
   DescribeAgain();
-  navigate("Navigation");
+  Arrive("differentDocument");
   const CallAnswer running = Run("await later()");
   Answer(Json::object());
   EXPECT_EQ(running.code(), "none");
-  navigate("BackForwardCacheRestore");
+  Arrive("historyDifferentDocument");
   EXPECT_EQ(running.code(), "private-page");
 
   // One that still waits for what was typed before.
-  navigate("Navigation");
+  Arrive("differentDocument");
   Draw(1280, 800);
   Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
   AcceptInput();
@@ -208,7 +253,7 @@ TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
   ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
   const CallAnswer waiting = Run("steal()");
   EXPECT_EQ(waiting.code(), "none");
-  navigate("BackForwardCacheRestore");
+  Arrive("historyDifferentDocument");
   EXPECT_EQ(waiting.code(), "private-page");
   Pass(std::chrono::seconds(5));
   for (const std::string& command : page().tools_commands.at(1)) {
