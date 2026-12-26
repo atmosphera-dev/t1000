@@ -77,6 +77,9 @@ class SessionManager {
   // To be called when a blindfold of the session has ended: empties its
   // clipboard if that was copied under it.
   void EmptyPrivateClipboard(const std::string& session);
+  // On the core thread, right when it ends. What its tabs tell from now on
+  // counts as from under it until it is certain that it is not.
+  void BlindfoldEnded(const std::string& session);
 
   // The page as text, with references to its elements. Waits a moment for a
   // page that has just loaded or changed its size, or that nobody asked for,

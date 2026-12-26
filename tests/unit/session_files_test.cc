@@ -87,7 +87,7 @@ class SessionFilesTest : public testing::Test {
   uint64_t period_ = 0;
   SessionFiles files_{
       kLimit,
-      {[this] { return period_; },
+      {[this] { return period_; }, [this](EngineViewId) { return period_; },
        [this](PageNotice notice) { notices_.push_back(notice); },
        [this] { ++clipboard_changes_; }}};
 };

@@ -452,6 +452,8 @@ async fn a_blindfold_hides_what_the_person_does() {
     let home_page = json!({"tab": tab, "url": pages.url("/")});
     agent.as_person("tab.goto", home_page).await;
     agent.as_person("help.give-back", in_session.clone()).await;
+    // Waits until it is certain what the page shows now. The list does not.
+    agent.page("page_read", json!({"tab": tab})).await;
     for (tool, arguments) in looks {
         told.push(agent.call(tool, arguments).await);
     }

@@ -256,6 +256,11 @@ While a session has a blindfold, agents get nothing of its pages, and nothing of
 afterwards. Commands that show something end as `blindfolded`; those that do something
 answer only with `not_told`. People see everything all the time.
 
+What a page tells is some milliseconds old when it arrives. So when a blindfold ends, T1000
+has the page described and drawn anew. Until that is there, mostly for some hundredths of a
+second, agents do not hear what the page tells, `session.list` has no `title` for them, and
+their calls that read or use the page wait.
+
 If the client that has taken a request leaves, the request is open again, and the keys
 and buttons the client held are released.
 

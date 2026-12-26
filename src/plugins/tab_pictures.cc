@@ -19,10 +19,10 @@ int64_t ToMicroseconds(TaskQueue::TimePoint time) {
       .count();
 }
 
-std::optional<int64_t> MachineTime(const Picture& picture) {
+std::optional<int64_t> MachineTime(const Picture& picture,
+                                   uint64_t PictureInfo::* time) {
   const PictureInfo& info = picture.info();
-  return info.clock ? info.clock->ToMachineTime(info.capture_time_us)
-                    : std::nullopt;
+  return info.clock ? info.clock->ToMachineTime(info.*time) : std::nullopt;
 }
 
 }  // namespace
@@ -188,7 +188,9 @@ std::optional<bool> PictureFollower::IsAllowed(
     const FeedPicture& picture) const {
   for (const auto& part : {picture.page, picture.drop_down}) {
     const std::optional<bool> allowed =
-        part ? source_->IsAllowed(session_, MachineTime(*part)) : true;
+        part ? source_->IsAllowed(
+                   session_, MachineTime(*part, &PictureInfo::begin_time_us))
+             : true;
     if (allowed != true) {
       return allowed;
     }
@@ -197,9 +199,11 @@ std::optional<bool> PictureFollower::IsAllowed(
 }
 
 int64_t PictureFollower::TimeOf(const FeedPicture& picture) const {
-  std::optional<int64_t> time = MachineTime(*picture.page);
+  std::optional<int64_t> time =
+      MachineTime(*picture.page, &PictureInfo::capture_time_us);
   if (picture.drop_down) {
-    time = std::max(time, MachineTime(*picture.drop_down));
+    time = std::max(
+        time, MachineTime(*picture.drop_down, &PictureInfo::capture_time_us));
   }
   // Both parts may be old: a list has closed. And without a clock, now is the
   // best there is.

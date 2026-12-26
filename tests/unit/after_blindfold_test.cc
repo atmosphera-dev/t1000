@@ -174,6 +174,7 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
     }
     const Json sessions = Ask("session.list").value()["sessions"];
     EXPECT_EQ(sessions[0]["blindfold"], false);
+    DescribeAgain();
   }
 };
 

@@ -253,6 +253,7 @@ std::optional<PageUpdate> ReadPageUpdate(CefDictionaryValue& values) {
   update.sequence = fields.Counter("sequence");
   update.document = fields.Counter("document");
   update.geometry = fields.Counter("geometry");
+  update.capture_time_us = fields.Counter("capture_us");
   update.complete = fields.Bool("snapshot");
   update.main_frame = fields.Text("root_tree");
   update.focused = fields.Bool("view_focused");

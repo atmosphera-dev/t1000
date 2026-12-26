@@ -26,6 +26,7 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.sharing->ObserveLifting(
       [manager = std::weak_ptr(services.manager)](const std::string& session) {
         if (const auto alive = manager.lock()) {
+          alive->BlindfoldEnded(session);
           alive->EmptyPrivateClipboard(session);
         }
       });

@@ -65,6 +65,7 @@ add_executable(t1000_core_tests
   unit/input_queue_test.cc
   unit/json_test.cc
   unit/keys_test.cc
+  unit/late_news_test.cc
   unit/list_command_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc

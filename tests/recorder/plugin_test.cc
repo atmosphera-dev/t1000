@@ -171,7 +171,7 @@ class RecorderPluginTest : public testing::Test {
     PictureInfo info;
     info.document = document_;
     info.sequence = ++sequence_;
-    info.capture_time_us = static_cast<uint64_t>(time_us);
+    info.capture_time_us = info.begin_time_us = static_cast<uint64_t>(time_us);
     info.clock = clock_;
     info.width = painted.width;
     info.height = painted.height;
@@ -409,7 +409,7 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
   EXPECT_EQ(History(recording),
             (std::vector<std::string>{"paused", "blindfold.on withheld",
                                       "tab.goto withheld", "resumed", "event",
-                                      "event", "tab.goto"}));
+                                      "tab.goto"}));
   const auto blue = EncodePng(recorder::Paint(kBlue));
   EXPECT_FALSE(IsAnywhere(recorder::Hash(*blue)));
 }
@@ -531,9 +531,9 @@ TEST_F(RecorderPluginTest, KeepsNothingOfAStepAroundABlindfold) {
   Get(around);
   StopRecording();
   EXPECT_FALSE(IsAnywhere(kSecret));
-  EXPECT_EQ(History(recording), (std::vector<std::string>{
-                                    "paused", "blindfold.on withheld",
-                                    "resumed", "tab.goto withheld", "event"}));
+  EXPECT_EQ(History(recording),
+            (std::vector<std::string>{"paused", "blindfold.on withheld",
+                                      "resumed", "tab.goto withheld"}));
 }
 
 // A person may look at it when the blindfold is over.

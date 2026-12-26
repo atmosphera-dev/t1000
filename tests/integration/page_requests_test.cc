@@ -256,6 +256,7 @@ class Guest final : public AlloyGuestSessionHandler {
             uint64_t{1} << 30,
             SessionFiles::Callbacks{
                 [] { return uint64_t{0}; },
+                [](EngineViewId) { return uint64_t{0}; },
                 [notices = notices_](const PageNotice& notice) {
                   notices->Add(notice);
                 },

@@ -247,10 +247,10 @@ bool SessionFiles::OnDownload(EngineViewId view,
   if (ended_) {
     return false;
   }
-  const DownloadInfo* const info =
-      downloads_.Start(download, TabOf(view), offer);
+  const DownloadInfo* const info = downloads_.Start(
+      download, TabOf(view), offer, callbacks_.period_of(view));
   if (info) {
-    Tell("download.started", info->tab, DescribeDownload(*info));
+    Tell("download.started", info->tab, DescribeDownload(*info), info->periods);
   }
   return info;
 }
@@ -306,7 +306,7 @@ void SessionFiles::OnFilePicker(EngineViewId view,
     return answer(std::nullopt);
   }
   Picker& picker = pickers_[++last_picker_];
-  const uint64_t now = callbacks_.period();
+  const uint64_t now = callbacks_.period_of(view);
   picker.info = {last_picker_, TabOf(view), offer, {now, now}};
   picker.view = view;
   picker.request = request;
@@ -314,7 +314,8 @@ void SessionFiles::OnFilePicker(EngineViewId view,
   Tell("filepicker.opened", picker.info.tab,
        {{"picker", std::to_string(last_picker_)},
         {"kind", std::string(KindName(offer.kind))},
-        {"accept", Join(offer.accept)}});
+        {"accept", Join(offer.accept)}},
+       picker.info.periods);
 }
 
 void SessionFiles::OnFilePickerGone(EngineViewId view, uint64_t request) {
@@ -337,12 +338,12 @@ std::optional<uint64_t> SessionFiles::OnClipboardOffer(
     if (offer.buffer == ClipboardBuffer::kCopyPaste) {
       Details details = DescribeOffer(offer);
       details["reason"] = "too-large";
-      Tell("clipboard.refused", TabOf(view), std::move(details));
+      TellOf(view, "clipboard.refused", std::move(details));
     }
     return std::nullopt;
   }
   arriving_ += offer.size;
-  return callbacks_.period();
+  return callbacks_.period_of(view);
 }
 
 void SessionFiles::OnClipboardWrite(EngineViewId view,
@@ -374,7 +375,7 @@ void SessionFiles::OnClipboardRead(EngineViewId view,
   if (found != formats.end()) {
     Tell("clipboard.read", TabOf(view),
          {{"format", format}, {"size", std::to_string(found->second.size())}},
-         source.periods);
+         IsPrivate(source.periods) ? source.periods : PeriodsNow(view));
   }
 }
 
@@ -394,7 +395,7 @@ uint64_t SessionFiles::ClipboardVersion(EngineViewId view,
 
 void SessionFiles::OnAnswered(EngineViewId view, std::string_view answer) {
   if (!ended_) {
-    Tell(answer, TabOf(view), {});
+    TellOf(view, answer, {});
   }
 }
 
@@ -403,11 +404,15 @@ std::string SessionFiles::TabOf(EngineViewId view) const {
   return found == tabs_.end() ? "" : found->second.handle;
 }
 
-void SessionFiles::Tell(std::string_view kind,
-                        const std::string& tab,
-                        Details details) {
-  callbacks_.notice(
-      {std::string(kind), tab, std::move(details), callbacks_.period()});
+void SessionFiles::TellOf(EngineViewId view,
+                          std::string_view kind,
+                          Details details) {
+  Tell(kind, TabOf(view), std::move(details), PeriodsNow(view));
+}
+
+Periods SessionFiles::PeriodsNow(EngineViewId view) const {
+  const uint64_t now = callbacks_.period_of(view);
+  return {now, now};
 }
 
 void SessionFiles::Tell(std::string_view kind,

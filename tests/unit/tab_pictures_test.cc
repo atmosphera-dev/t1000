@@ -66,6 +66,7 @@ class TabPicturesTest : public SessionCommandTest {
     info.capture_time_us = static_cast<uint64_t>(
         Now() + kAhead -
         std::chrono::duration_cast<std::chrono::microseconds>(ago).count());
+    info.begin_time_us = info.capture_time_us - drawing_us_;
     info.clock = clock_;
     info.width = width;
     info.height = 2;
@@ -89,6 +90,7 @@ class TabPicturesTest : public SessionCommandTest {
   std::shared_ptr<SessionClock> clock_ = std::make_shared<SessionClock>();
   const std::shared_ptr<PictureSource> source_ = MakePictureSource(services);
   uint64_t sequence_ = 0;
+  uint64_t drawing_us_ = 0;  // It takes this long.
   std::string told_;
   PictureNotice last_;
 };
@@ -186,6 +188,20 @@ TEST_F(TabPicturesTest, GivesNothingOfABlindfoldedTimeAfterwards) {
   EXPECT_EQ(Told(), "size4x2 new ");
   EXPECT_TRUE(follower->Take());
   EXPECT_EQ(TimesAskedToDraw(), 2U);
+}
+
+TEST_F(TabPicturesTest, GivesNoPictureThatWasBegunUnderABlindfold) {
+  const auto follower = Follow();
+  Blindfold(true);
+  Blindfold(false);
+  Pass(milliseconds(10));
+  drawing_us_ = 5000;
+  Show(milliseconds(6));
+  EXPECT_FALSE(follower->Take());
+  Show(milliseconds(4));
+  const auto taken = follower->Take();
+  ASSERT_TRUE(taken);
+  EXPECT_EQ(taken->time_us, Now() - 4000) << "when it was there";
 }
 
 TEST_F(TabPicturesTest, GivesNoListOfABlindfoldedTimeEither) {

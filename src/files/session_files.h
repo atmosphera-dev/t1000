@@ -76,8 +76,10 @@ class SessionFiles final : public PageRequests {
  public:
   struct Callbacks {
     // None may call this object. The first tells the period the session is in,
-    // see Sharing::Period().
+    // see Sharing::Period(), and the second that of what a view tells now: a
+    // little after a blindfold it is still the one under it.
     std::function<uint64_t()> period;
+    std::function<uint64_t(EngineViewId view)> period_of;
     std::function<void(PageNotice)> notice;
     std::function<void()> clipboard_changed;
   };
@@ -192,7 +194,9 @@ class SessionFiles final : public PageRequests {
 
   std::string TabOf(EngineViewId view) const;
   // Of something that happens now, or to a thing of these |periods|.
-  void Tell(std::string_view kind, const std::string& tab, Details details);
+  // What a page has just done.
+  void TellOf(EngineViewId view, std::string_view kind, Details details);
+  Periods PeriodsNow(EngineViewId view) const;
   void Tell(std::string_view kind,
             const std::string& tab,
             Details details,

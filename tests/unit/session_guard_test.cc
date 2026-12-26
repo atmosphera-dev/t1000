@@ -194,6 +194,7 @@ class SessionGuardTest : public SessionCommandTest,
   void TurnOff() {
     services.sharing->TurnBlindfoldOff(kPerson, session_);
     Run();
+    DescribeAgain();
   }
 };
 
