@@ -26,7 +26,8 @@ Look at a recording with these, also while it is still running:
 | `recording_list`, `recording_delete` | All recordings, and an end to one |
 
 Times are in seconds from the start of the recording. The `video` of a step says in
-which file, and where in it, the step starts.
+which file, and where in it, the step starts. Its `page` is there if T1000 knows it: from a
+`tab_goto` until the tab goes on by itself, or until a blindfold.
 
 ## What is in it
 
@@ -37,7 +38,7 @@ which file, and where in it, the step starts.
 - **Sound**: what the page in that tab plays. T1000 never plays it on your machine.
 - **Steps**: every call that names the session or one of its tabs, whoever made it. Those
   that do something to a page have a picture from before, and one from when the page has
-  not changed for 0.3 seconds, at the latest after 2 seconds. If the next step comes
+  drawn something and then not changed for 0.3 seconds, at the latest after 2 seconds. If the next step comes
   sooner, the picture is from just before it, and may not show the effect yet.
 - **Events** between the steps, like a loaded page, a download or a popup.
 

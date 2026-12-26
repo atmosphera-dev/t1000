@@ -569,8 +569,8 @@ TEST_F(RecorderPluginTest, KeepsNothingThatAPersonFindsLater) {
 TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
   const std::string secret_url = std::string("http://") + kSecret + "/";
   const Json session = {{"session", session_}};
-  GoTo("http://a/", "Shop", kRed);
   const std::string recording = StartRecording();
+  GoTo("http://a/", "Shop", kRed);
   Blindfold(true);
   const uint64_t period = services_.sharing->Period(session_);
   const Pending going =
@@ -596,8 +596,14 @@ TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
   EXPECT_TRUE(Get(accepting).contains("tab"));
   CallAsPerson("clipboard.read", session);
   CallAsPerson("events.read", session);
+  CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
   StopRecording();
   EXPECT_FALSE(IsAnywhere(kSecret));
+  // It is on another page than before, and nobody has told on which.
+  const Json steps = Call("recording.steps", {{"recording", recording}});
+  const Json& last = steps["steps"].back();
+  EXPECT_EQ(last["command"], "tab.resize");
+  EXPECT_FALSE(last.contains("page")) << last;
 }
 
 TEST_F(RecorderPluginTest, FollowsWhatAPersonDoesInAViewer) {

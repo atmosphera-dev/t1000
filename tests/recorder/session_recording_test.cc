@@ -128,6 +128,32 @@ TEST_F(RecorderSessionTest, TakesPicturesBeforeAndAfterWhatActs) {
   ExpectPicture(history, 2, When::kAfter, std::nullopt);
 }
 
+TEST_F(RecorderSessionTest, WaitsLongerForAPageThatHasNotDrawnYet) {
+  session_->SetActiveTab("t-1", At(0));
+  Show(10, kRed);
+  Start(1, 100, "page.act");
+  Finish(1, 110);
+  // On a slow machine that can take a while.
+  session_->Tick(At(1000));
+  Show(1100, kGreen);
+  EXPECT_EQ(session_->NextTick(), At(1400));
+  session_->Tick(At(1400));
+  // One that has drawn before the answer came may be ready.
+  Start(2, 2000, "page.act");
+  Show(2010, kBlue);
+  Finish(2, 2100);
+  EXPECT_EQ(session_->NextTick(), At(2400));
+  session_->Tick(At(2400));
+  // And one that does nothing is not waited for any longer than others.
+  Start(3, 3000, "page.act");
+  Finish(3, 3010);
+  EXPECT_EQ(session_->NextTick(), At(5010));
+  const HistoryReader history = End(6000);
+  ExpectPicture(history, 1, When::kAfter, kGreen);
+  ExpectPicture(history, 2, When::kAfter, kBlue);
+  ExpectPicture(history, 3, When::kAfter, kBlue);
+}
+
 TEST_F(RecorderSessionTest, WaitsOnlySoLongForAPageThatNeverStops) {
   session_->SetActiveTab("t-1", At(0));
   Start(1, 100, "page.act");
@@ -160,6 +186,19 @@ TEST_F(RecorderSessionTest, TheNextStepEndsTheWait) {
   ExpectPicture(history, 2, When::kBefore, kGreen);
   ExpectPicture(history, 2, When::kAfter, kBlue);
   EXPECT_EQ(Commands(history), "page.act page.act page.act page.read ");
+}
+
+TEST_F(RecorderSessionTest, WhatAPersonDoesInAViewerEndsTheWaitToo) {
+  session_->SetActiveTab("t-1", At(0));
+  Start(1, 100, "page.act");
+  Finish(1, 110);
+  Show(150, kGreen);
+  session_->AddEvent(At(160), "page.loaded", {{"tab", "t-1"}});
+  session_->AddEvent(At(170), "input.click", {{"tab", "t-1"}});
+  Show(180, kBlue);
+  const HistoryReader history = End(300);
+  EXPECT_EQ(Commands(history), "page.loaded page.act input.click ");
+  ExpectPicture(history, 1, When::kAfter, kGreen);
 }
 
 TEST_F(RecorderSessionTest, TheVideoShowsTheTabLastActedInOrOpened) {
@@ -222,12 +261,12 @@ TEST_F(RecorderSessionTest, KnowsThePageFromGoingThere) {
   loaded(41);
   Start(4, 50, "page.act");
   Finish(4, 51);
-  session_->Tick(At(400));
+  session_->Tick(At(3000));
   // The page has gone somewhere else by itself.
-  loaded(410);
-  Start(5, 420, "page.act");
-  Finish(5, 421);
-  const HistoryReader history = End(500);
+  loaded(3010);
+  Start(5, 3020, "page.act");
+  Finish(5, 3021);
+  const HistoryReader history = End(3100);
   const auto page = [&](uint64_t step) {
     return (*history.ReadStep(step)).value("page", Json());
   };

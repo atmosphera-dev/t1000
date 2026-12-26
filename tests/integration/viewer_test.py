@@ -318,8 +318,9 @@ class RecordingTest(ViewerTestCase):
         session, tab = self.show(agent, "/color")
         agent.call("tab.open", session=session)
         viewer = self.connect("viewer", "person")
-        person = Person(self, viewer, tab)
         recording = agent.call("recording.start", session=session)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        person = Person(self, viewer, tab)
         person.click(20, 20)
 
         viewer.call("blindfold.on", session=session)
@@ -350,8 +351,11 @@ class RecordingTest(ViewerTestCase):
         lines = agent.call("recording.steps", recording=stopped["recording"])["steps"]
         told = [line.get("command") or line.get("type") or line["kind"] for line in lines]
         self.assertEqual([line for line in told if not line.startswith("page.loaded")],
-                         ["input.click", "paused", "blindfold.on", "resumed", "page.read",
+                         ["tab.goto", "input.click", "paused", "blindfold.on", "resumed", "page.read",
                           "input.click", "page.press"])
+        # Nobody has told where the tab is after that.
+        self.assertEqual(["page" in line for line in lines if "step" in line],
+                         [True, False, False, False])
         self.assert_stops(service)
 
 
