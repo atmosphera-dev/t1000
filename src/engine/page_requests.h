@@ -81,6 +81,13 @@ struct ClipboardOffer {
   uint64_t size = 0;  // Of all formats together.
 };
 
+// The moment at which a page began to copy something, until the contents are
+// here. Means nothing to the engine.
+struct CopyStart {
+  uint64_t period = 0;       // Of the session, see Sharing::Period().
+  uint64_t agents_acts = 0;  // How often agents had acted in the session.
+};
+
 // Questions with a fixed answer.
 inline constexpr std::string_view kClipboardAllowed = "clipboard.allowed";
 inline constexpr std::string_view kDragRefused = "drag.refused";
@@ -124,14 +131,16 @@ class PageRequests {
 
   // Nothing refuses it. Otherwise the engine fetches the contents and calls one
   // of the two below with the same offer, and the first with what this
-  // returned: the period of the session in which the copy began.
-  virtual std::optional<uint64_t> OnClipboardOffer(
+  // returned.
+  virtual std::optional<CopyStart> OnClipboardOffer(
       EngineViewId view,
       const ClipboardOffer& offer) = 0;
-  virtual void OnClipboardWrite(EngineViewId view,
+  // False if this comes too late. Then nothing has changed, and the engine
+  // refuses the copy. (Chromium does not pass that on to the page.)
+  virtual bool OnClipboardWrite(EngineViewId view,
                                 const ClipboardOffer& offer,
                                 ClipboardContents contents,
-                                uint64_t began) = 0;
+                                const CopyStart& start) = 0;
   // The contents are not to be had any more.
   virtual void OnClipboardLost(const ClipboardOffer& offer) = 0;
   // Tells of a read; the engine takes the content from Clipboard().

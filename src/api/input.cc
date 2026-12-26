@@ -561,26 +561,32 @@ LiveAction LiveInput::Resolve(const std::string& tab, LiveAction action) {
 
 void LiveInput::Send(const Item& item,
                      std::function<void(const InputResult&)> done) {
-  const std::string name = InputCaller(caller_);
-  const auto* const paste = std::get_if<PasteText>(&item.action);
-  if (!paste) {
-    return services_.manager->SendInput(
-        item.tab, name, std::get<TabInput>(item.action), std::move(done));
+  if (std::holds_alternative<PasteText>(item.action)) {
+    ++pastes_;
+    pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
   }
-  ++pastes_;
-  pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
-  services_.manager->GetFiles(
-      session_, [manager = services_.manager, caller = caller_, tab = item.tab,
-                 text = paste->text, name, done = std::move(done)](
-                    const std::shared_ptr<SessionFiles>& files) {
-        if (!files) {
-          return done({InputError::kClosed, ""});
-        }
-        ClipboardContents contents;
-        contents.formats["text/plain"] = text;
-        files->WriteClipboard(caller, std::move(contents));
-        manager->SendInput(tab, name, PressKeys{"Control+v"}, done);
-      });
+  services_.manager->Do([sharing = services_.sharing, caller = caller_,
+                         session = session_, tab = item.tab,
+                         action = item.action,
+                         done = std::move(done)](SessionActions& actions) {
+    // Start() has asked too, but somebody may have been faster than this task.
+    if (sharing->Check(caller, session, SessionUse::kAct)) {
+      return done({InputError::kExcluded, ""});
+    }
+    const std::string name = InputCaller(caller);
+    const auto* const paste = std::get_if<PasteText>(&action);
+    if (!paste) {
+      return actions.SendInput(tab, name, std::get<TabInput>(action), done);
+    }
+    const auto files = actions.FilesOf(session);
+    if (!files) {
+      return done({InputError::kClosed, ""});
+    }
+    ClipboardContents contents;
+    contents.formats["text/plain"] = paste->text;
+    files->WriteClipboard(caller, std::move(contents));
+    actions.SendInput(tab, name, PressKeys{"Control+v"}, done);
+  });
 }
 
 void LiveInput::Done(const Item& item,

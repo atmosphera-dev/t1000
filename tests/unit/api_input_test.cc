@@ -629,6 +629,25 @@ TEST_F(LiveInputTest, AnAgentWaitsWhileAPersonHelps) {
   EXPECT_EQ(Sent(), Lines{});
 }
 
+TEST_F(LiveInputTest, AnAgentsPasteDoesNotGetInTheWayOfAPerson) {
+  const LiveClient claude = Client(kAgent);
+  const uint64_t id = Watch(claude);
+  CallAs(kPerson, "clipboard.write",
+         {{"session", session_}, {"text", "Ann's"}});
+  // The paste is under way when the agent's request for help is taken.
+  CallAnswer paste;
+  live_->Handle(claude, "input.paste",
+                {{"subscription", id}, {"text", "claude's"}}, paste.Function());
+  services.sharing->AskForHelp(kAgent, session_, "Log in.");
+  services.sharing->TakeHelp(kPerson, session_);
+  Run();
+  EXPECT_EQ(paste.code(), "helping");
+  EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}})
+                .value()["text"],
+            "Ann's");
+}
+
 TEST_F(LiveInputTest, LetsGoWhenTheSubscriptionEnds) {
   Key("down", "Shift", "ShiftLeft");
   AcceptInput();
