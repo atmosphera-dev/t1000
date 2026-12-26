@@ -99,11 +99,17 @@ class Sharing {
                                        const std::string& session);
   std::optional<SharingError> WithdrawHelp(const Caller& caller,
                                            const std::string& session);
-  // The request with this number if it is the one before the latest, or else
-  // the latest.
+  // About the latest request, or an empty answer.
+  HelpInfo Help(const Caller& caller, const std::string& session) const;
+
+  // One request, which goes on to tell of itself when there are newer ones.
+  struct HelpRequest;
+  // Null if there has been none, or the session has ended.
+  std::shared_ptr<const HelpRequest> LatestHelp(
+      const std::string& session) const;
   HelpInfo Help(const Caller& caller,
                 const std::string& session,
-                uint64_t number = 0) const;
+                const HelpRequest& request) const;
 
   // The connection of |caller| is gone. What it had taken waits for somebody
   // again.
@@ -118,11 +124,13 @@ class Sharing {
   void ObserveHidden(std::function<void(const std::string& session,
                                         const JournalEvent& event)> observer);
   // |observer| is told at once when a blindfold is over, however it ended, but
-  // not at the end of the session. It must not call this object.
+  // not at the end of the session. It may ask this object, but not change it.
+  // The change is complete for everybody only when it returns, so what belongs
+  // to it has to be done by then and not in a task of its own.
   void ObserveLifting(std::function<void(const std::string& session)> observer);
   // |observer| is told at once when a person has taken a request for help, and
   // when that request is over. If the person only leaves, it is still for
-  // people. It must not call this object.
+  // people. The same goes for this one.
   void ObserveHelping(
       std::function<void(const std::string& session, bool helping)> observer);
   JournalPage ReadJournal(const Caller& caller,
@@ -138,19 +146,7 @@ class Sharing {
   struct Session {
     uint64_t period = 0;  // See session/periods.h.
     bool blindfold_by_person = false;
-
-    HelpState help = HelpState::kNone;
-    uint64_t help_number = 0;
-    std::string reason;
-    std::string asked_by;
-    std::optional<Caller> helper;
-    // When it was first taken and when it ended.
-    std::optional<uint64_t> taken_period;
-    uint64_t taken_entry = 0;
-    uint64_t end_entry = 0;
-    bool hidden = false;
-    // As it was when the request before this one had ended.
-    std::shared_ptr<const Session> before;
+    std::shared_ptr<HelpRequest> help;  // The latest one, or null.
   };
 
   static bool Blindfolded(const Session& session);

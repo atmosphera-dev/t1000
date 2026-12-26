@@ -230,17 +230,22 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
     let private = agent.text_as_person("tab.goto", private).await;
     let copy = reference(&private, "button \"Copy it");
     let copy = json!({"tab": private_tab, "ref": copy, "action": "press"});
-    agent.as_person("page.act", copy.clone()).await;
-    for attempt in 0.. {
-        let copied = agent
-            .text_as_person("clipboard.read", in_session.clone())
-            .await;
-        if copied == SECRET {
-            break;
+    let copy_it = async || {
+        let other = json!({"session": session, "text": "something else"});
+        agent.result("clipboard_write", other).await;
+        agent.as_person("page.act", copy.clone()).await;
+        for attempt in 0.. {
+            let copied = agent
+                .text_as_person("clipboard.read", in_session.clone())
+                .await;
+            if copied == SECRET {
+                break;
+            }
+            assert!(attempt < 100, "{copied}");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        assert!(attempt < 100, "{copied}");
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    };
+    copy_it().await;
     let mut told = Vec::new();
     for (tool, arguments) in [
         ("page_act", field.clone()),
@@ -260,18 +265,22 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    // The person gets it both ways, after copying it again.
+    // The person gets it both ways, after copying it again. One after the other:
+    // the button takes the focus, and a busy page gets to the keys only later.
+    copy_it().await;
     agent.as_person("page.act", field).await;
-    agent.as_person("page.act", copy).await;
-    for attempt in 0.. {
-        agent.as_person("page.press", paste.clone()).await;
-        agent.as_person("page.act", button.clone()).await;
-        let page = agent.text_as_person("page.read", see.clone()).await;
-        if page.contains(&format!("Got <{SECRET}>")) {
-            break;
+    let typed = format!("]: \"{SECRET}\"");
+    let read = format!("Got <{SECRET}>");
+    for (command, arguments, shown) in [("page.press", paste, typed), ("page.act", button, read)] {
+        agent.as_person(command, arguments).await;
+        for attempt in 0.. {
+            let page = agent.text_as_person("page.read", see.clone()).await;
+            if page.contains(&shown) {
+                break;
+            }
+            assert!(attempt < 100, "{page}");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        assert!(attempt < 100, "{page}");
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     for tab in [&tab, private_tab] {
         let home_page = json!({"tab": tab, "url": pages.url("/")});

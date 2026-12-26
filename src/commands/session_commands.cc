@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/acting.h"
 #include "commands/event_json.h"
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
@@ -221,8 +222,8 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error. If a person is helping there, this ends their help, and what "
-      "they did on the page is lost.";
+      "error. If a person is helping there, the page they work on is lost, but "
+      "they still help until they give the session back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -252,32 +253,34 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
        {"read", FlagProperty("Also return the page, as page.read does.")}},
       {"tab", "url"});
   command.page_use = PageUse::kAct;
-  command.handler = [services](const CommandCall& call, CommandDone reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     const std::string tab = call.parameters["tab"];
     const bool read = call.parameters.value("read", false);
-    if (call.caller.kind == CallerKind::kAgent) {
-      services.manager->AgentActed(tab);
-    }
-    services.manager->GoToUrl(
-        tab, call.parameters["url"],
-        [services, tab, read,
-         reply = std::move(reply)](const NavigationResult& navigation) {
-          if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
-            CommandResult result = DescribeNavigation(navigation);
-            result.tells = TellsOfLoad(navigation.load);
-            return reply(result);
-          }
-          ReadSettledPage(services, tab,
-                          [navigation, reply](const ReadPageResult& page) {
-                            CommandResult result = DescribePage(page);
-                            // An error says nothing about the load.
-                            if (!result.error) {
-                              // The text starts with the title.
-                              result.value["status"] = navigation.status;
-                              result.tells = TellsOfLoad(navigation.load);
-                            }
-                            reply(result);
-                          });
+    Act(services, call, reply,
+        [services, tab, url = call.parameters["url"], read,
+         reply](SessionActions& actions) {
+          actions.GoToUrl(
+              tab, url,
+              [services, tab, read, reply](const NavigationResult& navigation) {
+                if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
+                  CommandResult result = DescribeNavigation(navigation);
+                  result.tells = TellsOfLoad(navigation.load);
+                  return reply(result);
+                }
+                ReadSettledPage(
+                    services, tab,
+                    [navigation, reply](const ReadPageResult& page) {
+                      CommandResult result = DescribePage(page);
+                      // An error says nothing about the load.
+                      if (!result.error) {
+                        // The text starts with the title.
+                        result.value["status"] = navigation.status;
+                        result.tells = TellsOfLoad(navigation.load);
+                      }
+                      reply(result);
+                    });
+              });
         });
   };
   return command;
