@@ -20,15 +20,15 @@ bool Fulfills(const FeedPicture& picture, const PictureWish& wish) {
 
 }  // namespace
 
-void TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
+bool TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
   std::unique_lock lock(mutex_);
   if (over_) {
-    return;
+    return false;
   }
   over_ = !sound;
   waiting_.push_back(sound);
   if (calling_) {
-    return;
+    return false;
   }
   calling_ = true;
   caller_ = std::this_thread::get_id();
@@ -41,15 +41,17 @@ void TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
   }
   calling_ = false;
   idle_.notify_all();
+  return stopped_;
 }
 
-void TabFeed::Listener::Stop() {
+bool TabFeed::Listener::Stop() {
   std::unique_lock lock(mutex_);
-  over_ = true;
+  over_ = stopped_ = true;
   waiting_.clear();
   idle_.wait(lock, [this] {
     return !calling_ || caller_ == std::this_thread::get_id();
   });
+  return !calling_;
 }
 
 TabFeed::TabFeed(std::string tab)
@@ -117,16 +119,37 @@ SubscriberId TabFeed::Listen(SoundTaker take) {
 }
 
 void TabFeed::StopListening(SubscriberId listener) {
-  Listeners stopping;
+  std::shared_ptr<Listener> stopping;
   {
     std::lock_guard lock(mutex_);
-    if (auto found = listeners_.extract(listener)) {
-      stopping.insert(std::move(found));
+    const auto found = listeners_.find(listener);
+    if (found == listeners_.end()) {
+      return;
+    }
+    stopping = found->second;
+  }
+  // Without the lock, as the call that this waits for may use the feed. Others
+  // who stop it meanwhile must find it, to wait as well.
+  if (stopping->Stop()) {
+    Forget(listener);
+  }
+}
+
+void TabFeed::Give(const Listeners& listeners,
+                   const std::shared_ptr<const Sound>& sound) {
+  for (const auto& [id, listener] : listeners) {
+    if (listener->Give(sound)) {
+      Forget(id);
     }
   }
-  // Without the lock, as the call that this waits for may use the feed.
-  for (const auto& [id, each] : stopping) {
-    each->Stop();
+}
+
+void TabFeed::Forget(SubscriberId listener) {
+  std::shared_ptr<Listener> last;  // Freed without the lock.
+  std::lock_guard lock(mutex_);
+  if (const auto found = listeners_.find(listener); found != listeners_.end()) {
+    last = std::move(found->second);
+    listeners_.erase(found);
   }
 }
 
@@ -160,9 +183,7 @@ void TabFeed::End() {
   for (const Waiter& waiter : waiters) {
     waiter.second(std::nullopt);
   }
-  for (const auto& [id, listener] : listeners) {
-    listener->Give(nullptr);
-  }
+  Give(listeners, nullptr);
   for (const std::function<void()>& call : notify) {
     call();
   }
@@ -229,9 +250,7 @@ void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
   if (!read(sound->samples)) {
     return;
   }
-  for (const auto& [id, listener] : listeners) {
-    listener->Give(sound);
-  }
+  Give(listeners, sound);
 }
 
 // Null if nobody needs the picture: the tab has ended, the view has changed

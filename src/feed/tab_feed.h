@@ -109,8 +109,10 @@ class TabFeed final : public EngineViewStream {
    public:
     explicit Listener(SoundTaker take) : take_(std::move(take)) {}
 
-    void Give(const std::shared_ptr<const Sound>& sound);
-    void Stop();
+    // Both return true if it has stopped and no call is going on, so that it
+    // can be forgotten. Give() does so only to the one who has called.
+    bool Give(const std::shared_ptr<const Sound>& sound);
+    bool Stop();
 
    private:
     const SoundTaker take_;
@@ -121,8 +123,12 @@ class TabFeed final : public EngineViewStream {
     bool calling_ = false;
     std::thread::id caller_;  // While |calling_|.
     bool over_ = false;       // Nothing more is taken in.
+    bool stopped_ = false;
   };
   using Listeners = std::map<SubscriberId, std::shared_ptr<Listener>>;
+  void Give(const Listeners& listeners,
+            const std::shared_ptr<const Sound>& sound);
+  void Forget(SubscriberId listener);
   using Waiter =
       std::pair<PictureWish, std::function<void(std::optional<FeedPicture>)>>;
   using Calls = std::vector<std::function<void()>>;
@@ -145,7 +151,8 @@ class TabFeed final : public EngineViewStream {
   SubscriberId last_subscriber_ = 0;
   std::map<SubscriberId, Subscriber> subscribers_;
   std::vector<Waiter> waiters_;
-  Listeners listeners_;  // Also after the end, until they stop.
+  // Also after the end, until they have stopped and their last call has ended.
+  Listeners listeners_;
 };
 
 }  // namespace t1000

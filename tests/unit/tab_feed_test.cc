@@ -199,6 +199,66 @@ TEST_F(TabFeedTest, WhoStopsWaitsForTheCallThatIsGoingOn) {
   player.join();
 }
 
+TEST_F(TabFeedTest, EveryoneWhoStopsWaitsForTheCallThatIsGoingOn) {
+  const SoundInfo info{7, nullptr, 48000, 1, 1};
+  // Whether the call has stopped the listener itself before.
+  for (const bool from_inside : {false, true}) {
+    std::promise<SubscriberId> known;
+    std::promise<void> begun;
+    std::promise<void> go_on;
+    std::atomic<bool> over{false};
+    const SubscriberId listener = feed_.Listen([&](const auto&) {
+      if (from_inside) {
+        feed_.StopListening(known.get_future().get());
+      }
+      begun.set_value();
+      go_on.get_future().wait();
+      over = true;
+    });
+    known.set_value(listener);
+    std::thread player(
+        [&] { feed_.OnSound(info, [](std::vector<float>&) { return true; }); });
+    begun.get_future().wait();
+    std::atomic<int> stopped{0};
+    const auto stop = [&] {
+      feed_.StopListening(listener);
+      EXPECT_TRUE(over);
+      ++stopped;
+    };
+    std::thread one(stop);
+    std::thread two(stop);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(stopped, 0) << from_inside;
+    go_on.set_value();
+    one.join();
+    two.join();
+    player.join();
+    feed_.OnSound(info, [](std::vector<float>&) {
+      ADD_FAILURE() << "nobody listens any more";
+      return true;
+    });
+  }
+}
+
+TEST_F(TabFeedTest, AListenerThatHasStoppedItselfIsForgotten) {
+  const SoundInfo info{7, nullptr, 48000, 1, 1};
+  SubscriberId listener = 0;
+  int calls = 0;
+  listener = feed_.Listen([&](const auto&) {
+    ++calls;
+    feed_.StopListening(listener);
+  });
+  int reads = 0;
+  for (int i = 0; i < 2; ++i) {
+    feed_.OnSound(info, [&](std::vector<float>&) {
+      ++reads;
+      return true;
+    });
+  }
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(reads, 1);
+}
+
 TEST_F(TabFeedTest, TheEndIsTheLastCallAlsoWithManyThreads) {
   const SoundInfo info{7, nullptr, 48000, 1, 1};
   for (int round = 0; round < 200; ++round) {
