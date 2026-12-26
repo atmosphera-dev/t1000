@@ -98,9 +98,12 @@ jobs:
           node --version
           google-chrome --version
 
+      # Ubuntu's AppArmor has a profile for Google Chrome that lets its sandbox work,
+      # and none for the Chromium of the runner.
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja
+          cmake -S . -B build -G Ninja \
+            -DT1000_CHROMIUM="$(command -v google-chrome)"
           cmake --build build
 
       - name: Allow this build's guests to create user namespaces
