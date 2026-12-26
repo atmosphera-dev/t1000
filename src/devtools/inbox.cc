@@ -59,11 +59,13 @@ std::string ReplaceHalves(std::string_view text) {
 
 }  // namespace
 
+std::optional<Json> ReadToolsJson(std::string_view text) {
+  std::optional<Json> json = ParseJson(text);
+  return json ? std::move(json) : ParseJson(ReplaceHalves(text));
+}
+
 std::optional<Json> ReadToolsMessage(std::string_view text) {
-  std::optional<Json> message = ParseJson(text);
-  if (!message) {
-    message = ParseJson(ReplaceHalves(text));
-  }
+  std::optional<Json> message = ReadToolsJson(text);
   return message && message->is_object() ? std::move(message) : std::nullopt;
 }
 

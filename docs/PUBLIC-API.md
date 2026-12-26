@@ -202,6 +202,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
+| `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements with `return`. `value`: what it returned, as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |
 | `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
@@ -575,6 +576,7 @@ Commands have more codes. Those of the commands above:
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
+| `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
 | `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |

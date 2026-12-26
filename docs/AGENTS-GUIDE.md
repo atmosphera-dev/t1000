@@ -93,6 +93,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_act` | Uses an element: press, set-value, select-text, expand, hover and more |
 | `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
+| `page_run` | Runs JavaScript in the page |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
 | `events_read` | What happened in a session, from any point on |
 | `download_list`, `download_read`, `download_remove` | Files the pages have downloaded |
@@ -111,6 +112,19 @@ call, such as a download, a file picker, a dialog, a crash or a person's input. 
 agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
 HTTP are told apart only by the name of their client, so two with the same name share
 these.
+
+## Testing a page
+
+`page_run` runs JavaScript in the page and returns the result as JSON. An expression
+like `document.querySelectorAll("li").length` returns its value; statements need a
+`return`, and `await` works in both. With a `ref` the script has that element as
+`element`. If the script fails, the error says where.
+
+Scripts do not reach into frames from another site. Nor into a page that was open while
+a blindfold was on, or into the pages it has opened: load it again first, with
+`tab_reload`. But a script that was left in a page **before** the blindfold goes on
+running and can see what a person types there. So before you ask a person for something
+private, open the page in a new tab in which no scripts were run.
 
 ## Dialogs of a page
 

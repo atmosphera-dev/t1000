@@ -151,6 +151,11 @@ struct Tab {
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   DialogReader dialogs;
+  // Its page was there while a blindfold was on.
+  bool is_private = false;
+  // The first of the tabs that have opened each other. Their pages may be able
+  // to look into each other.
+  EngineViewId family = 0;
   CrashReports crashes;
 };
 
@@ -159,7 +164,8 @@ struct Popup {
   std::string handle;
   std::string url;
   EngineViewId opener = 0;
-  uint64_t period = 0;  // In which the page opened it.
+  EngineViewId family = 0;  // That of its opener.
+  uint64_t period = 0;      // In which the page opened it.
 };
 
 struct Session {
@@ -493,6 +499,58 @@ class SessionManager::State final : public SessionActions,
                        state.EndStop(found->second, id);
                      }
                    });
+  }
+
+  void RunScript(
+      const std::string& handle,
+      const std::string& caller,
+      const RunScriptOptions& options,
+      const std::function<void(const RunScriptResult&)>& done) override {
+    const auto [session, tab] = FindTab(handle);
+    RunScriptResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    session->last_use = core_->Now();
+    if (LatestPage(*tab) == 0) {
+      result.error = RunScriptResult::Error::kNoPage;
+    } else if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
+      result.error = RunScriptResult::Error::kPrivatePage;
+    }
+    ScriptOrder order;
+    order.script = options.script;
+    order.most_characters = options.most_characters;
+    order.limit = options.limit;
+    if (!result.error && !options.ref.empty()) {
+      const RefResult found = Resolve(*tab, options.ref);
+      result.page_error = ErrorOf(found.state);
+      if (!result.page_error) {
+        order.element = PathTo(tab->page, found.place);
+      }
+    }
+    if (result.error || result.page_error) {
+      return Report(done, result);
+    }
+    const auto run = [this, self = shared_from_this(), tools = tab->tools,
+                      order, done, handle, caller] {
+      const auto [now, same] = FindTab(handle);
+      if (same && IsInputOfAgent(caller) && IsNearPrivatePage(*now, *same)) {
+        RunScriptResult refused;  // There was a blindfold meanwhile.
+        refused.error = RunScriptResult::Error::kPrivatePage;
+        return Report(done, refused);
+      }
+      t1000::RunScript(core_, tools, order,
+                       [this, self, done](const ScriptResult& script) {
+                         RunScriptResult answer;
+                         answer.script = script;
+                         Report(done, answer);  // Behind the news.
+                       });
+    };
+    const auto start = Within(kLongestTelling, run);
+    if (!tab->arrivals->WhenThere(start)) {
+      start();
+    }
   }
 
   void AgentActs(const std::string& handle) override {
@@ -1710,6 +1768,7 @@ class SessionManager::State final : public SessionActions,
     popup.handle = NewPopupHandle();
     popup.url = url;
     popup.opener = tab.view;
+    popup.family = tab.family;
     popup.period = PeriodOf(session, tab);
     popups_[popup.handle] = {session.handle, id};
     SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
@@ -1751,6 +1810,7 @@ class SessionManager::State final : public SessionActions,
     Tab& tab = session.tabs[view];
     tab.handle = handle;
     tab.view = view;
+    tab.family = popup.family == 0 ? view : popup.family;
     tab.feed = std::move(feed);
     tab.opened = std::move(done);
     tab.asked_url = popup.url;
@@ -1791,6 +1851,8 @@ class SessionManager::State final : public SessionActions,
                       PeriodOf(now, same));
         } else if (method == "Inspector.targetReloadedAfterCrash") {
           same.crashes.Forget();
+        } else if (method == "Page.frameNavigated") {
+          PageLoadedAnew(now, same, parameters);
         }
       });
     };
@@ -1801,6 +1863,47 @@ class SessionManager::State final : public SessionActions,
     tab.tools->Listen(std::move(listener));
     session.engine->OpenTools(tab.view, tab.tools->inbox());
     tab.tools->Call("Page.enable", Json::object(), nullptr);
+  }
+
+  // An event of the tools tells that a frame has another document.
+  void PageLoadedAnew(const Session& session, Tab& tab, const Json& event) {
+    const Json::json_pointer parent("/frame/parentId");
+    if (event.contains(parent)) {
+      return;
+    }
+    // From before the end of the blindfold, or maybe so.
+    const bool is_late = tab.aftermath && !tab.aftermath->tools_caught_up;
+    // One that the browser had kept may have seen a blindfold.
+    const bool was_kept = event.value("type", "") == "BackForwardCacheRestore";
+    if (was_kept && PeriodOf(session.handle) > 0) {
+      tab.is_private = true;
+    } else if (!was_kept && !is_late) {
+      tab.is_private = false;
+    }
+  }
+
+  static bool IsNearPrivatePage(const Session& session, const Tab& tab) {
+    return std::any_of(
+        session.tabs.begin(), session.tabs.end(), [&tab](const auto& other) {
+          return other.second.family == tab.family && other.second.is_private;
+        });
+  }
+
+  // In the numbers of the page's description, frame by frame.
+  static ElementPath PathTo(const PageTree& tree, NodePlace place) {
+    ElementPath path;
+    while (place) {
+      const int32_t node = place.node->id;
+      NodePlace root = place;
+      NodePlace above = tree.ParentOf(root);
+      while (above && above.frame == place.frame) {
+        root = above;
+        above = tree.ParentOf(root);
+      }
+      path.steps.insert(path.steps.begin(), {root.node->id, node});
+      place = above;
+    }
+    return path;
   }
 
   void TellOfDialog(const Session& session,
@@ -1878,6 +1981,7 @@ class SessionManager::State final : public SessionActions,
     if (tab.state == LifeState::kClosing || is_empty) {
       return;
     }
+    tab.is_private = true;
     Aftermath& after = tab.aftermath.emplace();
     after.number = NewId();
     after.lifted = core_->Now();

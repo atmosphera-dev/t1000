@@ -227,6 +227,7 @@ TEST_F(ServiceTest, ListsTheCommands) {
                           "page.drag",
                           "page.press",
                           "page.read",
+                          "page.run",
                           "page.screenshot",
                           "page.scroll",
                           "page.type",

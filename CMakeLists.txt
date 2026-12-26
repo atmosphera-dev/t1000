@@ -67,6 +67,7 @@ add_library(t1000_core STATIC
   src/commands/session_guard.cc
   src/commands/session_problems.cc
   src/commands/session_services.cc
+  src/commands/testing_commands.cc
   src/commands/wait_commands.cc
   src/config/config.cc
   src/core/task_queue.cc
@@ -74,7 +75,9 @@ add_library(t1000_core STATIC
   src/devtools/arrivals.cc
   src/devtools/channel.cc
   src/devtools/dialogs.cc
+  src/devtools/element.cc
   src/devtools/inbox.cc
+  src/devtools/script.cc
   src/engine/session_clock.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc

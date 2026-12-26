@@ -65,6 +65,12 @@ class SessionActions {
       const std::string& caller,
       const ElementOperation& operation,
       const std::function<void(const InputResult&)>& done) = 0;
+  // Runs once the page has got the input that |caller| sent before.
+  virtual void RunScript(
+      const std::string& tab,
+      const std::string& caller,
+      const RunScriptOptions& options,
+      const std::function<void(const RunScriptResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.
   virtual void AgentActs(const std::string& tab) = 0;

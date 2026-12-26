@@ -11,7 +11,7 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 35] = [
+const TOOLS: [&str; 36] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -30,6 +30,7 @@ const TOOLS: [&str; 35] = [
     "page_drag",
     "page_press",
     "page_read",
+    "page_run",
     "page_screenshot",
     "page_scroll",
     "page_type",

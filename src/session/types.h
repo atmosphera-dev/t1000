@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "devtools/script.h"
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
@@ -238,6 +239,27 @@ struct SessionInfo {
   std::vector<TabInfo> tabs;  // In the order they were opened.
   // Time since last use. Zero while somebody watches.
   std::chrono::steady_clock::duration unused{};
+};
+
+// Running a script in a page.
+
+struct RunScriptOptions {
+  std::string script;  // See ScriptOrder.
+  std::string ref;     // Of the element it gets. May be empty.
+  size_t most_characters = 20000;
+  std::chrono::steady_clock::duration limit = std::chrono::seconds(30);
+};
+
+struct RunScriptResult {
+  enum class Error {
+    kNoPage,  // The tab has not been anywhere yet.
+    // The page was there while a blindfold was on, or one that belongs to it
+    // was. A script could read what a person typed then.
+    kPrivatePage,
+  };
+  std::optional<PageError> page_error;
+  std::optional<Error> error;
+  ScriptResult script;  // Without an error.
 };
 
 // Watching a session.

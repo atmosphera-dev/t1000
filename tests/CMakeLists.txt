@@ -59,6 +59,7 @@ add_executable(t1000_core_tests
   unit/delivery_queue_test.cc
   unit/dialogs_test.cc
   unit/downloads_test.cc
+  unit/element_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
@@ -96,6 +97,7 @@ add_executable(t1000_core_tests
   unit/registry_test.cc
   unit/registry_threads_test.cc
   unit/schema_test.cc
+  unit/script_test.cc
   unit/service_test.cc
   unit/session_clock_test.cc
   unit/session_commands_test.cc
@@ -115,6 +117,7 @@ add_executable(t1000_core_tests
   unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
+  unit/testing_commands_test.cc
   unit/tools_channel_test.cc
   unit/tools_inbox_test.cc
   unit/utf8_test.cc
@@ -259,6 +262,7 @@ add_executable(t1000_session_tests
   integration/page_test.cc
   integration/popup_test.cc
   integration/processes.cc
+  integration/script_test.cc
   integration/session_test.cc
   integration/tab_pictures_test.cc
   integration/waiting_test.cc
