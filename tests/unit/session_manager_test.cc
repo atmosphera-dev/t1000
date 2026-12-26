@@ -121,7 +121,7 @@ class SessionManagerTest : public testing::Test {
   }
 
   void EndTools(size_t session, EngineViewId view) {
-    fake(session).tools.at(view).back()->OnToolsClosed();
+    fake(session).CloseTools(view);
     Run();
   }
 
@@ -924,10 +924,30 @@ TEST_F(SessionManagerTest, AStopDoesNotWaitForWhatComesLater) {
   const auto unheard = StopLoading(tab);
   EXPECT_FALSE(unheard);
   Pass(std::chrono::seconds(10));
-  EXPECT_TRUE(unheard);
+  ASSERT_TRUE(unheard);
+  EXPECT_FALSE(unheard->has_stopped);
   const auto last = StopLoading(tab);
   CloseTab(tab);
   EXPECT_EQ(last->error, PageError::kClosed);
+}
+
+TEST_F(SessionManagerTest, EachStopWaitsOnlyForWhatItStops) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  const auto first = StopLoading(tab);
+  GoTo(tab, "http://b/");
+  const auto second = StopLoading(tab);
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->has_stopped);
+  EXPECT_FALSE(second);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_TRUE(second);
+}
+
+TEST_F(SessionManagerTest, SaysWhichMoveFoundNoTab) {
+  EXPECT_EQ(Move("t-made-up", PageMove::kReload)->move, PageMove::kReload);
+  EXPECT_EQ(GoTo("t-made-up")->move, std::nullopt);
 }
 
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
@@ -1049,6 +1069,20 @@ TEST_F(SessionManagerTest, OpensTheToolsAgainIfTheyBreak) {
   EndTools(0, 1);
   EndTools(0, 1);
   EXPECT_EQ(fake(0).tools[1].size(), 3u);
+}
+
+TEST_F(SessionManagerTest, ToolsThatDoNotOpenAreNotTriedForever) {
+  const std::string session = OpenSession();
+  fake(0).opens_tools = false;
+  OpenTab(session);
+  EXPECT_EQ(fake(0).tools[1].size(), 1u);
+  // Nor those that refuse something.
+  fake(0).opens_tools = true;
+  OpenTab(session);
+  fake(0).tools.at(2).back()->OnToolsMessage(
+      R"({"id":1,"error":{"message":"No."}})");
+  Run();
+  EXPECT_EQ(fake(0).tools[2].size(), 1u);
 }
 
 TEST_F(SessionManagerTest, AClosedTabHasNoTools) {
@@ -1800,6 +1834,21 @@ TEST_F(PageReadingTest, APageThatWasStoppedIsAllThatComes) {
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "- button \"There\""));
   EXPECT_FALSE(Shows(*answer, "Still loading."));
+}
+
+TEST_F(PageReadingTest, WhoReadsHearsThatThePageWasStopped) {
+  Load(1);
+  Send(Page(1, 1, "Here"));
+  PageUpdate half = Page(2, 2, "There");
+  half.frames[0].loaded = false;
+  Send(half);
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Engine(0, [](auto& events) {
+    events.OnNavigationComplete(1, 0, 2, kNavigationAborted);
+  });
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"There\""));
 }
 
 TEST_F(PageReadingTest, AsksAboutAStoppedPageIfNothingComes) {

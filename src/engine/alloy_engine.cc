@@ -767,7 +767,12 @@ class AlloySession final : public EngineSession,
       return receiver->OnToolsClosed();
     }
     for (const std::string& command : commands) {
-      view.tools->SendMessage(command.data(), command.size());
+      if (!view.tools->SendMessage(command.data(), command.size())) {
+        // Nobody would ever hear of it. So all of them are over.
+        view.tools->Stop();
+        view.tools = nullptr;
+        return;
+      }
     }
   }
 

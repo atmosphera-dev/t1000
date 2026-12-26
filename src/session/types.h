@@ -146,6 +146,8 @@ enum class PageError {
   kUnknownTab,
   kNotReady,  // The tab is still opening.
   kClosed,    // The session or the tab was closed.
+  // See SessionActions::HasPrivateHistory().
+  kPrivateHistory,
   // About the reference:
   kUnknownReference,
   kStaleReference,  // The element is gone. Take a new snapshot.
@@ -209,6 +211,7 @@ struct CloseResult {
 struct StopResult {
   std::optional<PageError> error;  // Only the first three.
   bool was_loading = false;
+  bool has_stopped = true;  // Otherwise the browser has not said so in time.
 };
 
 // Listing sessions.

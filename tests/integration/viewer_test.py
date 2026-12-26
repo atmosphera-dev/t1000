@@ -4,6 +4,7 @@
 
 For the variables see serve_test.py.
 """
+import re
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,30 @@ def color_at(about, pixels, x, y):
     start = (y * about["width"] + x) * 4
     blue, green, red, _ = pixels[start:start + 4]
     return red, green, blue
+
+
+# A page with its own buttons for the history. Each puts a new number into the text when it had
+# time to work, and the last goes one step on in the frame, of which the tab's address and its
+# buttons show nothing.
+STEPS = """<!doctype html><title>NAME</title><p>This is NAME</p><p id=turn></p>
+<iframe srcdoc="<p id=here>frame 0"></iframe>
+<button onclick="go(() => history.back())">Back</button>
+<button onclick="go(() => history.go(-2))">Far back</button>
+<button onclick="go(() => history.forward())">Forward</button>
+<button onclick="step()">Step</button><script>
+let turn = 0, frame = 0;
+const done = () => document.getElementById("turn").textContent = "turn " + ++turn;
+const go = move => { move(); setTimeout(done, 500) };
+const step = () => {
+  const inside = frames[0];
+  inside.history.pushState(++frame, "");
+  const show = () => inside.document.getElementById("here").textContent =
+      "frame " + (inside.history.state || 0);
+  inside.onpopstate = show;
+  show();
+  done();
+};
+</script>"""
 
 
 class ViewerTestCase(api_test.ApiTestCase):
@@ -283,6 +308,9 @@ class HelpTest(ViewerTestCase):
                                      download=download["download"])["text"], "4711")
         self.assertEqual(viewer.call("session.list")["sessions"][0]["tabs"][0]["url"], there)
         self.assertEqual(viewer.call("clipboard.read", session=session), {"empty": True})
+        agent.call("page.read", tab=tab)
+        (seen,) = agent.call("session.list")["sessions"][0]["tabs"]
+        self.assertEqual((seen["url"], seen["asked"]), (there, False))
         found = [agent.call("session.list"), agent.call("download.list", session=session),
                  agent.call("clipboard.read", session=session),
                  agent.call("events.read", session=session), agent.events]
@@ -294,6 +322,88 @@ class HelpTest(ViewerTestCase):
         while viewer.next_event()["name"] != "input.click":
             pass
         self.assert_stops(service)
+
+    def serve_steps(self):
+        for name in ("start", "before", "secret-one", "secret-two", "after"):
+            self.server.pages["/" + name] = STEPS.replace("NAME", name)
+        self.serve_api()
+        agent = self.connect("agent")
+        agent.call("events.subscribe", prefixes=[""])
+        person = self.connect("viewer", "person")
+        session, tab = self.show(agent, "/start")
+        self.go(agent, tab, "before")
+        return agent, person, session, tab
+
+    def go(self, client, tab, name):
+        client.call("tab.goto", tab=tab, url=self.server.url("/" + name))
+
+    def press(self, client, tab, name, turn):
+        """Press a button of STEPS, and return the page when it had time to work."""
+        text = client.call("page.read", tab=tab)["text"]
+        (line,) = [line for line in text.splitlines() if f'button "{name}"' in line]
+        client.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", line)[0], action="press")
+        client.call("wait", tab=tab, until="element", text=f"turn {turn}", seconds=20)
+        return client.call("page.read", tab=tab)["text"]
+
+    def assert_leads_nowhere(self, agent, tab, name):
+        """Try everything an agent has to get to another page."""
+        self.assertIn(f"This is {name}", agent.call("page.read", tab=tab)["text"])
+        for command in ("tab.back", "tab.forward"):
+            self.assert_fails("no-such-page", agent.call, command, tab=tab)
+        for turn, button in enumerate(("Back", "Far back", "Forward"), 1):
+            self.assertIn(f"This is {name}", self.press(agent, tab, button, turn))
+        self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
+
+    def test_nobody_goes_back_to_what_a_blindfold_hid(self):
+        agent, person, session, tab = self.serve_steps()
+        with self.subTest("the person went on"):
+            person.call("blindfold.on", session=session)
+            for name in ("secret-one", "secret-two", "after"):
+                self.go(person, tab, name)
+            person.call("blindfold.off", session=session)
+            # Right away, before the browser has answered.
+            self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
+            self.assert_leads_nowhere(agent, tab, "after")
+        with self.subTest("the person went back"):
+            self.go(agent, tab, "before")
+            person.call("blindfold.on", session=session)
+            for name in ("secret-one", "secret-two"):
+                self.go(person, tab, name)
+            for _ in range(2):
+                person.call("tab.back", tab=tab)
+            person.call("blindfold.off", session=session)
+            self.assert_fails("no-such-page", agent.call, "tab.forward", tab=tab)
+            self.assert_leads_nowhere(agent, tab, "before")
+
+    def test_a_step_in_a_frame_is_private_too(self):
+        agent, person, session, tab = self.serve_steps()
+        person.call("blindfold.on", session=session)
+        for turn in (1, 2):
+            self.press(person, tab, "Step", turn)
+        person.call("blindfold.off", session=session)
+        self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
+        self.assertIn("frame 2", self.press(agent, tab, "Back", 3))
+
+    def test_a_blindfold_without_new_pages_keeps_the_history(self):
+        agent, person, session, tab = self.serve_steps()
+        person.call("blindfold.on", session=session)
+        person.call("page.read", tab=tab)
+        person.call("blindfold.off", session=session)
+        self.assertEqual(agent.call("tab.back", tab=tab)["title"], "start")
+
+    def test_a_page_that_never_ends_does_not_give_the_tab_back(self):
+        agent, person, session, tab = self.serve_steps()
+        person.call("blindfold.on", session=session)
+        self.go(person, tab, "secret-one")
+        person.start("tab.goto", tab=tab, url=self.server.url("/held"))
+        self.assertTrue(self.server.held.wait(60))
+        person_two = self.connect("second", "person")
+        person_two.call("blindfold.off", session=session)
+        self.assert_fails("private-history", agent.call, "tab.back", tab=tab)
+        self.assert_fails("private-history", agent.call, "page.read", tab=tab)
+        person_two.call("tab.goto", tab=tab, url=self.server.url("/after"))
+        self.server.release.set()
+        self.assert_leads_nowhere(agent, tab, "after")
 
     def test_a_private_paste_arrives_before_the_session_is_given_back(self):
         service = self.serve_api()

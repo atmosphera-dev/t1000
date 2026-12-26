@@ -123,7 +123,8 @@ on stay hidden from agents.
 Text that was copied while it is on can only be pasted by a person: a page does not get
 it if an agent has used its tab since. When the blindfold ends, that text is gone from
 the clipboard. A person who still needs it copies it again. What a page shows at that
-moment, agents can see.
+moment, agents can see. The pages before it are gone from the history of the tab, so
+nobody can go back to them.
 
 The blindfold ends when the person gives the session back, or with `blindfold_off`. One
 that a person turned on can only be turned off by a person.

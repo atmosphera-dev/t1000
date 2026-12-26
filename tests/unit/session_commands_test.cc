@@ -134,6 +134,7 @@ TEST_F(SessionCommandsTest, HasTheButtonsBesideTheAddressBar) {
   EXPECT_EQ(fresh.code(), "stopped");
   EXPECT_EQ(stop.value(), Json({{"was_loading", true}}));
   EXPECT_EQ(Call("tab.stop", {{"tab", "t-0"}}).code(), "unknown-tab");
+  EXPECT_EQ(DescribeStop({std::nullopt, true, false}).error->code, "no-answer");
 }
 
 TEST_F(SessionCommandsTest, SaysInOneWordWhetherASessionIsProtected) {

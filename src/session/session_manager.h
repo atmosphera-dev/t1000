@@ -68,6 +68,15 @@ class SessionActions {
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.
   virtual void AgentActs(const std::string& tab) = 0;
+  // Whether a blindfold is over, but there may still be pages in the tab's
+  // history that it showed under it. They are being removed, which needs an
+  // answer from the browser. An agent must do nothing in the tab before that:
+  // the page could go back to one of them. False if there is no such tab.
+  virtual bool HasPrivateHistory(const std::string& tab) = 0;
+  // Completes when that is over, or with false if it takes too long. Also when
+  // the tab ends or a new blindfold begins, so ask again.
+  virtual void WaitForCleanHistory(const std::string& tab,
+                                   std::function<void(bool in_time)> done) = 0;
   // See SessionManager::GetFiles().
   virtual std::shared_ptr<SessionFiles> FilesOf(const std::string& session) = 0;
 };
@@ -136,6 +145,8 @@ class SessionManager {
   // clipboard if that was copied under it. On the core thread only, and done
   // when it returns.
   void EmptyPrivateClipboard(const std::string& session);
+  // On the core thread, right when one begins.
+  void BlindfoldBegan(const std::string& session);
   // On the core thread, right when it ends. What its tabs tell from now on
   // counts as from under it until it is certain that it is not.
   void BlindfoldEnded(const std::string& session);
