@@ -197,7 +197,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
-| `page.press` | `tab`, `keys`, `read`? | |
+| `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
@@ -205,7 +205,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `download.remove` | `session`, `download` | |
 | `files.answer` | `session`, `picker`, `files`: a list of `name`, `text` or `base64`, `type`? | `next` |
 | `files.refuse` | `session`, `picker` | |
-| `clipboard.read` | `session` | `text`, `html`, or `empty` |
+| `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
 | `help.ask` | `session`, `reason` | As `help.status`. For agents |
 | `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `reason`, `asked_by`, `helper`, `actions`, `note` |

@@ -956,6 +956,29 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
+  // Alloy brings what is done to an element and keys to the page on different
+  // ways, and accepts both before they are there. So keys could arrive before
+  // the focus. This step waits until the page says that it is there. Some pages
+  // put it elsewhere, so it does not wait for long, and is no reason to fail.
+  InputStep UntilKeysGoThere(const std::string& session,
+                             EngineViewId view,
+                             const ElementOperation& operation) {
+    static constexpr TaskQueue::Duration kLongest = std::chrono::seconds(1);
+    const auto waited = std::make_shared<bool>(false);
+    return [this, session, view, ref = operation.ref, action = operation.action,
+            waited]() -> StepResult {
+      const Tab& tab = sessions_.at(session).tabs.at(view);
+      const RefResult found = Resolve(tab, ref);
+      if (*waited || found.state != RefState::kFound ||
+          !PreparesForKeys(found.place, action) ||
+          HasFocus(tab.page, found.place)) {
+        return NothingToDo();
+      }
+      return AskAgain{InputError::kNoAnswer, kLongest, false,
+                      [waited] { *waited = true; }};
+    };
+  }
+
   std::vector<InputStep> StepsFor(const std::string& session,
                                   EngineViewId view,
                                   const ElementOperation& operation) {
@@ -969,9 +992,13 @@ class SessionManager::State final : public SessionActions,
     switch (operation.action) {
       case ElementAction::kPress:
         return {element(ForChoice(ElementAction::kFocus)), act,
-                element(ForChoice(ElementAction::kCollapse))};
+                element(ForChoice(ElementAction::kCollapse)),
+                UntilKeysGoThere(session, view, operation)};
+      case ElementAction::kFocus:
+        return {act, UntilKeysGoThere(session, view, operation)};
       case ElementAction::kSelectText: {
-        std::vector<InputStep> steps = {act};
+        std::vector<InputStep> steps = {
+            act, UntilKeysGoThere(session, view, operation)};
         if (!operation.range) {
           const std::vector<InputStep> keys = MakeSteps(
               MakeKeyInput(*ParseKeys("Control+a"), KeyStroke::kPress));

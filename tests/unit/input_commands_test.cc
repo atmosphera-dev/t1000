@@ -69,6 +69,72 @@ TEST_F(InputCommandsTest, ActsOnAnElement) {
   EXPECT_EQ(fill.code(), "");
 }
 
+// Pages that copy when they get the keys for that, or do not.
+class CopyKeysTest : public InputCommandsTest {
+ protected:
+  CallAnswer Press(const std::string& keys, const Caller& caller = kAgent) {
+    const CallAnswer answer = Do("page.press", {{"keys", keys}}, caller);
+    AcceptInput();
+    return answer;
+  }
+  void Copy(const std::string& text) {
+    const auto page = engine->sessions[0]->requests();
+    ClipboardOffer offer;
+    offer.formats = {"text/plain"};
+    offer.size = text.size();
+    const auto began = page->OnClipboardOffer(1, offer);
+    ASSERT_TRUE(began);
+    page->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""}, *began);
+    Run();
+  }
+};
+
+TEST_F(CopyKeysTest, AnswersWhenTheCopyIsThere) {
+  Copy("old");
+  for (const char* keys : {"Control+c", "Control+x"}) {
+    const CallAnswer answer = Press(keys);
+    EXPECT_FALSE(answer) << "the clipboard still has the old text";
+    Copy(keys);
+    ASSERT_TRUE(answer);
+    EXPECT_EQ(answer.value()["copied"], true);
+    EXPECT_TRUE(answer.value().contains("note"));
+    EXPECT_EQ(Ask("clipboard.read", {{"session", session_}}).value()["text"],
+              keys);
+  }
+}
+
+TEST_F(CopyKeysTest, SaysThatNothingWasCopied) {
+  Copy("old");
+  const CallAnswer answer = Press("Control+c");
+  Pass(milliseconds(999));
+  EXPECT_FALSE(answer);
+  Pass(milliseconds(1));
+  EXPECT_EQ(answer.value()["copied"], false);
+}
+
+TEST_F(CopyKeysTest, OtherKeysDoNotWait) {
+  for (const char* keys : {"Control+a", "c", "Control+Shift+c", "Enter"}) {
+    const CallAnswer answer = Press(keys);
+    ASSERT_TRUE(answer) << keys;
+    EXPECT_FALSE(answer.value().contains("copied")) << keys;
+  }
+}
+
+TEST_F(CopyKeysTest, SaysNothingUnderABlindfold) {
+  Blindfold(true, kPerson);
+  for (const Caller& caller : {kPerson, kAgent}) {
+    const CallAnswer answer = Press("Control+c", caller);
+    ASSERT_TRUE(answer);
+    EXPECT_FALSE(answer.value().contains("copied"));
+  }
+  Blindfold(false, kPerson);
+  const CallAnswer answer = Press("Control+c");
+  Blindfold(true, kPerson);
+  Pass(milliseconds(1000));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer.code().empty() && answer.value().contains("copied"));
+}
+
 TEST_F(InputCommandsTest, OnlySetValueTakesAValue) {
   EXPECT_EQ(Do("page.act", {{"ref", "e2"}, {"action", "set-value"}}).code(),
             "bad-parameters");
