@@ -83,6 +83,15 @@ struct Aftermath {
   std::optional<TaskQueue::TaskId> timer;
 };
 
+// If a page loads, the aftermath ends without a picture, because there is none.
+// Popups may come later than anything else then: they stay private until the
+// page that is there has been described and drawn.
+struct LatePopups {
+  TaskQueue::TimePoint lifted;
+  SubscriberId pictures = 0;
+  std::optional<uint64_t> drawn;  // A document, since then.
+};
+
 // Asks the engine for a page. 0 if it does not accept that.
 using AskForPage = std::function<uint64_t(EngineSession&, EngineViewId)>;
 
@@ -171,6 +180,7 @@ struct Tab {
   // Runs while somebody follows a page that is not known.
   std::optional<TaskQueue::TaskId> follow_timer;
   std::optional<Aftermath> aftermath;
+  std::optional<LatePopups> late_popups;
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   DialogReader dialogs;
@@ -187,7 +197,8 @@ struct Tab {
   // After a blindfold, until it is confirmed that nobody can go back to what
   // the tab showed under it. There is an |aftermath| as long.
   bool has_private_history = false;
-  bool clears_history = false;  // The browser has not answered yet.
+  // Since when the browser owes an answer about it.
+  std::optional<TaskQueue::TimePoint> clears_history;
   std::map<uint64_t, HistoryWaiter> history_waiters;
 };
 
@@ -700,7 +711,10 @@ class SessionManager::State final : public SessionActions,
     WithPage(
         handle,
         [this, options, done](Session&, Tab& tab) {
-          Report(done, DescribeTab(tab, options));
+          ReadPageResult result = DescribeTab(tab, options);
+          result.is_another =
+              options.document != 0 && !IsStillThere(tab, options.document);
+          Report(done, result);
         },
         [this, done](PageError error) {
           Report(done, ReadPageResult{error, "", 0});
@@ -1835,8 +1849,10 @@ class SessionManager::State final : public SessionActions,
     }
     // The browser's page about a failed load has the address asked for. So
     // whether this is really there shows only when the request has ended.
-    const bool is_elsewhere =
-        has_gone && !IsSameAddress(tab.asked_url, tab.url);
+    // Until then this can also be about the request before.
+    const bool is_elsewhere = has_gone &&
+                              !tab.requests.contains(tab.latest_request) &&
+                              !IsSameAddress(tab.asked_url, tab.url);
     const bool is_there = !navigation.is_loading && !tab.url.empty() &&
                           tab.requests.empty() && !tab.shows_error;
     const bool was_asked = !tab.asked_url.empty();
@@ -2058,7 +2074,9 @@ class SessionManager::State final : public SessionActions,
     popup.url = url;
     popup.opener = tab.view;
     popup.family = tab.family;
-    popup.period = PeriodOf(session, tab);
+    const uint64_t period = PeriodOf(session, tab);
+    popup.period =
+        tab.late_popups && !IsBlindfolded(period) ? period - 1 : period;
     popups_[popup.handle] = {session.handle, id};
     SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
     event.tab = tab.handle;
@@ -2344,6 +2362,9 @@ class SessionManager::State final : public SessionActions,
         tab.aftermath->described = true;
         EndAftermath(session, tab);
       }
+      if (tab.late_popups) {
+        LookForLatePopups(tab);
+      }
       WakeReaders(session, tab);
       ShowPage(session, tab);
     }
@@ -2434,10 +2455,18 @@ class SessionManager::State final : public SessionActions,
         IsBlindfolded(PeriodOf(session.handle))) {
       return;
     }
+    constexpr TaskQueue::Duration kPatience = std::chrono::seconds(1);
     if (tab.tools->has_ended()) {
       StartTools(session, tab);
+    } else if (tab.clears_history &&
+               core_->Now() - *tab.clears_history >= kPatience) {
+      // They are open and say nothing. New ones may: when these have ended.
+      tab.clears_history.reset();
+      return session.engine->CloseTools(tab.view);
     }
-    tab.clears_history = true;
+    if (!tab.clears_history) {
+      tab.clears_history = core_->Now();
+    }
     ClearHistory(
         *tab.tools, [weak = weak_from_this(), handle = tab.handle,
                      period = PeriodOf(session.handle)](bool confirmed) {
@@ -2447,7 +2476,7 @@ class SessionManager::State final : public SessionActions,
           if (!same) {
             return;
           }
-          same->clears_history = false;
+          same->clears_history.reset();
           // Since the lift nothing private has come in, so any answer will do.
           if (confirmed && state->PeriodOf(found->handle) == period) {
             state->HistoryIsClean(*found, *same);
@@ -2507,6 +2536,9 @@ class SessionManager::State final : public SessionActions,
   }
 
   void LookAtPicture(Session& session, Tab& tab) {
+    if (tab.late_popups) {
+      LookForLatePopups(tab);
+    }
     if (!tab.aftermath) {
       return;
     }
@@ -2524,6 +2556,28 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  void LookForLatePopups(Tab& tab) {
+    LatePopups& late = *tab.late_popups;
+    const TabFeed::News news = tab.feed->Take(late.pictures);
+    if (news.picture && news.picture->page) {
+      FeedPicture page;  // A list may stay as it is.
+      page.page = news.picture->page;
+      if (IsDrawnAfter(page, late.lifted) == true) {
+        late.drawn = page.page->info().document;
+      }
+    }
+    if (late.drawn && IsPageHere(tab) && tab.page.document() >= *late.drawn) {
+      LeaveLatePopups(tab);
+    }
+  }
+
+  void LeaveLatePopups(Tab& tab) {
+    if (tab.late_popups) {
+      tab.feed->Unsubscribe(tab.late_popups->pictures);
+      tab.late_popups.reset();
+    }
+  }
+
   // If it is certain now that the tab tells only of the time after the
   // blindfold.
   bool EndAftermath(const Session& session, Tab& tab) {
@@ -2536,6 +2590,11 @@ class SessionManager::State final : public SessionActions,
         (answers &&
          !(tab.aftermath->drawn && tab.aftermath->tools_caught_up))) {
       return false;
+    }
+    if (!tab.aftermath->drawn) {
+      LeaveLatePopups(tab);  // Of the blindfold before.
+      tab.late_popups = LatePopups{
+          tab.aftermath->lifted, std::exchange(tab.aftermath->pictures, 0), {}};
     }
     const bool has_new_title = tab.aftermath->has_new_title;
     LeaveAftermath(tab);
@@ -2923,6 +2982,7 @@ class SessionManager::State final : public SessionActions,
     }
     StopTimer(tab.silence_timer);
     LeaveAftermath(tab);
+    LeaveLatePopups(tab);
     EndHistoryWaiters(tab);
     for (const auto& [size, done] : std::exchange(tab.resizes, {})) {
       Report(done, ResizeTabResult{ResizeTabError::kClosed});

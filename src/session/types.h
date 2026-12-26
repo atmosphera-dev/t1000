@@ -143,6 +143,7 @@ struct NavigationResult {
 
 struct ReadPageOptions : SnapshotOptions {
   std::string root;  // A reference, to read just that element. "" is the page.
+  uint64_t document = 0;  // The page that is expected. 0: any.
 };
 
 enum class PageError {
@@ -162,6 +163,7 @@ struct ReadPageResult {
   // Grows with every change of the tab's page. 0 while there is no page, also
   // between one page and the next.
   uint64_t page_state = 0;
+  bool is_another = false;  // Than the page that was expected.
 };
 
 struct LocateResult {

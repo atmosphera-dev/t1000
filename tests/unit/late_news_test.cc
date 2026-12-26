@@ -494,6 +494,71 @@ TEST_F(LateNewsTest, OpensTheToolsAgainIfTheyAreGone) {
   EXPECT_EQ(browser.history.resets, 2) << "one for each tab";
 }
 
+// They may answer nothing, and stay open.
+TEST_F(LateNewsTest, OpensTheToolsAnewIfTheyDoNotAnswer) {
+  InBrowser().answers = false;
+  Lift();
+  DescribeAgain();
+  const CallAnswer read = Ask("page.read", InTab());
+  Pass(milliseconds(250));
+  Pass(milliseconds(500));
+  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 1U) << "it has time";
+  Pass(milliseconds(1000));
+  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 2U) << "these are new";
+  InBrowser().answers = true;
+  Pass(milliseconds(2000));
+  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 2U);
+  EXPECT_EQ(read.code(), "") << "before the call gives up";
+}
+
+// The person's next page hangs, so nothing shows that the browser has told all
+// from under the blindfold.
+TEST_F(LateNewsTest, KeepsPopupsPrivateUntilTheNextPageIsThere) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://slow/"}});
+  Tell("http://a/", false, true);
+  Lift();
+  const auto describe = [this] {
+    Pass(milliseconds(1));
+    Engine().OnViewGeometry(1, ++geometry_);
+    Show(elements_);
+    CatchUp();
+  };
+  describe();
+  Pass(milliseconds(250));
+  describe();
+  EXPECT_EQ(Ask("page.read", InTab()).code(), "") << "all else goes on";
+  Engine().OnPopupOffered(1, 7, "http://" + kSecret);
+  Run();
+  ExpectPrivate(kSecret);
+  // Its picture alone is not enough.
+  ++document_;
+  Draw(1280, 800);
+  Engine().OnPopupOffered(1, 8, "http://pay/");
+  Run();
+  ExpectPrivate("http://pay/");
+  --document_;
+  Load("Welcome");
+  Tell("http://slow/", false);
+  Engine().OnPopupOffered(1, 9, "http://a/help");
+  Run();
+  ExpectPublic("http://a/help");
+}
+
+TEST_F(LateNewsTest, ACallCancelledRightAfterTheWaitDoesNothing) {
+  InBrowser().answers = false;
+  Lift();
+  DescribeAgain();
+  // Comes in between the end of the wait and the action.
+  services.manager->Do([this](SessionActions& actions) {
+    actions.WaitForCleanHistory(
+        tab_, [this](bool) { registry_->Cancel("mcp", last_call_); });
+  });
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://next/"}});
+  InBrowser().answers = true;
+  Pass(milliseconds(250));
+  EXPECT_EQ(Asked("go http://next/"), 0);
+}
+
 TEST_F(LateNewsTest, ACancelledCallDoesNothingAfterTheWait) {
   InBrowser().answers = false;
   Lift();

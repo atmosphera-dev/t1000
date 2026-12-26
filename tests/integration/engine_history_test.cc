@@ -117,6 +117,25 @@ class ViewWithTools final : public EngineSessionEvents,
     return cleared.Get();
   }
 
+  // Ends the tools, and opens new ones as soon as they have ended.
+  void OpenToolsAnew() {
+    Pending<bool> ended;
+    core_->Post([&, done = ended.Function()] {
+      ToolsListener listener;
+      listener.ended = [this, done] {
+        tools_ =
+            ToolsChannel::Create(core_, [this](const std::string& message) {
+              return session_->SendToTools(kView, message);
+            });
+        session_->OpenTools(kView, tools_->inbox());
+        done(true);
+      };
+      tools_->Listen(std::move(listener));
+      session_->CloseTools(kView);
+    });
+    EXPECT_TRUE(ended.Get());
+  }
+
   // Where the view is when |script| had time to work.
   std::string RunInPage(const std::string& script) {
     const ToolsAnswer answer =
@@ -207,6 +226,10 @@ TEST(EngineHistoryTest, NothingIsLeftOfAHistoryThatWasReset) {
   EXPECT_TRUE(view->Clear());
   EXPECT_EQ(forward(), kNavigationAborted);
   EXPECT_EQ(view->RunInPage("history.forward()"), "/page/three");
+
+  // T1000 does this if they do not answer.
+  view->OpenToolsAnew();
+  EXPECT_EQ(view->History()["entries"].size(), 1u);
   view->Close();
 }
 
