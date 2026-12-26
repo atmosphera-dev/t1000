@@ -202,7 +202,7 @@ static t1000_status start(void* data) {
         text_of("{\"type\":\"object\",\"properties\":{\"url\":{\"type\":"
                 "\"string\"}},\"required\":[\"url\"],"
                 "\"additionalProperties\":false}"),
-        T1000_FOR_AGENTS);
+        T1000_FOR_AGENTS, T1000_PAGE_NONE);
   }
   if (status != T1000_OK) {
     self->api->set_error(self->host, text_of("T1000 refused the set-up"));

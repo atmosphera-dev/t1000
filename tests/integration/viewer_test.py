@@ -5,9 +5,11 @@
 For the variables see serve_test.py.
 """
 import unittest
+from pathlib import Path
 
 import api_test
 from check_test import COLOR
+from serve_test import WITH_RECORDER
 
 # A button that colors the page, and a field that colors it when the right text is in.
 FORM = """<!doctype html><title>form</title><style>
@@ -323,6 +325,56 @@ class HelpTest(ViewerTestCase):
         self.picture_with(agent, 20, 20, (0, 0, 255))
         viewer.close()
         self.picture_with(agent, 20, 20, (0, 255, 0))
+        self.assert_stops(service)
+
+
+@unittest.skipUnless(WITH_RECORDER, "built without the recorder")
+class RecordingTest(ViewerTestCase):
+    def test_a_recording_has_only_what_agents_may_see_of_a_viewer(self):
+        self.server.pages["/bank"] = FORM
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/color")
+        agent.call("tab.open", session=session)
+        viewer = self.connect("viewer", "person")
+        recording = agent.call("recording.start", session=session)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        person = Person(self, viewer, tab)
+        person.click(20, 20)
+
+        viewer.call("blindfold.on", session=session)
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/bank"))
+        person.wait_for((1, 2, 3))
+        person.click(400, 220)
+        person.text("paste", "H\u00e9llo W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        # What is still there would be seen by all.
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        viewer.call("blindfold.off", session=session)
+
+        viewer.call("session.list")
+        person.about = self.picture_with(viewer, 640, 400, COLOR)
+        agent.call("page.read", tab=tab)
+        viewer.call("events.subscribe", prefixes=["input."])
+        person.click(30, 30)
+        viewer.next_event()
+        agent.call("page.press", tab=tab, keys="Tab")
+        stopped = agent.call("recording.stop", session=session)
+        self.assertNotIn("problems", stopped)
+        files = {file: file.read_bytes() for file in Path(recording["folder"]).rglob("*")
+                 if file.is_file()}
+        self.assertGreaterEqual(len(files), 4)
+        for secret in ("/bank", "llo W"):
+            for file, content in files.items():
+                self.assertNotIn(secret.encode(), content, file)
+        lines = agent.call("recording.steps", recording=stopped["recording"])["steps"]
+        told = [line.get("command") or line.get("type") or line["kind"] for line in lines]
+        self.assertEqual([line for line in told if not line.startswith("page.loaded")],
+                         ["tab.goto", "input.click", "paused", "blindfold.on", "resumed", "page.read",
+                          "input.click", "page.press"])
+        # Nobody has told where the tab is after that.
+        self.assertEqual(["page" in line for line in lines if "step" in line],
+                         [True, False, False, False])
         self.assert_stops(service)
 
 

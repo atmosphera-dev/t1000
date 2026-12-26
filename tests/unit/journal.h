@@ -28,13 +28,22 @@ class Journal {
 
   // False if the line does not come. Only a stuck test waits that long.
   bool WaitFor(const std::string& line) const {
-    std::unique_lock lock(mutex_);
-    return changed_.wait_for(lock, std::chrono::seconds(60), [&] {
-      return std::find(lines_.begin(), lines_.end(), line) != lines_.end();
-    });
+    return WaitForAny([&](const std::string& each) { return each == line; });
+  }
+  bool WaitForStart(const std::string& start) const {
+    return WaitForAny(
+        [&](const std::string& each) { return each.starts_with(start); });
   }
 
  private:
+  template <typename Matches>
+  bool WaitForAny(Matches matches) const {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, std::chrono::seconds(60), [&] {
+      return std::any_of(lines_.begin(), lines_.end(), matches);
+    });
+  }
+
   mutable std::mutex mutex_;
   mutable std::condition_variable changed_;
   std::vector<std::string> lines_;

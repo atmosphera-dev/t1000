@@ -45,7 +45,8 @@ Without Rust, pass `-DT1000_RUST=OFF`; that T1000 has no MCP server. The one fro
 `rust/t1000-mcp` goes to `build/dist/lib/plugins/`, where `t1000 serve` finds it.
 
 The recorder in `plugins/recorder/` uses the FFmpeg libraries of your system. Without
-them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record.
+them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record. To look at what the tests
+with guests record, set `T1000_KEEP_RECORDING` to a folder for them.
 
 ## Test
 
@@ -80,7 +81,8 @@ skips them, and `ctest` runs them as `integration.mcp`.
 
 ### After a change of the plugin interface
 
-`include/t1000/plugin.h` is what plugins are built against. Change the numbers in
+`include/t1000/plugin.h` and the headers of the additional parts beside it, like
+`pictures.h` and `sound.h`, are what plugins are built against. Change the numbers in
 `tests/unit/plugin_layout.h` and in `rust/t1000-plugin-sys/src/lib.rs` with it, and
 run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 `bindgen`).

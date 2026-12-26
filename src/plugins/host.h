@@ -43,7 +43,8 @@ class PluginHost {
   PluginHost(std::shared_ptr<TaskQueue> core,
              std::shared_ptr<CommandRegistry> registry,
              std::shared_ptr<EventBus> events,
-             LogSink log);
+             LogSink log,
+             std::shared_ptr<PictureSource> pictures = nullptr);
   PluginHost(const PluginHost&) = delete;
   PluginHost& operator=(const PluginHost&) = delete;
   ~PluginHost() { Stop(); }
@@ -63,6 +64,7 @@ class PluginHost {
   const std::shared_ptr<CommandRegistry> registry_;
   const std::shared_ptr<EventBus> events_;
   const LogSink log_;
+  const std::shared_ptr<PictureSource> pictures_;
   std::vector<Plugin*> started_;
   bool stopped_ = false;
 };

@@ -15,6 +15,7 @@
 #include "engine/page_update.h"
 #include "engine/view_geometry.h"
 #include "feed/picture.h"
+#include "feed/sound.h"
 
 namespace t1000 {
 
@@ -82,6 +83,11 @@ class EngineViewStream {
   virtual void OnDropDown(const std::optional<ViewRect>& bounds) = 0;
   // A complete picture of one surface. |read| works only during the call.
   virtual void OnPicture(const PictureInfo& info, const PixelReader& read) = 0;
+  // What the view plays, piece by piece. Comes after
+  // EngineSession::StartSound(), and maybe without it. May come at the same
+  // time as the others, on another thread. Some may be missing, and while the
+  // page plays nothing there may be none.
+  virtual void OnSound(const SoundInfo&, const SampleReader&) {}
 };
 
 // The events of one session. OnClosed() is the last one, after everything the
@@ -205,6 +211,9 @@ class EngineSession {
   // while a page loads, so ask again if it does not. Does nothing once it is
   // known.
   virtual void StartClock(EngineViewId view) = 0;
+  // Gives the view's sound to its stream from now on. Ask again if none comes:
+  // it can fail for a view that is not ready. Does nothing once it works.
+  virtual void StartSound(EngineViewId view) = 0;
 };
 
 class Engine {

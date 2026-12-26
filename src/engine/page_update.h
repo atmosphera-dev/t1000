@@ -4,9 +4,12 @@
 #define T1000_ENGINE_PAGE_UPDATE_H_
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "engine/session_clock.h"
 
 namespace t1000 {
 
@@ -83,6 +86,11 @@ struct PageUpdate {
   uint64_t document = 0;
   uint64_t geometry =
       0;  // Elements move only when this or their bounds change.
+  // When the engine sent it, on the session's own clock. It may have looked at
+  // the page a little earlier.
+  uint64_t capture_time_us = 0;
+  // For the same time on this machine's clock. Null if the engine has none.
+  std::shared_ptr<const SessionClock> clock = {};
   // |frames| is the whole page. Otherwise it replaces or adds single frames,
   // and those in |removed| are gone.
   bool complete = false;

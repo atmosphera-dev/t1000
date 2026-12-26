@@ -20,6 +20,33 @@ bool Fulfills(const FeedPicture& picture, const PictureWish& wish) {
 
 }  // namespace
 
+void TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
+  std::unique_lock lock(mutex_);
+  if (over_) {
+    return;
+  }
+  over_ = !sound;
+  waiting_.push_back(sound);
+  if (calling_) {
+    return;
+  }
+  calling_ = true;
+  while (!waiting_.empty()) {
+    const std::shared_ptr<const Sound> next = std::move(waiting_.front());
+    waiting_.pop_front();
+    lock.unlock();
+    take_(next);
+    lock.lock();
+  }
+  calling_ = false;
+}
+
+void TabFeed::Listener::Stop() {
+  std::lock_guard lock(mutex_);
+  over_ = true;
+  waiting_.clear();
+}
+
 TabFeed::TabFeed(std::string tab)
     : pool_(std::make_shared<PicturePool>(std::move(tab))) {}
 
@@ -71,6 +98,28 @@ TabFeed::News TabFeed::Take(SubscriberId subscriber) {
   return news;
 }
 
+SubscriberId TabFeed::Listen(SoundTaker take) {
+  {
+    std::lock_guard lock(mutex_);
+    if (pool_) {
+      listeners_[++last_subscriber_] =
+          std::make_shared<Listener>(std::move(take));
+      return last_subscriber_;
+    }
+  }
+  take(nullptr);
+  return 0;
+}
+
+void TabFeed::StopListening(SubscriberId listener) {
+  std::lock_guard lock(mutex_);
+  const auto found = listeners_.find(listener);
+  if (found != listeners_.end()) {
+    found->second->Stop();
+    listeners_.erase(found);
+  }
+}
+
 bool TabFeed::HasEnded() const {
   std::lock_guard lock(mutex_);
   return !pool_;
@@ -78,6 +127,7 @@ bool TabFeed::HasEnded() const {
 
 void TabFeed::End() {
   std::vector<std::function<void()>> notify;
+  Listeners listeners;
   std::vector<Waiter> waiters;
   // Let go of these without the lock: that may free a lot of memory.
   std::shared_ptr<PicturePool> pool;
@@ -92,12 +142,16 @@ void TabFeed::End() {
     page.swap(page_);
     drop_down.swap(drop_down_);
     waiters.swap(waiters_);
+    listeners = listeners_;
     for (const auto& [id, subscriber] : subscribers_) {
       notify.push_back(subscriber.notify);
     }
   }
   for (const Waiter& waiter : waiters) {
     waiter.second(std::nullopt);
+  }
+  for (const auto& [id, listener] : listeners) {
+    listener->Give(nullptr);
   }
   for (const std::function<void()>& call : notify) {
     call();
@@ -146,6 +200,27 @@ void TabFeed::OnPicture(const PictureInfo& info, const PixelReader& read) {
   }
   for (const std::function<void()>& call : calls) {
     call();
+  }
+}
+
+void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
+  Listeners listeners;
+  {
+    std::lock_guard lock(mutex_);
+    listeners = listeners_;
+  }
+  if (listeners.empty() || info.rate <= 0 || info.channels <= 0 ||
+      info.frames <= 0) {
+    return;
+  }
+  const auto sound = std::make_shared<Sound>();
+  sound->info = info;
+  sound->samples.resize(static_cast<size_t>(info.channels) * info.frames);
+  if (!read(sound->samples)) {
+    return;
+  }
+  for (const auto& [id, listener] : listeners) {
+    listener->Give(sound);
   }
 }
 

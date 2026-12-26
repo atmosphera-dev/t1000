@@ -216,6 +216,22 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
 
+These come with the recorder, which is a plugin and can be turned off.
+[RECORDING.md](RECORDING.md) says what a recording has in it. A
+`recording` is a text that names it, `step` a number from 1, and times are in seconds
+from the start of the recording.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `recording.start` | `session`, `name`?, `video`?, `sound`?, `steps`? | `recording`, `folder` |
+| `recording.stop` | `session` | `recording`, `folder`, `seconds`, `video` (names of files), `steps` (how many), `problems`; once all is written |
+| `recording.list` | | `recordings`: a list of `recording`, `name`, `state` (`recording`, `finished` or `interrupted`), `session`, `started`, `seconds`, `has_steps`, `has_video` |
+| `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from`. A line of the `kind` `left-out` says how many `events` before a step were too many |
+| `recording.step` | `recording`, `step` | The step with its whole result |
+| `recording.picture` | `recording`, `step`, `when`? (`before` or `after`) | `image` (`mime`, and `data` in base64) |
+| `recording.compare` | `recording`, `first`, `second` | `text`: lines that went (`-`) and came (`+`), `picture_changed` |
+| `recording.delete` | `recording` | |
+
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
 of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
@@ -240,6 +256,11 @@ A person helps an agent that has asked: `help.take`, then the commands above, th
 While a session has a blindfold, agents get nothing of its pages, and nothing of that time
 afterwards. Commands that show something end as `blindfolded`; those that do something
 answer only with `not_told`. People see everything all the time.
+
+What a page tells is some milliseconds old when it arrives. So when a blindfold ends, T1000
+has the page described and drawn anew. Until that is there, mostly for some hundredths of a
+second, agents do not hear what the page tells, `session.list` has no `title` for them, and
+their calls that read or use the page wait.
 
 If the client that has taken a request leaves, the request is open again, and the keys
 and buttons the client held are released.
@@ -273,7 +294,7 @@ connection gets no events.
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
-| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters` |
+| `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
 | `events.dropped` | `count`. See "Read all the time" |
