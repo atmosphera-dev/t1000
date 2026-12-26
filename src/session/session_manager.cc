@@ -1459,9 +1459,10 @@ class SessionManager::State final : public SessionActions,
                    [view = tab.view](State& state, Session& late) {
                      const auto found = late.tabs.find(view);
                      if (found != late.tabs.end()) {
-                       // It has told all there is.
+                       // It has nothing new to tell, or is late.
                        const NavigationState same = found->second.navigation;
                        state.NavigationTold(late, found->second, same);
+                       found->second.navigation_is_behind = true;
                      }
                    });
   }

@@ -800,6 +800,19 @@ TEST_F(SessionManagerTest, EachStopWaitsOnlyForWhatItStops) {
   EXPECT_TRUE(second);
 }
 
+// The answer to a load waits only so long for the browser to tell where it led.
+TEST_F(SessionManagerTest, AnOldStateDoesNotProveThatThereIsNoPage) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"http://a/", false, false, false});
+  const auto going = GoTo(tab, "http://b/");
+  Complete(0, 1, 1, 2, 200);
+  Pass(std::chrono::milliseconds(250));
+  EXPECT_TRUE(going);
+  const auto back = Move(tab, PageMove::kBack);
+  EXPECT_EQ(CountCalls("back"), 1u) << "the browser may know a page by now";
+  EXPECT_FALSE(back);
+}
+
 TEST_F(SessionManagerTest, SaysWhichMoveFoundNoTab) {
   EXPECT_EQ(Move("t-made-up", PageMove::kReload)->move, PageMove::kReload);
   EXPECT_EQ(GoTo("t-made-up")->move, std::nullopt);
