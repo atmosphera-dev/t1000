@@ -132,7 +132,8 @@ one request. T1000 hears of requests only from the first call of one of these to
 so `tab_reload` after that shows the page from its start. A request with a status that
 stays `pending` has an answer which the page's script has not read to its end. Requests that were under way
 while a blindfold was on are not shown to agents. After a blindfold agents also do not
-get the values of cookies and logins in headers, because a person may have logged in.
+get the values of cookies and logins in headers: a person may have logged in under it,
+and the header of a Basic login holds the password they typed.
 
 None of these tools reaches into frames from another site. Scripts do not reach into a page that
 was open while a blindfold was on, or into the pages it has opened: load it again
