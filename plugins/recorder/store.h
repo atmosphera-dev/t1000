@@ -62,6 +62,14 @@ class Recording {
   // What the index says now.
   RecordingIndex index() const;
 
+  // Waits until all is written. After Finish().
+  struct Outcome {
+    // Also with a problem that kept this one from being written.
+    RecordingIndex index;
+    uint64_t steps = 0;  // Those that were written.
+  };
+  Outcome WaitForEnd();
+
  private:
   friend class Store;
 
@@ -92,7 +100,9 @@ class Recording {
   // must not wait.
   std::mutex saving_;
   mutable std::mutex mutex_;
-  RecordingIndex index_;  // Guarded by |mutex_|.
+  // Guarded by |mutex_|.
+  RecordingIndex index_;
+  uint64_t steps_ = 0;  // Known at the end.
 
   // Last, because their threads use the rest until they end.
   std::unique_ptr<VideoWriter> video_;

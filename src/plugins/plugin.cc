@@ -252,6 +252,11 @@ std::string LogLine(const std::string& id,
   return line.append(message);
 }
 
+bool IsNeverDropped(std::string_view event) {
+  return event == "session.ended" || event == "tab.ended" ||
+         event == "blindfold.on" || event == "blindfold.off";
+}
+
 Plugin::Plugin(const t1000_entry& entry,
                std::string config,
                std::shared_ptr<CommandRegistry> registry,
@@ -308,8 +313,8 @@ void Plugin::DeliverEvent(const Event& event) {
                         std::chrono::steady_clock::now().time_since_epoch())
                         .count();
   EventText text{event.name, ToText(data)};
-  if (event.name == "blindfold.on" || event.name == "blindfold.off") {
-    // As a task, because those are never dropped.
+  if (IsNeverDropped(event.name)) {
+    // As a task, because the queue keeps all of those.
     queue_.PostTask([this, text = std::move(text)] { DeliverText(text); });
   } else {
     queue_.PostEvent(std::move(text));
@@ -692,6 +697,14 @@ void Plugin::SetState(State state) {
     pictures.swap(pictures_);
     followers.swap(followers_);
     listeners.swap(listeners_);
+    // There are some left if start() has failed. After their own start, which
+    // is waiting there or done.
+    for (const auto& [id, follower] : followers) {
+      pictures->core().Post([ending = follower] { ending->End(); });
+    }
+    for (const auto& [id, listener] : listeners) {
+      pictures->core().Post([ending = listener] { ending->End(); });
+    }
   }
 }
 

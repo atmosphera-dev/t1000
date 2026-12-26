@@ -151,7 +151,7 @@ TEST_F(LateNewsTest, KeepsLateLoadsPrivate) {
   Lift();
   Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
   Run();
-  ExpectPrivate("204");
+  ExpectPrivate("\"status\":204");
   Engine().OnNavigationComplete(1, 0, document_, -105);
   Run();
   ExpectPrivate("page.failed");
@@ -170,7 +170,7 @@ TEST_F(LateNewsTest, KeepsALoadPrivateThatIsAskedForAgain) {
   EXPECT_EQ(engine->sessions[0]->calls.back(), "go http://bank/");
   Engine().OnNavigationComplete(1, ++request_, ++document_, 204);
   Run();
-  ExpectPrivate("204");
+  ExpectPrivate("\"status\":204");
 }
 
 TEST_F(LateNewsTest, KeepsLateFilesPrivate) {
@@ -220,6 +220,50 @@ TEST_F(LateNewsTest, KeepsALateCursorPrivate) {
   Engine().OnCursorChanged(1, "wait");
   Run();
   EXPECT_FALSE(Has(emitted_, "tab.cursor"));
+}
+
+// The answer to a person also goes to plugins.
+TEST_F(LateNewsTest, KeepsLateTroubleInTheListPrivate) {
+  Lift();
+  Engine().OnCursorChanged(1, "wait");
+  Run();
+  const auto tab = [this] {
+    return CallAs(kPerson, "session.list").value()["sessions"][0]["tabs"][0];
+  };
+  EXPECT_EQ(tab()["cursor"], "wait");
+  Engine().OnCursorChanged(1, "pointer");
+  DescribeAgain();
+  Engine().OnCursorChanged(1, "help");
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Run();
+  EXPECT_EQ(tab()["load_error"], -105);
+  EXPECT_FALSE(Has(emitted_, "wait"));
+  // Afterwards it is for all again.
+  EXPECT_TRUE(Has(emitted_, "load_error"));
+}
+
+TEST_F(LateNewsTest, KeepsALateFailureInTheListPrivate) {
+  Lift();
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Run();
+  EXPECT_EQ(CallAs(kPerson, "session.list")
+                .value()["sessions"][0]["tabs"][0]["load_error"],
+            -105);
+  EXPECT_FALSE(Has(emitted_, "load_error"));
+}
+
+TEST_F(LateNewsTest, ACrashDoesNotTellOfAFailureBefore) {
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Lift();
+  DescribeAgain();
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  Run();
+  emitted_.clear();
+  const Json tab =
+      CallAs(kPerson, "session.list").value()["sessions"][0]["tabs"][0];
+  EXPECT_EQ(tab["crashed"], true);
+  EXPECT_EQ(tab["load_error"], -105);
+  EXPECT_FALSE(Has(emitted_, "load_error"));
 }
 
 // Its description may be from under the blindfold, too.
@@ -289,7 +333,7 @@ TEST_F(LateNewsTest, TellsOfWhatAnAgentAsksForAfterwards) {
   Run();
   ExpectPublic("page.loaded");
   EXPECT_EQ(going.value()["title"], "Next");
-  EXPECT_FALSE(Has(emitted_, "\"title\":\"Next\",\"session\""));
+  EXPECT_FALSE(Has(emitted_, "tab.title"));
   title_ = "Next";
   DescribeAgain();
   ExpectPublic("tab.title");

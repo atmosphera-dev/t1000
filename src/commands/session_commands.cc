@@ -64,6 +64,20 @@ void AddWhetherProtected(const ProtectionReached& protection,
   }
 }
 
+// What a viewer that comes later has missed. Agents hear of it when it happens,
+// and have no use for the cursor.
+void AddForViewers(const TabInfo& tab, Json& described) {
+  if (!tab.cursor.empty()) {
+    described["cursor"] = tab.cursor;
+  }
+  if (tab.crashed) {
+    described["crashed"] = true;
+  }
+  if (tab.load_error != 0) {
+    described["load_error"] = tab.load_error;
+  }
+}
+
 // Answers with what |describe| makes of the manager's result.
 template <typename Result>
 std::function<void(const Result&)> Answer(
@@ -607,6 +621,10 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         }
         has_private |= tab.title_is_private || tab.url_is_private ||
                        tab.asked_url_is_private;
+        if (is_person) {
+          AddForViewers(tab, described);
+          has_private |= tab.cursor_is_private || tab.trouble_is_private;
+        }
       }
       tabs.push_back(std::move(described));
     }

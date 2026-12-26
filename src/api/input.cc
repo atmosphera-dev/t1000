@@ -76,7 +76,8 @@ std::variant<Place, CommandError> ReadPlace(const Json& parameters,
     return BadParameter(x ? "y" : "x", "\"x\" and \"y\" must be numbers.");
   }
   const auto number = NumberIn(parameters, "picture");
-  const auto size = number && *number >= 1 && *number < 0x1p53
+  const auto size = number && *number >= 1 && *number < 0x1p53 &&
+                            *number == std::floor(*number)
                         ? find(static_cast<uint64_t>(*number))
                         : std::nullopt;
   if (!size) {
@@ -400,12 +401,13 @@ LiveInput::LiveInput(const SessionServices& services,
 void LiveInput::Add(uint64_t subscription,
                     const std::string& tab,
                     LiveAction action,
-                    CommandDone done) {
+                    CommandDone done,
+                    std::optional<uint64_t> document) {
   const uint64_t period = services_.sharing->Period(session_);
   if (!done && !waiting_.empty()) {
     Item& last = waiting_.back();
     if (!last.task && !last.done && last.subscription == subscription &&
-        last.period == period) {
+        last.period == period && last.document == document) {
       const auto* const move = As<PointAt>(action);
       auto* const earlier_move = As<PointAt>(last.action);
       const auto* const wheel = std::get_if<ScrollBy>(&action);
@@ -431,12 +433,14 @@ void LiveInput::Add(uint64_t subscription,
   item.action = std::move(action);
   item.done = std::move(done);
   item.period = period;
+  item.document = document;
   waiting_.push_back(std::move(item));
   Advance();
 }
 
-void LiveInput::AddTask(std::function<void()> task) {
+void LiveInput::AddTask(std::function<void()> task, CommandDone refused) {
   Item item;
+  item.done = std::move(refused);
   item.task = std::move(task);
   waiting_.push_back(std::move(item));
   Advance();
@@ -448,7 +452,8 @@ void LiveInput::FlushNotes() {
 
 void LiveInput::ClipboardRead(const std::string& tab) {
   if (tab == pasting_in_) {
-    EndPasteIn(kPasteSettles);
+    paste_was_read_ = true;
+    EndPasteIn(kPasteSettles, true);
   }
 }
 
@@ -499,12 +504,14 @@ bool LiveInput::WaitsForClipboard(const Item& item) {
   return item.task || std::holds_alternative<PasteText>(item.action);
 }
 
-void LiveInput::EndPasteIn(TaskQueue::Duration time) {
-  services_.core->PostDelayed(time, [weak = weak_from_this(), paste = pastes_] {
-    if (const auto input = weak.lock()) {
-      input->EndPaste(paste);
-    }
-  });
+void LiveInput::EndPasteIn(TaskQueue::Duration time, bool was_read) {
+  services_.core->PostDelayed(
+      time, [weak = weak_from_this(), paste = pastes_, was_read] {
+        const auto input = weak.lock();
+        if (input && input->paste_was_read_ == was_read) {
+          input->EndPaste(paste);
+        }
+      });
 }
 
 void LiveInput::EndPaste(uint64_t paste) {
@@ -515,7 +522,11 @@ void LiveInput::EndPaste(uint64_t paste) {
 }
 
 void LiveInput::Start(Item item) {
-  item.action = Resolve(item.tab, std::move(item.action));
+  // Before Resolve(), which remembers what it has seen.
+  if (const auto error = WhyNotNow(item.period)) {
+    return Fail(item, DescribeInput({*error, ""}), true);
+  }
+  item.action = Resolve(item);
   if (std::holds_alternative<NoInput>(item.action)) {
     if (item.done) {
       item.done(Succeeded(Json::object()));
@@ -530,20 +541,27 @@ void LiveInput::Start(Item item) {
   });
 }
 
-LiveAction LiveInput::Resolve(const std::string& tab, LiveAction action) {
+LiveAction LiveInput::Resolve(const Item& item) {
+  const std::string& tab = item.tab;
+  LiveAction action = item.action;
   if (const auto* const alt_graph = std::get_if<AltGraph>(&action)) {
     held_[tab].alt_graph = alt_graph->down;
     return NoInput();
   }
   if (const auto* const scroll = std::get_if<ScrollBy>(&action)) {
-    rest_right_ += scroll->right;
-    rest_down_ += scroll->down;
+    Held& held = held_[tab];
+    if (held.rest_document != item.document) {
+      held.rest_document = item.document;
+      held.rest_right = held.rest_down = 0;
+    }
+    held.rest_right += scroll->right;
+    held.rest_down += scroll->down;
     TurnWheel wheel;
     wheel.point = scroll->point;
-    wheel.right = static_cast<int>(std::trunc(rest_right_));
-    wheel.down = static_cast<int>(std::trunc(rest_down_));
-    rest_right_ -= wheel.right;
-    rest_down_ -= wheel.down;
+    wheel.right = static_cast<int>(std::trunc(held.rest_right));
+    wheel.down = static_cast<int>(std::trunc(held.rest_down));
+    held.rest_right -= wheel.right;
+    held.rest_down -= wheel.down;
     return wheel.right == 0 && wheel.down == 0 ? LiveAction(NoInput())
                                                : LiveAction(TabInput(wheel));
   }
@@ -578,6 +596,7 @@ void LiveInput::Send(const Item& item,
                      const std::function<void(const InputResult&)>& done) {
   if (std::holds_alternative<PasteText>(item.action)) {
     ++pastes_;
+    paste_was_read_ = false;
     pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
   }
   // However long the input waits, here or for its page.
@@ -586,16 +605,16 @@ void LiveInput::Send(const Item& item,
     return input ? input->WhyNotNow(period)
                  : std::optional(InputError::kCallerGone);
   };
-  services_.manager->Do([check, caller = caller_, session = session_,
-                         tab = item.tab, action = item.action,
-                         done](SessionActions& actions) {
+  services_.manager->Do([only_if = InputConditions{check, item.document},
+                         caller = caller_, session = session_, tab = item.tab,
+                         action = item.action, done](SessionActions& actions) {
     const std::string name = InputCaller(caller);
     const auto* const paste = std::get_if<PasteText>(&action);
     if (!paste) {
-      return actions.SendInputIf(check, tab, name, std::get<TabInput>(action),
+      return actions.SendInputIf(only_if, tab, name, std::get<TabInput>(action),
                                  done);
     }
-    if (const auto error = check()) {
+    if (const auto error = only_if.check()) {
       return done({*error, ""});
     }
     const auto files = actions.FilesOf(session);
@@ -605,7 +624,7 @@ void LiveInput::Send(const Item& item,
     ClipboardContents contents;
     contents.formats["text/plain"] = paste->text;
     files->WriteClipboard(caller, std::move(contents));
-    actions.SendInputIf(check, tab, name, PressKeys{"Control+v"}, done);
+    actions.SendInputIf(only_if, tab, name, PressKeys{"Control+v"}, done);
   });
 }
 
@@ -615,7 +634,7 @@ void LiveInput::Done(const Item& item, const InputResult& result) {
     if (result.error) {
       pasting_in_.clear();
     }
-    EndPasteIn(kPasteLimit);
+    EndPasteIn(kPasteLimit, false);
   }
   if (result.error) {
     // A page that has gone takes nothing with it but this.
@@ -661,15 +680,29 @@ void LiveInput::Fail(const Item& item,
     LetGo();
   } else if (IsRelease(item.action)) {
     LetGo();  // Or it would stay down, and nobody would let go of it again.
-  } else if (is_move) {
-    return;  // The next one is as good.
   }
-  if (lost > 0) {
+  RefuseTasks(problem);
+  // The next move is as good as one for a page that has gone.
+  if (lost > 0 && (drops_others || !is_move)) {
     send_(ApiNotification("input.failed", {{"subscription", item.subscription},
                                            {"code", problem.error->code},
                                            {"message", problem.error->message},
                                            {"lost", lost}}));
   }
+}
+
+void LiveInput::RefuseTasks(const CommandResult& problem) {
+  CommandResult refusal = problem;
+  refusal.error->message =
+      "This was not done, because input that was sent before it failed: " +
+      problem.error->message;
+  for (const Item& item : waiting_) {
+    if (item.task && item.done) {
+      item.done(refusal);
+    }
+  }
+  std::erase_if(waiting_,
+                [](const Item& item) { return item.task && item.done; });
 }
 
 void LiveInput::Released(const std::string& tab, const LiveAction& action) {

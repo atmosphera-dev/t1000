@@ -6,8 +6,8 @@ to do work on the web and to test web development. It has no windows of its own;
 people can watch, and help when the agent asks.
 
 **Status:** early development. Agents can browse over MCP: read and use pages, take
-screenshots, and exchange files with them. There is no program yet with which a
-person can watch or help.
+screenshots, and exchange files with them. People can watch and help in a page that T1000
+serves.
 
 ## Check your machine
 
@@ -140,6 +140,12 @@ set `api.websocket.enabled`. T1000 then writes its address and an access token t
 `listen`, `port`, `token_file`, `hosts` and `origins`, with the meaning described under
 "Use it from other machines" above. It has no TLS either.
 
+With the WebSocket on, T1000 also serves the page for people who watch and help, at the
+same port. `t1000 viewer` prints its link. Whoever has the link can use all sessions, as
+the token is in it. The page shows what an agent sees, says when it asks for help, and
+passes on clicks and keys. While you help, you can blindfold the agent, for example to type
+a password.
+
 ## Record what happens
 
 An agent, or any other program, can record a session: a video with sound, and all steps
@@ -161,3 +167,7 @@ version 0: it may change with every release.
 ## License
 
 AGPL-3.0-or-later. See [LICENSE](LICENSE).
+
+| Part | From | License |
+|---|---|---|
+| [viewer/public_suffix_list.dat](viewer/public_suffix_list.dat) | The [Public Suffix List](https://publicsuffix.org), unchanged | [MPL-2.0](LICENSES/MPL-2.0.txt) |

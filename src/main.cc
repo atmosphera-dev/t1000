@@ -1,11 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <unistd.h>
+
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <string_view>
 #include <vector>
 
 #include "alloy/abi_check.h"
+#include "api/access.h"
+#include "api/viewer_link.h"
 #include "check/guest_check.h"
 #include "check/report.h"
 #include "check/result.h"
@@ -32,6 +37,18 @@ int RunCheck(const t1000::Arguments& arguments, const t1000::AbiStatus& abi) {
   return t1000::ExitCodeFor(result);
 }
 
+// The link has the token, so it goes nowhere else.
+int PrintViewerLink() {
+  const t1000::FoundViewerLink found = t1000::FindViewerLink(
+      t1000::RuntimeDirectory(std::getenv("XDG_RUNTIME_DIR"), geteuid()));
+  if (!found.error.empty()) {
+    std::cerr << "t1000: " << found.error << "\n";
+    return t1000::kExitNotStarted;
+  }
+  std::cout << found.link << "\n";
+  return t1000::kExitOk;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -50,6 +67,8 @@ int main(int argc, char** argv) {
       return RunCheck(*parsed.arguments, abi);
     case t1000::Command::kServe:
       return t1000::Serve(parsed.arguments->serve, abi);
+    case t1000::Command::kViewer:
+      return PrintViewerLink();
   }
   return t1000::kExitWrongArguments;
 }

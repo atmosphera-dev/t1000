@@ -97,14 +97,17 @@ ParsedArguments ParseArguments(const std::vector<std::string_view>& words) {
   if (words[0] == "serve") {
     return ParseServeArguments(words);
   }
-  if (words[0] != "--version") {
+  if (words[0] != "--version" && words[0] != "viewer") {
     return ParseError("unknown command: " + std::string(words[0]));
   }
   if (words.size() > 1) {
-    return ParseError("--version takes no arguments");
+    return ParseError(std::string(words[0]) + " takes no arguments");
   }
   ParsedArguments parsed;
   parsed.arguments = Arguments();
+  if (words[0] == "viewer") {
+    parsed.arguments->command = Command::kViewer;
+  }
   return parsed;
 }
 
@@ -112,7 +115,8 @@ std::string UsageText() {
   return "usage: t1000 --version\n"
          "       t1000 check [--url URL] [--allow-unprotected] [--json]\n"
          "                   [--timeout SECONDS] [--screenshot FILE]\n"
-         "       t1000 serve [--config FILE]\n";
+         "       t1000 serve [--config FILE]\n"
+         "       t1000 viewer\n";
 }
 
 }  // namespace t1000

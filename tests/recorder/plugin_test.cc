@@ -184,8 +184,11 @@ class RecorderPluginTest : public testing::Test {
     OnCore([] {});
   }
 
-  // Longer than a picture of the video lasts at least.
-  static void LetTimePass() {
+  // The recorder has got everything until now, and then more time passes than a
+  // picture of the video lasts at least.
+  void LetTimePass() {
+    // It gets this behind all the rest.
+    Call("recording.list", Json::object());
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
   }
 
@@ -219,6 +222,14 @@ class RecorderPluginTest : public testing::Test {
     return Call("recording.stop", {{"session", session_}});
   }
 
+  // The only recording there is.
+  void WaitUntilFinished() {
+    while (Call("recording.list", Json::object())["recordings"][0]["state"] !=
+           "finished") {
+      std::this_thread::yield();
+    }
+  }
+
   ReadVideo Video(const std::string& recording, int number = 1) {
     return ReadVideoFile(
         folder_ / (recording + "/video-" + std::to_string(number) + ".webm"));
@@ -247,7 +258,8 @@ class RecorderPluginTest : public testing::Test {
     const Json steps = Call("recording.steps", {{"recording", recording}});
     for (const Json& line : steps["steps"]) {
       kinds.push_back(line.value("command", line.value("kind", "")) +
-                      (line.contains("withheld") ? " withheld" : ""));
+                      (line.contains("withheld") ? " withheld" : "") +
+                      (line.contains("unfinished") ? " unfinished" : ""));
     }
     return kinds;
   }
@@ -691,6 +703,36 @@ TEST_F(RecorderPluginTest, SaysWhatIsWrong) {
   }
 }
 
+TEST_F(RecorderPluginTest, KeepsTheCallThatClosesTheSession) {
+  GoTo("http://a/", "Shop", kRed);
+  const std::string recording = StartRecording();
+  const Pending closing = Begin("session.close", {{"session", session_}});
+  OnCore([this] { Engine().OnClosed("closed"); });
+  EXPECT_FALSE(Get(closing).contains("error"));
+  WaitUntilFinished();
+  EXPECT_EQ(History(recording),
+            (std::vector<std::string>{"event", "session.close unfinished"}));
+}
+
+TEST_F(RecorderPluginTest, StopSaysThatTheEndCouldNotBeWritten) {
+  GoTo("http://a/", "Shop", kRed);
+  const std::string recording = StartRecording();
+  GoTo("http://b/", "Shop", kGreen);
+  LetTimePass();
+  const std::string index = folder_ / (recording + "/recording.json");
+  // In the way of the new index, as soon as nobody writes one.
+  std::error_code busy;
+  while (!std::filesystem::create_directory(index + ".new", busy)) {
+    std::this_thread::yield();
+  }
+  const Json ended = StopRecording();
+  EXPECT_EQ(ended.value("problems", Json()),
+            Json::array({"Cannot write " + index + ": File exists."}));
+  EXPECT_EQ(ended["steps"], 1);
+  EXPECT_EQ(ended["video"], Json::array({"video-1.webm"}));
+  EXPECT_GT(ended["seconds"], 0);
+}
+
 TEST_F(RecorderPluginTest, ARecordingWithUnreadableStepsCanOnlyBeDeleted) {
   const Json recording = {{"recording", StartRecording()}};
   const std::filesystem::path steps =
@@ -709,10 +751,7 @@ TEST_F(RecorderPluginTest, EndsWithTheSession) {
   StartRecording();
   OnCore([this] { Engine().OnClosed("failed"); });
   EXPECT_EQ(CodeOf("recording.stop", {{"session", session_}}), "not-recording");
-  while (Call("recording.list", Json::object())["recordings"][0]["state"] !=
-         "finished") {
-    std::this_thread::yield();
-  }
+  WaitUntilFinished();
   const Json list = Call("recording.list", Json::object())["recordings"];
   ASSERT_EQ(list.size(), 1U);
   EXPECT_EQ(list[0]["session"], session_);
