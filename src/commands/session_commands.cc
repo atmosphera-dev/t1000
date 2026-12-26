@@ -258,12 +258,23 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
                                const CommandDone& reply) {
     const std::string tab = call.parameters["tab"];
     const bool read = call.parameters.value("read", false);
+    // Why the request could not be sent again, if it was that.
+    const auto refusal = std::make_shared<std::optional<CommandResult>>();
+    const auto may_go_again = [check = CheckOfActing(services, call),
+                               refusal](SessionActions& actions) {
+      *refusal = check(actions);
+      return !*refusal;
+    };
     Act(services, call, reply,
-        [services, tab, url = call.parameters["url"], read,
-         reply](SessionActions& actions) {
+        [services, tab, url = call.parameters["url"], read, reply, refusal,
+         may_go_again](SessionActions& actions) {
           actions.GoToUrl(
               tab, url,
-              [services, tab, read, reply](const NavigationResult& navigation) {
+              [services, tab, read, reply,
+               refusal](const NavigationResult& navigation) {
+                if (*refusal) {
+                  return reply(**refusal);
+                }
                 if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
                   CommandResult result = DescribeNavigation(navigation);
                   result.tells = TellsOfLoad(navigation.load);
@@ -281,7 +292,8 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
                       }
                       reply(result);
                     });
-              });
+              },
+              may_go_again);
         });
   };
   return command;

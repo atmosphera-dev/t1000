@@ -151,7 +151,11 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> GoTo(const std::string& tab,
                                 const std::string& url = "http://a/") {
     Answer<NavigationResult> answer;
-    manager_->GoToUrl(tab, url, answer.Function());
+    manager_->Do(
+        [this, tab, url, done = answer.Function()](SessionActions& actions) {
+          actions.GoToUrl(tab, url, done,
+                          [this](SessionActions&) { return may_go_again_; });
+        });
     Run();
     return answer;
   }
@@ -285,6 +289,7 @@ class SessionManagerTest : public testing::Test {
       std::make_shared<TaskQueue>(clock_.AsClock());
   std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
   std::vector<SessionEvent> events_;
+  bool may_go_again_ = true;
   std::string log_;
   std::optional<SessionManager> manager_;
 };
@@ -701,6 +706,25 @@ TEST_F(SessionManagerTest, SendsNothingElseAgain) {
   Complete(0, 1, 8, 0, kNavigationAborted);
   EXPECT_TRUE(EndedAs(*last, NavigationOutcome::kAborted));
   EXPECT_EQ(sent(), 8);
+}
+
+TEST_F(SessionManagerTest, AsksBeforeItSendsARequestAgain) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  may_go_again_ = false;
+  const size_t calls = fake(0).calls.size();
+  const auto refused = GoTo(tab);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  ASSERT_TRUE(refused);
+  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
+  Answer<NavigationResult> nobody_to_ask;
+  manager_->GoToUrl(tab, "http://b/", nobody_to_ask.Function());
+  Run();
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  ASSERT_TRUE(nobody_to_ask);
+  EXPECT_TRUE(EndedAs(*nobody_to_ask, NavigationOutcome::kAborted));
+  EXPECT_EQ(fake(0).calls.size(), calls + 2);
 }
 
 TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {

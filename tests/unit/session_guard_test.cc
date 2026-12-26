@@ -429,6 +429,39 @@ TEST_F(SessionGuardRulesTest, PeopleHearWhatABlindfoldHides) {
   EXPECT_EQ(people_heard_[2].name, "a.b");
 }
 
+// The browser drops a request that comes while it loads its error page again.
+TEST_F(SessionGuardRulesTest, ARequestIsSentAgainOnlyIfItsCallerMayStillAct) {
+  const Json to_b = {{"tab", tab_}, {"url", "http://b/"}};
+  const auto sent = [this] {
+    const auto& calls = engine->sessions[0]->calls;
+    return std::count(calls.begin(), calls.end(), "go http://b/");
+  };
+  const auto drop = [this] {
+    Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+    Run();
+  };
+  Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/"}});
+  Load("", {}, -102);
+  const CallAnswer loaded = Ask("tab.goto", to_b);
+  drop();
+  EXPECT_EQ(sent(), 2);
+  Load("", {}, -102);
+  EXPECT_NE(loaded.code(), "helping");
+
+  const CallAnswer refused = Ask("tab.goto", to_b);
+  Ask("help.ask", {{"session", session_}, {"reason", "x"}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  drop();
+  EXPECT_EQ(sent(), 3) << "the page would go away under the person";
+  EXPECT_EQ(refused.code(), "helping");
+  // It is the agent that may not.
+  const CallAnswer of_person = CallAs(kPerson, "tab.goto", to_b);
+  drop();
+  EXPECT_EQ(sent(), 5);
+  Load("B");
+  EXPECT_EQ(of_person.code(), "");
+}
+
 TEST_F(SessionGuardRulesTest, LetsGoOfACallerThatHasLeft) {
   Ask("help.ask", {{"session", session_}, {"reason", "x"}});
   CallAs(kPerson, "help.take", {{"session", session_}});
