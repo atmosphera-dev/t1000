@@ -438,6 +438,57 @@ TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   EXPECT_EQ(List(kAgent)["tabs"][0]["url"], "http://a/");
 }
 
+TEST_F(ViewerNewsTest, ListsWhatALateViewerHasMissed) {
+  OpenTab();
+  GoTo("Shop");
+  const auto tab = [this](const Caller& caller = kPerson) {
+    return List(caller)["tabs"][0];
+  };
+  for (const char* name : {"cursor", "crashed", "load_error"}) {
+    EXPECT_FALSE(tab().contains(name)) << name;
+  }
+  Engine().OnCursorChanged(1, "pointer");
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  EXPECT_EQ(tab()["cursor"], "pointer");
+  EXPECT_EQ(tab()["load_error"], -102);
+  EXPECT_FALSE(tab().contains("crashed"));
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationAborted);
+  EXPECT_EQ(tab()["load_error"], -102) << "a download changes nothing";
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  EXPECT_EQ(tab()["crashed"], true);
+  for (const char* name : {"cursor", "crashed", "load_error"}) {
+    EXPECT_FALSE(tab(kAgent).contains(name)) << name;
+  }
+  // Somebody asks for another page, and it is as if nothing had happened.
+  const CallAnswer answer =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_FALSE(tab().contains("crashed"));
+  EXPECT_FALSE(tab().contains("load_error"));
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  Load("Shop");
+  EXPECT_FALSE(tab().contains("load_error")) << "it has loaded after all";
+}
+
+TEST_F(ViewerNewsTest, TellsOnlyPeopleOfTroubleUnderABlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true, kPerson);
+  Engine().OnCursorChanged(1, "help");
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  Run();
+  Blindfold(false, kPerson);
+  emitted_.clear();
+  const Json tab = List(kPerson)["tabs"][0];
+  EXPECT_EQ(tab["cursor"], "help");
+  EXPECT_EQ(tab["load_error"], -102);
+  // Plugins hear of the answer to a person as well.
+  EXPECT_FALSE(emitted_.empty());
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("load_error"), std::string::npos)
+        << event.name;
+  }
+}
+
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   OpenTab();
   EXPECT_FALSE(List().contains("help"));

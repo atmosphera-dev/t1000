@@ -27,13 +27,24 @@ enum class PictureFormat { kBgra, kJpeg, kWebp };
 // What a connection can carry, its usual one first. |local| is the Unix socket.
 std::vector<PictureFormat> PictureFormatsFor(bool local);
 
+// The largest picture, in pixels. 0: no limit.
+struct PictureLimits {
+  int width = 0;
+  int height = 0;
+
+  bool operator==(const PictureLimits&) const = default;
+};
+
 struct PictureOptions {
   std::string tab;
   PictureFormat format = PictureFormat::kJpeg;
-  int max_width = 0;  // 0: no limit.
-  int max_height = 0;
+  PictureLimits limits = {};
   int rate = 30;  // The most in a second.
 };
+
+// "max_width" and "max_height".
+std::variant<PictureLimits, CommandError> ReadPictureLimits(
+    const Json& parameters);
 
 // The parameters of "pictures.subscribe".
 std::variant<PictureOptions, CommandError> ReadPictureOptions(
@@ -100,6 +111,9 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
   // As if the client had asked for the first one.
   void Start();
   void AskForNext();
+  // For all pictures from now on. The newest one counts as new again, as it may
+  // now look different.
+  void SetLimits(const PictureLimits& limits);
   // Something that the host tells may have changed.
   void Continue();
   // Whether a picture is on its way that may be sent.
@@ -116,7 +130,7 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
   const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<TaskQueue> background_;
   const std::shared_ptr<TabFeed> feed_;
-  const PictureOptions options_;
+  PictureOptions options_;
   const bool local_;
   const uint64_t subscription_;
   const Host host_;

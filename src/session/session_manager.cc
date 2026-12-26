@@ -52,6 +52,13 @@ struct Request {
   bool sent_again = false;
 };
 
+// What went wrong with the page of a tab.
+struct Trouble {
+  bool crashed = false;
+  int load_error = 0;
+  uint64_t period = 0;  // Of the last of it.
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -69,6 +76,9 @@ struct Tab {
   std::string title;
   std::string url;          // See TabInfo.
   uint64_t url_period = 0;  // In which somebody asked for it.
+  std::string cursor;
+  uint64_t cursor_period = 0;
+  Trouble trouble;
   std::vector<CloseDone> closers;
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
@@ -337,6 +347,7 @@ class SessionManager::State final : public SessionActions,
     tab->requests[request] = {std::move(done), url, tab->shows_error};
     tab->url = url;
     tab->url_period = PeriodOf(session->handle);
+    tab->trouble = Trouble();
     AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
                  tab->url_period);
   }
@@ -1110,6 +1121,7 @@ class SessionManager::State final : public SessionActions,
       Report(found->second.done, std::move(result));
       tab.requests.erase(found);
     }
+    NoteTrouble(session, tab, status);
     if (is_told) {
       SessionEvent event;
       event.kind = status == kNavigationCrashed
@@ -1123,6 +1135,19 @@ class SessionManager::State final : public SessionActions,
     }
     if (status != kNavigationCrashed) {
       ShowPage(session, tab);
+    }
+  }
+
+  void NoteTrouble(const Session& session, Tab& tab, int status) {
+    if (status >= 0) {
+      tab.trouble = Trouble();
+    } else if (status != kNavigationAborted) {
+      if (status == kNavigationCrashed) {
+        tab.trouble.crashed = true;
+      } else {
+        tab.trouble.load_error = status;
+      }
+      tab.trouble.period = PeriodOf(session.handle);
     }
   }
 
@@ -1158,8 +1183,10 @@ class SessionManager::State final : public SessionActions,
   }
 
   void CursorChanged(const Session& session,
-                     const Tab& tab,
+                     Tab& tab,
                      const std::string& name) {
+    tab.cursor = name;
+    tab.cursor_period = PeriodOf(session.handle);
     if (tab.state != LifeState::kOpen) {
       return;
     }
@@ -1781,7 +1808,10 @@ class SessionManager::State final : public SessionActions,
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back({tab.handle, tab.state, tab.title,
                            !HasTitle(tab) && IsBlindfolded(tab.title_period),
-                           tab.url, IsBlindfolded(tab.url_period)});
+                           tab.url, IsBlindfolded(tab.url_period), tab.cursor,
+                           IsBlindfolded(tab.cursor_period),
+                           tab.trouble.crashed, tab.trouble.load_error,
+                           IsBlindfolded(tab.trouble.period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

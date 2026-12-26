@@ -196,6 +196,34 @@ test("ends if T1000 refuses", async () => {
   assert.equal(watcher.connection.listeners, 0);
 });
 
+test("changes the size of the pictures", async () => {
+  const watcher = new Watcher();
+  const { connection, pictures } = watcher;
+  pictures.start();
+  connection.takeSent();
+  // Before T1000 has answered, which it does for the size of the start.
+  pictures.setLimits({ maxWidth: 320, maxHeight: 200 });
+  assert.deepEqual(connection.takeSent(), []);
+  await connection.answer("pictures.subscribe", { subscription: 1 });
+  const change = (max_width, max_height) => [
+    "pictures.change",
+    { subscription: 1, max_width, max_height },
+  ];
+  assert.deepEqual(connection.takeSent(), [
+    change(320, 200),
+    ["pictures.next", { subscription: 1 }],
+  ]);
+  pictures.setLimits({ maxWidth: 100 });
+  assert.deepEqual(connection.takeSent(), [change(100, undefined)]);
+  // It also holds for the next connection.
+  await connection.change("lost");
+  pictures.setLimits({ maxWidth: 50 });
+  await connection.change("open");
+  const [[method, wishes]] = connection.takeSent();
+  assert.equal(method, "pictures.subscribe");
+  assert.equal(wishes.max_width, 50);
+});
+
 test("stops in the middle of a picture", async () => {
   const watcher = new Watcher();
   await watcher.start();

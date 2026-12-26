@@ -81,7 +81,7 @@ TEST(ReadPictureOptionsTest, HasDefaults) {
   const PictureOptions options = Options({{"tab", "t"}});
   EXPECT_EQ(options.tab, "t");
   EXPECT_EQ(options.format, PictureFormat::kJpeg);
-  EXPECT_EQ(options.max_width, 0);
+  EXPECT_EQ(options.limits, PictureLimits());
   EXPECT_EQ(options.rate, 30);
 }
 
@@ -95,6 +95,14 @@ TEST(ReadPictureOptionsTest, TakesTheFirstFormatThatItHas) {
   EXPECT_EQ(error.details["formats"][0], "jpeg");
   EXPECT_EQ(Problem({{"tab", "t"}, {"formats", Json::array()}}).code,
             "no-format");
+}
+
+TEST(ReadPictureLimitsTest, HasNoneWithoutNumbers) {
+  EXPECT_EQ(std::get<PictureLimits>(ReadPictureLimits(Json::object())),
+            PictureLimits());
+  EXPECT_EQ(std::get<PictureLimits>(
+                ReadPictureLimits({{"max_width", 5}, {"max_height", 6}})),
+            (PictureLimits{5, 6}));
 }
 
 TEST(ReadPictureOptionsTest, SaysWhatIsWrong) {
@@ -153,10 +161,9 @@ TEST(MakePictureTest, PutsTheDescriptionInFrontOfTheImage) {
 
 TEST(MakePictureTest, MakesLargePicturesFit) {
   const auto size = [](int max_width, int max_height) {
-    return MakePicture(
-               Shown(400, 200),
-               {.tab = "t", .max_width = max_width, .max_height = max_height},
-               false, 1, 1)
+    return MakePicture(Shown(400, 200),
+                       {.tab = "t", .limits = {max_width, max_height}}, false,
+                       1, 1)
         .size;
   };
   EXPECT_EQ(size(100, 0), (PictureSize{100, 50, 400, 200}));
@@ -295,6 +302,25 @@ TEST_F(PictureStreamTest, DoesNotHoldUpAPageThatKeepsToTheRateItself) {
     EXPECT_FALSE(Got().empty());
     Pass(milliseconds(100 - late));
   }
+}
+
+TEST_F(PictureStreamTest, SendsAStillPageAgainInItsNewSize) {
+  Draw(20);
+  Start();
+  Pass(milliseconds(100));
+  Got();
+  Next();
+  stream_->SetLimits({0, 0});
+  Pass(milliseconds(100));
+  EXPECT_EQ(Got(), Lines{}) << "nothing is different";
+  stream_->SetLimits({10, 0});
+  queue_->RunDue();
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 10", "picture 2 of 10"}));
+  stream_->SetLimits({});
+  Pass(milliseconds(100));
+  EXPECT_EQ(Got(), Lines{}) << "nobody has asked for another one";
+  Next();
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 20", "picture 3 of 20"}));
 }
 
 TEST_F(PictureStreamTest, WaitsForRoom) {

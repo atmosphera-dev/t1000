@@ -65,11 +65,11 @@ std::string_view ViewOf(const std::vector<uint8_t>& bytes) {
 
 Image Fit(Image image, const PictureOptions& options) {
   double factor = 1;
-  if (options.max_width > 0) {
-    factor = std::min(factor, double(options.max_width) / image.width);
+  if (options.limits.width > 0) {
+    factor = std::min(factor, double(options.limits.width) / image.width);
   }
-  if (options.max_height > 0) {
-    factor = std::min(factor, double(options.max_height) / image.height);
+  if (options.limits.height > 0) {
+    factor = std::min(factor, double(options.limits.height) / image.height);
   }
   if (factor == 1) {
     return image;
@@ -160,6 +160,19 @@ const char* PictureFormatName(PictureFormat format) {
   return "unknown";
 }
 
+std::variant<PictureLimits, CommandError> ReadPictureLimits(
+    const Json& parameters) {
+  constexpr int kMaxSide = 1 << 20;
+  const auto width = ReadNumber(parameters, "max_width", 1, kMaxSide, 0);
+  const auto height = ReadNumber(parameters, "max_height", 1, kMaxSide, 0);
+  if (!width || !height) {
+    return BadParameter(width ? "max_height" : "max_width",
+                        "\"max_width\" and \"max_height\" must be whole "
+                        "numbers of pixels, at least 1.");
+  }
+  return PictureLimits{*width, *height};
+}
+
 std::variant<PictureOptions, CommandError> ReadPictureOptions(
     const Json& parameters,
     bool local) {
@@ -173,16 +186,11 @@ std::variant<PictureOptions, CommandError> ReadPictureOptions(
     return BadParameter("tab", "\"tab\" must be the tab to watch.");
   }
   options.tab = tab;
-  constexpr int kMaxSide = 1 << 20;
-  const auto width = ReadNumber(parameters, "max_width", 1, kMaxSide, 0);
-  const auto height = ReadNumber(parameters, "max_height", 1, kMaxSide, 0);
-  if (!width || !height) {
-    return BadParameter(width ? "max_height" : "max_width",
-                        "\"max_width\" and \"max_height\" must be whole "
-                        "numbers of pixels, at least 1.");
+  const auto limits = ReadPictureLimits(parameters);
+  if (const auto* const error = std::get_if<CommandError>(&limits)) {
+    return *error;
   }
-  options.max_width = *width;
-  options.max_height = *height;
+  options.limits = std::get<PictureLimits>(limits);
   const auto rate = ReadNumber(parameters, "rate", 1, kMaxRate, options.rate);
   if (!rate) {
     return BadParameter("rate", "\"rate\" must be a whole number from 1 to " +
@@ -287,6 +295,15 @@ void PictureStream::Follow() {
 
 void PictureStream::AskForNext() {
   ++asked_;
+  Continue();
+}
+
+void PictureStream::SetLimits(const PictureLimits& limits) {
+  if (limits == options_.limits) {
+    return;
+  }
+  options_.limits = limits;
+  Follow();
   Continue();
 }
 

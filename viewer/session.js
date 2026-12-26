@@ -46,20 +46,26 @@ export function readSessions({ sessions }, caller) {
           caller,
         )
       : null,
-    tabs: known.tabs.map(({ tab, title, url }) => ({
-      ...newTab(tab),
-      title: title ?? "",
-      url: url ?? "",
+    tabs: known.tabs.map((tab) => ({
+      ...newTab(tab.tab),
+      title: tab.title ?? "",
+      url: tab.url ?? "",
+      cursor: readCursor(tab.cursor ?? "default"),
+      crashed: tab.crashed ?? false,
+      loadError: tab.load_error ?? null,
     })),
   }));
+}
+
+// The page's own image does not come along.
+function readCursor(cursor) {
+  return cursor === "custom" ? "default" : cursor;
 }
 
 const TAB_CHANGES = {
   "tab.address": ({ url }) => ({ url, crashed: false, loadError: null }),
   "tab.title": ({ title }) => ({ title }),
-  "tab.cursor": ({ cursor }) => ({
-    cursor: cursor === "custom" ? "default" : cursor,
-  }),
+  "tab.cursor": ({ cursor }) => ({ cursor: readCursor(cursor) }),
   "tab.crashed": () => ({ crashed: true }),
   "page.loaded": () => ({ crashed: false, loadError: null }),
   "page.failed": ({ error }) => ({ loadError: error }),

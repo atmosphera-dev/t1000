@@ -253,6 +253,27 @@ TEST_F(LiveTabsTest, SaysThatTheTabIsGone) {
             "unknown-subscription");
 }
 
+TEST_F(LiveTabsTest, ChangesTheSizeOfPictures) {
+  OpenTab();
+  GoTo("A page");
+  Draw(1280, 800);
+  const LiveClient ann = Client(kPerson);
+  const uint64_t id = Watch(ann);
+  Next(ann, id);
+  Pass(std::chrono::seconds(1));
+  Said(kPerson);
+  EXPECT_EQ(
+      Do(ann, "pictures.change", {{"subscription", id}, {"max_width", 640}})
+          .code(),
+      "");
+  EXPECT_EQ(Said(kPerson), Lines{"picture"}) << "the page has not changed";
+  EXPECT_EQ(Do(ann, "pictures.change", {{"subscription", id}, {"max_width", 0}})
+                .code(),
+            "bad-parameters");
+  EXPECT_EQ(Do(ann, "pictures.change", {{"subscription", 99}}).code(),
+            "unknown-subscription");
+}
+
 TEST_F(LiveTabsTest, ForgetsAClient) {
   OpenTab();
   GoTo("A page");

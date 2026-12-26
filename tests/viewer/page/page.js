@@ -30,6 +30,7 @@ const viewer = {
   until,
   colorAt,
   placeOf,
+  setLimits: (limits) => pictures.setLimits(limits),
 };
 window.viewer = viewer;
 

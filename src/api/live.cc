@@ -19,6 +19,7 @@ constexpr size_t kMaxLent = 3;
 
 constexpr char kSubscribe[] = "pictures.subscribe";
 constexpr char kNext[] = "pictures.next";
+constexpr char kChange[] = "pictures.change";
 constexpr char kRelease[] = "pictures.release";
 constexpr char kUnsubscribe[] = "pictures.unsubscribe";
 
@@ -129,8 +130,8 @@ LiveTabs::LiveTabs(SessionServices services,
     : services_(std::move(services)), background_(std::move(background)) {}
 
 bool LiveTabs::IsMethod(std::string_view method) {
-  return method == kSubscribe || method == kNext || method == kRelease ||
-         method == kUnsubscribe || IsInput(method);
+  return method == kSubscribe || method == kNext || method == kChange ||
+         method == kRelease || method == kUnsubscribe || IsInput(method);
 }
 
 void LiveTabs::Handle(const LiveClient& client,
@@ -328,10 +329,16 @@ CommandResult LiveTabs::HandlePictures(Client& client,
   if (found == client.subscriptions.end()) {
     return UnknownSubscription();
   }
+  // The tab may turn out to be gone, and the subscription with it.
+  const std::shared_ptr<PictureStream> stream = found->second.stream;
   if (method == kNext) {
-    // The tab may turn out to be gone, and the subscription with it.
-    const std::shared_ptr<PictureStream> stream = found->second.stream;
     stream->AskForNext();
+  } else if (method == kChange) {
+    const auto limits = ReadPictureLimits(parameters);
+    if (const auto* const error = std::get_if<CommandError>(&limits)) {
+      return FailedWith(*error);
+    }
+    stream->SetLimits(std::get<PictureLimits>(limits));
   } else {
     EndSubscription(client, id);
   }

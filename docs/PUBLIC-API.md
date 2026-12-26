@@ -226,7 +226,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
 of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
 or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
-For an agent, an address from under a blindfold is left out, also when that is over. A
+For an agent, an address from under a blindfold is left out, also when that is over.
+A person also gets what the events have told before: `cursor`; and `crashed` (`true`) and
+`load_error` (Chromium's number) if that is how the page is now. A
 `state` is `starting`, `open` or `closing`.
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
@@ -356,9 +358,13 @@ What came between is skipped. So a slow client gets fewer pictures, never old on
 `pictures.next` stands for one picture. Over a long distance, ask for two or three
 at the start, so that the next one is already on its way while you draw.
 
+`pictures.change`, with the `subscription`, `max_width`? and `max_height`?, sets new limits,
+for example when a window has another size. Without a number there is none. The picture
+that was sent last then counts as new, so the next one comes also if the page is still.
+
 `pictures.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
 
-These three have nothing to say in an answer, so leave out the `id`. With an `id` the
+All of these have nothing to say in an answer, so leave out the `id`. With an `id` the
 result is `{}`.
 
 ### On the WebSocket

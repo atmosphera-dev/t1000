@@ -74,6 +74,29 @@ export class TabPictures {
     this.#decode = decode;
   }
 
+  // For another size of what shows the pictures. Without a number: no limit.
+  setLimits({ maxWidth, maxHeight }) {
+    this.#wishes = {
+      ...this.#wishes,
+      max_width: maxWidth,
+      max_height: maxHeight,
+    };
+    this.#sendLimits();
+  }
+
+  // Unless the subscription is still on its way, which then does it.
+  #sendLimits() {
+    const subscription = this.#run?.subscription;
+    if (subscription) {
+      const { max_width, max_height } = this.#wishes;
+      this.#connection.notify("pictures.change", {
+        subscription,
+        max_width,
+        max_height,
+      });
+    }
+  }
+
   // The picture on the screen, or null if input cannot refer to one now.
   get current() {
     return this.#run && this.#run === this.#shownIn ? this.#shown : null;
@@ -115,11 +138,12 @@ export class TabPictures {
       skipped: 0, // Those before it, which T1000 may replace now.
     };
     this.#run = run;
+    const wishes = this.#wishes;
     let subscription;
     try {
       ({ subscription } = await this.#connection.call(
         "pictures.subscribe",
-        this.#wishes,
+        wishes,
       ));
     } catch (error) {
       if (run === this.#run && error.code !== "connection-lost") {
@@ -134,6 +158,9 @@ export class TabPictures {
       return;
     }
     run.subscription = subscription;
+    if (wishes !== this.#wishes) {
+      this.#sendLimits();
+    }
     // So that one is on its way while another is decoded.
     this.#askFor(1);
   }
