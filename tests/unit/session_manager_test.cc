@@ -2507,13 +2507,13 @@ TEST_F(PageInputTest, PressesOnceThePageHasWhatWasTyped) {
   const auto typed = SendAsAgent(TypeText{"abc"});
   Reply();  // To the focus.
   EXPECT_EQ(fake(0).inputs.size(), 1u);
-  StartWatching({0, 0, 0, 0, 0});
+  StartWatching({0, 0, 0, 0, 0, 0});
   EXPECT_EQ(AcceptAll(), Calls{"text abc"});
 
   const auto pressed = Act(ElementAction::kPress);
   EXPECT_EQ(AcceptAll(), Calls{"text abc"});
   EXPECT_FALSE(typed);
-  AnswerTools("wait(", Value({0, 0, 0, 0, 1}));
+  AnswerTools("wait(", Value({0, 0, 0, 0, 1, 0}));
   EXPECT_EQ(AcceptAll(), (Calls{"text abc", "default main/2"}));
   EXPECT_FALSE(pressed->error);
   EXPECT_FALSE(typed);
@@ -2522,6 +2522,27 @@ TEST_F(PageInputTest, PressesOnceThePageHasWhatWasTyped) {
   // Nothing is on its way any more.
   Act(ElementAction::kPress);
   EXPECT_EQ(AcceptAll().size(), 3u);
+}
+
+TEST_F(PageInputTest, AnAgentsMoveIsDoneOnceThePageHasSeenIt) {
+  LoadWith({Placed(Make(2, "button", "Save"), {10, 10, 20, 20})});
+  Read();
+  fake(0).refuses_tools = false;
+  Answer<InputResult> hovers;
+  ElementOperation hover;
+  hover.ref = "e1";
+  hover.action = ElementAction::kHover;
+  manager_->ActOnElement(tab_, "agent one", hover, hovers.Function());
+  Run();
+  Reply();
+  EXPECT_EQ(fake(0).inputs.size(), 1u) << "only the focus";
+  StartWatching({0, 0, 0, 0, 0, 0});
+  EXPECT_EQ(AcceptAll(), Calls{"move 20,20"});
+  EXPECT_FALSE(hovers);
+  AnswerTools("wait([0,0,0,0,0,2]", Value({0, 0, 0, 0, 0, 2}));
+  FinishScript();
+  ASSERT_TRUE(hovers);
+  EXPECT_FALSE(hovers->error);
 }
 
 TEST_F(PageInputTest, DoesNotWaitForeverForThePageToSayWhatItHas) {
@@ -2539,7 +2560,7 @@ TEST_F(PageInputTest, DoesNotWaitForeverForThePageToSayWhatItHas) {
   // The next ones do not wait for it again, until there is a late answer.
   SendAsAgent(TypeText{"def"});
   EXPECT_EQ(AcceptAll().size(), 2u);
-  StartWatching({0, 0, 0, 0, 2});
+  StartWatching({0, 0, 0, 0, 2, 0});
   SendAsAgent(TypeText{"ghi"});
   EXPECT_EQ(AcceptAll().size(), 3u);
   const auto pressed = Act(ElementAction::kPress);

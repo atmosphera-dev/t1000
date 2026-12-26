@@ -58,6 +58,9 @@ NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place);
 // Whether |action| on |place| is done so that the keys that come next go there.
 bool PreparesForKeys(const NodePlace& place, ElementAction action);
 
+// Whether it is done with the pointer and not by the engine.
+bool NeedsPointer(ElementAction action);
+
 // Whether keys go to |place|, or to something in it.
 bool HasFocus(const PageTree& tree, const NodePlace& place);
 

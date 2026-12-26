@@ -52,6 +52,8 @@ TEST(TabInputTest, MakesTheOtherGestures) {
   EXPECT_EQ(
       Made(TurnWheel{{1, 2}, 0, 100, "Shift"}),
       (Texts{"key down 16", "go to 1,2", "wheel 1,2 by 0,100", "key up 16"}));
+  EXPECT_EQ(Made(MoveAlong{{{1, 2}, {3, 4}}, "Shift"}),
+            (Texts{"key down 16", "go to 1,2", "go to 3,4", "key up 16"}));
   EXPECT_EQ(Made(TurnWheel{{1, 2}, 0, 100, "", true}),
             (Texts{"move 1,2", "wheel 1,2 by 0,100"}));
   EXPECT_EQ(Made(HoldButton{{1, 2}, MouseButton::kMiddle, true}),

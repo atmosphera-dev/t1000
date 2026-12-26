@@ -23,10 +23,10 @@ namespace t1000 {
 // input before the page does, and brings scripts and what is done to elements
 // to the page on ways of their own, where these can overtake keys and clicks.
 //
-// Listeners count the keys, buttons and texts that arrive. They are in a world
-// of their own, so the page cannot find them. They do not reach into frames of
-// another origin, and a page may keep an event from them; so whoever waits must
-// be ready to go on after a while.
+// Listeners count the keys, buttons, texts and steps that arrive. They are in a
+// world of their own, so the page cannot find them. They do not reach into
+// frames of another origin, and a page may keep an event from them; so whoever
+// waits must be ready to go on after a while.
 //
 // The other way round it is simpler: a script gets there after what was done to
 // an element before.
@@ -35,9 +35,10 @@ namespace t1000 {
 // run in tasks of their own.
 class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
  public:
-  // Down and up of keys, down and up of buttons, texts.
-  using Counts = std::array<int, 5>;
-  // What to count it as, or nothing: moves and the wheel are not waited for.
+  // Down and up of keys, down and up of buttons, texts, steps of the pointer.
+  using Counts = std::array<int, 6>;
+  // What to count it as, or nothing: a pointer that is put somewhere and the
+  // wheel are not waited for.
   static std::optional<size_t> KindOf(const Input& input);
 
   explicit InputArrivals(std::shared_ptr<ToolsChannel> channel);
@@ -89,6 +90,10 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   // Of those, what the engine accepted after the latest WhenThere().
   Counts since_{};
   bool is_missing_ = false;
+  // The pointer has moved, and no button came after that. A button gets there
+  // after all steps before it, so then nobody has to wait for these. That is
+  // good, since some may have gone to a frame where they are not seen.
+  bool ends_with_move_ = false;
   std::set<uint64_t> actions_;  // Those without a receipt.
   bool has_acted_ = false;      // Since the latest WhenActionsAreDone().
   using Wait = std::vector<std::function<void()>>;

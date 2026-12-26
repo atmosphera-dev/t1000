@@ -31,11 +31,45 @@ const draw = () => { ++frames; requestAnimationFrame(draw) };
 draw();
 </script>"""
 
+# "File" opens a list below it, and "Export" in that one beside it. Both close when the mouse is
+# in neither, so the way to "PDF" leads along "Export".
+MENU = """<!doctype html><title>menu</title><style>
+* { margin: 0 } html { background: rgb(1, 2, 3) } body { height: 800px }
+div { position: absolute; background: #ddd } .closed { display: none }
+#file { left: 100px; top: 0; width: 80px; height: 30px }
+#list { left: 100px; top: 30px; width: 200px; height: 30px }
+#more { left: 300px; top: 30px; width: 200px; height: 300px }
+#pdf { left: 0; top: 270px; width: 200px; height: 30px }
+</style><body><div id=file>File</div><div id=list class=closed>Export</div>
+<div id=more class=closed><div id=pdf>PDF</div></div><script>
+const show = (id, open) => document.getElementById(id).classList.toggle("closed", !open);
+let chosen = 0;
+pdf.onclick = () => ++chosen;
+addEventListener("mousemove", ({target}) => {
+  if (target === file) show("list", true);
+  else if (target === list) show("more", true);
+  else if (!more.contains(target)) { show("list", false); show("more", false) }
+});
+</script>"""
+
+# Draws where the mouse goes.
+CANVAS = """<!doctype html><title>canvas</title><style>* { margin: 0 }</style>
+<canvas id=paper width=800 height=600></canvas><script>
+const pen = paper.getContext("2d");
+let last;
+pen.lineWidth = 6;
+paper.onmousemove = ({clientX: x, clientY: y}) => {
+  if (last) { pen.beginPath(); pen.moveTo(...last); pen.lineTo(x, y); pen.stroke() }
+  last = [x, y];
+};
+const isDrawn = (x, y) => pen.getImageData(x, y, 1, 1).data[3] > 0;
+</script>"""
+
 
 class PointerTest(viewer_test.ViewerTestCase):
     def setUp(self):
         super().setUp()
-        self.server.pages["/boxes"] = BOXES
+        self.server.pages.update({"/boxes": BOXES, "/menu": MENU, "/canvas": CANVAS})
 
     def take(self, client, tab, kind):
         """What the page has logged of this kind since the last time, and forget all of it."""
@@ -127,6 +161,42 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.assertNotEqual(pauses(seed=8), (8, told))
         seed, told = pauses()
         self.assertEqual(pauses(seed=seed), (seed, told))
+        self.assert_stops(service)
+
+    def test_goes_along_a_path_in_a_menu(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/menu")
+        export, pdf = {"x": 280, "y": 45}, {"x": 400, "y": 315}
+
+        def chosen():
+            agent.call("page.click", tab=tab, **pdf)
+            return agent.call("page.run", tab=tab, script="chosen")["value"]
+
+        agent.call("page.move", tab=tab, path=[{"x": 140, "y": 15}, {"x": 140, "y": 45}])
+        self.assertIn("Export", agent.call("page.move", tab=tab, read=True, **export)["text"])
+        # Straight to it leads out of "Export" at its lower edge.
+        agent.call("page.move", tab=tab, x=140, y=45)
+        agent.call("page.move", tab=tab, **pdf)
+        self.assertEqual(chosen(), 0)
+        agent.call("page.move", tab=tab, path=[
+            {"x": 140, "y": 15}, {"x": 140, "y": 45}, export, {"x": 310, "y": 45}, pdf])
+        self.assertEqual(chosen(), 1)
+        self.assert_stops(service)
+
+    def test_draws_with_its_way(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/canvas")
+        corners = [(100, 100), (700, 100), (400, 500), (100, 100)]
+        agent.call("page.move", tab=tab, x=100, y=0)
+        agent.call("page.move", tab=tab, path=[{"x": x, "y": y} for x, y in corners])
+        points = [(a[0] + (b[0] - a[0]) * i // 50, a[1] + (b[1] - a[1]) * i // 50)
+                  for a, b in zip(corners, corners[1:]) for i in range(50)]
+        missing = agent.call("page.run", tab=tab, script=(
+            f"{[list(point) for point in points]}.filter(([x, y]) => !isDrawn(x, y))"))["value"]
+        self.assertEqual(missing, [])
+        self.assertFalse(agent.call("page.run", tab=tab, script="isDrawn(400, 250)")["value"])
         self.assert_stops(service)
 
     def test_drags_as_a_person_does(self):

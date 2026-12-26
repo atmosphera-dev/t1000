@@ -12,7 +12,7 @@ use support::{
     wait_for_video,
 };
 
-const TOOLS: [&str; 39] = [
+const TOOLS: [&str; 40] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -32,6 +32,7 @@ const TOOLS: [&str; 39] = [
     "page_act",
     "page_click",
     "page_drag",
+    "page_move",
     "page_press",
     "page_read",
     "page_run",

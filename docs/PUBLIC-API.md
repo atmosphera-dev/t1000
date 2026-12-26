@@ -204,6 +204,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
 | `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
+| `page.move` | `tab`, `x` and `y`, or `path` (a list of `x` and `y`), `held`?, `read`? | |
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
@@ -280,6 +281,9 @@ others when it goes up. How long exactly varies. The answer to a call that used 
 the lengths in `pauses_ms`. They come from the `seed` of the session: `session.open` tells it,
 and takes it. **To run a failed test again just as it was, open the session with the seed it
 had.**
+
+`page.move` only moves it, straight to a place or along a path: for maps, charts, drawings, and
+menus that close when the mouse leaves them on its way.
 
 `page.act` with `press` does not use the mouse.
 

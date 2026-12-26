@@ -268,7 +268,8 @@ OpenSessionError ChooseOpenError(const std::string& engine_reason,
 // Whether |motion| sends something whose arrival in the page counts.
 bool IsWaitedFor(const Motion& motion) {
   const std::optional<Input> input = InputIn(motion);
-  return std::holds_alternative<MouseStroke>(motion) ||
+  return std::holds_alternative<GoTo>(motion) ||
+         std::holds_alternative<MouseStroke>(motion) ||
          (input && InputArrivals::KindOf(*input));
 }
 
@@ -1030,6 +1031,9 @@ class SessionManager::State final : public SessionActions,
     QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
       std::vector<InputStep> steps =
           StepsFor(session.handle, tab.view, operation);
+      if (IsInputOfAgent(caller) && NeedsPointer(operation.action)) {
+        steps.insert(steps.begin(), UntilWatched(session.handle, tab.view));
+      }
       steps.insert(steps.begin(), UntilInputIsThere(session.handle, tab.view));
       return steps;
     });

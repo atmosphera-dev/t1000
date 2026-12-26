@@ -149,6 +149,11 @@ bool PreparesForKeys(const NodePlace& place, ElementAction action) {
           Has(place.node->states, "editable"));
 }
 
+bool NeedsPointer(ElementAction action) {
+  return action == ElementAction::kHover ||
+         action == ElementAction::kDoubleClick;
+}
+
 bool HasFocus(const PageTree& tree, const NodePlace& place) {
   NodePlace focused = tree.Focused();
   while (focused && focused.node != place.node) {

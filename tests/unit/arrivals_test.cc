@@ -27,6 +27,13 @@ PointerInput Pointer(PointerInput::Kind kind) {
   return pointer;
 }
 
+// On the pointer's way.
+PointerInput Step() {
+  PointerInput step;
+  step.step = 1;
+  return step;
+}
+
 class InputArrivalsTest : public testing::Test {
  protected:
   // The latest command that nobody has answered, without its number.
@@ -67,7 +74,7 @@ class InputArrivalsTest : public testing::Test {
     ASSERT_TRUE(Watch(1));
     Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
     Answer({{"executionContextId", 5}});
-    AnswerCounts({0, 0, 0, 0, 0});
+    AnswerCounts({0, 0, 0, 0, 0, 0});
     ASSERT_EQ(log_, Strings{"ready"});
     log_.clear();
   }
@@ -100,6 +107,7 @@ TEST_F(InputArrivalsTest, CountsKeysButtonsAndTexts) {
   EXPECT_EQ(InputArrivals::KindOf(Pointer(Button::kDown)), 2u);
   EXPECT_EQ(InputArrivals::KindOf(Pointer(Button::kUp)), 3u);
   EXPECT_EQ(InputArrivals::KindOf(Pointer(Button::kMove)), std::nullopt);
+  EXPECT_EQ(InputArrivals::KindOf(Step()), 5u);
   EXPECT_EQ(InputArrivals::KindOf(TextInput{"a"}), 4u);
   EXPECT_EQ(InputArrivals::KindOf(WheelInput()), std::nullopt);
   EXPECT_EQ(InputArrivals::KindOf(ElementInput()), std::nullopt);
@@ -120,7 +128,7 @@ TEST_F(InputArrivalsTest, PutsItsListenersInAWorldOfTheirOwn) {
   EXPECT_EQ(Method(), "Runtime.evaluate");
   EXPECT_EQ(Asked()["params"]["contextId"], 5);
   EXPECT_TRUE(log_.empty());
-  AnswerCounts({0, 0, 0, 0, 0});
+  AnswerCounts({0, 0, 0, 0, 0, 0});
   EXPECT_EQ(log_, (Strings{"ready", "ready"}));
   EXPECT_FALSE(Watch(1));
   // The frame stays, but its page needs a new world.
@@ -138,12 +146,30 @@ TEST_F(InputArrivalsTest, WaitsForWhatTheEngineAccepted) {
   arrivals_->Sent(5, 1, TextInput{"b"});
   arrivals_->Receipt(5, false);
   ASSERT_TRUE(WhenThere());
-  EXPECT_EQ(Expected(), "[1,1,0,0,1]");
+  EXPECT_EQ(Expected(), "[1,1,0,0,1,0]");
   ASSERT_TRUE(WhenThere("also there"));
   EXPECT_TRUE(log_.empty());
-  AnswerCounts({1, 1, 0, 0, 1});
+  AnswerCounts({1, 1, 0, 0, 1, 0});
   EXPECT_EQ(log_, (Strings{"there", "also there"}));
   EXPECT_FALSE(WhenThere());
+}
+
+TEST_F(InputArrivalsTest, AMoveIsWaitedForUnlessAButtonComesAfterIt) {
+  Start();
+  Send(1, Step());
+  Send(2, Step());
+  ASSERT_TRUE(WhenThere());
+  EXPECT_EQ(Expected(), "[0,0,0,0,0,2]");
+  AnswerCounts({0, 0, 0, 0, 0, 2});
+  Send(3, Step());
+  Send(4, Pointer(PointerInput::Kind::kDown));
+  ASSERT_TRUE(WhenThere());
+  EXPECT_EQ(Expected(), "[0,0,1,0,0,0]");
+  // The step went to a frame that is not seen.
+  AnswerCounts({0, 0, 1, 0, 0, 2});
+  Send(5, Step());
+  ASSERT_TRUE(WhenThere());
+  EXPECT_EQ(Expected(), "[0,0,1,0,0,3]");
 }
 
 TEST_F(InputArrivalsTest, GoesOnFromWhatThePageHasGot) {
@@ -152,10 +178,10 @@ TEST_F(InputArrivalsTest, GoesOnFromWhatThePageHasGot) {
   ASSERT_TRUE(WhenThere());
   Send(2, TextInput{"b"});
   // The first one never came, and a person has pressed a key.
-  AnswerCounts({1, 1, 0, 0, 0});
+  AnswerCounts({1, 1, 0, 0, 0, 0});
   EXPECT_EQ(log_, Strings{"there"});
   ASSERT_TRUE(WhenThere());
-  EXPECT_EQ(Expected(), "[1,1,0,0,1]");
+  EXPECT_EQ(Expected(), "[1,1,0,0,1,0]");
 }
 
 TEST_F(InputArrivalsTest, IsOfNoUseWhereItCannotLookInto) {
@@ -188,11 +214,11 @@ TEST_F(InputArrivalsTest, ALateAnswerIsStillGood) {
   EXPECT_FALSE(WhenThere());
   Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
   Answer({{"executionContextId", 5}});
-  AnswerCounts({0, 0, 0, 0, 1});
+  AnswerCounts({0, 0, 0, 0, 1, 0});
   EXPECT_TRUE(log_.empty());
   Send(2, TextInput{"b"});
   ASSERT_TRUE(WhenThere());
-  EXPECT_EQ(Expected(), "[0,0,0,0,2]");
+  EXPECT_EQ(Expected(), "[0,0,0,0,2,0]");
 }
 
 TEST_F(InputArrivalsTest, ForgetsWhatWasForAnotherPage) {
@@ -200,7 +226,7 @@ TEST_F(InputArrivalsTest, ForgetsWhatWasForAnotherPage) {
   Send(1, TextInput{"a"});
   Send(2, TextInput{"a"}, /*document=*/2);
   ASSERT_TRUE(WhenThere());
-  EXPECT_EQ(Expected(), "[0,0,0,0,1]");
+  EXPECT_EQ(Expected(), "[0,0,0,0,1,0]");
   Refuse();  // It is gone.
   EXPECT_EQ(log_, Strings{"there"});
   log_.clear();
@@ -208,7 +234,7 @@ TEST_F(InputArrivalsTest, ForgetsWhatWasForAnotherPage) {
   ASSERT_TRUE(Watch(2));
   EXPECT_FALSE(WhenThere());
   Answer({{"executionContextId", 6}});
-  AnswerCounts({0, 0, 0, 0, 0});
+  AnswerCounts({0, 0, 0, 0, 0, 0});
   EXPECT_FALSE(WhenThere());
 }
 
@@ -243,8 +269,8 @@ TEST_F(InputArrivalsTest, ThePageHasDealtWithItAfterItHasArrived) {
   Send(1, TextInput{"a"});
   Send(2, ElementInput());
   when_dealt_with();
-  EXPECT_EQ(Expected(), "[0,0,0,0,1]");
-  AnswerCounts({0, 0, 0, 0, 1});
+  EXPECT_EQ(Expected(), "[0,0,0,0,1,0]");
+  AnswerCounts({0, 0, 0, 0, 1, 0});
   EXPECT_TRUE(log_.empty());
   EXPECT_EQ(Asked()["params"]["expression"], "0");
   Refuse();

@@ -9,17 +9,21 @@ namespace {
 
 constexpr const char* kWorld = "t1000";
 
-// How long an event may take, in milliseconds. The page's own time: it does not
-// run while the page is busy.
+// How long an event may take after the one before, in milliseconds. The page's
+// own time: it does not run while the page is busy.
 constexpr int kLongestWay = 300;
+
+// Its place in InputArrivals::Counts.
+constexpr size_t kSteps = 5;
 
 // Puts the listeners there, unless they are already. The numbers are those of
 // InputArrivals::Counts.
 constexpr const char* kInstall = R"js((() => {
   if (globalThis.t1000Input) return t1000Input.seen;
-  const kinds = ['keydown', 'keyup', 'pointerdown', 'pointerup'];
+  const kinds = ['keydown', 'keyup', 'pointerdown', 'pointerup', '',
+                 'pointermove'];
   const text = 4;
-  const seen = [0, 0, 0, 0, 0];
+  const seen = [0, 0, 0, 0, 0, 0];
   const waiting = new Set();
   let typed = null;  // What the key that is down is about to put in.
   const count = kind => {
@@ -34,7 +38,7 @@ constexpr const char* kInstall = R"js((() => {
       if (event.data !== null && event.data !== typed) count(text);
       typed = null;
     } else {
-      typed = null;
+      if (event.type !== 'pointermove') typed = null;
       count(kinds.indexOf(event.type));
     }
   };
@@ -50,7 +54,7 @@ constexpr const char* kInstall = R"js((() => {
     if (!page || known.has(page)) return;
     known.add(page);
     for (const type of [...kinds, 'keypress', 'beforeinput']) {
-      page.defaultView.addEventListener(type, hear, true);
+      if (type) page.defaultView.addEventListener(type, hear, true);
     }
     page.addEventListener('load', event => watch(inside(event.target)), true);
     for (const frame of page.querySelectorAll('iframe, frame, object')) {
@@ -70,17 +74,21 @@ constexpr const char* kInstall = R"js((() => {
     return true;
   };
   const wait = (expected, limit) => new Promise(done => {
+    let timer = 0;
     const end = () => {
+      clearTimeout(timer);
       waiting.delete(check);
       done(seen);
     };
     const check = () => {
+      // As long as something comes, there may be more.
+      clearTimeout(timer);
+      timer = setTimeout(end, limit);
       const missing = expected.map((count, kind) => seen[kind] < count);
-      const isButton = missing[2] || missing[3];
-      if (!missing.includes(true) || (!isButton && isAway())) end();
+      const isMouse = missing[2] || missing[3] || missing[5];
+      if (!missing.includes(true) || (!isMouse && isAway())) end();
     };
     waiting.add(check);
-    setTimeout(end, limit);
     check();
   });
   globalThis.t1000Input = {seen, wait};
@@ -141,7 +149,8 @@ std::optional<size_t> InputArrivals::KindOf(const Input& input) {
       case PointerInput::Kind::kUp:
         return 3;
       case PointerInput::Kind::kMove:
-        return std::nullopt;
+        return pointer->step != 0 ? std::optional<size_t>(kSteps)
+                                  : std::nullopt;
     }
   }
   return std::holds_alternative<TextInput>(input) ? std::optional<size_t>(4)
@@ -259,6 +268,7 @@ void InputArrivals::Receipt(uint64_t number, bool accepted) {
     ++expected_[sent.mapped()];
     ++since_[sent.mapped()];
     is_missing_ = true;
+    ends_with_move_ = sent.mapped() == kSteps;
   }
 }
 
@@ -311,7 +321,11 @@ bool InputArrivals::WhenThere(std::function<void()> done) {
   since_ = {};
   is_missing_ = false;
   latest_wait_ = std::make_shared<Wait>(1, std::move(done));
-  const std::string script = "t1000Input.wait(" + Json(expected_).dump() + "," +
+  Counts expected = expected_;
+  if (!ends_with_move_) {
+    expected[kSteps] = 0;
+  }
+  const std::string script = "t1000Input.wait(" + Json(expected).dump() + "," +
                              std::to_string(kLongestWay) + ")";
   channel_->Call("Runtime.evaluate", Script(script, context_),
                  [weak = weak_from_this(), round = round_,

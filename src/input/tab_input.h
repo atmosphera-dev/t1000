@@ -28,6 +28,12 @@ struct PointAt {
   ViewPoint point;
 };
 
+// Passes these places one after the other.
+struct MoveAlong {
+  std::vector<ViewPoint> path;
+  std::string held{};
+};
+
 struct DragFromTo {
   ViewPoint from;
   ViewPoint to;
@@ -72,6 +78,7 @@ struct TypeText {
 
 using TabInput = std::variant<ClickAt,
                               PointAt,
+                              MoveAlong,
                               DragFromTo,
                               TurnWheel,
                               PressKeys,

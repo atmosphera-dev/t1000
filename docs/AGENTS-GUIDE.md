@@ -91,7 +91,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
 | `page_act` | Uses an element: press, set-value, select-text, expand, hover and more |
-| `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
+| `page_click`, `page_move`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
@@ -144,7 +144,8 @@ first, with `tab_reload`. A script that was left in a page **before** the blindf
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 
-The mouse moves to where it clicks, and the page sees its whole way. A click takes a moment,
+The mouse moves to where it clicks, and the page sees its whole way. `page_move` only moves it.
+With a `path` it goes around what a straight line would touch, like the edge of a menu. A click takes a moment,
 which varies a little from one to the next. Note the `seed` that `session_open` tells: with it,
 another session does all of that just the same.
 

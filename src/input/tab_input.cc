@@ -61,6 +61,18 @@ Made Make(const PointAt& point) {
   return Motions{MoveTo(point.point)};
 }
 
+Made Make(const MoveAlong& move) {
+  if (move.path.empty()) {
+    return Bad("the path has no points");
+  }
+  Motions motions;
+  motions.reserve(move.path.size());
+  for (const ViewPoint& point : move.path) {
+    motions.emplace_back(GoTo{point});
+  }
+  return WhileHolding(move.held, std::move(motions));
+}
+
 Made Make(const DragFromTo& drag) {
   return WhileHolding(drag.held, MakeDrag(drag.from, drag.to, drag.button));
 }

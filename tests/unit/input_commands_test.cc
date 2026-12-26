@@ -182,6 +182,32 @@ TEST_F(InputCommandsTest, UsesTheMouseAndTheKeyboard) {
   EXPECT_EQ(wrong.code(), "bad-input");
 }
 
+TEST_F(InputCommandsTest, MovesTheMouse) {
+  const CallAnswer move = Do("page.move", {{"x", 5}, {"y", 6}});
+  EXPECT_EQ(Sent(), Lines{"move 5,6"});
+  EXPECT_EQ(move.code(), "");
+  const Json first = {{"x", 50}, {"y", 6}};
+  const Json second = {{"x", 50}, {"y", 90}};
+  const Json path = Json::array({first, second});
+  Do("page.move", {{"path", path}});
+  // The steps on the way are left out here, so also the first end.
+  EXPECT_EQ(Sent(), Lines{"move 50,90"});
+  size_t passed = 0;
+  for (const auto& sent : engine->sessions[0]->inputs) {
+    passed += Describe(sent.input) == "move 50,6";
+  }
+  EXPECT_EQ(passed, 1u);
+  for (const Json& wrong :
+       {Json::object(), Json{{"x", 1}}, Json{{"y", 1}},
+        Json{{"path", Json::array()}}, Json{{"x", 1}, {"path", path}},
+        Json{{"x", 1}, {"y", 1}, {"path", path}}}) {
+    EXPECT_EQ(Do("page.move", wrong).code(), "bad-parameters") << wrong;
+  }
+  const CallAnswer held = Do("page.move", {{"x", 1}, {"y", 1}, {"held", "a"}});
+  EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(held.code(), "bad-input");
+}
+
 TEST_F(InputCommandsTest, ScrollsThePageOrABox) {
   Do("page.scroll", {{"down", 300}});
   EXPECT_EQ(Sent().back(), "wheel 640,400 by 0,300");

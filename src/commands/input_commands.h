@@ -9,9 +9,9 @@
 
 namespace t1000 {
 
-// Adds "page.act", "page.click", "page.type", "page.press", "page.scroll" and
-// "page.drag". What a person does with them goes into the journal, so that an
-// agent can learn from it.
+// Adds "page.act", "page.click", "page.move", "page.type", "page.press",
+// "page.scroll" and "page.drag". What a person does with them goes into the
+// journal, so that an agent can learn from it.
 void RegisterInputCommands(CommandRegistry& registry,
                            const SessionServices& services);
 
