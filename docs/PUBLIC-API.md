@@ -197,7 +197,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
-| `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything |
+| `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |

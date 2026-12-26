@@ -323,7 +323,8 @@ CommandDefinition PressCommand(const SessionServices& services) {
       "Presses a key or a combination, like \"Enter\", \"Tab\", \"Escape\", "
       "\"ArrowDown\" or \"Control+a\". It goes to the element that has the "
       "focus. For \"Control+c\" and \"Control+x\" the result says as "
-      "\"copied\" whether the page copied anything; clipboard.read returns it.",
+      "\"copied\" whether the page copied anything; clipboard.read returns it. "
+      "Under a blindfold \"copied\" is left out.",
       services,
       {{"keys", TextProperty("The key, with those held for it in front: "
                              "\"Control+Shift+ArrowLeft\".")}},

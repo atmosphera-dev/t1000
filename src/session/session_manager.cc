@@ -875,7 +875,7 @@ class SessionManager::State final : public SessionActions,
   InputStep UntilKeysGoThere(const std::string& session,
                              EngineViewId view,
                              const ElementOperation& operation) {
-    constexpr TaskQueue::Duration kLongest = std::chrono::seconds(1);
+    static constexpr TaskQueue::Duration kLongest = std::chrono::seconds(1);
     const auto waited = std::make_shared<bool>(false);
     return [this, session, view, ref = operation.ref, action = operation.action,
             waited]() -> StepResult {
