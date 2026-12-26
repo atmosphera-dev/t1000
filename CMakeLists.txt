@@ -131,6 +131,7 @@ add_library(t1000_core STATIC
   src/input/gestures.cc
   src/input/input_queue.cc
   src/input/keys.cc
+  src/input/pointer.cc
   src/input/tab_input.cc
   src/input/web_key.cc
   src/page/actions.cc

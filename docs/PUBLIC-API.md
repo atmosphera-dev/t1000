@@ -186,7 +186,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protected`, and if that is `false`, `why_unprotected` |
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected` |
 | `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
@@ -264,6 +264,22 @@ The descriptions in `command.list` say more about each command.
 
 All programs of a user see and use the same sessions. Close those you open: they do
 not end with your connection.
+
+## The mouse
+
+A session has one mouse pointer. People and agents share it, and it goes along from tab to
+tab, also through a blindfold. It moves from where it was to the new place in steps of about
+10 pixels, and the page sees all of them: what opens when the mouse passes by, opens. The
+first time it comes in at the edge that is nearest. A click across a whole tab takes about 70
+milliseconds more than one on the spot.
+
+A button stays down for 40 to 90 milliseconds, because some pages act when it goes down and
+others when it goes up. How long exactly varies. The answer to a call that used the mouse has
+the lengths in `pauses_ms`. They come from the `seed` of the session: `session.open` tells it,
+and takes it. **To run a failed test again just as it was, open the session with the seed it
+had.**
+
+`page.act` with `press` does not use the mouse.
 
 ## Help and the blindfold
 

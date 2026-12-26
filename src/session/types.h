@@ -49,6 +49,9 @@ struct SessionOptions {
   // Run even without Alloy's write protection. It is then off everywhere, also
   // where it would work.
   bool allow_unprotected = false;
+  // What varies a little in how the mouse is used comes from it, so that a test
+  // can be run again just the same. 0: any.
+  uint64_t seed = 0;
 };
 
 enum class OpenSessionError {
@@ -65,6 +68,7 @@ enum class OpenSessionError {
 struct OpenSessionResult {
   std::optional<OpenSessionError> error;
   std::string session;
+  uint64_t seed = 0;  // The one that it uses.
   // Empty if the session ended before the engine reported it.
   ProtectionReached protection;
   std::string engine_reason;  // The engine's word for a failure, if any.

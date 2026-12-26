@@ -2401,18 +2401,26 @@ class PageInputTest : public PageReadingTest {
     });
   }
 
-  // Accepts everything until nothing more is sent. All that was sent, without
-  // the focus for the view.
+  // Accepts everything until nothing more is sent, also after a rest. All that
+  // was sent, without the focus for the view and the steps on the pointer's
+  // way.
   std::vector<std::string> AcceptAll() {
     size_t count;
     do {
       count = fake(0).inputs.size();
       Reply();
+      if (fake(0).inputs.size() == count && count > 0 &&
+          std::holds_alternative<PointerInput>(fake(0).inputs.back().input)) {
+        Pass(std::chrono::milliseconds(90));
+      }
     } while (fake(0).inputs.size() > count);
     std::vector<std::string> sent;
-    for (const auto& input : fake(0).inputs) {
-      if (!std::holds_alternative<FocusInput>(input.input)) {
-        sent.push_back(t1000::Describe(input.input));
+    const auto& inputs = fake(0).inputs;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      const bool goes_on = i + 1 < inputs.size() &&
+                           IsOnTheWay(inputs[i].input, inputs[i + 1].input);
+      if (!goes_on && !std::holds_alternative<FocusInput>(inputs[i].input)) {
+        sent.push_back(t1000::Describe(inputs[i].input));
       }
     }
     return sent;
@@ -2835,7 +2843,7 @@ TEST_F(PageInputTest, ScrollsToWhereItPoints) {
   EXPECT_FALSE(answer->error);
 
   const auto twice = Act(ElementAction::kDoubleClick, "e2");
-  EXPECT_EQ(AcceptAll().size(), 9u);
+  EXPECT_EQ(AcceptAll().size(), 8u) << "it is there already";
   EXPECT_FALSE(twice->error);
   EXPECT_EQ(t1000::Describe(fake(0).inputs.back().input), "up 10,470 left x2");
 }

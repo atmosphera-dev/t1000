@@ -32,6 +32,10 @@ struct PointerInput {
   MouseButton button = MouseButton::kLeft;  // Not for a move.
   int clicks = 1;     // 2 for the second click of a double-click.
   uint32_t held = 0;  // With the button itself when it goes down.
+  // For a step on the pointer's way: 1 and 2 by turns. Browsers join all moves
+  // that are alike and come before the page draws again, so that it sees only
+  // the last. It sees each of these.
+  int step = 0;
 };
 
 struct WheelInput {

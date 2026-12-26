@@ -102,6 +102,19 @@ CommandDone WithMore(const CommandDone& reply, const Json& more) {
   };
 }
 
+// How long the hand rested each time, so that one can see what a run did.
+Json PausesOf(const InputResult& result) {
+  if (result.rests.empty()) {
+    return Json::object();
+  }
+  Json pauses = Json::array();
+  for (const TaskQueue::Duration rest : result.rests) {
+    pauses.push_back(
+        std::chrono::duration_cast<std::chrono::milliseconds>(rest).count());
+  }
+  return {{"pauses_ms", std::move(pauses)}};
+}
+
 void ReplyToInput(const SessionServices& services,
                   const CommandCall& call,
                   const CommandDone& reply) {
@@ -144,12 +157,13 @@ CommandDefinition InputCommand(const char* name,
                                     {EventName(call.command),
                                      call.parameters["tab"], DetailsOf(call)});
            }
+           const CommandDone answer = WithMore(reply, PausesOf(result));
            if (!look) {
-             return ReplyToInput(services, call, reply);
+             return ReplyToInput(services, call, answer);
            }
            look(services, call, before,
-                [services, call, reply](const Json& more) {
-                  ReplyToInput(services, call, WithMore(reply, more));
+                [services, call, answer](const Json& more) {
+                  ReplyToInput(services, call, WithMore(answer, more));
                 });
          });
   };

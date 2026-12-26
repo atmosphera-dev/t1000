@@ -139,6 +139,8 @@ TEST_F(SessionCommandsTest, HasTheButtonsBesideTheAddressBar) {
 
 TEST_F(SessionCommandsTest, SaysInOneWordWhetherASessionIsProtected) {
   const std::string session = OpenSession();
+  EXPECT_GT(opened_["seed"], 0);
+  opened_.erase("seed");
   EXPECT_EQ(opened_, Json({{"session", session}, {"protected", true}}));
   Call("session.open");  // This one is still starting.
   const Json list = Call("session.list").value()["sessions"];

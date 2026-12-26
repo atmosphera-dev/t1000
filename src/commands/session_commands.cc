@@ -107,6 +107,11 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
       "Returns its handle and whether it is protected, that is, kept from "
       "writing to the files of this machine. Open a tab in it "
       "with tab.open, and close it with session.close when you are done.";
+  Json seed = NumberProperty(
+      "To run a test again just as it was: the seed that session.open told "
+      "then. How long the mouse button stays down varies a little, and the "
+      "seed decides how.");
+  seed["minimum"] = 1;
   command.schema = ObjectSchema(
       {{"storage",
         {{"type", "string"},
@@ -121,7 +126,8 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
         {{"type", "boolean"},
          {"description",
           "Run without write protection, also where it would work. Only for "
-          "machines that cannot provide it."}}}});
+          "machines that cannot provide it."}}},
+       {"seed", std::move(seed)}});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
     SessionOptions options;
@@ -131,6 +137,7 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
     options.name = call.parameters.value("name", "");
     options.allow_unprotected =
         call.parameters.value("allow_unprotected", false);
+    options.seed = call.parameters.value("seed", uint64_t{0});
     manager->OpenSession(options,
                          Answer(std::move(reply), DescribeOpenedSession));
   };
@@ -476,7 +483,8 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
   if (opened.error) {
     return DescribeOpenError(opened);
   }
-  CommandResult result = Succeeded({{"session", opened.session}});
+  CommandResult result =
+      Succeeded({{"session", opened.session}, {"seed", opened.seed}});
   // One that has opened without protection was allowed to.
   AddWhetherProtected(opened.protection, true, result.value);
   return result;

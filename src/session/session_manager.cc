@@ -121,6 +121,7 @@ struct Trouble {
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
+  ViewSize size;  // What the page has, or gets first.
   std::shared_ptr<TabFeed> feed;
   LifeState state = LifeState::kStarting;
   bool was_open = false;
@@ -248,6 +249,13 @@ OpenSessionError ChooseOpenError(const std::string& engine_reason,
                                          : OpenSessionError::kFailed;
 }
 
+// Whether |motion| sends something whose arrival in the page counts.
+bool IsWaitedFor(const Motion& motion) {
+  const std::optional<Input> input = InputIn(motion);
+  return std::holds_alternative<MouseStroke>(motion) ||
+         (input && InputArrivals::KindOf(*input));
+}
+
 // Whether the browser may have made the address |real| of what was |asked| for
 // without going anywhere else.
 bool IsSameAddress(const std::string& asked, const std::string& real) {
@@ -328,13 +336,17 @@ class SessionManager::State final : public SessionActions,
     session.handle = handle;
     session.number = NewId();
     session.options = options;
+    if (options.seed == 0) {
+      session.options.seed = NewSeed();
+    }
     session.opened = std::move(done);
     session.engine = std::move(engine);
     session.events = std::move(events);
     session.files = MakeFiles(handle);
     session.engine->HandlePageRequests(session.files);
     session.input = std::make_shared<InputQueue>(
-        core_, std::make_unique<InputHost>(*this, handle), options_.page_limit);
+        core_, std::make_unique<InputHost>(*this, handle), options_.page_limit,
+        session.options.seed);
     session.last_use = core_->Now();
     StartIdleTimer(session, options_.idle_timeout);
   }
@@ -376,7 +388,7 @@ class SessionManager::State final : public SessionActions,
       return RefuseTab(OpenTabError::kBadSize, std::move(done));
     }
     session->last_use = core_->Now();
-    StartTab(*session, OpenTabError::kFailed, std::move(done), Popup(),
+    StartTab(*session, OpenTabError::kFailed, std::move(done), Popup(), size,
              [&](EngineViewId view, std::shared_ptr<TabFeed> feed) {
                return session->engine->CreateView(view, size, std::move(feed));
              });
@@ -400,7 +412,7 @@ class SessionManager::State final : public SessionActions,
     session.last_use = core_->Now();
     const Popup offered = session.popups.at(popup);
     ForgetPopup(session, popup);
-    StartTab(session, OpenTabError::kClosed, std::move(done), offered,
+    StartTab(session, OpenTabError::kClosed, std::move(done), offered, size,
              [&, id = popup](EngineViewId view, std::shared_ptr<TabFeed> feed) {
                return session.engine->AcceptPopup(id, view, size,
                                                   std::move(feed));
@@ -913,14 +925,14 @@ class SessionManager::State final : public SessionActions,
                    const std::string& caller,
                    const TabInput& input,
                    const InputDone& done) override {
-    const auto made = MakeInputs(input);
+    const auto made = MakeMotions(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
     const InputDone told = OnceDealtWith(handle, caller, done);
     QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
-      const auto& inputs = std::get<std::vector<Input>>(made);
-      auto steps = MakeSteps(inputs);
+      const auto& motions = std::get<Motions>(made);
+      auto steps = session.input->StepsFor(tab.view, motions);
       for (InputStep& step : steps) {
         if (only_if.check) {
           step = OnlyWhile(only_if.check, std::move(step));
@@ -931,7 +943,7 @@ class SessionManager::State final : public SessionActions,
         }
       }
       if (IsInputOfAgent(caller) &&
-          std::any_of(inputs.begin(), inputs.end(), InputArrivals::KindOf)) {
+          std::any_of(motions.begin(), motions.end(), IsWaitedFor)) {
         steps.insert(steps.begin(),
                      {UntilActionsAreDone(session.handle, tab.view),
                       UntilWatched(session.handle, tab.view)});
@@ -1346,6 +1358,9 @@ class SessionManager::State final : public SessionActions,
     uint64_t GeometryOf(EngineViewId view) override {
       return session().tabs.at(view).geometry;
     }
+    ViewSize SizeOf(EngineViewId view) override {
+      return session().tabs.at(view).size;
+    }
     void AskForPicture(EngineViewId view, uint64_t document) override {
       session().tabs.at(view).feed->WhenPicture(
           {document, false},
@@ -1667,13 +1682,12 @@ class SessionManager::State final : public SessionActions,
           *point = *now;
           return NothingToDo();
         }));
-    const int clicks = operation.action == ElementAction::kHover ? 0 : 2;
-    const size_t count = MakeClick({}, MouseButton::kLeft, clicks).size();
-    for (size_t i = 0; i < count; ++i) {
-      steps.push_back([point, clicks, i]() -> StepResult {
-        return SendIt{MakeClick(*point, MouseButton::kLeft, clicks)[i]};
-      });
-    }
+    Motions motions = MakeClick(
+        MouseButton::kLeft, operation.action == ElementAction::kHover ? 0 : 2);
+    motions.insert(motions.begin(), GoTo{{}, 1, point});
+    std::vector<InputStep> mouse =
+        sessions_.at(session).input->StepsFor(view, motions);
+    std::move(mouse.begin(), mouse.end(), std::back_inserter(steps));
     return steps;
   }
 
@@ -2036,6 +2050,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   void TabResized(Tab& tab, const ViewSize& size) {
+    tab.size = size;
     for (const auto& [wanted, done] : std::exchange(tab.resizes, {})) {
       ResizeTabResult result;
       if (!SameSize(wanted, size)) {
@@ -2091,6 +2106,7 @@ class SessionManager::State final : public SessionActions,
                 OpenTabError error,
                 OpenTabDone done,
                 const Popup& popup,
+                const ViewSize& size,
                 const Create& create) {
     const EngineViewId view = ++session.last_view;
     const std::string handle = NewTabHandle();
@@ -2103,6 +2119,7 @@ class SessionManager::State final : public SessionActions,
     tab.view = view;
     tab.family = popup.family == 0 ? view : popup.family;
     tab.feed = std::move(feed);
+    tab.size = size;
     tab.opened = std::move(done);
     tab.asked_url = popup.url;
     tab.asked_url_period = popup.period;
@@ -3056,6 +3073,7 @@ class SessionManager::State final : public SessionActions,
     OpenSessionResult result;
     result.error = error;
     result.session = session.handle;
+    result.seed = session.options.seed;
     result.protection = session.protection;
     result.engine_reason = engine_reason;
     Report(std::exchange(session.opened, nullptr), std::move(result));

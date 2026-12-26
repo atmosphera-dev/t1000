@@ -22,6 +22,9 @@ std::string NewSessionHandle();
 std::string NewTabHandle();
 std::string NewPopupHandle();
 
+// For SessionOptions. Short enough to write down, and never 0.
+uint64_t NewSeed();
+
 }  // namespace t1000
 
 #endif  // T1000_SESSION_IDS_H_

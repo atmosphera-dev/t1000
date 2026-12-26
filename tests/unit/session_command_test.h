@@ -202,11 +202,17 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   }
 
   // The engine accepts all input until no more comes.
+  // Lets the hand rest where it does.
   void AcceptInput(EngineViewId view = 1) {
     auto& inputs = engine->sessions.at(0)->inputs;
     while (accepted_ < inputs.size()) {
+      const Input input = inputs[accepted_].input;
       Engine().OnInputDone(view, ++accepted_, "accepted");
       Run();
+      if (accepted_ == inputs.size() &&
+          std::holds_alternative<PointerInput>(input)) {
+        Pass(std::chrono::milliseconds(90));  // The longest rest.
+      }
     }
   }
 

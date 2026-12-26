@@ -146,6 +146,10 @@ it does not. A script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 
+The mouse moves to where it clicks, and the page sees its whole way. A click takes a moment,
+which varies a little from one to the next. Note the `seed` that `session_open` tells: with it,
+another session does all of that just the same.
+
 ## Dialogs of a page
 
 Nobody can answer a page's `alert`, `confirm` or `prompt` yet: the browser closes

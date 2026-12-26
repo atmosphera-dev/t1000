@@ -95,9 +95,10 @@ async fn an_agent_opens_a_page() {
     assert_eq!(list["sessions"][0]["protected"], true);
     let opened = agent.result("session_open", json!({})).await;
     let other = json!({"session": opened["session"]});
+    assert!(opened["seed"].as_u64() > Some(0));
     assert_eq!(
         opened,
-        json!({"session": opened["session"], "protected": true})
+        json!({"session": opened["session"], "seed": opened["seed"], "protected": true})
     );
     agent.result("session_close", other).await;
 

@@ -23,6 +23,7 @@ struct ClickAt {
   std::string held{};
 };
 
+// Goes there at once: a person's pointer, whose way has been passed on already.
 struct PointAt {
   ViewPoint point;
 };
@@ -39,6 +40,7 @@ struct TurnWheel {
   int right = 0;  // In CSS pixels; see WheelInput.
   int down = 0;
   std::string held{};
+  bool is_there = false;  // The pointer, as for PointAt.
 };
 
 // See ParseKeys().
@@ -83,8 +85,8 @@ inline constexpr size_t kMaxInputText = 1 << 20;
 // Whether it can go into a page: not too long, and UTF-8.
 bool IsInputText(const std::string& text);
 
-// What to send, or kBadInput.
-std::variant<std::vector<Input>, InputResult> MakeInputs(const TabInput& input);
+// What the hands do, or kBadInput.
+std::variant<Motions, InputResult> MakeMotions(const TabInput& input);
 
 }  // namespace t1000
 
