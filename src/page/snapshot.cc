@@ -207,9 +207,17 @@ bool HasValue(RoleKind kind) {
          kind == RoleKind::kGauge;
 }
 
-bool IsControl(RoleKind kind) {
-  return kind == RoleKind::kControl || kind == RoleKind::kField ||
-         kind == RoleKind::kChoice;
+// Its name or value has no place on a line of a page.
+bool IsTooLong(const Item& item) {
+  const auto is_longer = [](const std::string& text, size_t limit) {
+    return FirstCharacters(text, limit).size() < text.size();
+  };
+  return is_longer(item.name, kLongName) ||
+         (item.value && is_longer(*item.value, kLongValue));
+}
+
+bool NeedsRef(const Item& item) {
+  return item.wants_ref || (!item.is_text && IsTooLong(item));
 }
 
 // Builds the lines of a page, from the inside out.
@@ -577,15 +585,17 @@ class Writer {
     const size_t size = CountCharacters(line) + 1;  // With its end.
     if (written_ + size > options_.max_characters) {
       ++lines_cut_;
+      constexpr std::string_view kCut = "...\n";
       const size_t room = options_.max_characters - written_;
-      if (item.is_text && room > line.find("text: ") + 6) {
-        text_ += std::string(FirstCharacters(line, room)) + "...\n";
+      if (item.is_text && room > line.find("text: ") + 6 + kCut.size()) {
+        text_ += FirstCharacters(line, room - kCut.size());
+        text_ += kCut;
       }
       return;
     }
     written_ += size;
     text_ += line + "\n";
-    if (item.wants_ref) {
+    if (NeedsRef(item)) {
       refs_.Told(tree_, item.place);
     }
   }
@@ -615,7 +625,7 @@ class Writer {
     } else {
       value = Text(item, &cut);
     }
-    if (item.wants_ref) {
+    if (NeedsRef(item)) {
       line += " [ref=" + refs_.RefFor(tree_, item.place) + "]";
     }
     for (const std::string& state : item.states) {
@@ -785,7 +795,7 @@ std::optional<FoundElement> FindElement(const PageTree& tree,
   const SnapshotOptions options = WithoutLimit();
   Writer writer(tree, options, {}, refs);
   writer.WriteLine(0, *found);
-  return FoundElement{found->wants_ref ? refs.RefFor(tree, found->place) : "",
+  return FoundElement{NeedsRef(*found) ? refs.RefFor(tree, found->place) : "",
                       writer.text().substr(0, writer.text().find('\n'))};
 }
 

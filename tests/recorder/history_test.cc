@@ -239,7 +239,7 @@ TEST_F(RecorderHistoryTest, FindsSteps) {
   history_->AddGap(25, "events");
   step = MakeStep(30, "page.read");
   step.result = {{"text", "A button"}};
-  step.title = "Shop";
+  step.title = "Shop Caf\u00c9";
   history_->AddStep(step);
   history_->AddEvent(35, "tab.closed", {});
 
@@ -251,6 +251,8 @@ TEST_F(RecorderHistoryTest, FindsSteps) {
   EXPECT_EQ(Describe(read.FindSteps({.text = "BUTTON", .errors_only = true})),
             "2 ");
   EXPECT_EQ(Describe(read.FindSteps({.text = "shop"})), "3 ");
+  EXPECT_EQ(Describe(read.FindSteps({.text = "CAF\u00c9"})), "3 ");
+  EXPECT_EQ(Describe(read.FindSteps({.text = "caf\u00e9"})), "3 ");
   EXPECT_EQ(Describe(read.FindSteps({.text = "claude"})), "1 2 3 ");
   // Names of members and numbers of the recorder are not what anybody wrote.
   EXPECT_EQ(Describe(read.FindSteps({.text = "start_us"})), "");
@@ -476,6 +478,17 @@ TEST_F(RecorderHistoryTest, ReadsNothingWithoutAnIndex) {
   EXPECT_FALSE(HistoryReader::Open(other / "missing"));
 }
 
+TEST_F(RecorderHistoryTest, DoesNotTakeStepsThatCannotBeReadForNone) {
+  EXPECT_EQ(Read().problem(), std::nullopt) << "there is no file yet";
+  Append("{\"kind\":\"step\",\"number\":1}\n");
+  EXPECT_EQ(Read().problem(), std::nullopt);
+  // No permission, or anything else but a missing file.
+  std::filesystem::remove(folder_ / "steps.jsonl");
+  std::filesystem::create_directory(folder_ / "steps.jsonl");
+  EXPECT_EQ(Read().problem(),
+            "Cannot read " + (folder_ / "steps.jsonl") + ": Invalid argument.");
+}
+
 TEST_F(RecorderHistoryTest, KeepsTextThatIsNotUtf8) {
   Start();
   Step step = MakeStep(1, "a\xff");
@@ -582,6 +595,22 @@ TEST_F(RecorderHistoryTest, TakesStepsFromManyThreads) {
   EXPECT_EQ(counts["steps"], 400);
   EXPECT_EQ(counts["others"]["event"], 400);
   EXPECT_EQ(counts["commands"]["thread-3"], 100);
+}
+
+TEST(RecorderToLowerTest, KnowsTheLettersOfAllScripts) {
+  EXPECT_EQ(ToLower("Two WORDS, 1!"), "two words, 1!");
+  EXPECT_EQ(ToLower("CAF\u00c9 \u00dcBER"), "caf\u00e9 \u00fcber");
+  EXPECT_EQ(ToLower("\u041f\u0420\u0418 \u03a9"), "\u043f\u0440\u0438 \u03c9");
+  EXPECT_EQ(ToLower("\u4e16 \U0001f600"), "\u4e16 \U0001f600");
+}
+
+TEST(RecorderToLowerTest, LeavesWhatIsNotUtf8) {
+  EXPECT_EQ(ToLower("A\xff"
+                    "B\xc3"),
+            "a\xff"
+            "b\xc3");
+  EXPECT_EQ(ToLower(std::string("A\0B", 3)), std::string("a\0b", 3));
+  EXPECT_EQ(ToLower(""), "");
 }
 
 TEST(RecorderContainsTextTest, LooksIntoEveryValue) {

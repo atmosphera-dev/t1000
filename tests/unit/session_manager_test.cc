@@ -151,7 +151,11 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> GoTo(const std::string& tab,
                                 const std::string& url = "http://a/") {
     Answer<NavigationResult> answer;
-    manager_->GoToUrl(tab, url, answer.Function());
+    manager_->Do(
+        [this, tab, url, done = answer.Function()](SessionActions& actions) {
+          actions.GoToUrl(tab, url, done,
+                          [this](SessionActions&) { return may_go_again_; });
+        });
     Run();
     return answer;
   }
@@ -285,6 +289,7 @@ class SessionManagerTest : public testing::Test {
       std::make_shared<TaskQueue>(clock_.AsClock());
   std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
   std::vector<SessionEvent> events_;
+  bool may_go_again_ = true;
   std::string log_;
   std::optional<SessionManager> manager_;
 };
@@ -701,6 +706,25 @@ TEST_F(SessionManagerTest, SendsNothingElseAgain) {
   Complete(0, 1, 8, 0, kNavigationAborted);
   EXPECT_TRUE(EndedAs(*last, NavigationOutcome::kAborted));
   EXPECT_EQ(sent(), 8);
+}
+
+TEST_F(SessionManagerTest, AsksBeforeItSendsARequestAgain) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  may_go_again_ = false;
+  const size_t calls = fake(0).calls.size();
+  const auto refused = GoTo(tab);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  ASSERT_TRUE(refused);
+  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
+  Answer<NavigationResult> nobody_to_ask;
+  manager_->GoToUrl(tab, "http://b/", nobody_to_ask.Function());
+  Run();
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  ASSERT_TRUE(nobody_to_ask);
+  EXPECT_TRUE(EndedAs(*nobody_to_ask, NavigationOutcome::kAborted));
+  EXPECT_EQ(fake(0).calls.size(), calls + 2);
 }
 
 TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {
@@ -2278,6 +2302,28 @@ TEST_F(PageInputTest, WaitsWhileThePageIsDescribedAnew) {
   EXPECT_FALSE(answer->error);
 }
 
+TEST_F(PageInputTest, AsksForAPageWhoseDescriptionWasLostTwice) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  for (int i = 0; i < 2; ++i) {
+    Engine(0, [](auto& events) { events.OnPageUpdateLost(1); });
+  }
+  const auto requests = [this] {
+    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
+                      "request page");
+  };
+  const auto before = requests();
+  const auto answer = Act(ElementAction::kPress);
+  EXPECT_TRUE(AcceptAll().empty());
+  EXPECT_EQ(requests(), before + 1);
+  ChangeGeometry(1);
+  EXPECT_EQ(requests(), before + 1) << "one is on its way";
+  Describe(1, {Make(2, "button", "Save")});
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
 TEST_F(PageInputTest, ChoosesInADropDownList) {
   const auto list = [](const std::string& state) {
     return Make(2, "comboBoxSelect", "Size",
@@ -2301,14 +2347,74 @@ TEST_F(PageInputTest, ChoosesInADropDownList) {
                    "default main/4", "collapse main/2"}));
 }
 
-TEST_F(PageInputTest, SelectsAllWithTheKeyboard) {
-  LoadWith({Make(2, "textField", "Name").With([](PageNode& node) {
-    node.states = {"editable", "focusable"};
-  })});
-  Read();
+// A page with a field, for text that follows an action on it.
+class PageFieldTest : public PageInputTest {
+ protected:
+  void SetUp() override {
+    PageInputTest::SetUp();
+    LoadWith({Field()});
+    Read();
+  }
+
+  static Element Field() {
+    return Make(2, "textField", "Name").With([](PageNode& node) {
+      node.states = {"editable", "focusable"};
+    });
+  }
+
+  // The page says that this node has the focus.
+  void Focus(int32_t node) {
+    Element root = Make(1, "rootWebArea", "", {Field()});
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
+    update.focused = true;
+    update.frames[0].focus = node;
+    Send(update);
+  }
+};
+
+TEST_F(PageFieldTest, SelectsAllWithTheKeyboard) {
   const auto answer = Act(ElementAction::kSelectText);
+  EXPECT_EQ(AcceptAll(), Calls{"focus main/2"}) << "keys could be there first";
+  Focus(1);
+  EXPECT_EQ(AcceptAll(), Calls{"focus main/2"});
+  Focus(2);
   EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "key down 17 C",
                                 "key down 65 C", "key up 65 C", "key up 17"}));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageFieldTest, TextWaitsForTheFocus) {
+  for (const ElementAction action :
+       {ElementAction::kPress, ElementAction::kFocus}) {
+    Focus(1);
+    const size_t before = AcceptAll().size();
+    const auto answer = Act(action);
+    const auto text = SendTo(tab_, TypeText{"a"});
+    EXPECT_EQ(AcceptAll().size(), before + 1);
+    EXPECT_FALSE(answer);
+    Focus(2);
+    EXPECT_EQ(AcceptAll().back(), "text a");
+    EXPECT_FALSE(answer->error);
+    EXPECT_FALSE(text->error);
+  }
+}
+
+TEST_F(PageFieldTest, GoesOnIfThePagePutsTheFocusElsewhere) {
+  const auto answer = Act(ElementAction::kPress);
+  AcceptAll();
+  Pass(std::chrono::milliseconds(999));
+  EXPECT_FALSE(answer);
+  Pass(std::chrono::milliseconds(1));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageFieldTest, GoesOnIfTheFieldIsGone) {
+  const auto answer = Act(ElementAction::kPress);
+  AcceptAll();
+  Describe(1, {Make(3, "button", "Stop")});
+  ASSERT_TRUE(answer);
   EXPECT_FALSE(answer->error);
 }
 

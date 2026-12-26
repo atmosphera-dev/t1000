@@ -18,6 +18,7 @@
 #include <boost/asio/write.hpp>
 #include <boost/beast/core/buffers_suffix.hpp>
 
+#include "api/adopt.h"
 #include "api/frames.h"
 #include "api/protocol.h"
 
@@ -61,7 +62,7 @@ class UnixClient final : public ApiCarrier,
                          public std::enable_shared_from_this<UnixClient> {
  public:
   UnixClient(boost::asio::io_context& io, UniqueFd client, ApiHost& host)
-      : socket_(io, Protocol(), client.Release()),
+      : socket_(Adopt<Protocol::socket>(io, Protocol(), std::move(client))),
         connection_(std::make_shared<ApiConnection>(host, *this)) {}
 
   ApiConnection& connection() const { return *connection_; }

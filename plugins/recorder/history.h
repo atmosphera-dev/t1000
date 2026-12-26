@@ -163,6 +163,10 @@ class HistoryReader {
 
   const RecordingIndex& index() const { return index_; }
 
+  // Why the steps cannot be read, although there may be some. The rest here
+  // knows only those from before the problem.
+  const std::optional<std::string>& problem() const { return problem_; }
+
   // The index, and how many steps, errors and other things there are.
   Json Summarize() const;
 
@@ -198,6 +202,7 @@ class HistoryReader {
   };
 
   HistoryReader(std::string folder, RecordingIndex index);
+  // False, with errno set, if there is something that cannot be read.
   bool ReadLines();
   // For a line without its end.
   void AddLine(int64_t start, const std::string& text);
@@ -209,6 +214,7 @@ class HistoryReader {
   std::string folder_;
   RecordingIndex index_;
   OwnedFd file_;  // With the steps, if there are any.
+  std::optional<std::string> problem_;
   std::vector<Line> lines_;
   std::map<uint64_t, size_t> steps_;  // To their place in |lines_|.
   uint64_t last_step_ = 0;
@@ -217,6 +223,9 @@ class HistoryReader {
   std::map<std::string, uint64_t> commands_;
   std::map<std::string, uint64_t> others_;  // Lines that are no steps, by kind.
 };
+
+// UTF-8 in lower case, in every script. Bytes that are not UTF-8 stay.
+std::string ToLower(const std::string& text);
 
 // True if |text|, which is in lower case, is in a value in |json|.
 bool ContainsText(const Json& json, const std::string& text);

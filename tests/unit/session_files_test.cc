@@ -364,30 +364,29 @@ TEST_F(SessionFilesTest, HasNothingAfterTheEnd) {
 // The rest of this is in after_blindfold_test.cc.
 TEST_F(SessionFilesTest, TellsOfPrivateThingsInTheirOwnPeriod) {
   period_ = 1;
+  files_.OnActed(kView, true);  // Only a person can paste it.
   Offer(1);
   files_.OnDownload(kView, "key", {"a.txt", "text/plain", "u"});
   Write(kView, ClipboardBuffer::kCopyPaste, Text("private"));
   period_ = 2;
+  // The only notice since the last call, with its period.
+  const auto told = [this] {
+    const std::vector<PageNotice> notices = std::exchange(notices_, {});
+    return notices.size() == 1
+               ? notices[0].kind + " " + std::to_string(notices[0].period)
+               : std::to_string(notices.size()) + " notices";
+  };
+  notices_.clear();
   files_.OnDownloadComplete("key");
-  EXPECT_EQ(notices_.back().period, 1u);
-  // Only a page that a person has used gets something private.
-  files_.OnActed(kView, true);
-  notices_.clear();
+  EXPECT_EQ(told(), "download.ended 1");
   files_.OnClipboardRead(kView, ClipboardBuffer::kCopyPaste, "text/plain");
-  ASSERT_EQ(notices_.size(), 1u);
-  EXPECT_EQ(notices_.back().kind, "clipboard.read");
-  EXPECT_EQ(notices_.back().period, 1u);
+  EXPECT_EQ(told(), "clipboard.read 1");
   files_.OnFilePickerGone(kView, 1);
-  EXPECT_EQ(notices_.back().kind, "filepicker.ended");
-  EXPECT_EQ(notices_.back().period, 1u);
+  EXPECT_EQ(told(), "filepicker.ended 1");
   Write(kView, ClipboardBuffer::kCopyPaste, Text("open"));
-  EXPECT_EQ(notices_.back().kind, "clipboard.written");
-  EXPECT_EQ(notices_.back().period, 2u);
-  notices_.clear();
+  EXPECT_EQ(told(), "clipboard.written 2");
   files_.OnClipboardRead(kView, ClipboardBuffer::kCopyPaste, "text/plain");
-  ASSERT_EQ(notices_.size(), 1u);
-  EXPECT_EQ(notices_.back().kind, "clipboard.read");
-  EXPECT_EQ(notices_.back().period, 2u);
+  EXPECT_EQ(told(), "clipboard.read 2");
 }
 
 TEST_F(SessionFilesTest, TakesACopyOnlyInThePeriodInWhichItBegan) {

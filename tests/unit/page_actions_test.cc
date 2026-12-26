@@ -59,6 +59,39 @@ class PageActionsTest : public testing::Test {
   PageTree tree_;
 };
 
+TEST_F(PageActionsTest, KnowsWhenKeysFollow) {
+  Load({Some("textField", {"editable"}), Make(3, "button", "Send")});
+  const NodePlace field = tree_.Find("main", 2);
+  const NodePlace button = tree_.Find("main", 3);
+  EXPECT_TRUE(PreparesForKeys(field, ElementAction::kPress));
+  EXPECT_FALSE(PreparesForKeys(button, ElementAction::kPress));
+  EXPECT_TRUE(PreparesForKeys(button, ElementAction::kFocus));
+  EXPECT_FALSE(PreparesForKeys(field, ElementAction::kSetValue));
+}
+
+TEST_F(PageActionsTest, KnowsWhereKeysGo) {
+  const auto focus = [this](int32_t node) {
+    Element root =
+        Make(1, "rootWebArea", "",
+             {Make(2, "textField", "Editor", {Make(4, "paragraph", "")}),
+              Make(3, "button", "Send")});
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
+    update.focused = true;
+    update.frames[0].focus = node;
+    ASSERT_EQ(tree_.Apply(std::move(update)), PageTree::Outcome::kApplied);
+  };
+  const auto has_focus = [this](int32_t node) {
+    return HasFocus(tree_, tree_.Find("main", node));
+  };
+  focus(2);
+  EXPECT_TRUE(has_focus(2));
+  EXPECT_FALSE(has_focus(3));
+  focus(4);
+  EXPECT_TRUE(has_focus(2)) << "something in it has it";
+  focus(1);
+  EXPECT_FALSE(has_focus(2)) << "the page around it has it";
+}
+
 TEST_F(PageActionsTest, MeansOneExactNode) {
   Load({Some("button")});
   const StepResult result = ActOn(tree_, tree_.Find("main", 2), {});

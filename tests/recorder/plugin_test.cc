@@ -720,6 +720,19 @@ TEST_F(RecorderPluginTest, StopSaysThatTheEndCouldNotBeWritten) {
   EXPECT_GT(ended["seconds"], 0);
 }
 
+TEST_F(RecorderPluginTest, ARecordingWithUnreadableStepsCanOnlyBeDeleted) {
+  const Json recording = {{"recording", StartRecording()}};
+  const std::filesystem::path steps =
+      std::filesystem::path(StopRecording()["folder"].get<std::string>()) /
+      "steps.jsonl";
+  std::filesystem::remove(steps);
+  EXPECT_EQ(CodeOf("recording.steps", recording), "");
+  std::filesystem::create_directory(steps);
+  EXPECT_EQ(CodeOf("recording.steps", recording), "unreadable-recording");
+  EXPECT_EQ(CodeOf("recording.delete", recording), "");
+  EXPECT_EQ(CodeOf("recording.delete", recording), "unknown-recording");
+}
+
 TEST_F(RecorderPluginTest, EndsWithTheSession) {
   GoTo("http://a/", "Shop", kRed);
   StartRecording();

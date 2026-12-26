@@ -49,14 +49,17 @@ async fn read_line(
     let mut line = Vec::new();
     let mut is_too_long = false;
     loop {
-        let mut limited = input.take(limit as u64);
+        // With one more byte, a last line that just fits differs from the start
+        // of a longer one.
+        let mut limited = input.take(limit as u64 + 1);
         let read = limited.read_until(b'\n', &mut line).await?;
-        if read == 0 || line.ends_with(b"\n") {
-            break;
-        }
-        if line.len() >= limit {
+        let is_over = read == 0 || line.ends_with(b"\n");
+        if line.len() > limit {
             is_too_long = true;
             line.clear();
+        }
+        if is_over {
+            break;
         }
     }
     Ok(if is_too_long {
@@ -155,6 +158,18 @@ mod tests {
         assert!(lines[1].is_err());
         assert_eq!(lines[2], Ok(b"b\n".to_vec()));
         assert!(lines[3].is_err());
+    }
+
+    #[tokio::test]
+    async fn last_line_may_be_as_long_as_the_limit() {
+        for line in [&b"123456"[..], b"12345\n"] {
+            assert_eq!(read_all(line).await, [Ok(line.to_vec())]);
+        }
+        for line in [&b"1234567"[..], b"123456\n", b"1234567890123"] {
+            let lines = read_all(line).await;
+            assert_eq!(lines.len(), 1);
+            assert!(lines[0].is_err());
+        }
     }
 
     #[tokio::test]

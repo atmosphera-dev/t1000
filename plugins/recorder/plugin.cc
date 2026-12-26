@@ -634,8 +634,13 @@ RecorderPlugin::Answer RecorderPlugin::Look(std::string_view command,
     return Json::object();
   }
   const auto history = store_.Read(id);
-  return history ? LookAt(*history, command, parameters)
-                 : Answer(NoRecording(id));
+  if (!history) {
+    return NoRecording(id);
+  }
+  if (history->problem()) {
+    return Refusal{"unreadable-recording", *history->problem()};
+  }
+  return LookAt(*history, command, parameters);
 }
 
 RecorderPlugin::Answer RecorderPlugin::LookAt(const HistoryReader& history,

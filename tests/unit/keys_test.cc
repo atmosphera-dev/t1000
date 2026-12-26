@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,8 +23,12 @@ Texts Press(const std::string& keys, KeyStroke stroke = KeyStroke::kPress) {
 TEST(KeysTest, PressesNamedKeys) {
   EXPECT_EQ(Press("ArrowDown"), (Texts{"key down 40", "key up 40"}));
   EXPECT_EQ(Press("Enter"), (Texts{"key down 13", "char 13", "key up 13"}));
-  EXPECT_EQ(Press("Space"), Press(" "));
-  EXPECT_EQ(Press("esc"), Press("Escape"));
+  const Texts space = {"key down 32", "char 32", "key up 32"};
+  EXPECT_EQ(Press("Space"), space);
+  EXPECT_EQ(Press(" "), space);
+  const Texts escape = {"key down 27", "key up 27"};
+  EXPECT_EQ(Press("Escape"), escape);
+  EXPECT_EQ(Press("esc"), escape);
   EXPECT_EQ(Press("F12"), (Texts{"key down 123", "key up 123"}));
 }
 
@@ -56,12 +61,14 @@ TEST(KeysTest, SendsNoCharacterWithACommand) {
 }
 
 TEST(KeysTest, WhatIsHeldChangesTheNextKey) {
-  const auto character = [](const std::string& keys, uint32_t held) {
+  // Nothing if there is none at all.
+  const auto character = [](const std::string& keys,
+                            uint32_t held) -> std::optional<char16_t> {
     KeyInput key = ParseKeys(keys)->key;
     key.kind = KeyInput::Kind::kCharacter;
     key.held = held;
     const auto result = WhileHeld(key);
-    return result ? result->character : u'\0';
+    return result ? std::optional(result->character) : std::nullopt;
   };
   EXPECT_EQ(character("a", 0), u'a');
   EXPECT_EQ(character("a", kShiftHeld), u'A');
@@ -69,8 +76,8 @@ TEST(KeysTest, WhatIsHeldChangesTheNextKey) {
   EXPECT_EQ(character("Enter", kShiftHeld), u'\r');
   EXPECT_EQ(character("a", kLeftButtonHeld), u'a');
   for (const uint32_t command : {kControlHeld, kAltHeld, kMetaHeld}) {
-    EXPECT_EQ(character("a", command), u'\0');
-    EXPECT_EQ(character("a", command | kShiftHeld), u'\0');
+    EXPECT_EQ(character("a", command), std::nullopt);
+    EXPECT_EQ(character("a", command | kShiftHeld), std::nullopt);
   }
   KeyInput down = ParseKeys("a")->key;
   down.held = kControlHeld;
