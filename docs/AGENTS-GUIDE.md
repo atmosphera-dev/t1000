@@ -140,7 +140,9 @@ and the header of a Basic login holds the password they typed.
 
 None of these tools reaches into frames from another site. Scripts do not reach into a page that
 was open while a blindfold was on, or into the pages it has opened: load it again
-first, with `tab_reload`. But a script that was left in a page **before** the blindfold goes on
+first, with `tab_reload`. After that, `document.referrer` can still name the page before
+it, if a person followed a link under the blindfold; after `tab_goto` to the same address
+it does not. A script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 
@@ -167,10 +169,11 @@ on stay hidden from agents.
 Text that was copied while it is on can only be pasted by a person: a page does not get
 it if an agent has used its tab since. When the blindfold ends, that text is gone from
 the clipboard. A person who still needs it copies it again. What a page shows at that
-moment, agents can see. The pages before it are gone from the history of the tab, so
-nobody can go back to them.
+moment, agents can see. All other pages are gone from the history of the session's tabs,
+also those from before the blindfold: there is no way back, so use `tab_goto`.
 
 The blindfold ends when the person gives the session back, or with `blindfold_off`. One
 that a person turned on can only be turned off by a person.
 
-A person needs a program that shows them the session. T1000 has none yet.
+A person watches and helps in the page that T1000 serves. `t1000 viewer` prints its link,
+once `api.websocket.enabled` is on; see [the README](../README.md#use-it-from-other-programs).

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What the developer tools of a real Alloy guest do to the history of a view,
-// without the session manager. PrivateHistory relies on it.
+// without the session manager. The manager relies on it.
 #include <gtest/gtest.h>
 
 #include <condition_variable>
@@ -105,10 +105,16 @@ class ViewWithTools final : public EngineSessionEvents,
     return ended_[request];
   }
 
-  Json Steps() {
-    const auto steps = StepsIn(Ask("Page.getNavigationHistory"));
-    EXPECT_TRUE(steps);
-    return steps.value_or(Json::object());
+  // As Page.getNavigationHistory answers.
+  Json History() { return Ask("Page.getNavigationHistory").result; }
+
+  // Removes all but the page that is open.
+  bool Clear() {
+    Pending<bool> cleared;
+    core_->Post([&, done = cleared.Function()] {
+      ClearHistory(*tools_, [done](bool confirmed) { done(confirmed); });
+    });
+    return cleared.Get();
   }
 
   // Where the view is when |script| had time to work.
@@ -179,13 +185,13 @@ TEST(EngineHistoryTest, NothingIsLeftOfAHistoryThatWasReset) {
   go_to("/page/two");
   go_to("/page/three");
   EXPECT_GE(view->Heard("Page.frameNavigated"), 1) << "Page is on";
-  EXPECT_EQ(view->Steps()["pages"].size(), 3u);
+  EXPECT_EQ(view->History()["entries"].size(), 3u);
   // Nor does the browser bring back a page that it has kept as it was.
-  view->Ask("Page.resetNavigationHistory");
-  Json steps = view->Steps();
-  EXPECT_EQ(steps["at"], 0);
-  ASSERT_EQ(steps["pages"].size(), 1u) << steps;
-  EXPECT_EQ(steps["pages"][0][1], server.Url("/page/three"));
+  EXPECT_TRUE(view->Clear());
+  Json history = view->History();
+  EXPECT_EQ(history["currentIndex"], 0);
+  ASSERT_EQ(history["entries"].size(), 1u) << history;
+  EXPECT_EQ(history["entries"][0]["url"], server.Url("/page/three"));
   EXPECT_EQ(back(), kNavigationAborted);
   EXPECT_EQ(view->RunInPage("history.back()"), "/page/three");
   EXPECT_EQ(view->RunInPage("history.go(-2)"), "/page/three");
@@ -195,11 +201,10 @@ TEST(EngineHistoryTest, NothingIsLeftOfAHistoryThatWasReset) {
   go_to("/page/five");
   EXPECT_GE(back(), 0);
   EXPECT_GE(back(), 0);
-  steps = view->Steps();
-  EXPECT_EQ(steps["at"], 0);
-  EXPECT_EQ(steps["pages"].size(), 3u);
-  view->Ask("Page.resetNavigationHistory");
-  EXPECT_EQ(view->Steps()["pages"].size(), 1u);
+  history = view->History();
+  EXPECT_EQ(history["currentIndex"], 0);
+  EXPECT_EQ(history["entries"].size(), 3u);
+  EXPECT_TRUE(view->Clear());
   EXPECT_EQ(forward(), kNavigationAborted);
   EXPECT_EQ(view->RunInPage("history.forward()"), "/page/three");
   view->Close();

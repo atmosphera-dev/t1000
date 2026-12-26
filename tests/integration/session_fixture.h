@@ -180,19 +180,10 @@ class SessionTest : public testing::Test {
     return result.session;
   }
 
-  // See "Known problem" in docs/DEVELOPMENT.md.
-  static bool IsKnownStartFailure(const OpenSessionResult& result) {
-    return result.error == OpenSessionError::kFailed &&
-           result.engine_reason == "failed" &&
-           result.protection.filesystem.empty();
-  }
-
   static std::string DescribeFailure(const OpenSessionResult& result) {
-    return std::string(IsKnownStartFailure(result)
-                           ? "KNOWN ALLOY START FAILURE"
-                           : "the session did not start") +
-           ": error " + testing::PrintToString(*result.error) +
-           ", engine reason \"" + result.engine_reason + "\", protection \"" +
+    return "the session did not start: error " +
+           testing::PrintToString(*result.error) + ", engine reason \"" +
+           result.engine_reason + "\", protection \"" +
            result.protection.filesystem + "\"";
   }
 

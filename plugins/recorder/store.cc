@@ -214,6 +214,14 @@ RecordingIndex Recording::index() const {
   return index_;
 }
 
+Recording::Outcome Recording::WaitForEnd() {
+  // Their threads end once all is written.
+  video_.reset();
+  history_.reset();
+  std::lock_guard lock(mutex_);
+  return {index_, steps_};
+}
+
 void Recording::Saw(int64_t time_us) {
   int64_t newest = newest_us_;
   while (newest < time_us &&
@@ -240,6 +248,10 @@ void Recording::OnVideo(const VideoStatus& status) {
 
 void Recording::OnHistory(const HistoryStatus& status) {
   if (status.finished) {
+    {
+      std::lock_guard lock(mutex_);
+      steps_ = status.steps;
+    }
     if (const auto losses = DescribeLosses(status)) {
       AddProblem(*losses);
     }

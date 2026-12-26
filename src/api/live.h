@@ -56,11 +56,15 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
               const Json& parameters,
               CommandDone done);
 
-  // Runs |call|, which calls a command with |parameters|, when all input that
-  // the client has sent before to the same session is over.
+  // Runs |call|, which calls |command| with |parameters|, when all input that
+  // the client has sent before to the same session is over. If some of that
+  // fails while a command waits that lets agents see the page again,
+  // |refused| gets the reason instead.
   void CallInOrder(const Caller& caller,
+                   const std::string& command,
                    const Json& parameters,
-                   std::function<void()> call);
+                   std::function<void()> call,
+                   CommandDone refused);
   // Runs all calls that wait, now, and lets none wait from now on. For the end.
   void StopWaiting();
 
@@ -75,8 +79,10 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
     std::string session;
     std::shared_ptr<PictureStream> stream;
     std::shared_ptr<void> watch;  // Keeps the session from ending unused.
-    // Each with the number of the first picture that had it.
-    std::vector<std::pair<uint64_t, PictureSize>> sizes;
+    // What was sent, each with the number of the first picture that was like
+    // this, and the number of the last one.
+    std::vector<std::pair<uint64_t, SentPicture>> pictures;
+    uint64_t last_picture = 0;
   };
   struct Client {
     LiveClient self;
@@ -87,6 +93,9 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
   };
 
   Client* Find(const std::string& label);
+  static std::optional<SentPicture> FindPicture(
+      const Subscription& subscription,
+      uint64_t number);
   // Why |caller| may not watch the tab now, or nothing.
   std::optional<CommandResult> Refuse(const Caller& caller,
                                       const std::string& session) const;

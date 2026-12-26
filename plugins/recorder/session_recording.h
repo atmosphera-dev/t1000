@@ -106,6 +106,7 @@ class SessionRecording {
   void NoteLoad(const std::string& tab);
   void NoteGoto(Tab& tab, const StartedCall& call, const FinishedCall& end);
   void Write(EndedStep ended);
+  void WriteUnfinished(OpenCall open, int64_t time_us);
   void WriteAll();
   void ShowInVideo(int64_t time_us);
 

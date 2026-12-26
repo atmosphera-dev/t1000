@@ -19,6 +19,7 @@ constexpr size_t kMaxLent = 3;
 
 constexpr char kSubscribe[] = "pictures.subscribe";
 constexpr char kNext[] = "pictures.next";
+constexpr char kChange[] = "pictures.change";
 constexpr char kRelease[] = "pictures.release";
 constexpr char kUnsubscribe[] = "pictures.unsubscribe";
 
@@ -78,6 +79,12 @@ CommandResult FailedWith(const CommandError& error) {
   return result;
 }
 
+// Whether agents see the page again after this |command|. A person calls it in
+// the belief that what they sent before is done.
+bool ShowsAgents(std::string_view command) {
+  return command == "help.give-back" || command == "blindfold.off";
+}
+
 // Agents have commands that do the same, whose guard keeps from them what came
 // of it under a blindfold. This has none.
 CommandResult InputIsForPeople() {
@@ -129,8 +136,8 @@ LiveTabs::LiveTabs(SessionServices services,
     : services_(std::move(services)), background_(std::move(background)) {}
 
 bool LiveTabs::IsMethod(std::string_view method) {
-  return method == kSubscribe || method == kNext || method == kRelease ||
-         method == kUnsubscribe || IsInput(method);
+  return method == kSubscribe || method == kNext || method == kChange ||
+         method == kRelease || method == kUnsubscribe || IsInput(method);
 }
 
 void LiveTabs::Handle(const LiveClient& client,
@@ -161,13 +168,16 @@ void LiveTabs::Handle(const LiveClient& client,
 }
 
 void LiveTabs::CallInOrder(const Caller& caller,
+                           const std::string& command,
                            const Json& parameters,
-                           std::function<void()> call) {
+                           std::function<void()> call,
+                           CommandDone refused) {
   const Client* const client = Find(caller.label);
   if (client && !stopping_) {
     const auto input = client->inputs.find(SessionIn(parameters));
     if (input != client->inputs.end()) {
-      return input->second->AddTask(std::move(call));
+      return input->second->AddTask(
+          std::move(call), ShowsAgents(command) ? std::move(refused) : nullptr);
     }
   }
   call();
@@ -199,6 +209,20 @@ void LiveTabs::Forget(const Caller& caller) {
 LiveTabs::Client* LiveTabs::Find(const std::string& label) {
   const auto found = clients_.find(label);
   return found == clients_.end() ? nullptr : &found->second;
+}
+
+std::optional<SentPicture> LiveTabs::FindPicture(
+    const Subscription& subscription,
+    uint64_t number) {
+  std::optional<SentPicture> found;
+  if (number <= subscription.last_picture) {
+    for (const auto& [first, picture] : subscription.pictures) {
+      if (first <= number) {
+        found = picture;
+      }
+    }
+  }
+  return found;
 }
 
 std::optional<CommandResult> LiveTabs::Refuse(
@@ -290,8 +314,8 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
     const Client* const holder = Find(label);
     return holder && HasRoom(*holder);
   };
-  host.sent = [this, label, id, local = client.local](uint64_t number,
-                                                      const PictureSize& size) {
+  host.sent = [this, label, id, local = client.local](
+                  uint64_t number, const SentPicture& picture) {
     Client* const holder = Find(label);
     if (!holder) {
       return;
@@ -299,9 +323,11 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
     if (local) {
       holder->lent.emplace(id, number);
     }
-    auto& sizes = holder->subscriptions.at(id).sizes;
-    if (sizes.empty() || sizes.back().second != size) {
-      sizes.emplace_back(number, size);
+    Subscription& subscription = holder->subscriptions.at(id);
+    subscription.last_picture = number;
+    auto& pictures = subscription.pictures;
+    if (pictures.empty() || pictures.back().second != picture) {
+      pictures.emplace_back(number, picture);
     }
   };
   host.dropped = [this] { ContinueAllSoon(); };
@@ -328,10 +354,16 @@ CommandResult LiveTabs::HandlePictures(Client& client,
   if (found == client.subscriptions.end()) {
     return UnknownSubscription();
   }
+  // The tab may turn out to be gone, and the subscription with it.
+  const std::shared_ptr<PictureStream> stream = found->second.stream;
   if (method == kNext) {
-    // The tab may turn out to be gone, and the subscription with it.
-    const std::shared_ptr<PictureStream> stream = found->second.stream;
     stream->AskForNext();
+  } else if (method == kChange) {
+    const auto limits = ReadPictureLimits(parameters);
+    if (const auto* const error = std::get_if<CommandError>(&limits)) {
+      return FailedWith(*error);
+    }
+    stream->SetLimits(std::get<PictureLimits>(limits));
   } else {
     EndSubscription(client, id);
   }
@@ -353,15 +385,16 @@ void LiveTabs::HandleInput(Client& client,
     return refuse(UnknownSubscription());
   }
   const Subscription& subscription = found->second;
-  auto read =
-      ReadLiveInput(method, parameters, [&subscription](uint64_t number) {
-        std::optional<PictureSize> size;
-        for (const auto& [first, known] : subscription.sizes) {
-          if (first <= number) {
-            size = known;
-          }
+  // The page that the person saw, if the input has a place on it.
+  std::optional<uint64_t> document;
+  auto read = ReadLiveInput(
+      method, parameters, [&](uint64_t number) -> std::optional<PictureSize> {
+        const auto picture = FindPicture(subscription, number);
+        if (!picture) {
+          return std::nullopt;
         }
-        return size;
+        document = picture->document;
+        return picture->size;
       });
   if (const auto* const error = std::get_if<CommandError>(&read)) {
     return refuse(FailedWith(*error));
@@ -372,7 +405,7 @@ void LiveTabs::HandleInput(Client& client,
                                         subscription.session, client.self.send);
   }
   input->Add(id, subscription.tab, std::get<LiveAction>(std::move(read)),
-             std::move(done));
+             std::move(done), document);
 }
 
 void LiveTabs::EndSubscription(Client& client, uint64_t id) {

@@ -162,7 +162,6 @@ TEST(AlloyEngineTest,
   core.Stop();
   ASSERT_TRUE(ended) << caller->closed << " of " << kViews << " views closed, "
                      << caller->early_requests << " early requests taken";
-  // See "Known problem" in docs/DEVELOPMENT.md for "failed" without any view.
   EXPECT_EQ(caller->end_reason, "closed");
   EXPECT_EQ(caller->closed, kViews);
   EXPECT_EQ(caller->early_requests, 0u);

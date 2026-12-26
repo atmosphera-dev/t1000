@@ -130,8 +130,7 @@ CommandResult PrivateHistoryLeft() {
   return Problem("private-history",
                  "A blindfold is over, but it is not certain yet that nobody "
                  "can go back to the pages that this tab showed under it. "
-                 "Often a page still loads. Try again in a moment, or open "
-                 "another tab with tab.open.");
+                 "Try again in a moment, or open another tab with tab.open.");
 }
 
 CommandResult TabNotOpen() {

@@ -446,8 +446,8 @@ typedef struct t1000_plugin_api {
    * At most 1000 events wait for a plugin. If more come while it is busy, the
    * oldest are dropped, and the plugin gets one "events.dropped" with their
    * count in the place where they are missing, whatever it has subscribed to.
-   * The events "blindfold.on" and "blindfold.off", commands and completions are
-   * never dropped.
+   * The events "session.ended", "tab.ended", "blindfold.on" and
+   * "blindfold.off", commands and completions are never dropped.
    *
    * May be NULL if the plugin does not subscribe.
    */

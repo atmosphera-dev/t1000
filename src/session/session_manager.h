@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,15 @@
 
 namespace t1000 {
 
+// What has to be true when input gets to its page. It is asked again before
+// each step.
+struct InputConditions {
+  InputCheck check{};  // May be empty.
+  // The page that it is for, as in PictureInfo. It fails as kPageChanged if
+  // another one is there.
+  std::optional<uint64_t> document{};
+};
+
 // What a SessionManager can do to a session at once, in the task of whoever
 // calls. See the methods of the same names there; what they start completes in
 // a later task as well.
@@ -21,20 +31,12 @@ class SessionActions {
  public:
   virtual ~SessionActions() = default;
 
-  // The browser may drop the request before it has started, when its own error
-  // page loads again. Then |may_go_again| is asked, in the task in which that
-  // happens, and the request is sent once more if it says yes. Without it, or
-  // if it says no, the request ends as kAborted.
-  using MayGoAgain = std::function<bool(SessionActions&)>;
   virtual void GoToUrl(const std::string& tab,
                        const std::string& url,
-                       std::function<void(const NavigationResult&)> done,
-                       MayGoAgain may_go_again) = 0;
-  // Like GoToUrl(). Only a reload may go again.
+                       std::function<void(const NavigationResult&)> done) = 0;
   virtual void MovePage(const std::string& tab,
                         PageMove move,
-                        std::function<void(const NavigationResult&)> done,
-                        MayGoAgain may_go_again) = 0;
+                        std::function<void(const NavigationResult&)> done) = 0;
   // Stops whatever is loading, also what others have asked for, and completes
   // when the page has stopped.
   virtual void StopLoading(const std::string& tab,
@@ -53,9 +55,9 @@ class SessionActions {
       const std::string& caller,
       const TabInput& input,
       const std::function<void(const InputResult&)>& done) = 0;
-  // The same, but asks |check| before each step gets to the page.
+  // The same, as long as |only_if| holds.
   virtual void SendInputIf(
-      const InputCheck& check,
+      const InputConditions& only_if,
       const std::string& tab,
       const std::string& caller,
       const TabInput& input,

@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,6 +60,20 @@ void AddWhetherProtected(const ProtectionReached& protection,
         : allow_unprotected
             ? "It was opened with allow_unprotected."
             : "This machine cannot protect it, so it is closing.";
+  }
+}
+
+// What a viewer that comes later has missed. Agents hear of it when it happens,
+// and have no use for the cursor.
+void AddForViewers(const TabInfo& tab, Json& described) {
+  if (!tab.cursor.empty()) {
+    described["cursor"] = tab.cursor;
+  }
+  if (tab.crashed) {
+    described["crashed"] = true;
+  }
+  if (tab.load_error != 0) {
+    described["load_error"] = tab.load_error;
   }
 }
 
@@ -256,31 +269,15 @@ Json ReadProperty() {
   return FlagProperty("Also return the page, as page.read does.");
 }
 
-// What a command that loads a page and has the parameter "read" gives to
-// SessionActions.
-struct PageLoad {
-  // Answers when the page has loaded or failed.
-  std::function<void(const NavigationResult&)> done;
-  SessionActions::MayGoAgain may_go_again;
-};
-
-PageLoad LoadFor(const SessionServices& services,
-                 const CommandCall& call,
-                 const CommandDone& reply) {
-  // Why the request could not be sent again, if it was that.
-  const auto refusal = std::make_shared<std::optional<CommandResult>>();
-  PageLoad load;
-  load.may_go_again = [check = CheckOfActing(services, call),
-                       refusal](SessionActions& actions) {
-    *refusal = check(actions);
-    return !*refusal;
-  };
-  load.done = [services, tab = call.parameters["tab"],
-               read = call.parameters.value("read", false), reply,
-               refusal](const NavigationResult& navigation) {
-    if (*refusal) {
-      return reply(**refusal);
-    }
+// Answers a command that has the parameter "read" when its page has loaded or
+// failed.
+std::function<void(const NavigationResult&)> AnswerWhenLoaded(
+    const SessionServices& services,
+    const CommandCall& call,
+    const CommandDone& reply) {
+  return [services, tab = call.parameters["tab"],
+          read = call.parameters.value("read", false),
+          reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
       result.tells = TellsOfLoad(navigation.load);
@@ -298,7 +295,6 @@ PageLoad LoadFor(const SessionServices& services,
                       reply(result);
                     });
   };
-  return load;
 }
 
 CommandDefinition GoToUrlCommand(const SessionServices& services) {
@@ -320,9 +316,8 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
                                 call.parameters["tab"], call.parameters["url"]);
     Act(services, call, reply,
         [tab = call.parameters["tab"], url = call.parameters["url"],
-         load = LoadFor(services, call, reply)](SessionActions& actions) {
-          actions.GoToUrl(tab, url, load.done, load.may_go_again);
-        });
+         done = AnswerWhenLoaded(services, call, reply)](
+            SessionActions& actions) { actions.GoToUrl(tab, url, done); });
   };
   return command;
 }
@@ -344,9 +339,8 @@ CommandDefinition MoveCommand(const SessionServices& services,
                                        const CommandDone& reply) {
     Act(services, call, reply,
         [tab = call.parameters["tab"], move = choose(call.parameters),
-         load = LoadFor(services, call, reply)](SessionActions& actions) {
-          actions.MovePage(tab, move, load.done, load.may_go_again);
-        });
+         done = AnswerWhenLoaded(services, call, reply)](
+            SessionActions& actions) { actions.MovePage(tab, move, done); });
   };
   return command;
 }
@@ -607,6 +601,10 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         }
         has_private |= tab.title_is_private || tab.url_is_private ||
                        tab.asked_url_is_private;
+        if (is_person) {
+          AddForViewers(tab, described);
+          has_private |= tab.cursor_is_private || tab.trouble_is_private;
+        }
       }
       tabs.push_back(std::move(described));
     }

@@ -36,10 +36,10 @@ class TabPicturesGuestTest : public SessionTest {
  protected:
   void SetUp() override {
     SessionTest::SetUp();
-    // The fixture owns the manager.
+    // The fixture owns the manager. There are weak pointers to this one.
     services_.emplace(MakeSessionServices(
         core_->queue(), core_->queue(),
-        std::shared_ptr<SessionManager>(std::shared_ptr<void>(), &*manager_)));
+        std::shared_ptr<SessionManager>(&*manager_, [](SessionManager*) {})));
     source_ = MakePictureSource(*services_);
   }
 

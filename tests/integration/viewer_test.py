@@ -4,11 +4,14 @@
 
 For the variables see serve_test.py.
 """
+import os
 import re
+import time
 import unittest
 from pathlib import Path
 
 import api_test
+from api_test import T1000Error
 from check_test import COLOR
 from serve_test import WITH_RECORDER
 
@@ -60,6 +63,10 @@ const step = () => {
 </script>"""
 
 
+# How often a page arrives at another moment around the end of a blindfold.
+ARRIVALS = int(os.environ.get("T1000_ARRIVALS", 10))
+
+
 class ViewerTestCase(api_test.ApiTestCase):
     def serve_web(self):
         return self.serve_api(api={"websocket": {"enabled": True}})
@@ -67,8 +74,14 @@ class ViewerTestCase(api_test.ApiTestCase):
     def show(self, client, path):
         """Open a page in a new tab."""
         session, tab = self.open_tab(client)
-        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        self.go(client, tab, path)
         return session, tab
+
+    def go(self, client, tab, path):
+        """Until a viewer that comes now sees this page. When a page has loaded, the tab
+        may still show the one before, and nobody can click on that any more."""
+        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        client.call("page.screenshot", tab=tab)
 
     def watch(self, viewer, tab, **wishes):
         return viewer.call("pictures.subscribe", tab=tab, **wishes)["subscription"]
@@ -269,7 +282,8 @@ class HelpTest(ViewerTestCase):
         self.assert_stops(service)
 
     def test_people_get_what_a_blindfold_hides(self):
-        self.server.pages["/bank"] = FORM.replace("</button>", """</button>
+        self.server.pages["/bank"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)").replace(
+            "</button>", """</button>
             <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
                href="data:text/plain,4711" download="statement.txt">Statement</a>""")
         service = self.serve_api()
@@ -283,7 +297,7 @@ class HelpTest(ViewerTestCase):
         viewer.call("blindfold.on", session=session)
         address = self.server.url("/bank")
         viewer.call("tab.goto", tab=tab, url=address)
-        person.wait_for((1, 2, 3))
+        person.wait_for((7, 8, 9))
         person.click(400, 220)
         person.text("paste", "H\u00e9llo W\u00f6rld")
         person.wait_for((0, 255, 0))
@@ -317,6 +331,7 @@ class HelpTest(ViewerTestCase):
         for secret in ("/bank", "statement", "4711", "llo W"):
             self.assertNotIn(secret, str(found))
         # The connection of the person goes on as before.
+        person.wait_for((1, 2, 3))
         viewer.events.clear()
         person.click(400, 220)
         while viewer.next_event()["name"] != "input.click":
@@ -324,17 +339,17 @@ class HelpTest(ViewerTestCase):
         self.assert_stops(service)
 
     def serve_steps(self):
-        for name in ("start", "before", "secret-one", "secret-two", "after"):
+        for name in ("start", "before", "secret-one", "secret-two", "open", "after"):
             self.server.pages["/" + name] = STEPS.replace("NAME", name)
         self.serve_api()
         agent = self.connect("agent")
         agent.call("events.subscribe", prefixes=[""])
         person = self.connect("viewer", "person")
         session, tab = self.show(agent, "/start")
-        self.go(agent, tab, "before")
+        self.open(agent, tab, "before")
         return agent, person, session, tab
 
-    def go(self, client, tab, name):
+    def open(self, client, tab, name):
         client.call("tab.goto", tab=tab, url=self.server.url("/" + name))
 
     def press(self, client, tab, name, turn):
@@ -359,16 +374,16 @@ class HelpTest(ViewerTestCase):
         with self.subTest("the person went on"):
             person.call("blindfold.on", session=session)
             for name in ("secret-one", "secret-two", "after"):
-                self.go(person, tab, name)
+                self.open(person, tab, name)
             person.call("blindfold.off", session=session)
             # Right away, before the browser has answered.
             self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
             self.assert_leads_nowhere(agent, tab, "after")
         with self.subTest("the person went back"):
-            self.go(agent, tab, "before")
+            self.open(agent, tab, "before")
             person.call("blindfold.on", session=session)
             for name in ("secret-one", "secret-two"):
-                self.go(person, tab, name)
+                self.open(person, tab, name)
             for _ in range(2):
                 person.call("tab.back", tab=tab)
             person.call("blindfold.off", session=session)
@@ -384,33 +399,77 @@ class HelpTest(ViewerTestCase):
         self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
         self.assertIn("frame 2", self.press(agent, tab, "Back", 3))
 
-    def test_a_blindfold_without_new_pages_keeps_the_history(self):
+    def test_a_blindfold_ends_the_history_of_every_tab(self):
         agent, person, session, tab = self.serve_steps()
         person.call("blindfold.on", session=session)
-        person.call("page.read", tab=tab)
         person.call("blindfold.off", session=session)
-        self.assertEqual(agent.call("tab.back", tab=tab)["title"], "start")
+        self.assert_leads_nowhere(agent, tab, "before")
 
-    def test_a_page_that_never_ends_does_not_give_the_tab_back(self):
+    def test_a_page_that_arrives_later_comes_on_top(self):
         agent, person, session, tab = self.serve_steps()
         person.call("blindfold.on", session=session)
-        self.go(person, tab, "secret-one")
+        self.open(person, tab, "secret-one")
+        self.open(person, tab, "open")
         person.start("tab.goto", tab=tab, url=self.server.url("/held"))
         self.assertTrue(self.server.held.wait(60))
-        person_two = self.connect("second", "person")
-        person_two.call("blindfold.off", session=session)
-        self.assert_fails("private-history", agent.call, "tab.back", tab=tab)
-        self.assert_fails("private-history", agent.call, "page.read", tab=tab)
-        person_two.call("tab.goto", tab=tab, url=self.server.url("/after"))
+        self.connect("second", "person").call("blindfold.off", session=session)
+        # Nobody waits for the page that hangs. Alloy does not describe the one before
+        # any more.
+        self.assertIn("Still loading.", agent.call("page.read", tab=tab)["text"])
+        self.assertNotIn("held", str([agent.events, agent.call("session.list")]))
         self.server.release.set()
-        self.assert_leads_nowhere(agent, tab, "after")
+        person.finish()
+        self.assertEqual(agent.call("tab.back", tab=tab)["title"], "open")
+        self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
+        self.assertIn("This is open", self.press(agent, tab, "Back", 1))
+        self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
+
+    def test_a_page_may_arrive_at_any_moment(self):
+        agent, person, session, tab = self.serve_steps()
+        other = self.connect("second", "person")
+        ways_back = []
+        for number in range(ARRIVALS):
+            person.call("blindfold.on", session=session)
+            self.open(person, tab, "secret-one")
+            self.open(person, tab, "open")
+            # It takes some hundredths of a second, so the lift comes before, at the
+            # same moment, and after that.
+            person.start("tab.goto", tab=tab, url=self.server.url("/after"))
+            time.sleep(number * 0.1 / ARRIVALS)
+            other.call("blindfold.off", session=session)
+            agent.call("page.read", tab=tab)
+            person.finish()
+            behind = []
+            while True:
+                try:
+                    behind.append(agent.call("tab.back", tab=tab)["title"])
+                except T1000Error as error:
+                    self.assertEqual(error.code, "no-such-page")
+                    break
+            # Without a way back, "after" was there first, and is the open one.
+            self.assertIn(behind, ([], ["open"]))
+            text = agent.call("page.read", tab=tab)["text"]
+            self.assertIn("This is " + (behind or ["after"])[0], text)
+            ways_back.append(len(behind))
+        print("ways back:", *ways_back)
+        self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
+
+    def test_a_person_goes_back_and_hands_over_at_once(self):
+        agent, person, session, tab = self.serve_steps()
+        other = self.connect("second", "person")
+        person.call("blindfold.on", session=session)
+        self.open(person, tab, "secret-one")
+        person.start("tab.back", tab=tab)
+        other.call("blindfold.off", session=session)
+        person.finish()
+        self.assert_leads_nowhere(agent, tab, "before")
 
     def test_a_private_paste_arrives_before_the_session_is_given_back(self):
         service = self.serve_api()
         agent = self.connect("agent")
         session, tab = self.show(agent, "/form")
         for _ in range(5):
-            agent.call("tab.goto", tab=tab, url=self.server.url("/form"))
+            self.go(agent, tab, "/form")
             agent.call("help.ask", session=session, reason="Log in.")
             viewer = self.connect("viewer", "person")
             person = Person(self, viewer, tab)
@@ -422,6 +481,23 @@ class HelpTest(ViewerTestCase):
             viewer.call("help.give-back", session=session)
             person.wait_for((0, 255, 0))
             viewer.close()
+        self.assert_stops(service)
+
+    def test_a_click_is_for_the_page_that_the_person_saw(self):
+        self.server.pages["/other"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)")
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/form")
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/other"))
+        # The button is at the same place there, but the person has not seen that.
+        self.assert_fails("page-changed", viewer.call, "input.pointer", action="down",
+                          subscription=person.subscription, picture=person.about["picture"],
+                          x=400, y=120)
+        person.wait_for((7, 8, 9))
+        person.click(400, 120)
+        person.wait_for((0, 0, 255))
         self.assert_stops(service)
 
     def test_what_is_held_goes_up_when_the_viewer_leaves(self):
@@ -448,12 +524,14 @@ class RecordingTest(ViewerTestCase):
         self.server.pages["/bank"] = FORM
         service = self.serve_api()
         agent = self.connect("agent")
-        session, tab = self.show(agent, "/color")
+        session, tab = self.show(agent, "/")
         agent.call("tab.open", session=session)
         viewer = self.connect("viewer", "person")
         recording = agent.call("recording.start", session=session)
-        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        # Before the page changes: a still one may give no second picture.
         person = Person(self, viewer, tab)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        person.about = self.picture_with(viewer, 640, 400, COLOR)
         person.click(20, 20)
 
         viewer.call("blindfold.on", session=session)

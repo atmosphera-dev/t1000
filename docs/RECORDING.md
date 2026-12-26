@@ -39,7 +39,9 @@ which file, and where in it, the step starts. Its `page` is there if T1000 knows
 - **Steps**: every call that names the session or one of its tabs, whoever made it. Those
   that do something to a page have a picture from before, and one from when the page has
   drawn something and then not changed for 0.3 seconds, at the latest after 2 seconds. If the next step comes
-  sooner, the picture is from just before it, and may not show the effect yet.
+  sooner, the picture is from just before it, and may not show the effect yet. One that was
+  still running when the recording ended, like the call that closed the session, has no result
+  and is `unfinished`.
 - **Events** between the steps, like a loaded page, a download or a popup.
 
 Pictures and files that are part of a call are left out of the history, as they are

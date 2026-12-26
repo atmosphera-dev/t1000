@@ -473,6 +473,38 @@ TEST_F(ViewerNewsTest, KnowsTheAddressOfAPopup) {
   EXPECT_EQ(List()["tabs"][1]["url"], "http://pay/");
 }
 
+TEST_F(ViewerNewsTest, TellsAgentsOfAPopupFromBeforeTheBlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  const std::string popup = services.journals->Read(session_, 0)
+                                .entries.back()
+                                .event.details.at("popup");
+  Blindfold(true);
+  Blindfold(false);
+  emitted_.clear();
+  Ask("popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
+                                "tab.opened", "tab.address http://pay/"}));
+}
+
+TEST_F(ViewerNewsTest, TellsAgentsATitleThatWasPrivateBefore) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true);
+  Load("Bank");
+  Blindfold(false);
+  emitted_.clear();
+  people_heard_.clear();
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{"tab.title Bank"});
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{}) << "no news";
+}
+
 TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   OpenTab();
   GoTo("Shop");
@@ -509,6 +541,57 @@ TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   // The next one is for all again.
   GoTo("Shop");
   EXPECT_EQ(List(kAgent)["tabs"][0]["url"], "http://a/");
+}
+
+TEST_F(ViewerNewsTest, ListsWhatALateViewerHasMissed) {
+  OpenTab();
+  GoTo("Shop");
+  const auto tab = [this](const Caller& caller = kPerson) {
+    return List(caller)["tabs"][0];
+  };
+  for (const char* name : {"cursor", "crashed", "load_error"}) {
+    EXPECT_FALSE(tab().contains(name)) << name;
+  }
+  Engine().OnCursorChanged(1, "pointer");
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  EXPECT_EQ(tab()["cursor"], "pointer");
+  EXPECT_EQ(tab()["load_error"], -102);
+  EXPECT_FALSE(tab().contains("crashed"));
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationAborted);
+  EXPECT_EQ(tab()["load_error"], -102) << "a download changes nothing";
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  EXPECT_EQ(tab()["crashed"], true);
+  for (const char* name : {"cursor", "crashed", "load_error"}) {
+    EXPECT_FALSE(tab(kAgent).contains(name)) << name;
+  }
+  // Somebody asks for another page, and it is as if nothing had happened.
+  const CallAnswer answer =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_FALSE(tab().contains("crashed"));
+  EXPECT_FALSE(tab().contains("load_error"));
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  Load("Shop");
+  EXPECT_FALSE(tab().contains("load_error")) << "it has loaded after all";
+}
+
+TEST_F(ViewerNewsTest, TellsOnlyPeopleOfTroubleUnderABlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true, kPerson);
+  Engine().OnCursorChanged(1, "help");
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  Run();
+  Blindfold(false, kPerson);
+  emitted_.clear();
+  const Json tab = List(kPerson)["tabs"][0];
+  EXPECT_EQ(tab["cursor"], "help");
+  EXPECT_EQ(tab["load_error"], -102);
+  // Plugins hear of the answer to a person as well.
+  EXPECT_FALSE(emitted_.empty());
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("load_error"), std::string::npos)
+        << event.name;
+  }
 }
 
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {

@@ -65,11 +65,11 @@ std::string_view ViewOf(const std::vector<uint8_t>& bytes) {
 
 Image Fit(Image image, const PictureOptions& options) {
   double factor = 1;
-  if (options.max_width > 0) {
-    factor = std::min(factor, double(options.max_width) / image.width);
+  if (options.limits.width > 0) {
+    factor = std::min(factor, double(options.limits.width) / image.width);
   }
-  if (options.max_height > 0) {
-    factor = std::min(factor, double(options.max_height) / image.height);
+  if (options.limits.height > 0) {
+    factor = std::min(factor, double(options.limits.height) / image.height);
   }
   if (factor == 1) {
     return image;
@@ -160,6 +160,19 @@ const char* PictureFormatName(PictureFormat format) {
   return "unknown";
 }
 
+std::variant<PictureLimits, CommandError> ReadPictureLimits(
+    const Json& parameters) {
+  constexpr int kMaxSide = 1 << 20;
+  const auto width = ReadNumber(parameters, "max_width", 1, kMaxSide, 0);
+  const auto height = ReadNumber(parameters, "max_height", 1, kMaxSide, 0);
+  if (!width || !height) {
+    return BadParameter(width ? "max_height" : "max_width",
+                        "\"max_width\" and \"max_height\" must be whole "
+                        "numbers of pixels, at least 1.");
+  }
+  return PictureLimits{*width, *height};
+}
+
 std::variant<PictureOptions, CommandError> ReadPictureOptions(
     const Json& parameters,
     bool local) {
@@ -173,16 +186,11 @@ std::variant<PictureOptions, CommandError> ReadPictureOptions(
     return BadParameter("tab", "\"tab\" must be the tab to watch.");
   }
   options.tab = tab;
-  constexpr int kMaxSide = 1 << 20;
-  const auto width = ReadNumber(parameters, "max_width", 1, kMaxSide, 0);
-  const auto height = ReadNumber(parameters, "max_height", 1, kMaxSide, 0);
-  if (!width || !height) {
-    return BadParameter(width ? "max_height" : "max_width",
-                        "\"max_width\" and \"max_height\" must be whole "
-                        "numbers of pixels, at least 1.");
+  const auto limits = ReadPictureLimits(parameters);
+  if (const auto* const error = std::get_if<CommandError>(&limits)) {
+    return *error;
   }
-  options.max_width = *width;
-  options.max_height = *height;
+  options.limits = std::get<PictureLimits>(limits);
   const auto rate = ReadNumber(parameters, "rate", 1, kMaxRate, options.rate);
   if (!rate) {
     return BadParameter("rate", "\"rate\" must be a whole number from 1 to " +
@@ -223,14 +231,15 @@ MadePicture MakePicture(const FeedPicture& picture,
   const PictureInfo& info = picture.page->info();
   Image image = Fit(Compose(picture), options);
   MadePicture made;
-  made.size = {image.width, image.height,
-               static_cast<int>(std::lround(info.width / info.scale)),
-               static_cast<int>(std::lround(info.height / info.scale))};
+  made.about.document = info.document;
+  made.about.size = {image.width, image.height,
+                     static_cast<int>(std::lround(info.width / info.scale)),
+                     static_cast<int>(std::lround(info.height / info.scale))};
   const std::vector<uint8_t> bytes = Encode(std::move(image), options.format);
   if (bytes.empty()) {
     return made;
   }
-  Json description = SizeJson(made.size);
+  Json description = SizeJson(made.about.size);
   description["subscription"] = subscription;
   description["picture"] = number;
   description["format"] = PictureFormatName(options.format);
@@ -287,6 +296,15 @@ void PictureStream::Follow() {
 
 void PictureStream::AskForNext() {
   ++asked_;
+  Continue();
+}
+
+void PictureStream::SetLimits(const PictureLimits& limits) {
+  if (limits == options_.limits) {
+    return;
+  }
+  options_.limits = limits;
+  Follow();
   Continue();
 }
 
@@ -352,18 +370,21 @@ void PictureStream::Make(FeedPicture picture, uint64_t period) {
                      number = last_number_ + 1, period] {
     const MadePicture made =
         MakePicture(picture, options, local, subscription, number);
-    core->Post([weak, made, period] {
+    core->Post([weak, made, period, limits = options.limits] {
       if (const auto stream = weak.lock()) {
-        stream->Made(made, period);
+        stream->Made(made, period, limits);
       }
     });
   });
 }
 
-void PictureStream::Made(const MadePicture& made, uint64_t period) {
+void PictureStream::Made(const MadePicture& made,
+                         uint64_t period,
+                         const PictureLimits& limits) {
   making_ = false;
-  if (host_.period() != period) {
-    // It may show what the client must not see.
+  if (host_.period() != period || limits != options_.limits) {
+    // It may show what the client must not see, or has a size that nobody wants
+    // any more. If the page is still, no other one would follow it.
     Follow();
     host_.dropped();
   } else if (!made.message) {
@@ -374,13 +395,13 @@ void PictureStream::Made(const MadePicture& made, uint64_t period) {
   } else {
     ++last_number_;
     --asked_;
-    if (last_size_ != made.size) {
-      last_size_ = made.size;
-      Json size = SizeJson(made.size);
+    if (last_size_ != made.about.size) {
+      last_size_ = made.about.size;
+      Json size = SizeJson(made.about.size);
       size["subscription"] = subscription_;
       host_.send(ApiNotification("pictures.resized", std::move(size)));
     }
-    host_.sent(last_number_, made.size);
+    host_.sent(last_number_, made.about);
     host_.send(made.message);
   }
   Continue();

@@ -41,6 +41,8 @@ struct Step {
   // A blindfold hides what came of it: the two above, the picture after it, and
   // the page. The picture before it is from before the blindfold.
   bool withheld = false;
+  // The recording ended first, so nobody knows what came of it.
+  bool unfinished = false;
   // What the page looked like. Without pixels if that is not known.
   Picture before;
   Picture after;
@@ -81,8 +83,8 @@ class HistoryWriter {
   HistoryWriter& operator=(const HistoryWriter&) = delete;
   ~HistoryWriter();
 
-  // For a step that has ended. Its number in the history, from 1 on; 0 if it
-  // was left out, see Pause().
+  // For a step that has ended, or that is unfinished. Its number in the
+  // history, from 1 on; 0 if it was left out, see Pause().
   uint64_t AddStep(Step step);
   void AddEvent(int64_t time_us, const std::string& type, Json data);
   // Something is missing here; |what| says what and why.

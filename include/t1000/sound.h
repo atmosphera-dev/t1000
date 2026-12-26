@@ -16,9 +16,10 @@
  * times tell, and a plugin that is busy for longer than about a second misses
  * what comes meanwhile.
  *
- * While the session has a blindfold there is no sound, and what was made in
- * that time never comes, also not afterwards. As pages make sound before it is
- * played, it starts again only a moment after the blindfold.
+ * While the session has a blindfold there is no sound: none comes after the
+ * event "blindfold.on". What was made in that time never comes, also not
+ * afterwards. As pages make sound before it is played, it starts again only a
+ * moment after the blindfold.
  *
  * All times are in microseconds on the clock CLOCK_MONOTONIC, the same as those
  * of pictures.h.

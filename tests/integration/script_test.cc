@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <iostream>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "session_fixture.h"
@@ -278,6 +280,35 @@ TEST_F(ScriptTest, ABlindfoldEndsTheCallOfAnAgentAtOnce) {
 }
 
 // What a person typed there is still in the page.
+// The browser tells a page which other ones of its site are in the tab's
+// history.
+TEST_F(ScriptTest, FindsNoAddressFromUnderABlindfold) {
+  Show("");
+  const std::string finds_one =
+      "navigation.entries().some(entry => entry.url.includes('secret'))";
+  // The next page arrives before the lift, around it, or after it.
+  for (int ms = 0; ms <= 60; ms += 3) {
+    core_->queue()->Post([this] { manager_->BlindfoldBegan(session_); });
+    ExpectLoads(tab_, "/page/secret", "secret");
+    ExpectLoads(tab_, "/page/open", "open");  // This one agents may know.
+    Pending<NavigationResult> next = StartGoingTo(tab_, "/page/next");
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    core_->queue()->Post([this] { manager_->BlindfoldEnded(session_); });
+    EXPECT_EQ(next.Get().outcome, NavigationOutcome::kLoaded);
+    Pending<bool> clean;
+    manager_->Do(
+        [tab = tab_, done = clean.Function()](SessionActions& actions) {
+          actions.WaitForCleanHistory(tab, done);
+        });
+    EXPECT_TRUE(clean.Get());
+    const std::string found = Value(finds_one);
+    std::cout << ms << " ms: " << found << std::endl;
+    EXPECT_NE(found, "true") << ms;
+    ExpectLoads(tab_, "/page/last", "last");
+    EXPECT_EQ(Value(finds_one), "false") << ms;
+  }
+}
+
 TEST_F(ScriptTest, KeepsAgentsOutOfAPageThatHasSeenABlindfold) {
   Show("<input value=hunter2>");
   const auto read_field = [this](const std::string& caller) {
@@ -289,7 +320,7 @@ TEST_F(ScriptTest, KeepsAgentsOutOfAPageThatHasSeenABlindfold) {
   EXPECT_FALSE(read_field(kPerson).error);
   Pending<NavigationResult> loaded;
   manager_->Do([tab = tab_, done = loaded.Function()](SessionActions& actions) {
-    actions.MovePage(tab, PageMove::kReload, done, nullptr);
+    actions.MovePage(tab, PageMove::kReload, done);
   });
   EXPECT_EQ(loaded.Get().outcome, NavigationOutcome::kLoaded);
   EXPECT_FALSE(read_field(kAgent).error);

@@ -53,9 +53,16 @@ CommandDefinition FilesCommand(
     if (page_use != PageUse::kAct) {
       return services.manager->GetFiles(call.session, use);
     }
-    Act(services, call, reply,
+    Act(
+        services, call, reply,
         [use, session = call.session](SessionActions& actions) {
           use(actions.FilesOf(session));
+        },
+        [caller = call.caller, session = call.session,
+         picker = call.parameters.value("picker", PickerId{0})](
+            SessionActions& actions) -> std::string {
+          const auto files = actions.FilesOf(session);
+          return files ? files->TabOfPicker(caller, picker) : "";
         });
   };
   return command;

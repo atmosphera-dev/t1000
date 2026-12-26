@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -247,6 +248,20 @@ class LiveInputTest : public LiveTest {
     said_before_ = Inputs().size();
   }
 
+  // View 2, with a page and a picture. Returns the subscription.
+  uint64_t WatchAnotherTab() {
+    const CallAnswer other = Ask("tab.open", {{"session", session_}});
+    Engine().OnViewReady(2);
+    Engine().OnViewGeometry(2, 1);
+    Run();
+    Engine().OnTitleChanged(2, document_, "Another");
+    Engine().OnNavigationComplete(2, 1, document_, 200);
+    Draw(1280, 800, 1, 1);
+    return Do(ann_, "pictures.subscribe", {{"tab", other.value()["tab"]}})
+        .value()
+        .value("subscription", 0);
+  }
+
   // Without an answer.
   void Send(const std::string& method, Json parameters, bool run = true) {
     parameters["subscription"] = id_;
@@ -257,7 +272,13 @@ class LiveInputTest : public LiveTest {
   }
   void Pointer(const std::string& action, int x, bool run = true) {
     Send("input.pointer",
-         {{"action", action}, {"picture", 1}, {"x", x}, {"y", 0}}, run);
+         {{"action", action}, {"picture", picture_}, {"x", x}, {"y", 0}}, run);
+  }
+  // The person gets a picture of what there is now.
+  void Look() {
+    Pass(seconds(1));
+    Next(ann_, id_);
+    ++picture_;
   }
   void Key(const std::string& action,
            const std::string& key,
@@ -300,6 +321,7 @@ class LiveInputTest : public LiveTest {
 
   const LiveClient ann_ = Client(kPerson);
   uint64_t id_ = 0;
+  uint64_t picture_ = 1;  // That the pointer is on.
   size_t said_before_ = 0;
 };
 
@@ -340,6 +362,21 @@ TEST_F(LiveInputTest, AddsUpTheWheelWithItsFractions) {
     AcceptInput();
   }
   EXPECT_EQ(Noted(), Lines{R"(input.scroll {"down":"6","right":"0"})"});
+}
+
+TEST_F(LiveInputTest, FractionsOfTheWheelStayOnTheirPage) {
+  const auto turn = [this](int picture) {
+    Send("input.wheel",
+         {{"picture", picture}, {"x", 1}, {"y", 1}, {"down", 0.75}});
+  };
+  turn(1);
+  Load("Another page");
+  Draw(1280, 800);
+  Look();
+  turn(2);
+  EXPECT_EQ(Sent(), Lines{});
+  turn(2);
+  EXPECT_EQ(Sent(), (Lines{"move 1,1", "wheel 1,1 by 0,1"}));
 }
 
 TEST_F(LiveInputTest, AWheelThatWaitsDoesNotTurnTooFar) {
@@ -388,19 +425,11 @@ TEST_F(LiveInputTest, CommandKeysTypeNothing) {
 }
 
 TEST_F(LiveInputTest, AKeyCountsOnlyInTheTabWhereItIsHeld) {
-  const CallAnswer other = Ask("tab.open", {{"session", session_}});
-  Engine().OnViewReady(2);
-  Engine().OnViewGeometry(2, 1);
-  Run();
-  Engine().OnTitleChanged(2, 1, "Another");
-  Engine().OnNavigationComplete(2, 1, 1, 200);
-  Draw(1280, 800, 1, 1);
+  const uint64_t other = WatchAnotherTab();
   const uint64_t first = id_;
-  const CallAnswer watch =
-      Do(ann_, "pictures.subscribe", {{"tab", other.value()["tab"]}});
   Key("down", "Control", "ControlLeft");
   Sent();
-  id_ = watch.value()["subscription"];
+  id_ = other;
   Type("c", "KeyC");
   AcceptInput(2);
   EXPECT_EQ(Sent(), (Lines{"key down 67", "char 99", "key up 67"}));
@@ -459,11 +488,14 @@ TEST_F(LiveInputTest, KeepsThePastedTextUntilThePageHasIt) {
   Send("input.paste", {{"text", "first"}});
   Type("x", "KeyX");
   Send("input.paste", {{"text", "second"}});
-  live_->CallInOrder(kPerson, {{"session", session_}}, [&] {
-    called = true;
-    // Empties the clipboard.
-    CallAs(kPerson, "blindfold.off", {{"session", session_}});
-  });
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}},
+      [&] {
+        called = true;
+        // Empties the clipboard.
+        CallAs(kPerson, "blindfold.off", {{"session", session_}});
+      },
+      nullptr);
   AcceptInput();
   EXPECT_EQ(Sent().size(), 7u) << "keys need no clipboard";
   EXPECT_EQ(clipboard()["text"], "first");
@@ -478,8 +510,9 @@ TEST_F(LiveInputTest, KeepsThePastedTextUntilThePageHasIt) {
 TEST_F(LiveInputTest, GoesOnIfThePageDoesNotTakeAPaste) {
   bool called = false;
   Send("input.paste", {{"text", "p"}});
-  live_->CallInOrder(kPerson, {{"session", session_}},
-                     [&called] { called = true; });
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}},
+      [&called] { called = true; }, nullptr);
   AcceptInput();
   EXPECT_FALSE(called);
   Pass(seconds(2));
@@ -487,8 +520,9 @@ TEST_F(LiveInputTest, GoesOnIfThePageDoesNotTakeAPaste) {
   // Nor if it has never got the keys.
   called = false;
   Send("input.paste", {{"text", "p"}});
-  live_->CallInOrder(kPerson, {{"session", session_}},
-                     [&called] { called = true; });
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}},
+      [&called] { called = true; }, nullptr);
   Pass(seconds(30));
   EXPECT_TRUE(called);
 }
@@ -545,6 +579,7 @@ TEST_F(LiveInputTest, LetsGoOfAKeyWhoseReleaseMetAnotherPage) {
   Load("Another page");
   Draw(1280, 800);
   Sent();
+  Look();
   Pointer("down", 1);
   Pointer("up", 1);
   EXPECT_EQ(Sent(), (Lines{"move 1,0", "down 1,0 left x1 l", "move 1,0 l",
@@ -557,13 +592,19 @@ TEST_F(LiveInputTest, ACommandWaitsForTheInputBeforeIt) {
   CallAs(kPerson, "help.take", {{"session", session_}});
   Type("a", "KeyA");
   bool called = false;
-  live_->CallInOrder(kPerson, {{"session", session_}}, [&] {
-    called = true;
-    EXPECT_EQ(CallAs(kPerson, "help.give-back", {{"session", session_}}).code(),
-              "");
-  });
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}},
+      [&] {
+        called = true;
+        EXPECT_EQ(
+            CallAs(kPerson, "help.give-back", {{"session", session_}}).code(),
+            "");
+      },
+      nullptr);
   bool other = false;
-  live_->CallInOrder(kPerson, Json::object(), [&other] { other = true; });
+  live_->CallInOrder(
+      kPerson, "help.give-back", Json::object(), [&other] { other = true; },
+      nullptr);
   Run();
   EXPECT_FALSE(called);
   EXPECT_TRUE(other) << "it is not about the session";
@@ -575,14 +616,70 @@ TEST_F(LiveInputTest, ACommandWaitsForTheInputBeforeIt) {
       << help;
 }
 
+TEST_F(LiveInputTest, ACommandThatShowsAgentsThePageNeedsTheInputBeforeIt) {
+  struct Case {
+    const char* command;
+    bool runs;
+  };
+  for (const Case& one :
+       {Case{"help.give-back", false}, Case{"blindfold.off", false},
+        Case{"blindfold.on", true}, Case{"page.read", true}}) {
+    Type("a", "KeyA");  // Nobody accepts it.
+    bool called = false;
+    CallAnswer refused;
+    live_->CallInOrder(
+        kPerson, one.command, {{"session", session_}},
+        [&called] { called = true; }, refused.Function());
+    Pass(seconds(30));
+    EXPECT_EQ(called, one.runs) << one.command;
+    EXPECT_EQ(!!refused, !one.runs) << one.command;
+    if (refused) {
+      EXPECT_EQ(refused.code(), "no-answer");
+      EXPECT_TRUE(refused.error().message.starts_with("This was not done, "))
+          << refused.error().message;
+    }
+    AcceptInput();
+    // Once more, now that the person knows.
+    called = false;
+    live_->CallInOrder(
+        kPerson, one.command, {{"session", session_}},
+        [&called] { called = true; }, nullptr);
+    Run();
+    EXPECT_TRUE(called) << one.command;
+  }
+}
+
+// Nobody has to hear of it, but the page is not the one they gave back.
+TEST_F(LiveInputTest, ALostMoveHoldsUpWhatLetsAgentsSee) {
+  Pointer("move", 1);
+  std::string code;
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}}, [] { FAIL(); },
+      [&code](const CommandResult& refusal) { code = refusal.error->code; });
+  bool called = false;
+  live_->CallInOrder(
+      kPerson, "blindfold.on", {{"session", session_}},
+      [&called] { called = true; }, nullptr);
+  Engine().OnInputDone(1, ++accepted_, "retired");
+  Load("Another page");
+  Run();
+  EXPECT_EQ(code, "page-changed");
+  EXPECT_TRUE(called);
+  EXPECT_EQ(failures_.size(), 0u);
+}
+
 TEST_F(LiveInputTest, NothingWaitsAtTheEnd) {
   Type("a", "KeyA");
   int called = 0;
-  live_->CallInOrder(kPerson, {{"tab", tab_}}, [&called] { ++called; });
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"tab", tab_}}, [&called] { ++called; },
+      nullptr);
   EXPECT_EQ(called, 0);
   live_->StopWaiting();
   EXPECT_EQ(called, 1);
-  live_->CallInOrder(kPerson, {{"tab", tab_}}, [&called] { ++called; });
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"tab", tab_}}, [&called] { ++called; },
+      nullptr);
   EXPECT_EQ(called, 2);
 }
 
@@ -689,6 +786,32 @@ TEST_F(LiveInputTest, WhatWaitsEndsWithTheBlindfoldUnderWhichItCame) {
   }
 }
 
+TEST_F(LiveInputTest, WhatComesTooLateLeavesNothingBehind) {
+  const auto wheel = [this](double down) {
+    Send("input.wheel", {{"picture", 1}, {"x", 1}, {"y", 0}, {"down", down}});
+  };
+  Pointer("move", 1);  // Gives the page the focus.
+  Sent();
+  const std::vector<std::function<void()>> late = {
+      [&] { wheel(0.75); },
+      [&] { Key("down", "AltGraph", "AltRight"); },
+  };
+  for (const auto& send : late) {
+    Pointer("move", 2);  // Is on its way, so the rest waits.
+    send();
+    Blindfold(true, kPerson);
+    AcceptInput();
+    ASSERT_EQ(failures_.size(), 1u);
+    EXPECT_EQ(failures_[0]["code"], "blindfold-changed");
+    failures_.clear();
+    Blindfold(false, kPerson);
+    Sent();
+  }
+  wheel(0.5);
+  Type("e", "KeyE");
+  EXPECT_EQ(Sent(), (Lines{"key down 69", "char 101", "key up 69"}));
+}
+
 TEST_F(LiveInputTest, OneThatIsUnderWayStopsToo) {
   Pointer("move", 1);  // Gives the page the focus.
   Sent();
@@ -702,12 +825,14 @@ TEST_F(LiveInputTest, OneThatIsUnderWayStopsToo) {
 
 TEST_F(LiveInputTest, TheClientsOwnBlindfoldIsNoSurprise) {
   Type("a", "KeyA");
-  live_->CallInOrder(kPerson, {{"session", session_}},
-                     [this] { Blindfold(true, kPerson); });
+  live_->CallInOrder(
+      kPerson, "page.read", {{"session", session_}},
+      [this] { Blindfold(true, kPerson); }, nullptr);
   Send("input.text", {{"text", "hunter2"}});
   Send("input.paste", {{"text", "4711"}});
-  live_->CallInOrder(kPerson, {{"session", session_}},
-                     [this] { Blindfold(false, kPerson); });
+  live_->CallInOrder(
+      kPerson, "page.read", {{"session", session_}},
+      [this] { Blindfold(false, kPerson); }, nullptr);
   Type("b", "KeyB");
   for (int i = 0; i < 4; ++i) {
     AcceptInput();
@@ -726,8 +851,9 @@ TEST_F(LiveInputTest, WhoLeavesTakesAlongWhatWaits) {
   Send("input.text", {{"text", "hunter2"}});
   Send("input.paste", {{"text", "hunter2"}});
   bool called = false;
-  live_->CallInOrder(kPerson, {{"session", session_}},
-                     [&called] { called = true; });
+  live_->CallInOrder(
+      kPerson, "page.read", {{"session", session_}},
+      [&called] { called = true; }, nullptr);
   live_->Forget(kPerson);
   LetGoOf(services, kPerson);
   Run();
@@ -761,6 +887,84 @@ TEST_F(LiveInputTest, WhatWasSentBeforeTheEndStillArrives) {
   Do(ann_, "pictures.unsubscribe", {{"subscription", id_}});
   EXPECT_EQ(Sent(), (Lines{"key down 16 S", "key down 65 S", "char 65 S",
                            "key up 65 S", "key up 16"}));
+}
+
+TEST_F(LiveInputTest, AClickIsForThePageThatThePersonSaw) {
+  Load("Another page");
+  Draw(1280, 800);
+  // On picture 1, which shows the page before. Moves are not worth a word.
+  Pointer("move", 1);
+  Pointer("down", 1);
+  Pointer("up", 1);
+  EXPECT_EQ(Sent(), Lines{});
+  ASSERT_EQ(failures_.size(), 2u);
+  EXPECT_EQ(failures_[0]["code"], "page-changed");
+  Send("input.wheel", {{"picture", 1}, {"x", 1}, {"y", 1}, {"down", 50}});
+  EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(failures_.size(), 3u);
+  // Keys go where the cursor is, whatever was to be seen.
+  Type("a", "KeyA");
+  EXPECT_EQ(Sent(), (Lines{"key down 65", "char 97", "key up 65"}));
+  Look();
+  Pointer("down", 1);
+  EXPECT_EQ(Sent(), (Lines{"move 1,0", "down 1,0 left x1 l"}));
+  EXPECT_EQ(failures_.size(), 3u);
+}
+
+TEST_F(LiveInputTest, ADownloadDoesNotMakeItAnotherPage) {
+  // The page only gets another number.
+  ++document_;
+  Engine().OnNavigationComplete(1, 0, document_, kNavigationAborted);
+  Show({});
+  Draw(1280, 800);
+  Pointer("down", 1);
+  EXPECT_EQ(Sent(), (Lines{"move 1,0", "down 1,0 left x1 l"}));
+  EXPECT_EQ(failures_.size(), 0u);
+}
+
+TEST_F(LiveInputTest, KnowsOnlyPicturesThatWereSent) {
+  for (const Json& number : {Json(0), Json(2), Json(1.5), Json(1e15)}) {
+    EXPECT_EQ(Do(ann_, "input.pointer",
+                 {{"subscription", id_},
+                  {"action", "move"},
+                  {"picture", number},
+                  {"x", 1},
+                  {"y", 1}})
+                  .code(),
+              "bad-parameters")
+        << number;
+  }
+}
+
+TEST_F(LiveInputTest, AddsUpTheWheelOfEachTab) {
+  const uint64_t other = WatchAnotherTab();
+  const uint64_t first = id_;
+  const Json turn = {{"picture", 1}, {"x", 1}, {"y", 1}, {"down", 0.75}};
+  Send("input.wheel", turn);
+  id_ = other;
+  Send("input.wheel", turn);
+  AcceptInput(2);
+  EXPECT_EQ(Sent(), Lines{});
+  id_ = first;
+  Send("input.wheel", turn);
+  EXPECT_FALSE(Sent().empty()) << "one and a half, all from this tab";
+}
+
+TEST_F(LiveInputTest, WaitsALittleAlsoAfterALateRead) {
+  Send("input.paste", {{"text", "hi"}});
+  AcceptInput();
+  bool called = false;
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}},
+      [&called] { called = true; }, nullptr);
+  Pass(milliseconds(1900));
+  engine->sessions.at(0)->requests()->OnClipboardRead(
+      1, ClipboardBuffer::kCopyPaste, "text/plain");
+  Run();
+  Pass(milliseconds(249));
+  EXPECT_FALSE(called) << "the browser may still need the text";
+  Pass(milliseconds(1));
+  EXPECT_TRUE(called);
 }
 
 TEST_F(LiveInputTest, GoesOnAfterThePageHasChanged) {

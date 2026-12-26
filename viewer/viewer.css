@@ -1,0 +1,328 @@
+/* SPDX-FileCopyrightText: 2026 Alex Indigo
+   SPDX-License-Identifier: AGPL-3.0-or-later */
+
+:root {
+  color-scheme: dark light;
+  --back: #151817;
+  --panel: #232625;
+  --line: #3a3f3d;
+  --text: #e2e8f0;
+  --value: #cbd5e1;
+  --label: #7c8a9e;
+  --you: #22d3ee;
+  --ask: #f5a524;
+  --on-accent: #0b1413;
+  --sans: Inter, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "DejaVu Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --back: #e9ecee;
+    --panel: #ffffff;
+    --line: #d3d9de;
+    --text: #1b2430;
+    --value: #243142;
+    --label: #66758a;
+    --you: #0b7f95;
+    --ask: #a85f00;
+    --on-accent: #ffffff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--you);
+  outline-offset: 2px;
+}
+
+/* For screen readers only. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body {
+  height: 100vh;
+  display: grid;
+  grid-template: "page panel" minmax(0, 1fr) / minmax(0, 1fr) 356px;
+  background: var(--back);
+  color: var(--text);
+  font: 14px/1.45 var(--sans);
+}
+
+/* The page */
+
+#page {
+  grid-area: page;
+  padding: 20px;
+  container-type: size;
+  display: grid;
+  /* The empty row on top keeps the frame in the middle. */
+  grid-template: "." var(--hint) "frame" auto "hint" var(--hint) / auto;
+  place-content: center;
+  --hint: 32px;
+  --room: calc(100cqh - 2 * var(--hint));
+}
+
+/* Its line says who has the session. As large as fits; viewer.js knows the shape. */
+.frame {
+  --shape: 1280 / 800;
+  grid-area: frame;
+  width: min(100cqw, var(--room) * var(--shape));
+  aspect-ratio: var(--shape);
+  position: relative;
+  display: grid;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+  outline: 2px solid var(--line);
+  outline-offset: 3px;
+}
+
+.frame[data-kind="asked"] {
+  outline-color: var(--ask);
+}
+
+.frame[data-kind="helping"] {
+  outline-color: var(--you);
+}
+
+.frame > canvas,
+.frame > .message {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.frame[data-kind="lost"] > canvas {
+  opacity: 0.4;
+}
+
+/* Has the keyboard, and input methods open their windows at it. */
+.frame > textarea {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  pointer-events: none;
+}
+
+.frame > .message {
+  display: grid;
+  place-content: center;
+  gap: 10px;
+  padding: 20px;
+  text-align: center;
+  background: var(--panel);
+}
+
+.message h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.message p {
+  color: var(--value);
+}
+
+.hint {
+  grid-area: hint;
+  align-self: start;
+  padding-top: 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--label);
+  visibility: hidden;
+}
+
+.frame:focus-within + .hint {
+  visibility: visible;
+}
+
+/* The panel */
+
+#panel {
+  grid-area: panel;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+
+#menu {
+  width: 100%;
+  flex: none;
+  padding: 7px 9px;
+  font: inherit;
+  color: var(--text);
+  background: var(--back);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+#status,
+#status > .news {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#status h1 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#status p {
+  color: var(--value);
+  overflow-wrap: anywhere;
+}
+
+#status code {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+#status blockquote {
+  padding: 9px 12px;
+  border-left: 3px solid var(--line);
+  border-radius: 0 6px 6px 0;
+  background: var(--back);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+#status[data-kind="asked"] blockquote {
+  border-color: var(--ask);
+}
+
+#status[data-kind="helping"] blockquote {
+  border-color: var(--you);
+}
+
+#status .failure {
+  color: var(--ask);
+}
+
+#status .failure:empty {
+  display: none;
+}
+
+button {
+  padding: 9px 14px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--on-accent);
+  background: var(--you);
+  border: 0;
+  border-radius: 6px;
+}
+
+button.help {
+  background: var(--ask);
+}
+
+[aria-disabled="true"] {
+  opacity: 0.6;
+}
+
+.blindfold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 3px;
+  display: flex;
+  border-radius: 10px;
+  background: var(--label);
+}
+
+[role="switch"]::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--panel);
+}
+
+[role="switch"]:checked {
+  justify-content: flex-end;
+  background: var(--you);
+}
+
+#address {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font: 12px/1.55 var(--mono);
+}
+
+#address > p {
+  margin-bottom: 10px;
+  color: var(--label);
+  font-family: var(--sans);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 3px 12px;
+}
+
+dt {
+  text-align: right;
+}
+
+dt,
+dd.absent,
+dd > .name {
+  color: var(--label);
+}
+
+dd {
+  color: var(--value);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* No room for both side by side. */
+@media (max-width: 799px) {
+  body {
+    height: auto;
+    min-height: 100vh;
+    grid-template: "page" auto "panel" 1fr / minmax(0, 1fr);
+  }
+
+  #page {
+    container-type: inline-size;
+    --room: 60vh;
+  }
+
+  #panel {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

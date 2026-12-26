@@ -425,6 +425,12 @@ bool SessionFiles::Finds(const Caller& caller, DownloadId download) const {
   return periods && MayFind(caller, *periods);
 }
 
+std::string SessionFiles::TabOfPicker(const Caller& caller,
+                                      PickerId picker) const {
+  const Picker* const found = FindPicker(caller, picker);
+  return found ? found->info.tab : "";
+}
+
 const SessionFiles::Picker* SessionFiles::FindPicker(const Caller& caller,
                                                      PickerId picker) const {
   const auto found = pickers_.find(picker);

@@ -55,6 +55,10 @@ std::string LogLine(const std::string& id,
                     int32_t level,
                     std::string_view message);
 
+// Whether plugins get the event however busy they are. Without these, one would
+// be wrong about what there is, and nothing later would tell it.
+bool IsNeverDropped(std::string_view event);
+
 // One plugin with its delivery thread. It is also what a t1000_host points to,
 // and plugins may keep using that until the process ends, so a Plugin must
 // never be destroyed.
