@@ -25,9 +25,21 @@ TEST(BlindfoldTimesTest, IsCarefulNearItsEdgesAndWithoutATime) {
   BlindfoldTimes times;
   times.Begin(100000);
   times.End(200000);
-  EXPECT_TRUE(times.Cover(99500));
-  EXPECT_TRUE(times.Cover(200500));
+  EXPECT_TRUE(times.Cover(99980));
+  EXPECT_TRUE(times.Cover(200020));
   EXPECT_TRUE(times.Cover(0));
+}
+
+TEST(BlindfoldTimesTest, OverlapsWhatGoesOnMeanwhile) {
+  BlindfoldTimes times;
+  times.Begin(100000);
+  EXPECT_FALSE(times.Overlap(1000, 90000));
+  EXPECT_TRUE(times.Overlap(1000, 110000));
+  times.End(200000);
+  EXPECT_TRUE(times.Overlap(1000, 300000)) << "all of it";
+  EXPECT_TRUE(times.Overlap(120000, 130000)) << "a part of it";
+  EXPECT_TRUE(times.Overlap(150000, 300000));
+  EXPECT_FALSE(times.Overlap(210000, 300000));
 }
 
 TEST(BlindfoldTimesTest, KeepsAllOfThem) {

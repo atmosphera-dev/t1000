@@ -44,6 +44,7 @@ class PageListening final : public std::enable_shared_from_this<PageListening> {
   void OnToolsEnded();
 
   bool has_stopped() const { return state_ == State::kBroken; }
+  bool is_on() const { return state_ == State::kOn; }
 
  private:
   enum class State { kOff, kStarting, kOn, kBroken };

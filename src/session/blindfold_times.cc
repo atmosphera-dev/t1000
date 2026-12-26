@@ -19,14 +19,14 @@ void BlindfoldTimes::End(double now_ms) {
   }
 }
 
-bool BlindfoldTimes::Cover(double time_ms) const {
-  if (time_ms <= 0) {
+bool BlindfoldTimes::Overlap(double from_ms, double to_ms) const {
+  if (from_ms <= 0) {
     return since_ || !over_.empty();
   }
-  return (since_ && time_ms > *since_ - kMarginMs) ||
-         std::any_of(over_.begin(), over_.end(), [time_ms](const auto& one) {
-           return time_ms > one.first - kMarginMs &&
-                  time_ms < one.second + kMarginMs;
+  return (since_ && to_ms > *since_ - kMarginMs) ||
+         std::any_of(over_.begin(), over_.end(), [&](const auto& one) {
+           return to_ms > one.first - kMarginMs &&
+                  from_ms < one.second + kMarginMs;
          });
 }
 

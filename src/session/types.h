@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "devtools/console.h"
+#include "devtools/network.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
@@ -274,6 +275,29 @@ struct ReadConsoleResult {
   // A message was too long for the developer tools. They hear nothing more of
   // this page, only of the next one.
   bool has_stopped = false;
+};
+
+// What a page loads.
+
+struct ListRequestsResult {
+  std::optional<PageError> error;
+  NetworkAnswer network;
+  bool has_stopped = false;  // As above.
+};
+
+enum class RequestPart { kHeaders, kSentBody, kReceivedBody };
+
+struct ReadRequestResult {
+  enum class Problem {
+    kUnknown,
+    kNotComplete,  // The answer is still on its way.
+    kNoBody,       // It has none, or the browser has not kept it.
+  };
+  std::optional<PageError> error;
+  std::optional<Problem> problem;
+  NetworkRequest request;
+  std::string body;  // Of the part that was asked for.
+  bool is_base64 = false;
 };
 
 // Watching a session.

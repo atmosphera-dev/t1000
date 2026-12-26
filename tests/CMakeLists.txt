@@ -78,6 +78,7 @@ add_executable(t1000_core_tests
   unit/late_news_test.cc
   unit/list_command_test.cc
   unit/listening_test.cc
+  unit/network_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
   unit/page_commands_test.cc
@@ -264,6 +265,7 @@ add_executable(t1000_session_tests
   integration/feed_test.cc
   integration/input_test.cc
   integration/navigation_test.cc
+  integration/network_test.cc
   integration/page_requests_test.cc
   integration/page_server.cc
   integration/page_test.cc

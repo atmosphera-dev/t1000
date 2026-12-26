@@ -91,9 +91,10 @@ missing();</script>)html");
             std::string::npos)
       << lines;
   EXPECT_NE(lines.find(" 404 "), std::string::npos) << lines;
-  EXPECT_EQ(
-      Read({ConsoleLevel::kDebug, result.console.last}).console.messages.size(),
-      0u);
+  // Nothing comes twice. The browser may still look for a favicon.ico.
+  const std::string later =
+      Lines(Read({ConsoleLevel::kDebug, result.console.last}));
+  EXPECT_EQ(later.find("@/console"), std::string::npos) << later;
 }
 
 TEST_F(ConsoleTest, BeginsAnewWithEachPageAndKeepsTheOrder) {

@@ -95,6 +95,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
+| `network_list`, `network_read` | What the page has loaded, with status, headers and content |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
 | `events_read` | What happened in a session, from any point on |
 | `download_list`, `download_read`, `download_remove` | Files the pages have downloaded |
@@ -126,7 +127,14 @@ first call. A page that writes thousands of messages gets slower from then on. A
 you have changed the page, `tab_reload` and read again. With `after` you get only what
 is new.
 
-Neither reaches into frames from another site. Scripts do not reach into a page that
+`network_list` shows what the page loads, `network_read` the headers and the content of
+one request. T1000 hears of requests only from the first call of one of these tools on,
+so `tab_reload` after that shows the page from its start. A request with a status that
+stays `pending` has an answer which the page's script has not read to its end. Requests that were under way
+while a blindfold was on are not shown to agents. After a blindfold agents also do not
+get the values of cookies and logins in headers, because a person may have logged in.
+
+None of these tools reaches into frames from another site. Scripts do not reach into a page that
 was open while a blindfold was on, or into the pages it has opened: load it again
 first, with `tab_reload`. But a script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something

@@ -11,7 +11,7 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 37] = [
+const TOOLS: [&str; 39] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -26,6 +26,8 @@ const TOOLS: [&str; 37] = [
     "help_ask",
     "help_status",
     "help_withdraw",
+    "network_list",
+    "network_read",
     "page_act",
     "page_click",
     "page_drag",
@@ -322,6 +324,55 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
     assert!(!told.contains(SECRET), "{told}");
     let heard = agent.heard().await;
     assert!(!heard.contains(SECRET), "{heard}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_finds_what_is_wrong_with_a_page() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (_, tab) = agent.open_tab().await;
+    let in_tab = json!({"tab": tab});
+    let goto = json!({"tab": tab, "url": pages.url("/stock-page")});
+    agent.result("tab_goto", goto).await;
+    // Waits until the page has its answer.
+    let look = json!({"tab": tab, "script": "stock.catch(() => 'nothing')"});
+    let nothing = agent.result("page_run", look.clone()).await;
+    assert_eq!(nothing["value"], "nothing");
+
+    // The error is from before the first question. Requests are not told then.
+    let errors = json!({"tab": tab, "level": "error"});
+    let said = agent.result("console_read", errors.clone()).await;
+    let error = said["messages"].to_string();
+    assert!(error.contains("no stock"), "{said}");
+    assert!(error.contains("/stock-page:3:"), "it says where: {said}");
+    let first = agent.result("network_list", in_tab.clone()).await;
+    assert!(first["note"].to_string().contains("tab.reload"), "{first}");
+
+    agent.result("tab_reload", in_tab.clone()).await;
+    agent.result("page_run", look.clone()).await;
+    let failed = json!({"tab": tab, "failed": true, "text": "/stock"});
+    let list = agent.result("network_list", failed.clone()).await;
+    assert_eq!(list["requests"][0]["status"], 500, "{list}");
+    let request = &list["requests"][0]["request"];
+    let headers = json!({"tab": tab, "request": request});
+    let headers = agent.result("network_read", headers).await;
+    assert_eq!(headers["received"]["content-length"], "17", "{headers}");
+    let ask = "return await (await fetch('/stock')).text()";
+    let ask = json!({"tab": tab, "script": ask});
+    let told = agent.result("page_run", ask).await;
+    assert_eq!(told["value"], "The shelf is gone");
+
+    pages.repair();
+    agent.result("tab_reload", in_tab).await;
+    assert_eq!(agent.result("page_run", look).await["value"], 3);
+    let list = agent.result("network_list", failed).await;
+    assert_eq!(list["requests"], json!([]));
+    let said = agent.result("console_read", errors).await;
+    assert_eq!(said["messages"], json!([]));
     t1000.stop().await;
 }
 

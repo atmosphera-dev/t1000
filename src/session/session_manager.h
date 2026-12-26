@@ -170,6 +170,17 @@ class SessionManager {
                    const ConsoleQuery& query,
                    std::function<void(const ReadConsoleResult&)> done);
 
+  // What the page has loaded, from the first call on. The same goes for this.
+  void ListRequests(const std::string& tab,
+                    const NetworkQuery& query,
+                    std::function<void(const ListRequestsResult&)> done);
+  // One of these, by its handle.
+  void ReadRequest(const std::string& tab,
+                   const std::string& request,
+                   RequestPart part,
+                   bool has_private,
+                   std::function<void(const ReadRequestResult&)> done);
+
   // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,
                      const std::string& ref,

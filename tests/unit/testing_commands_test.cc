@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <string>
+#include <thread>
 
 #include "session_command_test.h"
 
@@ -224,6 +225,147 @@ TEST_F(ConsoleCommandTest, StopsWhereAPageBreaksTheTools) {
   EXPECT_EQ(Texts(next), "next ");
   EXPECT_FALSE(next.value().contains("note"));
   EXPECT_EQ(TimesAsked("Runtime.enable"), 2u);
+}
+
+class NetworkCommandTest : public ConsoleCommandTest {
+ protected:
+  void SetUp() override {
+    ConsoleCommandTest::SetUp();
+    ListAs(kAgent);
+  }
+
+  void Load(const std::string& id, const std::string& method = "GET") {
+    Say({{"method", "Network.requestWillBeSent"},
+         {"params",
+          {{"requestId", id},
+           {"type", "Fetch"},
+           {"request", {{"url", "http://a/" + id}, {"method", method}}}}}});
+    Say({{"method", "Network.responseReceived"},
+         {"params", {{"requestId", id}, {"response", {{"status", 200}}}}}});
+    Say({{"method", "Network.loadingFinished"},
+         {"params", {{"requestId", id}}}});
+  }
+  CallAnswer ListAs(const Caller& caller) {
+    const CallAnswer answer = CallAs(caller, "network.list", {{"tab", tab_}});
+    AnswerAll();
+    return answer;
+  }
+  std::string Urls(const CallAnswer& answer) {
+    std::string urls;
+    for (const Json& request : answer.value()["requests"]) {
+      urls += request["url"].get<std::string>().substr(9) + " ";
+    }
+    return urls;
+  }
+  // Up to the question for a body.
+  CallAnswer Read(const std::string& request, const std::string& part) {
+    const CallAnswer answer = Ask(
+        "network.read", {{"tab", tab_}, {"request", request}, {"part", part}});
+    Say({{"id", Json::parse(page().tools_commands.at(1).back())["id"]},
+         {"result", Json::object()}});
+    answered_ = page().tools_commands.at(1).size();
+    return answer;
+  }
+};
+
+TEST_F(NetworkCommandTest, ListsAndReadsRequests) {
+  EXPECT_EQ(TimesAsked("Network.enable"), 1u);
+  Load("one");
+  const CallAnswer list = ListAs(kAgent);
+  EXPECT_EQ(Urls(list), "one ");
+  EXPECT_TRUE(list.value().contains("note")) << "it began too late";
+  const CallAnswer headers = Read("r1", "headers");
+  EXPECT_EQ(headers.value()["status"], 200);
+  const CallAnswer received = Read("r1", "received");
+  EXPECT_EQ(LatestMethod(), "Network.getResponseBody");
+  Answer({{"body", "hello"}, {"base64Encoded", false}});
+  EXPECT_EQ(received.value()["text"], "hello");
+  const CallAnswer sent = Read("r1", "sent");
+  EXPECT_EQ(LatestMethod(), "Network.getRequestPostData");
+  Answer({{"postData", "a=1"}});
+  EXPECT_EQ(sent.value()["text"], "a=1");
+  const CallAnswer gone = Read("r1", "received");
+  Say({{"id", Json::parse(page().tools_commands.at(1).back())["id"]},
+       {"error", {{"message", "No resource"}}}});
+  EXPECT_EQ(gone.code(), "no-body");
+  EXPECT_EQ(Read("r9", "headers").code(), "unknown-request");
+}
+
+TEST_F(NetworkCommandTest, KeepsPrivateRequestsFromAgents) {
+  Load("before");
+  // What is too close to a blindfold counts as private.
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  Blindfold(true, kPerson);
+  Load("secret");
+  Blindfold(false, kPerson);
+  Load("late-secret");
+  AnswerAll();
+  DescribeAgain();
+  EXPECT_EQ(Urls(ListAs(kPerson)), "before secret late-secret ");
+  EXPECT_EQ(Urls(ListAs(kAgent)), "before ");
+  EXPECT_EQ(Read("p1", "headers").code(), "unknown-request");
+}
+
+// A body is asked for later than its request.
+TEST_F(NetworkCommandTest, TellsNothingIfABlindfoldStartsBeforeTheBody) {
+  Load("one");
+  const CallAnswer received = Read("r1", "received");
+  const Json asked = Json::parse(page().tools_commands.at(1).back());
+  EXPECT_EQ(asked["method"], "Network.getResponseBody");
+  Blindfold(true, kPerson);
+  Say({{"id", asked["id"]},
+       {"result", {{"body", "secret"}, {"base64Encoded", false}}}});
+  EXPECT_EQ(received.code(), "blindfolded");
+}
+
+TEST(DescribeRequestTest, TellsWhatIsKnown) {
+  NetworkRequest request;
+  request.handle = "r1";
+  request.method = "GET";
+  request.url = "http://a/" + std::string(600, 'x');
+  request.kind = "fetch";
+  ListRequestsResult list;
+  list.network.requests = {request};
+  list.network.last = 4;
+  list.network.is_complete = true;
+  Json value = DescribeRequests(list).value;
+  EXPECT_EQ(value["requests"][0]["url"].get<std::string>().size(), 503u);
+  EXPECT_EQ(value["requests"][0]["pending"], true);
+  EXPECT_FALSE(value["requests"][0].contains("status"));
+  EXPECT_FALSE(value.contains("note"));
+  EXPECT_EQ(value["last"], 4);
+
+  request.is_pending = false;
+  request.status = 200;
+  request.milliseconds = 12.6;
+  request.from_cache = true;
+  request.sent = {{"a", "1"}};
+  ReadRequestResult read;
+  read.request = request;
+  value = DescribeRequest(read, RequestPart::kHeaders, 10).value;
+  EXPECT_EQ(value["ms"], 13);
+  EXPECT_EQ(value["from_cache"], true);
+  EXPECT_EQ(value["sent"], Json({{"a", "1"}}));
+  EXPECT_EQ(value["url"], request.url);
+}
+
+TEST(DescribeRequestTest, CutsABody) {
+  ReadRequestResult read;
+  read.body = "123456789\u00e4";
+  const auto describe = [&](size_t characters) {
+    return DescribeRequest(read, RequestPart::kReceivedBody, characters);
+  };
+  EXPECT_EQ(describe(11).value, Json({{"text", read.body}}));
+  EXPECT_EQ(describe(10).value,
+            Json({{"text", "123456789"}, {"cut", true}, {"characters", 11}}));
+  read.is_base64 = true;
+  EXPECT_EQ(describe(11).value, Json({{"base64", read.body}}));
+  EXPECT_EQ(describe(10).error->code, "too-large");
+  using Problem = ReadRequestResult::Problem;
+  read.problem = Problem::kNotComplete;
+  EXPECT_EQ(describe(10).error->code, "not-complete");
+  read.problem = Problem::kNoBody;
+  EXPECT_EQ(describe(10).error->code, "no-body");
 }
 
 TEST(DescribeConsoleTest, TellsWhatThereIs) {

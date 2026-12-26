@@ -26,6 +26,8 @@ class PageListeningTest : public testing::Test {
     tools_.Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
     EXPECT_EQ(tools_.Method(), "Runtime.enable");
     tools_.Answer(Json::object());
+    EXPECT_EQ(tools_.Method(), "Network.enable");
+    tools_.Answer(Json::object());
     EXPECT_EQ(tools_.Method(), "Log.enable");
     tools_.Answer(Json::object());
   }
@@ -108,9 +110,9 @@ TEST_F(PageListeningTest, DoesNotAskForTooManyOldObjects) {
 
 TEST_F(PageListeningTest, TriesAgainIfTheBrowserRefuses) {
   Start();
-  tools_.Refuse();
-  tools_.Refuse();
-  tools_.Refuse();
+  for (int i = 0; i < 4; ++i) {
+    tools_.Refuse();
+  }
   EXPECT_EQ(log_, (Strings{"in ", "ready"}));
   EXPECT_FALSE(listening_->has_stopped());
   log_.clear();

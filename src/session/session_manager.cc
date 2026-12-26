@@ -15,6 +15,7 @@
 #include "devtools/console.h"
 #include "devtools/dialogs.h"
 #include "devtools/listening.h"
+#include "devtools/network.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
@@ -162,8 +163,9 @@ struct Tab {
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   DialogReader dialogs;
-  std::shared_ptr<PageConsole> console;      // Null until somebody asks for it.
-  std::shared_ptr<PageListening> listening;  // The same.
+  std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
+  std::shared_ptr<NetworkLog> network;   // These are the same.
+  std::shared_ptr<PageListening> listening;
   // Its page was there while a blindfold was on.
   bool is_private = false;
   // The first of the tabs that have opened each other. Their pages may be able
@@ -670,24 +672,139 @@ class SessionManager::State final : public SessionActions,
   void ReadConsole(const std::string& handle,
                    const ConsoleQuery& query,
                    const std::function<void(const ReadConsoleResult&)>& done) {
+    Listen(
+        handle,
+        [this, query, done](Tab& tab) {
+          Report(done, ReadConsoleResult{std::nullopt, tab.console->Read(query),
+                                         tab.listening->has_stopped()});
+        },
+        [this, done](PageError error) {
+          Report(done, ReadConsoleResult{error, {}, false});
+        });
+  }
+
+  void ListRequests(
+      const std::string& handle,
+      const NetworkQuery& query,
+      const std::function<void(const ListRequestsResult&)>& done) {
+    Listen(
+        handle,
+        [this, query, done](Tab& tab) {
+          Report(done,
+                 ListRequestsResult{std::nullopt, tab.network->List(query),
+                                    tab.listening->has_stopped()});
+        },
+        [this, done](PageError error) {
+          Report(done, ListRequestsResult{error, {}, false});
+        });
+  }
+
+  void ReadRequest(const std::string& handle,
+                   const std::string& request,
+                   RequestPart part,
+                   bool has_private,
+                   const std::function<void(const ReadRequestResult&)>& done) {
+    Listen(
+        handle,
+        [this, handle, request, part, has_private, done](Tab& tab) {
+          ReadRequestResult result = FindRequest(tab, request, has_private);
+          if (!result.problem) {
+            result.problem = WhyNoBody(result.request, part);
+          }
+          if (result.problem || part == RequestPart::kHeaders) {
+            return Report(done, result);
+          }
+          AskForBody(tab, part, result, has_private, done);
+        },
+        [this, done](PageError error) {
+          ReadRequestResult result;
+          result.error = error;
+          Report(done, result);
+        });
+  }
+
+  // Nothing if it can be asked for.
+  static std::optional<ReadRequestResult::Problem> WhyNoBody(
+      const NetworkRequest& request,
+      RequestPart part) {
+    using Problem = ReadRequestResult::Problem;
+    if (part == RequestPart::kHeaders) {
+      return std::nullopt;
+    }
+    if (request.is_redirect || request.kind == "websocket") {
+      return Problem::kNoBody;
+    }
+    return part == RequestPart::kReceivedBody && request.is_pending
+               ? std::optional(Problem::kNotComplete)
+               : std::nullopt;
+  }
+
+  static ReadRequestResult FindRequest(const Tab& tab,
+                                       const std::string& request,
+                                       bool has_private) {
+    ReadRequestResult result;
+    if (const auto found = tab.network->Find(request, has_private)) {
+      result.request = *found;
+    } else {
+      result.problem = ReadRequestResult::Problem::kUnknown;
+    }
+    return result;
+  }
+
+  void AskForBody(const Tab& tab,
+                  RequestPart part,
+                  const ReadRequestResult& so_far,
+                  bool has_private,
+                  const std::function<void(const ReadRequestResult&)>& done) {
+    const bool is_sent = part == RequestPart::kSentBody;
+    tab.tools->Call(
+        is_sent ? "Network.getRequestPostData" : "Network.getResponseBody",
+        {{"requestId", so_far.request.tools_id}},
+        [this, self = shared_from_this(), handle = tab.handle,
+         name = so_far.request.handle, is_sent, has_private,
+         done](const ToolsAnswer& answer) {
+          const Tab* const same = FindTab(handle).second;
+          ReadRequestResult result;
+          if (!same) {
+            result.error = PageError::kClosed;
+            return Report(done, result);
+          }
+          // There may be a blindfold by now.
+          result = FindRequest(*same, name, has_private);
+          if (result.problem) {
+            return Report(done, result);
+          }
+          const auto body = answer.result.find(is_sent ? "postData" : "body");
+          if (body == answer.result.end() || !body->is_string()) {
+            result.problem = ReadRequestResult::Problem::kNoBody;
+            return Report(done, result);
+          }
+          result.body = *body;
+          result.is_base64 = answer.result.value("base64Encoded", false);
+          Report(done, result);
+        });
+  }
+
+  // Calls |read| when the tools listen, and have told everything that the page
+  // has said and asked for until now. Or |refuse|.
+  void Listen(const std::string& handle,
+              const std::function<void(Tab&)>& read,
+              const std::function<void(PageError)>& refuse) {
     const auto [session, tab] = FindTab(handle);
     if (const auto error = WhyNoPage(handle, tab)) {
-      return Report(done, ReadConsoleResult{error, {}, false});
+      return refuse(*error);
     }
     session->last_use = core_->Now();
-    const auto answer = [this, self = shared_from_this(), handle, query, done] {
-      const Tab* const same = FindTab(handle).second;
-      ReadConsoleResult result;
-      if (!same) {
-        result.error = PageError::kClosed;
-      } else {
-        result.console = same->console->Read(query);
-        result.has_stopped = same->listening->has_stopped();
-      }
-      Report(done, result);
-    };
-    // What the page has said until now comes before the answer to a script.
-    const auto heard = Within(kLongestTelling, answer);
+    // The first time, the browser has a lot to hand over.
+    const bool is_first = !tab->listening || !tab->listening->is_on();
+    const TaskQueue::Duration limit =
+        is_first ? std::chrono::seconds(10) : kLongestTelling;
+    // All that comes before the answer to a script.
+    const auto heard =
+        Within(limit, [this, self = shared_from_this(), handle, read, refuse] {
+          Tab* const same = FindTab(handle).second;
+          same ? read(*same) : refuse(PageError::kClosed);
+        });
     StartListening(
         *session, *tab, [this, self = shared_from_this(), handle, heard] {
           if (Tab* const same = FindTab(handle).second) {
@@ -1989,6 +2106,7 @@ class SessionManager::State final : public SessionActions,
         if (same.console &&
             !IsFromBlindfold(now.handle, same.handle, SystemTimeMs())) {
           same.console->Lose(count);
+          same.network->Lose(count);
         }
       });
     };
@@ -2013,21 +2131,41 @@ class SessionManager::State final : public SessionActions,
                       Tab& tab,
                       std::function<void()> done) {
     if (!tab.listening) {
-      tab.console = std::make_shared<PageConsole>(
-          [this, weak = weak_from_this(), name = session.handle,
-           handle = tab.handle](double time_ms) {
-            const auto state = weak.lock();
-            return !state || IsFromBlindfold(name, handle, time_ms);
-          });
-      tab.listening = std::make_shared<PageListening>(
-          [console = tab.console](const std::string& main_frame) {
-            console->SetMainFrame(main_frame);
-          },
-          [console = tab.console](const PageListening::Event& event) {
-            console->Hear(event.first, event.second);
-          });
+      MakeListening(session, tab);
     }
     tab.listening->Start(tab.tools, std::move(done));
+  }
+
+  void MakeListening(const Session& session, Tab& tab) {
+    const auto from_blindfold = [this, weak = weak_from_this(),
+                                 name = session.handle,
+                                 handle = tab.handle](double time_ms) {
+      const auto state = weak.lock();
+      return !state || IsFromBlindfold(name, handle, time_ms);
+    };
+    tab.console = std::make_shared<PageConsole>(from_blindfold);
+    NetworkLog::Surroundings surroundings;
+    surroundings.tells_private = [from_blindfold] {
+      return from_blindfold(SystemTimeMs());
+    };
+    surroundings.had_blindfold = [this, weak = weak_from_this(),
+                                  name = session.handle](double from_ms,
+                                                         double to_ms) {
+      const auto state = weak.lock();
+      const Session* const same = state ? FindSession(name) : nullptr;
+      return !same || same->blindfolds.Overlap(from_ms, to_ms);
+    };
+    surroundings.now_ms = [] { return SystemTimeMs(); };
+    tab.network = std::make_shared<NetworkLog>(std::move(surroundings));
+    tab.listening = std::make_shared<PageListening>(
+        [console = tab.console](const std::string& main_frame) {
+          console->SetMainFrame(main_frame);
+        },
+        [console = tab.console,
+         network = tab.network](const PageListening::Event& event) {
+          console->Hear(event.first, event.second);
+          network->Hear(event.first, event.second);
+        });
   }
 
   // Whether what a page tells now, from |time_ms|, is from under a blindfold.
@@ -3101,6 +3239,27 @@ void SessionManager::ReadConsole(
     std::function<void(const ReadConsoleResult&)> done) {
   core_->Post([state = state_, tab, query, done = std::move(done)] {
     state->ReadConsole(tab, query, done);
+  });
+}
+
+void SessionManager::ListRequests(
+    const std::string& tab,
+    const NetworkQuery& query,
+    std::function<void(const ListRequestsResult&)> done) {
+  core_->Post([state = state_, tab, query, done = std::move(done)] {
+    state->ListRequests(tab, query, done);
+  });
+}
+
+void SessionManager::ReadRequest(
+    const std::string& tab,
+    const std::string& request,
+    RequestPart part,
+    bool has_private,
+    std::function<void(const ReadRequestResult&)> done) {
+  core_->Post([state = state_, tab, request, part, has_private,
+               done = std::move(done)] {
+    state->ReadRequest(tab, request, part, has_private, done);
   });
 }
 

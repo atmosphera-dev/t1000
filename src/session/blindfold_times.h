@@ -13,15 +13,17 @@ namespace t1000 {
 // tells later with the time in which it happened.
 class BlindfoldTimes {
  public:
-  // How far the clocks of the page and of this process may be apart. What is so
-  // near a blindfold counts as from under it.
-  static constexpr double kMarginMs = 1000;
+  // The page and this process have the same clock, but they may round it. What
+  // is so near a blindfold counts as from under it.
+  static constexpr double kMarginMs = 50;
 
   void Begin(double now_ms);
   void End(double now_ms);
 
-  // Also for something without a time, if there has been any blindfold.
-  bool Cover(double time_ms) const;
+  // Whether there was one at this time. 0: at any time at all.
+  bool Cover(double time_ms) const { return Overlap(time_ms, time_ms); }
+  // Whether there was one between these, or a part of one.
+  bool Overlap(double from_ms, double to_ms) const;
 
  private:
   std::vector<std::pair<double, double>> over_;
