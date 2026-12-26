@@ -133,6 +133,10 @@ class EngineSessionEvents {
   // last may be left out.
   virtual void OnNavigationState(EngineViewId, const NavigationState&) {}
 
+  // The answer to CatchUp(), with its number. There may be none if the page
+  // changes or crashes at that moment.
+  virtual void OnCaughtUp(EngineViewId, uint64_t /*number*/) {}
+
   // For those who want to know what the page consists of. The first update is
   // complete.
   virtual void OnPageUpdate(EngineViewId, PageUpdate) {}
@@ -229,6 +233,10 @@ class EngineSession {
   // about it, or has never begun, so that the view does not become ready. The
   // view changes its generation, but not its size, and makes a new picture.
   virtual void DescribeAgain(EngineViewId view) = 0;
+  // Asks the view to answer behind everything it has told by then, except for
+  // the page, its pictures and sound. A state in OnNavigationState() may be
+  // left out for a newer one, which can come behind the answer.
+  virtual void CatchUp(EngineViewId view, uint64_t number) = 0;
   // Compares the clock of the session with that of this machine, for
   // PictureInfo::clock, which knows the time a moment later. That can fail
   // while a page loads, so ask again if it does not. Does nothing once it is

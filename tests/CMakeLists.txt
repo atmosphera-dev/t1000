@@ -33,6 +33,7 @@ foreach(broken START VERSION ENTRY)
 endforeach()
 
 add_executable(t1000_core_tests
+  unit/address_test.cc
   unit/after_blindfold_test.cc
   unit/api_access_test.cc
   unit/api_client_test.cc

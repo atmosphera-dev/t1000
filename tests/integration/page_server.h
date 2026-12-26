@@ -35,8 +35,8 @@ namespace t1000 {
 //   /set-cookie  sets a cookie
 //   /cookie      a page titled with the cookies the browser sent, or "none"
 //   /held        does not answer until Release()
-//   /half        a page titled "half". What comes after "There" waits for
-//                Release()
+//   /half        a page titled "half". What comes after "Not all" waits
+//                for Release()
 //   /moved/PATH  sends the browser on to /PATH
 //   /hang        a page that never finishes unloading
 //   /download/SIZE/NAME  a file to download, with FileContent(SIZE)

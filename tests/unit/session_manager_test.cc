@@ -764,10 +764,11 @@ TEST_F(SessionManagerTest, GoesBackAndForwardAndLoadsAgain) {
     EXPECT_FALSE(answer);
     ++request;
     Complete(0, 1, request, request, 200);
+    EXPECT_FALSE(answer) << "the engine tells in a moment where the tab is";
+    Tell({"http://a/", true, true, false});
     ASSERT_TRUE(answer);
     EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
     EXPECT_EQ(answer->move, move);
-    Tell({"http://a/", true, true, false});
   }
 }
 
@@ -798,11 +799,11 @@ TEST_F(SessionManagerTest, AsksTheEngineWhileItMayKnowMore) {
   EXPECT_FALSE(back);
   Tell({"http://b/", true, false, true});
   Complete(0, 1, 2, 2, 200);
-  EXPECT_TRUE(EndedAs(*back, NavigationOutcome::kLoaded));
   // Here the engine has no page before, and it had not told so yet.
   const auto nowhere = Move(tab, PageMove::kBack);
   EXPECT_FALSE(nowhere);
   Tell({"http://a/", false, true, false});
+  EXPECT_TRUE(EndedAs(*back, NavigationOutcome::kLoaded));
   Complete(0, 1, 3, 0, kNavigationAborted);
   EXPECT_TRUE(EndedAs(*nowhere, NavigationOutcome::kNowhere));
   // While it loads, there may be one in a moment.
@@ -1697,6 +1698,22 @@ TEST_F(PageReadingTest, APageThatWasStoppedIsAllThatComes) {
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "- button \"There\""));
   EXPECT_FALSE(Shows(*answer, "Still loading."));
+}
+
+TEST_F(PageReadingTest, AsksAboutAStoppedPageIfNothingComes) {
+  GoTo(tab_);
+  StopLoading(tab_);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Half"); });
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Pass(seconds(2));
+  EXPECT_TRUE(Asked(0, "describe again"));
+  PageUpdate half = Page(1, 1, "Buy");
+  half.frames[0].loaded = false;
+  Send(half);
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Buy\""));
 }
 
 // The browser counts the page anew as soon as it asks for the next one.

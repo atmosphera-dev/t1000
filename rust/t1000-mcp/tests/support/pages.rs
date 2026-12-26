@@ -60,6 +60,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
         "/account" => format!("<!doctype html><title>{SECRET}</title><p>{SECRET}"),
         "/form" => FORM.to_owned(),
         "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
+        "/links" => "<!doctype html><title>Links</title><a href=/welcome?you>Go in</a>".to_owned(),
         "/beeper" => BEEPER.to_owned(),
         "/shop" => SHOP.to_owned(),
         "/files" => FILES.to_owned(),

@@ -72,6 +72,7 @@ class TestSession final : public EngineSession {
   void Stop(EngineViewId) override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
+  void CatchUp(EngineViewId, uint64_t) override {}
   void StartClock(EngineViewId) override {}
   void StartSound(EngineViewId) override {}
   void CloseView(EngineViewId) override {}

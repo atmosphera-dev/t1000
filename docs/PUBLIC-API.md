@@ -238,9 +238,10 @@ from the start of the recording.
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
-of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
-or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
-For an agent, an address from under a blindfold is left out, also when that is over. A
+of `tab`, `state`, `title`, `url` and `asked`. `url` is the address of the page that is there.
+If `asked` is `true`, the tab is not there: somebody has asked for this address, and it is
+still loading or has failed. An address from under a blindfold is left out for agents;
+when that is over, they get the one the page has then. A
 `state` is `starting`, `open` or `closing`.
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
@@ -286,7 +287,7 @@ connection gets no events.
 | `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
 | `tab.opened` | `session`, `tab` |
-| `tab.address` | `session`, `tab`, `url`: somebody has asked for this address |
+| `tab.address` | `session`, `tab`, `url`, `asked`: as in `session.list`. Comes when somebody asks for an address, when the page is there, and when a link or a script has led it elsewhere |
 | `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
@@ -327,7 +328,9 @@ the account that T1000 runs as, to an agent that must not see what a blindfold h
 
 For an agent, the result of a call with a `session`, `tab` or `popup` can also have
 `events`, a list of what happened in the session since its last call, each with `event`
-and `number`. In an error it is `data.events`.
+and `number`. In an error it is `data.events`. The result of a call with a `tab` can also
+have `url`: where the tab is now, if this agent does not know yet. That is so when a
+server, a link, a script or somebody else has led it there.
 
 Events and answers come in the order in which T1000 learned of them. The
 `call.finished` of a call comes before its answer.

@@ -245,7 +245,7 @@ std::string PageServer::Response(const std::string& path,
   } else if (path == "/held") {
     body = Page("held");
   } else if (path == "/half") {
-    body = Page("half") + "<p>There<p>" + std::string(kHalfPage, 'x') +
+    body = Page("half") + "<p>Not all<p>" + std::string(kHalfPage, 'x') +
            "<p>And here";
   } else if (path.starts_with("/moved/")) {
     status = "302 Found";

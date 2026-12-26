@@ -226,6 +226,8 @@ TEST_F(LateNewsTest, ReadsThePageOnlyAsItIsAfterwards) {
   Show({Make(2, "button", "Buy")});
   EXPECT_EQ(read.code(), "none") << "no other picture yet";
   Draw(1280, 800, 1, 0, milliseconds(4));
+  EXPECT_EQ(read.code(), "none") << "something may still be on its way";
+  CatchUp();
   ASSERT_EQ(read.code(), "");
   const std::string text = read.value()["text"];
   EXPECT_NE(text.find("Buy"), std::string::npos);

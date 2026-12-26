@@ -99,6 +99,9 @@ where that takes time.
 | `recording_start`, `recording_stop` | A video of a session, and all steps with pictures. See [RECORDING.md](RECORDING.md) |
 | `recording_list`, `recording_steps`, `recording_step`, `recording_picture`, `recording_compare`, `recording_delete` | What was recorded |
 
+Results have the `url` of the tab when it is not the one this agent knows: after a
+redirect or a link, or when somebody else has used the tab.
+
 Results also have `events`: what happened in the session since this agent's last
 call, such as a download, a file picker, a crash or a person's input. T1000 tells
 agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over

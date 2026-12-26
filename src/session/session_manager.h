@@ -217,6 +217,10 @@ class SessionManager {
   // there never was such a thing. On the core thread only.
   std::string SessionOf(const std::string& handle) const;
 
+  // The address of the page in the tab, or "" if there is none that agents may
+  // know now. On the core thread only.
+  std::string AddressForAgents(const std::string& tab) const;
+
   // Counts as use of the session, like the calls above. |handle| is a session
   // or a tab. Does nothing if there is no such thing.
   void Touch(const std::string& handle);

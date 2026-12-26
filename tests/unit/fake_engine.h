@@ -88,6 +88,9 @@ class FakeEngineSession final : public EngineSession {
       describe(view);
     }
   }
+  void CatchUp(EngineViewId view, uint64_t number) override {
+    catch_ups.emplace_back(view, number);
+  }
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
   void StartSound(EngineViewId) override { calls.push_back("start sound"); }
 
@@ -111,6 +114,8 @@ class FakeEngineSession final : public EngineSession {
   bool accepts_popups = true;
   std::vector<std::string> calls;
   std::function<void(EngineViewId view)> describe;  // Or empty.
+  // Not answered yet.
+  std::vector<std::pair<EngineViewId, uint64_t>> catch_ups;
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
 

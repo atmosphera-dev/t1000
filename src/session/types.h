@@ -220,10 +220,12 @@ struct TabInfo {
   // It is that of a page before, which was there under a blindfold. Not for
   // agents, see IsPrivate().
   bool title_is_private = false;
-  // What somebody last asked for with GoToUrl(), or what a popup was opened
-  // with. The page may have gone elsewhere since.
-  std::string url;
-  bool url_is_private = false;  // That was under a blindfold.
+  std::string url;  // Of the page that is there. "" if there is none.
+  bool url_is_private = false;  // As above.
+  // What somebody has asked for with GoToUrl(), or what a popup was opened
+  // with, as long as the tab is not there, or if the load has failed. Else "".
+  std::string asked_url;
+  bool asked_url_is_private = false;
 };
 
 struct SessionInfo {
@@ -291,13 +293,15 @@ struct SessionNews {
   enum class Kind {
     kSessionOpened,  // |text| is its name.
     kTabOpened,
-    kAddressAsked,  // |text| is the URL. See TabInfo.
+    // |text| is the URL, which may only be |asked| for. See TabInfo.
+    kAddressChanged,
     kTitleChanged,  // |text| is the title.
   };
   Kind kind = Kind::kSessionOpened;
   std::string session;
   std::string tab;  // Empty for kSessionOpened.
   std::string text;
+  bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
 };
 

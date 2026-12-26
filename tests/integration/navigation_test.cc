@@ -4,7 +4,9 @@
 // The buttons beside the address bar, with real guests.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <string>
+#include <thread>
 
 #include "session_fixture.h"
 
@@ -56,6 +58,24 @@ class NavigationTest : public SessionTest {
     Pending<bool> result;
     manager_->HasLoadedPage(tab_, result.Function());
     return result.Get();
+  }
+
+  // The address of the page, or "asked " and one that is only asked for.
+  std::string Address() {
+    const TabInfo tab = List().at(0).tabs.at(0);
+    return tab.asked_url.empty() ? tab.url : "asked " + tab.asked_url;
+  }
+  // False if the tab does not get there in time.
+  bool WaitForAddress(const std::string& address) {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (Address() != address) {
+      if (std::chrono::steady_clock::now() > deadline) {
+        ADD_FAILURE() << "still at " << Address();
+        return false;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
   }
 
   std::string tab_;
@@ -112,6 +132,34 @@ TEST_F(NavigationTest, GoesBackOnTheSamePage) {
   EXPECT_TRUE(WaitForTitle(tab_, "top"));
 }
 
+TEST_F(NavigationTest, KnowsWhereTheTabIs) {
+  EXPECT_EQ(Address(), "");
+  ExpectLoads(tab_, "/moved/page/there", "there");
+  EXPECT_EQ(Address(), server_.Url("/page/there")) << "with the answer";
+  ExpectLoads(tab_, "/link", "link");
+  PointAtMiddle(tab_, true);
+  EXPECT_TRUE(WaitForAddress(server_.Url("/page/next")));
+  Move(PageMove::kBack);
+  EXPECT_EQ(Address(), server_.Url("/link"));
+
+  auto held = StartGoingTo(tab_, "/held");
+  ASSERT_TRUE(server_.WaitForHeldRequest());
+  EXPECT_EQ(Address(), "asked " + server_.Url("/held"));
+  StopLoading();
+  held.Get();
+  EXPECT_TRUE(WaitForAddress(server_.Url("/link")));
+}
+
+TEST_F(NavigationTest, AFailedLoadLeavesTheAddressAskedFor) {
+  ExpectLoads(tab_, "/page/start", "start");
+  Pending<NavigationResult> result;
+  manager_->GoToUrl(tab_, "http://127.0.0.1:9/", result.Function());
+  EXPECT_TRUE(EndedAs(result.Get(), NavigationOutcome::kNetworkError));
+  EXPECT_TRUE(WaitForAddress("asked http://127.0.0.1:9/"));
+  ExpectLoads(tab_, "/page/next", "next");
+  EXPECT_EQ(Address(), server_.Url("/page/next"));
+}
+
 TEST_F(NavigationTest, LoadsAPageAgain) {
   server_.SetPage("/news", "<!doctype html><title>old</title>Old");
   ExpectLoads(tab_, "/news", "old");
@@ -151,7 +199,7 @@ TEST_F(NavigationTest, KeepsTheHalfOfAPageThatIsStopped) {
   EXPECT_TRUE(StopLoading().was_loading);
   EXPECT_TRUE(EndedAs(half.Get(), NavigationOutcome::kStopped));
   const std::string page = Read();
-  EXPECT_NE(page.find("There"), std::string::npos) << page.substr(0, 500);
+  EXPECT_NE(page.find("Not all"), std::string::npos) << page.substr(0, 500);
   EXPECT_EQ(page.find("And here"), std::string::npos);
   EXPECT_TRUE(HasLoadedPage());
   server_.Release();

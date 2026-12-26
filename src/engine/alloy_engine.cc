@@ -20,6 +20,7 @@
 #include "include/alloy/alloy_guest_media.h"
 #include "include/alloy/alloy_guest_session.h"
 #include "include/alloy/alloy_guest_stream.h"
+#include "include/alloy/alloy_status.h"
 #include "include/internal/cef_types.h"
 
 namespace t1000 {
@@ -248,6 +249,23 @@ class ViewBridge final : public AlloyGuestViewHandler {
   IMPLEMENT_REFCOUNTING(ViewBridge);
 };
 
+class CatchUpBridge final : public AlloyEffectiveProtectionCallback {
+ public:
+  CatchUpBridge(Bridge bridge, EngineViewId id, uint64_t number)
+      : bridge_(std::move(bridge)), id_(id), number_(number) {}
+  CatchUpBridge(const CatchUpBridge&) = delete;
+  CatchUpBridge& operator=(const CatchUpBridge&) = delete;
+
+  void OnComplete(CefRefPtr<AlloyEffectiveProtection> found) override;
+
+ private:
+  const Bridge bridge_;
+  const EngineViewId id_;
+  const uint64_t number_;
+
+  IMPLEMENT_REFCOUNTING(CatchUpBridge);
+};
+
 // Alloy calls this one on a thread of its own.
 class PageBridge final : public AlloyGuestAccessibilityHandler {
  public:
@@ -456,6 +474,15 @@ class AlloySession final : public EngineSession,
         found->second.configured &&
         found->second.geometry.Want(found->second.geometry.wanted())) {
       Configure(found->second);
+    }
+  }
+
+  // Alloy sends its answers to such a query in one line with all else that a
+  // view tells on its session's own thread.
+  void CatchUp(EngineViewId view, uint64_t number) override {
+    if (AlloyGuestView* const ready = ReadyView(view)) {
+      ready->GetEffectiveProtection("https://t1000.invalid",
+                                    new CatchUpBridge(Link(), view, number));
     }
   }
 
@@ -878,6 +905,17 @@ void ViewBridge::OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
                    AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnNavigationState(id, state);
+    }
+  });
+}
+
+void CatchUpBridge::OnComplete(CefRefPtr<AlloyEffectiveProtection> found) {
+  if (!found) {
+    return;  // Alloy has given up, which may have overtaken something.
+  }
+  bridge_.Post([id = id_, number = number_](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnCaughtUp(id, number);
     }
   });
 }

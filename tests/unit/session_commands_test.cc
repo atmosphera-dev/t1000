@@ -80,7 +80,8 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   EXPECT_EQ(list[0]["tabs"], Json::array({{{"tab", tab},
                                            {"state", "open"},
                                            {"title", "A page"},
-                                           {"url", "http://a/"}}}));
+                                           {"url", "http://a/"},
+                                           {"asked", true}}}));
 
   const CallAnswer closed_tab = Call("tab.close", {{"tab", tab}});
   Engine(0).OnViewClosed(1, "closed");
@@ -119,6 +120,7 @@ TEST_F(SessionCommandsTest, HasTheButtonsBesideTheAddressBar) {
     ++request;
     Engine(0).OnTitleChanged(1, request, call);
     Engine(0).OnNavigationComplete(1, request, request, 200);
+    Engine(0).OnNavigationState(1, {"http://a/", true, true, false});
     Run();
     EXPECT_EQ(answer.value(), Json({{"status", 200}, {"title", call}}));
   }

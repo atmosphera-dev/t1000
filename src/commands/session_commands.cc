@@ -293,6 +293,8 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,
                                const CommandDone& reply) {
+    services.told->KnowsAddress(call.caller, call.session,
+                                call.parameters["tab"], call.parameters["url"]);
     Act(services, call, reply,
         [tab = call.parameters["tab"], url = call.parameters["url"],
          done = AnswerWhenLoaded(services, call, reply)](
@@ -562,10 +564,16 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         const bool is_person = caller.kind == CallerKind::kPerson;
         described["title"] =
             is_person || !tab.title_is_private ? tab.title : "";
-        if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
+        if (!tab.asked_url.empty() &&
+            (is_person || !tab.asked_url_is_private)) {
+          described["url"] = tab.asked_url;
+          described["asked"] = true;
+        } else if (!tab.url.empty() && (is_person || !tab.url_is_private)) {
           described["url"] = tab.url;
+          described["asked"] = false;
         }
-        has_private |= tab.title_is_private || tab.url_is_private;
+        has_private |= tab.title_is_private || tab.url_is_private ||
+                       tab.asked_url_is_private;
       }
       tabs.push_back(std::move(described));
     }
@@ -669,9 +677,10 @@ void ForwardNews(SessionManager& manager,
           case SessionNews::Kind::kTabOpened:
             event.name = "tab.opened";
             return events->Emit(event);
-          case SessionNews::Kind::kAddressAsked:
+          case SessionNews::Kind::kAddressChanged:
             event.name = "tab.address";
             event.data["url"] = news.text;
+            event.data["asked"] = news.asked;
             break;
           case SessionNews::Kind::kTitleChanged:
             event.name = "tab.title";

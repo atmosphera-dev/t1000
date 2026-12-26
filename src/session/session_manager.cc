@@ -58,6 +58,11 @@ struct Aftermath {
   uint64_t geometry = 0;  // Then.
   bool described = false;
   bool drawn = false;
+  // How often the view has answered behind all that it had told. Twice,
+  // because an address may have been left out for one that comes behind the
+  // first answer.
+  int caught_up = 0;
+  uint64_t catch_up = 0;  // The number of the answer to wait for.
   // Requests after this one are from after the blindfold.
   uint64_t last_request = 0;
   bool has_new_title = false;  // Agents have not been told of it.
@@ -97,16 +102,26 @@ struct Tab {
   std::vector<std::pair<ViewSize, ResizeDone>> resizes;
   std::map<uint64_t, Request> requests;  // Those not completed yet.
   uint64_t latest_request = 0;
-  bool shows_error = false;    // The browser's own page about a failed load.
-  NavigationState navigation;  // The last that the engine has told.
+  bool shows_error = false;       // The browser's own page about a failed load.
+  NavigationState navigation;     // The last that the engine has told.
+  bool tells_navigation = false;  // It has told one.
   // The engine may have a newer one on its way.
   bool navigation_is_behind = true;
   std::map<uint64_t, Stopping> stops;
   uint64_t title_document = 0;
   uint64_t title_period = 0;  // In which the engine told it.
   std::string title;
-  std::string url;          // See TabInfo.
-  uint64_t url_period = 0;  // In which somebody asked for it.
+  // Of the page that is there, and in which period the engine told it.
+  std::string url;
+  uint64_t url_period = 0;
+  std::string asked_url;          // See TabInfo.
+  uint64_t asked_url_period = 0;  // In which somebody asked for it.
+  // The request for it has ended. If it has worked, the engine tells in a
+  // moment where the tab is now.
+  bool asked_is_over = false;
+  uint64_t announced_url_period = 0;  // Of the address told last.
+  std::vector<std::pair<NavigationDone, NavigationResult>> loads;  // For then.
+  std::optional<TaskQueue::TaskId> loads_timer;
   std::vector<CloseDone> closers;
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
@@ -181,6 +196,12 @@ OpenSessionError ChooseOpenError(const std::string& engine_reason,
   }
   return engine_reason == "incompatible" ? OpenSessionError::kWrongEngineBuild
                                          : OpenSessionError::kFailed;
+}
+
+// Whether the browser may have made the address |real| of what was |asked| for
+// without going anywhere else.
+bool IsSameAddress(const std::string& asked, const std::string& real) {
+  return asked == real || asked + "/" == real;
 }
 
 // Whether |state| says that there is no page for |move|.
@@ -387,10 +408,10 @@ class SessionManager::State final : public SessionActions,
     if (!SendRequest(*session, *tab, ask, std::move(request))) {
       return;
     }
-    tab->url = url;
-    tab->url_period = PeriodOf(session->handle);
-    AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
-                 tab->url_period);
+    tab->asked_url = url;
+    tab->asked_url_period = PeriodOf(session->handle);
+    tab->asked_is_over = false;
+    AnnounceAddress(*session, *tab);
   }
 
   void MovePage(const std::string& handle,
@@ -695,6 +716,14 @@ class SessionManager::State final : public SessionActions,
     BeginClose(*session, EndReason::kClosed);
   }
 
+  std::string AddressForAgents(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    const bool is_hidden = !tab || tab->aftermath ||
+                           IsBlindfolded(tab->url_period) ||
+                           IsBlindfolded(PeriodOf(session->handle));
+    return is_hidden ? "" : tab->url;
+  }
+
   std::string SessionOf(const std::string& handle) const {
     if (sessions_.contains(handle)) {
       return handle;
@@ -829,10 +858,13 @@ class SessionManager::State final : public SessionActions,
     }
     void OnNavigationState(EngineViewId view,
                            const NavigationState& navigation) override {
-      ForTab(view, [&](State& state, Session&, Tab& tab) {
-        tab.navigation = navigation;
-        tab.navigation_is_behind = false;
-        state.LookAtStops(tab);
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.NavigationTold(session, tab, navigation);
+      });
+    }
+    void OnCaughtUp(EngineViewId view, uint64_t number) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.CaughtUp(session, tab, number);
       });
     }
     void OnNavigationComplete(EngineViewId view,
@@ -1225,10 +1257,7 @@ class SessionManager::State final : public SessionActions,
     Report(std::exchange(tab.opened, nullptr), std::move(result));
     AnnounceNews(SessionNews::Kind::kTabOpened, session, tab.handle, "",
                  PeriodOf(session.handle));
-    if (!tab.url.empty()) {
-      AnnounceNews(SessionNews::Kind::kAddressAsked, session, tab.handle,
-                   tab.url, tab.url_period);
-    }
+    AnnounceAddress(session, tab);
     if (tab.aftermath) {
       AskForAftermath(session, tab);
     }
@@ -1286,6 +1315,70 @@ class SessionManager::State final : public SessionActions,
     tab.latest_request = id;
     tab.requests[id] = std::move(request);
     return true;
+  }
+
+  void NavigationTold(Session& session,
+                      Tab& tab,
+                      const NavigationState& navigation) {
+    const bool has_gone = navigation.url != tab.url;
+    tab.navigation = navigation;
+    tab.tells_navigation = true;
+    tab.navigation_is_behind = false;
+    if (has_gone) {
+      tab.url = navigation.url;
+      tab.url_period = PeriodOf(session, tab);
+    }
+    // The browser's page about a failed load has the address asked for. So
+    // whether this is really there shows only when the request has ended.
+    const bool is_elsewhere =
+        has_gone && !IsSameAddress(tab.asked_url, tab.url);
+    const bool is_there = !navigation.is_loading && !tab.url.empty() &&
+                          tab.requests.empty() && !tab.shows_error;
+    const bool was_asked = !tab.asked_url.empty();
+    if (is_elsewhere || is_there || tab.asked_is_over) {
+      tab.asked_url.clear();
+    }
+    if ((has_gone || was_asked) && tab.asked_url.empty()) {
+      AnnounceAddress(session, tab);
+    }
+    tab.asked_is_over = false;
+    LookAtStops(tab);
+    ReportLoads(tab);
+  }
+
+  // The answers to requests that have worked wait for the address, but not for
+  // long.
+  void ReportLoads(Tab& tab) {
+    StopTimer(tab.loads_timer);
+    for (auto& [done, result] : std::exchange(tab.loads, {})) {
+      Report(done, std::move(result));
+    }
+  }
+
+  void ReportLoadsSoon(const Session& session, Tab& tab) {
+    StopTimer(tab.loads_timer);
+    tab.loads_timer =
+        StartTimer(std::chrono::milliseconds(250), session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found != late.tabs.end()) {
+                       // It has told all there is.
+                       const NavigationState same = found->second.navigation;
+                       state.NavigationTold(late, found->second, same);
+                     }
+                   });
+  }
+
+  // The one that a person would see now.
+  void AnnounceAddress(const Session& session, Tab& tab) {
+    const bool asked = !tab.asked_url.empty();
+    if (tab.state != LifeState::kOpen || (!asked && tab.url.empty())) {
+      return;
+    }
+    tab.announced_url_period = asked ? tab.asked_url_period : tab.url_period;
+    AnnounceNews(SessionNews::Kind::kAddressChanged, session, tab.handle,
+                 asked ? tab.asked_url : tab.url, tab.announced_url_period,
+                 asked);
   }
 
   void LookAtStops(Tab& tab) {
@@ -1350,6 +1443,13 @@ class SessionManager::State final : public SessionActions,
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
     }
+    const bool is_latest =
+        request >= tab.latest_request || tab.requests.empty();
+    if (is_latest && tab.tells_navigation &&
+        (status >= 0 || status == kNavigationAborted)) {
+      tab.asked_is_over = true;
+      ReportLoadsSoon(session, tab);
+    }
     if (status >= 0) {
       tab.loaded_document = std::max(tab.loaded_document, document);
       session.input->Changed(tab.view);
@@ -1370,7 +1470,12 @@ class SessionManager::State final : public SessionActions,
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
       }
-      Report(found->second.done, std::move(result));
+      if (status >= 0 && tab.tells_navigation) {
+        tab.loads.emplace_back(found->second.done, std::move(result));
+        ReportLoadsSoon(session, tab);
+      } else {
+        Report(found->second.done, std::move(result));
+      }
       tab.requests.erase(found);
     }
     LookAtStops(tab);
@@ -1477,8 +1582,8 @@ class SessionManager::State final : public SessionActions,
     tab.view = view;
     tab.feed = std::move(feed);
     tab.opened = std::move(done);
-    tab.url = popup.url;
-    tab.url_period = popup.period;
+    tab.asked_url = popup.url;
+    tab.asked_url_period = popup.period;
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
   }
@@ -1513,8 +1618,8 @@ class SessionManager::State final : public SessionActions,
   // See Aftermath.
   void BeginAftermath(Session& session, Tab& tab) {
     LeaveAftermath(tab);
-    const bool is_empty =
-        LatestPage(tab) == 0 && tab.latest_request == 0 && tab.url.empty();
+    const bool is_empty = LatestPage(tab) == 0 && tab.latest_request == 0 &&
+                          tab.url.empty() && tab.asked_url.empty();
     if (tab.state == LifeState::kClosing || is_empty) {
       return;
     }
@@ -1523,6 +1628,7 @@ class SessionManager::State final : public SessionActions,
     after.geometry = std::max(tab.geometry, tab.page.geometry());
     after.last_request = tab.latest_request;
     after.patience = std::chrono::milliseconds(250);
+    after.catch_up = NewId();
     after.pictures =
         tab.feed->Subscribe([core = core_, weak = weak_from_this(),
                              handle = session.handle, view = tab.view] {
@@ -1547,6 +1653,7 @@ class SessionManager::State final : public SessionActions,
     session.engine->StartClock(tab.view);
     session.engine->DescribeAgain(tab.view);
     Aftermath& after = *tab.aftermath;
+    session.engine->CatchUp(tab.view, after.catch_up);
     after.timer =
         StartTimer(after.patience, session.handle,
                    [view = tab.view](State& state, Session& later) {
@@ -1557,6 +1664,25 @@ class SessionManager::State final : public SessionActions,
                      }
                    });
     after.patience *= 2;
+  }
+
+  void CaughtUp(Session& session, Tab& tab, uint64_t number) {
+    if (!tab.aftermath || tab.aftermath->catch_up != number) {
+      return;
+    }
+    tab.aftermath->catch_up = NewId();
+    if (++tab.aftermath->caught_up == 1) {
+      session.engine->CatchUp(tab.view, tab.aftermath->catch_up);
+    } else if (EndAftermath(session, tab)) {
+      ShowWhatIsCertain(session, tab);
+    }
+  }
+
+  // After EndAftermath(), if no description has brought that about.
+  void ShowWhatIsCertain(Session& session, Tab& tab) {
+    WakeReaders(session, tab);
+    ShowPage(session, tab);
+    session.input->Changed(tab.view);
   }
 
   void LookAtPicture(Session& session, Tab& tab) {
@@ -1572,9 +1698,7 @@ class SessionManager::State final : public SessionActions,
     if (IsDrawnAfter(page, tab.aftermath->lifted) == true) {
       tab.aftermath->drawn = true;
       if (EndAftermath(session, tab)) {
-        WakeReaders(session, tab);
-        ShowPage(session, tab);
-        session.input->Changed(tab.view);
+        ShowWhatIsCertain(session, tab);
       }
     }
   }
@@ -1582,11 +1706,17 @@ class SessionManager::State final : public SessionActions,
   // If it is certain now that the tab tells only of the time after the
   // blindfold.
   bool EndAftermath(const Session& session, Tab& tab) {
-    if (!tab.aftermath->described || !tab.aftermath->drawn) {
+    if (!tab.aftermath->described || !tab.aftermath->drawn ||
+        tab.aftermath->caught_up < 2) {
       return false;
     }
     const bool has_new_title = tab.aftermath->has_new_title;
     LeaveAftermath(tab);
+    // The page that agents see now is at this address, whenever it got there.
+    tab.url_period = PeriodOf(session.handle);
+    if (IsBlindfolded(tab.announced_url_period) && tab.asked_url.empty()) {
+      AnnounceAddress(session, tab);
+    }
     const NodePlace root = RootNow(tab);
     if (root && (has_new_title || tab.title != root.node->name)) {
       // Titles can be behind everything else, so the one that came last may be
@@ -1617,20 +1747,21 @@ class SessionManager::State final : public SessionActions,
     if (tab.readers.empty() && !tab.follow_timer && !tab.opened) {
       return;
     }
-    tab.silence_timer =
-        StartTimer(kSilence, session.handle,
-                   [view = tab.view](State& state, Session& late) {
-                     const auto found = late.tabs.find(view);
-                     if (found == late.tabs.end()) {
-                       return;
-                     }
-                     found->second.silence_timer.reset();
-                     if (found->second.loaded_document != 0 &&
-                         found->second.requests.empty()) {
-                       late.engine->DescribeAgain(view);
-                     }
-                     state.WatchForSilence(late, found->second);
-                   });
+    tab.silence_timer = StartTimer(
+        kSilence, session.handle,
+        [view = tab.view](State& state, Session& late) {
+          const auto found = late.tabs.find(view);
+          if (found == late.tabs.end()) {
+            return;
+          }
+          found->second.silence_timer.reset();
+          const Tab& quiet = found->second;
+          if ((quiet.loaded_document != 0 || quiet.broken_off != 0) &&
+              quiet.requests.empty()) {
+            late.engine->DescribeAgain(view);
+          }
+          state.WatchForSilence(late, found->second);
+        });
   }
 
   // Lets everybody read who waits for the page, if it is known now.
@@ -1943,6 +2074,7 @@ class SessionManager::State final : public SessionActions,
     for (const auto& [id, request] : std::exchange(tab.requests, {})) {
       Report(request.done, Unfinished(navigation, request.move));
     }
+    ReportLoads(tab);
     for (auto& [id, stop] : std::exchange(tab.stops, {})) {
       StopTimer(stop.timer);
       Report(stop.done, StopResult{PageError::kClosed});
@@ -2135,8 +2267,9 @@ class SessionManager::State final : public SessionActions,
                     const Session& session,
                     const std::string& tab,
                     const std::string& text,
-                    uint64_t period) {
-    SessionNews news{kind, session.handle, tab, text, period};
+                    uint64_t period,
+                    bool asked = false) {
+    SessionNews news{kind, session.handle, tab, text, asked, period};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->news_observers_) {
@@ -2202,7 +2335,8 @@ class SessionManager::State final : public SessionActions,
       info.tabs.push_back(
           {tab.handle, tab.state, tab.title,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
-           tab.url, IsBlindfolded(tab.url_period)});
+           tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
+           IsBlindfolded(tab.asked_url_period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -2426,6 +2560,10 @@ void SessionManager::CloseSession(const std::string& session, CloseDone done) {
 
 std::string SessionManager::SessionOf(const std::string& handle) const {
   return state_->SessionOf(handle);
+}
+
+std::string SessionManager::AddressForAgents(const std::string& tab) const {
+  return state_->AddressForAgents(tab);
 }
 
 void SessionManager::Touch(const std::string& handle) {
