@@ -19,7 +19,8 @@ constexpr uint64_t kAll = ~uint64_t{0};
 class DownloadsTest : public testing::Test {
  protected:
   void Start(const std::string& key) {
-    ASSERT_TRUE(downloads_.Start(key, "tab", {key + ".txt", "text/plain", ""}));
+    ASSERT_TRUE(downloads_.Start(key, "tab", {key + ".txt", "text/plain", ""},
+                                 period_));
   }
 
   const DownloadInfo& Info(const std::string& key) {
@@ -110,9 +111,9 @@ TEST_F(DownloadsTest, ListsThemInOrder) {
 
 TEST_F(DownloadsTest, TakesEachKeyOnce) {
   Start("a");
-  EXPECT_FALSE(downloads_.Start("a", "tab", {}));
+  EXPECT_FALSE(downloads_.Start("a", "tab", {}, period_));
   downloads_.Complete("a");
-  EXPECT_FALSE(downloads_.Start("a", "tab", {}));
+  EXPECT_FALSE(downloads_.Start("a", "tab", {}, period_));
   EXPECT_EQ(downloads_.List().size(), 1u);
 }
 

@@ -75,8 +75,11 @@ class FakeEngineSession final : public EngineSession {
     calls.push_back("clipboard changed");
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
-  void DescribeAgain(EngineViewId) override {
+  void DescribeAgain(EngineViewId view) override {
     calls.push_back("describe again");
+    if (describe) {
+      describe(view);
+    }
   }
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
   void StartSound(EngineViewId) override { calls.push_back("start sound"); }
@@ -100,6 +103,7 @@ class FakeEngineSession final : public EngineSession {
   std::vector<SentInput> inputs;  // The number of the first one is 1.
   bool accepts_popups = true;
   std::vector<std::string> calls;
+  std::function<void(EngineViewId view)> describe;  // Or empty.
   std::vector<EngineViewId> views;  // In the order they were created.
   std::vector<std::shared_ptr<EngineViewStream>> streams;  // One for each.
 

@@ -3,8 +3,8 @@
 #ifndef T1000_FEED_TAB_FEED_H_
 #define T1000_FEED_TAB_FEED_H_
 
-#include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -74,10 +74,11 @@ class TabFeed final : public EngineViewStream {
   };
   News Take(SubscriberId subscriber);
 
-  // |take| gets every piece of sound from now on, and null when the tab ends.
-  // That may be at once, and is the last call. It comes after a call that is
-  // going on, so |take| must be short. After StopListening(), a call that has
-  // begun may still go on, but no other follows.
+  // |take| gets every piece of sound from now on, and null when the tab ends,
+  // which may be at once. Its calls come one after the other, never inside one
+  // another: what comes while one is going on follows it. Null is the last one.
+  // After StopListening(), one that is going on may still end, but none
+  // follows.
   using SoundTaker = std::function<void(const std::shared_ptr<const Sound>&)>;
   SubscriberId Listen(SoundTaker take);
   void StopListening(SubscriberId listener);
@@ -100,11 +101,22 @@ class TabFeed final : public EngineViewStream {
     bool list_closed = false;
     uint64_t dropped = 0;
   };
-  struct Listener {
-    SoundTaker take;
-    std::atomic<bool> has_stopped{false};
-    // Held during a call, which may call the feed again.
-    std::recursive_mutex calling;
+  // Keeps the promise of Listen(). Whoever brings something while a call is
+  // going on leaves it to the one who calls.
+  class Listener {
+   public:
+    explicit Listener(SoundTaker take) : take_(std::move(take)) {}
+
+    void Give(const std::shared_ptr<const Sound>& sound);
+    void Stop();
+
+   private:
+    const SoundTaker take_;
+    std::mutex mutex_;
+    // Guarded by |mutex_|.
+    std::deque<std::shared_ptr<const Sound>> waiting_;
+    bool calling_ = false;
+    bool over_ = false;  // Nothing more is taken in.
   };
   using Listeners = std::map<SubscriberId, std::shared_ptr<Listener>>;
   using Waiter =
@@ -129,7 +141,7 @@ class TabFeed final : public EngineViewStream {
   SubscriberId last_subscriber_ = 0;
   std::map<SubscriberId, Subscriber> subscribers_;
   std::vector<Waiter> waiters_;
-  Listeners listeners_;
+  Listeners listeners_;  // Also after the end, until they stop.
 };
 
 }  // namespace t1000

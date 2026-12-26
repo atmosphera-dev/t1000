@@ -171,7 +171,7 @@ class RecorderPluginTest : public testing::Test {
     PictureInfo info;
     info.document = document_;
     info.sequence = ++sequence_;
-    info.capture_time_us = static_cast<uint64_t>(time_us);
+    info.capture_time_us = info.begin_time_us = static_cast<uint64_t>(time_us);
     info.clock = clock_;
     info.width = painted.width;
     info.height = painted.height;
@@ -409,7 +409,7 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
   EXPECT_EQ(History(recording),
             (std::vector<std::string>{"paused", "blindfold.on withheld",
                                       "tab.goto withheld", "resumed", "event",
-                                      "event", "tab.goto"}));
+                                      "tab.goto"}));
   const auto blue = EncodePng(recorder::Paint(kBlue));
   EXPECT_FALSE(IsAnywhere(recorder::Hash(*blue)));
 }
@@ -531,9 +531,9 @@ TEST_F(RecorderPluginTest, KeepsNothingOfAStepAroundABlindfold) {
   Get(around);
   StopRecording();
   EXPECT_FALSE(IsAnywhere(kSecret));
-  EXPECT_EQ(History(recording), (std::vector<std::string>{
-                                    "paused", "blindfold.on withheld",
-                                    "resumed", "tab.goto withheld", "event"}));
+  EXPECT_EQ(History(recording),
+            (std::vector<std::string>{"paused", "blindfold.on withheld",
+                                      "resumed", "tab.goto withheld"}));
 }
 
 // A person may look at it when the blindfold is over.
@@ -569,8 +569,8 @@ TEST_F(RecorderPluginTest, KeepsNothingThatAPersonFindsLater) {
 TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
   const std::string secret_url = std::string("http://") + kSecret + "/";
   const Json session = {{"session", session_}};
-  GoTo("http://a/", "Shop", kRed);
   const std::string recording = StartRecording();
+  GoTo("http://a/", "Shop", kRed);
   Blindfold(true);
   const uint64_t period = services_.sharing->Period(session_);
   const Pending going =
@@ -596,8 +596,14 @@ TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
   EXPECT_TRUE(Get(accepting).contains("tab"));
   CallAsPerson("clipboard.read", session);
   CallAsPerson("events.read", session);
+  CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
   StopRecording();
   EXPECT_FALSE(IsAnywhere(kSecret));
+  // It is on another page than before, and nobody has told on which.
+  const Json steps = Call("recording.steps", {{"recording", recording}});
+  const Json& last = steps["steps"].back();
+  EXPECT_EQ(last["command"], "tab.resize");
+  EXPECT_FALSE(last.contains("page")) << last;
 }
 
 TEST_F(RecorderPluginTest, FollowsWhatAPersonDoesInAViewer) {

@@ -11,7 +11,6 @@
 
 #include "api/protocol.h"
 #include "commands/input_commands.h"
-#include "commands/session_problems.h"
 #include "input/web_key.h"
 
 namespace t1000 {
@@ -290,15 +289,17 @@ void InputNotes::LetGo() {
 void InputNotes::AddPointer(const HoldButton& button) {
   if (button.down) {
     Flush();
-    pressed_[button.button] = button.point;
+    pressed_[{tab_, button.button}] = {period_, button.point};
     return;
   }
-  const auto found = pressed_.find(button.button);
+  const auto found = pressed_.find({tab_, button.button});
   if (found == pressed_.end()) {
     return;
   }
-  const ViewPoint from = found->second;
+  const ViewPoint from = found->second.point;
   const ViewPoint to = button.point;
+  Flush();
+  period_ = found->second.period;
   pressed_.erase(found);
   const bool is_drag =
       std::abs(to.x - from.x) > kMaxSlip || std::abs(to.y - from.y) > kMaxSlip;
@@ -313,8 +314,8 @@ void InputNotes::AddPointer(const HoldButton& button) {
   if (button.button != MouseButton::kLeft) {
     details_["button"] = NameOf(button.button);
   }
-  if (!held_.empty()) {
-    details_["held"] = Held();
+  if (const std::string held = Held(); !held.empty()) {
+    details_["held"] = held;
   }
   Flush();
 }
@@ -328,9 +329,9 @@ void InputNotes::AddWheel(const TurnWheel& wheel) {
 void InputNotes::AddKey(const KeyEvent& key) {
   if (ModifierOf(key.key) != 0) {
     if (key.down) {
-      held_.insert(key.name);
+      held_[tab_].insert(key.name);
     } else {
-      held_.erase(key.name);
+      held_[tab_].erase(key.name);
     }
     return;
   }
@@ -369,8 +370,11 @@ void InputNotes::Begin(const std::string& kind) {
 
 std::string InputNotes::Held() const {
   std::string all;
-  for (const std::string& name : held_) {
-    all += (all.empty() ? "" : "+") + name;
+  const auto found = held_.find(tab_);
+  if (found != held_.end()) {
+    for (const std::string& name : found->second) {
+      all += (all.empty() ? "" : "+") + name;
+    }
   }
   return all;
 }
@@ -397,9 +401,11 @@ void LiveInput::Add(uint64_t subscription,
                     const std::string& tab,
                     LiveAction action,
                     CommandDone done) {
+  const uint64_t period = services_.sharing->Period(session_);
   if (!done && !waiting_.empty()) {
     Item& last = waiting_.back();
-    if (!last.task && !last.done && last.subscription == subscription) {
+    if (!last.task && !last.done && last.subscription == subscription &&
+        last.period == period) {
       const auto* const move = As<PointAt>(action);
       auto* const earlier_move = As<PointAt>(last.action);
       const auto* const wheel = std::get_if<ScrollBy>(&action);
@@ -424,6 +430,7 @@ void LiveInput::Add(uint64_t subscription,
   item.tab = tab;
   item.action = std::move(action);
   item.done = std::move(done);
+  item.period = period;
   waiting_.push_back(std::move(item));
   Advance();
 }
@@ -467,12 +474,25 @@ void LiveInput::Advance() {
     Item item = std::move(waiting_.front());
     waiting_.pop_front();
     if (item.task) {
-      item.task();
+      RunInLine(item.task);
     } else {
       Start(std::move(item));
     }
   }
   advancing_ = false;
+}
+
+void LiveInput::RunInLine(const std::function<void()>& task) {
+  const uint64_t before = services_.sharing->Period(session_);
+  task();
+  const uint64_t after = services_.sharing->Period(session_);
+  // The client itself has turned the blindfold on or off, and what is behind
+  // that was meant for the time after it.
+  for (Item& item : waiting_) {
+    if (item.period == before) {
+      item.period = after;
+    }
+  }
 }
 
 bool LiveInput::WaitsForClipboard(const Item& item) {
@@ -495,11 +515,7 @@ void LiveInput::EndPaste(uint64_t paste) {
 }
 
 void LiveInput::Start(Item item) {
-  if (const auto refusal =
-          services_.sharing->Check(caller_, session_, SessionUse::kAct)) {
-    return Fail(item, DescribeSharingError(*refusal), true);
-  }
-  item.action = Resolve(std::move(item.action));
+  item.action = Resolve(item.tab, std::move(item.action));
   if (std::holds_alternative<NoInput>(item.action)) {
     if (item.done) {
       item.done(Succeeded(Json::object()));
@@ -507,18 +523,16 @@ void LiveInput::Start(Item item) {
     return;
   }
   busy_ = true;
-  const uint64_t period = services_.sharing->Period(session_);
-  Send(item,
-       [weak = weak_from_this(), item, period](const InputResult& result) {
-         if (const auto input = weak.lock()) {
-           input->Done(item, period, result);
-         }
-       });
+  Send(item, [weak = weak_from_this(), item](const InputResult& result) {
+    if (const auto input = weak.lock()) {
+      input->Done(item, result);
+    }
+  });
 }
 
-LiveAction LiveInput::Resolve(LiveAction action) {
+LiveAction LiveInput::Resolve(const std::string& tab, LiveAction action) {
   if (const auto* const alt_graph = std::get_if<AltGraph>(&action)) {
-    alt_graph_ = alt_graph->down;
+    held_[tab].alt_graph = alt_graph->down;
     return NoInput();
   }
   if (const auto* const scroll = std::get_if<ScrollBy>(&action)) {
@@ -535,51 +549,67 @@ LiveAction LiveInput::Resolve(LiveAction action) {
   }
   if (const auto* const button = As<HoldButton>(action);
       button && button->down) {
-    held_buttons_.insert(button->button);
+    held_[tab].buttons.insert(button->button);
   }
   auto* const key = As<KeyEvent>(action);
   if (!key) {
     return action;
   }
-  if (alt_graph_ && key->key.character > ' ') {
+  Held& held = held_[tab];
+  if (held.alt_graph && key->key.character > ' ') {
     // The layout made a character with it that no command key belongs to.
     return key->down ? LiveAction(TabInput(TypeText{key->name}))
                      : LiveAction(NoInput());
   }
   if (key->down) {
-    held_keys_[key->key.native_code] = key->key;
+    held.keys[key->key.native_code] = key->key;
   }
-  key->types = key->key.character != 0 && !HoldsCommandKey(held_keys_);
+  key->types = key->key.character != 0 && !HoldsCommandKey(held.keys);
   return action;
 }
 
-void LiveInput::Send(const Item& item,
-                     std::function<void(const InputResult&)> done) {
-  const std::string name = InputCaller(caller_);
-  const auto* const paste = std::get_if<PasteText>(&item.action);
-  if (!paste) {
-    return services_.manager->SendInput(
-        item.tab, name, std::get<TabInput>(item.action), std::move(done));
-  }
-  ++pastes_;
-  pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
-  services_.manager->GetFiles(
-      session_, [manager = services_.manager, caller = caller_, tab = item.tab,
-                 text = paste->text, name, done = std::move(done)](
-                    const std::shared_ptr<SessionFiles>& files) {
-        if (!files) {
-          return done({InputError::kClosed, ""});
-        }
-        ClipboardContents contents;
-        contents.formats["text/plain"] = text;
-        files->WriteClipboard(caller, std::move(contents));
-        manager->SendInput(tab, name, PressKeys{"Control+v"}, done);
-      });
+std::optional<InputError> LiveInput::WhyNotNow(uint64_t period) const {
+  return services_.sharing->Period(session_) == period
+             ? std::nullopt
+             : std::optional(InputError::kBlindfoldChanged);
 }
 
-void LiveInput::Done(const Item& item,
-                     uint64_t period,
-                     const InputResult& result) {
+void LiveInput::Send(const Item& item,
+                     const std::function<void(const InputResult&)>& done) {
+  if (std::holds_alternative<PasteText>(item.action)) {
+    ++pastes_;
+    pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
+  }
+  // However long the input waits, here or for its page.
+  const auto check = [weak = weak_from_this(), period = item.period] {
+    const auto input = weak.lock();
+    return input ? input->WhyNotNow(period)
+                 : std::optional(InputError::kCallerGone);
+  };
+  services_.manager->Do([check, caller = caller_, session = session_,
+                         tab = item.tab, action = item.action,
+                         done](SessionActions& actions) {
+    const std::string name = InputCaller(caller);
+    const auto* const paste = std::get_if<PasteText>(&action);
+    if (!paste) {
+      return actions.SendInputIf(check, tab, name, std::get<TabInput>(action),
+                                 done);
+    }
+    if (const auto error = check()) {
+      return done({*error, ""});
+    }
+    const auto files = actions.FilesOf(session);
+    if (!files) {
+      return done({InputError::kClosed, ""});
+    }
+    ClipboardContents contents;
+    contents.formats["text/plain"] = paste->text;
+    files->WriteClipboard(caller, std::move(contents));
+    actions.SendInputIf(check, tab, name, PressKeys{"Control+v"}, done);
+  });
+}
+
+void LiveInput::Done(const Item& item, const InputResult& result) {
   busy_ = false;
   if (std::holds_alternative<PasteText>(item.action)) {
     if (result.error) {
@@ -587,27 +617,25 @@ void LiveInput::Done(const Item& item,
     }
     EndPasteIn(kPasteLimit);
   }
-  if (!result.error) {
-    if (IsRelease(item.action)) {
-      Released(item.action);
-    }
-    if (caller_.kind == CallerKind::kPerson) {
-      notes_.Add(period, item.tab, item.action);
-      const uint64_t added = ++notes_added_;
-      services_.core->PostDelayed(kQuiet, [weak = weak_from_this(), added] {
-        const auto input = weak.lock();
-        if (input && input->notes_added_ == added) {
-          input->FlushNotes();
-        }
-      });
-    }
-    if (item.done) {
-      item.done(Succeeded(Json::object()));
-    }
-  } else {
+  if (result.error) {
     // A page that has gone takes nothing with it but this.
-    const bool drops_others = *result.error != InputError::kPageChanged;
-    Fail(item, DescribeInput(result), drops_others);
+    Fail(item, DescribeInput(result),
+         *result.error != InputError::kPageChanged);
+    return Advance();
+  }
+  if (IsRelease(item.action)) {
+    Released(item.tab, item.action);
+  }
+  notes_.Add(item.period, item.tab, item.action);
+  const uint64_t added = ++notes_added_;
+  services_.core->PostDelayed(kQuiet, [weak = weak_from_this(), added] {
+    const auto input = weak.lock();
+    if (input && input->notes_added_ == added) {
+      input->FlushNotes();
+    }
+  });
+  if (item.done) {
+    item.done(Succeeded(Json::object()));
   }
   Advance();
 }
@@ -644,22 +672,25 @@ void LiveInput::Fail(const Item& item,
   }
 }
 
-void LiveInput::Released(const LiveAction& action) {
+void LiveInput::Released(const std::string& tab, const LiveAction& action) {
+  Held& held = held_[tab];
   if (const auto* const key = As<KeyEvent>(action)) {
-    held_keys_.erase(key->key.native_code);
+    held.keys.erase(key->key.native_code);
   } else if (const auto* const button = As<HoldButton>(action)) {
-    held_buttons_.erase(button->button);
+    held.buttons.erase(button->button);
   }
 }
 
 void LiveInput::LetGo() {
-  if (!held_keys_.empty() || !held_buttons_.empty()) {
-    held_keys_.clear();
-    held_buttons_.clear();
+  const bool holds =
+      std::any_of(held_.begin(), held_.end(), [](const auto& tab) {
+        return !tab.second.keys.empty() || !tab.second.buttons.empty();
+      });
+  held_.clear();
+  if (holds) {
     services_.manager->ReleaseInput(session_, InputCaller(caller_));
   }
   notes_.LetGo();
-  alt_graph_ = false;
 }
 
 }  // namespace t1000

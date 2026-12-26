@@ -76,6 +76,11 @@ PictureInfo DescribeFrame(AlloyGuestFrame& frame,
   info.generation = frame.GetGeneration();
   info.sequence = frame.GetSequence();
   info.capture_time_us = frame.GetCaptureTimeUs();
+  info.begin_time_us = info.capture_time_us;
+  if (frame.HasReferenceTime()) {
+    info.begin_time_us =
+        std::min(info.begin_time_us, frame.GetReferenceTimeUs());
+  }
   info.width = frame.GetWidth();
   info.height = frame.GetHeight();
   info.stride = frame.GetStride();
@@ -580,6 +585,7 @@ class AlloySession final : public EngineSession,
     PageAnswered(id);
     const auto receiver = events();
     if (receiver && views_.contains(id)) {
+      update.clock = clock_;
       receiver->OnPageUpdate(id, std::move(update));
     }
   }

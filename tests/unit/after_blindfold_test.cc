@@ -175,6 +175,7 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
     }
     const Json sessions = Ask("session.list").value()["sessions"];
     EXPECT_EQ(sessions[0]["blindfold"], false);
+    DescribeAgain();
   }
 };
 
@@ -319,6 +320,29 @@ TEST_F(AfterBlindfoldTest, OnlyAPersonPastesWhatWasCopiedUnderIt) {
   EXPECT_FALSE(Has(AllForAgents(before), kSecret));
 }
 
+// Each of them can make a page read the clipboard.
+TEST_F(AfterBlindfoldTest, WhateverAnAgentDoesToATabCounts) {
+  const std::vector<std::pair<std::string, Json>> all = {
+      {"tab.goto", {{"url", "http://a/reads"}}},
+      {"tab.resize", {{"width", 390}, {"height", 844}}},
+      {"page.scroll", {{"down", 100}}},
+  };
+  Blindfold(true);
+  for (auto [command, parameters] : all) {
+    parameters["tab"] = tab_;
+    Press(kPerson);
+    Copy(kSecret);
+    EXPECT_EQ(Pasted(), kSecret);
+    CallAs(kPerson, command, parameters);
+    EXPECT_EQ(Pasted(), kSecret) << command;
+    Ask(command, parameters);
+    EXPECT_EQ(Pasted(), "") << command;
+    Load("Shop");
+    Draw(1280, 800);
+    AcceptInput();
+  }
+}
+
 TEST_F(AfterBlindfoldTest, AnAgentPastesWhatItWroteUnderIt) {
   Blindfold(true);
   Ask("clipboard.write", In({{"text", "mine"}}));
@@ -450,6 +474,38 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearOfTheEndOfAHiddenPopup) {
   Blindfold(false);
   EXPECT_FALSE(ended(8));
   EXPECT_TRUE(ended(7));
+}
+
+TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
+  describes_again_ = false;
+  Blindfold(true);
+  Pass(std::chrono::seconds(1));
+  Draw(300, 200);
+  Blindfold(false);
+  const CallAnswer answer = Ask("page.screenshot", {{"tab", tab_}});
+  const CallAnswer person = CallAs(kPerson, "page.screenshot", {{"tab", tab_}});
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(person.value()["pixels"], "300x200");
+  EXPECT_FALSE(answer);
+  EXPECT_GT(Asked("describe again"), 0);
+  Draw(400, 300);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(answer.value()["pixels"], "400x300");
+}
+
+TEST_F(AfterBlindfoldTest, AScreenshotThatNeverComesSaysSo) {
+  describes_again_ = false;
+  Blindfold(true);
+  Draw(300, 200);
+  Blindfold(false);
+  const CallAnswer answer = Ask("page.screenshot", {{"tab", tab_}});
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(answer.code(), "no-picture");
+  const long asked = Asked("describe again");
+  Pass(std::chrono::seconds(10));
+  // The screenshot does not wait any more. Only the tab itself still asks, ever
+  // less often.
+  EXPECT_LE(Asked("describe again"), asked + 1);
 }
 
 TEST_F(AfterBlindfoldTest, TheListOfSessionsHasNoTitleOfAPageOfThatTime) {

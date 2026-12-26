@@ -113,6 +113,7 @@ add_library(t1000_core STATIC
   src/session/page_settled.cc
   src/session/session_manager.cc
   src/session/sharing.cc
+  src/session/shown_pictures.cc
   src/session/told_events.cc
   src/session/waiting.cc
 )

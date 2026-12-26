@@ -6,7 +6,8 @@ namespace t1000 {
 
 const DownloadInfo* Downloads::Start(const std::string& key,
                                      const std::string& tab,
-                                     const DownloadOffer& offer) {
+                                     const DownloadOffer& offer,
+                                     uint64_t period) {
   if (!ids_.emplace(key, last_id_ + 1).second) {
     return nullptr;
   }
@@ -14,7 +15,7 @@ const DownloadInfo* Downloads::Start(const std::string& key,
   info.id = last_id_;
   info.tab = tab;
   info.offer = offer;
-  info.periods.first = info.periods.last = period_();
+  info.periods.first = info.periods.last = period;
   return &info;
 }
 

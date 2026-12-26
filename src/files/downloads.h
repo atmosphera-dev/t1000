@@ -56,10 +56,11 @@ class Downloads {
   Downloads(const Downloads&) = delete;
   Downloads& operator=(const Downloads&) = delete;
 
-  // Null if there was one with this key.
+  // Null if there was one with this key. It has begun in |period|.
   const DownloadInfo* Start(const std::string& key,
                             const std::string& tab,
-                            const DownloadOffer& offer);
+                            const DownloadOffer& offer,
+                            uint64_t period);
 
   // These do nothing and return false unless the download is running. One that
   // would go over the limit has failed after the call.

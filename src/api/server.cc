@@ -110,7 +110,7 @@ class ApiServer::State final : private ApiHost {
         if (live_) {
           live_->StopWaiting();
         }
-        // Calling a command takes another step there.
+        // Answering a command takes another step there.
         core_->Post([this] { PostTo(loop_, [this] { FinishAll(); }); });
       });
     });
@@ -280,7 +280,8 @@ class ApiServer::State final : private ApiHost {
                  parameters = std::move(parameters),
                  answer = Bring(std::move(done))] {
       const auto call = [registry, caller, command, parameters, answer] {
-        registry->Call(kApi, caller, command, parameters, answer);
+        // At once, or live input that came later would overtake it.
+        registry->CallNow(kApi, caller, command, parameters, answer);
       };
       if (live) {
         live->CallInOrder(caller, parameters, call);
@@ -335,8 +336,8 @@ class ApiServer::State final : private ApiHost {
             if (live) {
               live->Forget(gone);
             }
-            // Behind the calls that the client has made last, which the
-            // registry has just put into the queue.
+            // Behind what the last calls of the client have just put into the
+            // queue.
             core->Post([tell, gone] { tell(gone); });
           });
     }

@@ -11,6 +11,7 @@
 #include "session/journal.h"
 #include "session/session_manager.h"
 #include "session/sharing.h"
+#include "session/shown_pictures.h"
 #include "session/told_events.h"
 #include "session/waiting.h"
 
@@ -25,6 +26,7 @@ struct SessionServices {
   std::shared_ptr<SessionManager> manager;
   std::shared_ptr<SessionJournals> journals;
   std::shared_ptr<Sharing> sharing;
+  std::shared_ptr<ShownPictures> shown;
   std::shared_ptr<ToldEvents> told;
   std::shared_ptr<Waits> waits;
 };

@@ -123,6 +123,25 @@ class WatchTest(ViewerTestCase):
                 self.assertNotEqual(color_at(about, pixels, 640, 400), COLOR)
         self.assert_stops(service)
 
+    def test_agents_see_a_still_page_again_after_a_blindfold(self):
+        service = self.serve_web()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/color")
+        self.watch(agent, tab)
+        self.picture_with(agent, 640, 400, COLOR)
+        for _ in range(3):
+            agent.call("blindfold.on", session=session)
+            agent.call("blindfold.off", session=session)
+            # The page draws nothing by itself. This one watches from now on only.
+            late = self.connect("late")
+            self.watch(late, tab)
+            for client in (agent, late):
+                self.picture_with(client, 640, 400, COLOR)
+            picture = agent.call("page.screenshot", tab=tab)
+            self.assertEqual(picture["pixels"], "1280x800")
+            late.close()
+        self.assert_stops(service)
+
 
 class Person:
     """The smallest viewer: shows one tab, and passes on what a person does there."""
@@ -318,8 +337,9 @@ class RecordingTest(ViewerTestCase):
         session, tab = self.show(agent, "/color")
         agent.call("tab.open", session=session)
         viewer = self.connect("viewer", "person")
-        person = Person(self, viewer, tab)
         recording = agent.call("recording.start", session=session)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        person = Person(self, viewer, tab)
         person.click(20, 20)
 
         viewer.call("blindfold.on", session=session)
@@ -350,8 +370,11 @@ class RecordingTest(ViewerTestCase):
         lines = agent.call("recording.steps", recording=stopped["recording"])["steps"]
         told = [line.get("command") or line.get("type") or line["kind"] for line in lines]
         self.assertEqual([line for line in told if not line.startswith("page.loaded")],
-                         ["input.click", "paused", "blindfold.on", "resumed", "page.read",
+                         ["tab.goto", "input.click", "paused", "blindfold.on", "resumed", "page.read",
                           "input.click", "page.press"])
+        # Nobody has told where the tab is after that.
+        self.assertEqual(["page" in line for line in lines if "step" in line],
+                         [True, False, False, False])
         self.assert_stops(service)
 
 

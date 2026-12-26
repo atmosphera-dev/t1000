@@ -93,6 +93,7 @@ class SessionRecording {
   struct OpenCall {
     StartedCall call;
     Picture before;
+    bool has_drawn = false;  // Its tab, since it began.
   };
   // A step that has ended, but may still get its last picture.
   struct EndedStep {

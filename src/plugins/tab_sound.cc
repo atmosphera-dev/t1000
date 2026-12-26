@@ -79,8 +79,11 @@ void SoundListener::Got(const std::shared_ptr<const Sound>& sound) {
     // Nobody can do anything with sound that has no time.
     return AskForClock();
   }
-  if (!source_->services().sharing->HasBlindfold(session_) &&
-      source_->IsAllowed(session_, *time - kSoundMadeAhead.count()) == true) {
+  const TaskQueue::TimePoint made(std::chrono::microseconds(*time) -
+                                  kSoundMadeAhead);
+  const SessionServices& services = source_->services();
+  if (!services.sharing->HasBlindfold(session_) &&
+      services.shown->IsAfterBlindfolds(session_, made)) {
     give_({sound, *time});
   }
 }

@@ -5,7 +5,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -61,20 +60,12 @@ class PictureSource final {
 
   const SessionServices& services() const { return services_; }
   size_t follower_count() const { return followers_.size(); }
-  // Whether something that is from |time_us| or later may be given out: not if
-  // that may have been under a blindfold. Nothing if that depends on the time,
-  // and it is not known.
-  std::optional<bool> IsAllowed(const std::string& session,
-                                std::optional<int64_t> time_us) const;
 
  private:
   friend class PictureFollower;
 
   const SessionServices services_;
   std::vector<std::weak_ptr<PictureFollower>> followers_;
-  // For each session that ever had a blindfold: when the last one ended, or the
-  // end of time.
-  std::map<std::string, int64_t> hidden_until_us_;
 };
 
 // Follows one tab from Start() to End(). |notify| is called on the core thread,
@@ -104,9 +95,6 @@ class PictureFollower final
   // Gives |newest_| to the plugin if it may have it.
   void Offer();
   void OfferLater();
-  // Whether it was drawn when no blindfold was on. Nothing if that cannot be
-  // told, or not yet.
-  std::optional<bool> IsAllowed(const FeedPicture& picture) const;
   int64_t TimeOf(const FeedPicture& picture) const;
   void Give(FeedPicture picture);
   void BlindfoldChanged(bool on);

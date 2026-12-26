@@ -69,6 +69,15 @@ class CommandRegistry {
                 Json parameters,
                 CommandDone done);
 
+  // The same, but it starts before this returns, and |done| may be called from
+  // inside. For the core thread, where something else that the caller asks for
+  // must not come before it.
+  uint64_t CallNow(const std::string& plugin,
+                   const std::optional<Caller>& caller,
+                   const std::string& command,
+                   Json parameters,
+                   const CommandDone& done);
+
   // Nobody waits for the answer to this call of |plugin| any more. It completes
   // as "cancelled" unless it has been answered, and what it waits for ends.
   void Cancel(const std::string& plugin, uint64_t call);

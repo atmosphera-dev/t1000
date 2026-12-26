@@ -67,6 +67,7 @@ add_executable(t1000_core_tests
   unit/input_queue_test.cc
   unit/json_test.cc
   unit/keys_test.cc
+  unit/late_news_test.cc
   unit/list_command_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
@@ -101,6 +102,7 @@ add_executable(t1000_core_tests
   unit/session_manager_threads_test.cc
   unit/settled_test.cc
   unit/sharing_test.cc
+  unit/shown_pictures_test.cc
   unit/stop_signals_test.cc
   unit/stream_start_test.cc
   unit/tab_feed_test.cc

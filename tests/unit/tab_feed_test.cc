@@ -138,6 +138,60 @@ TEST_F(TabFeedTest, AListenerThatStopsOrEndsHearsNoMore) {
   EXPECT_EQ(heard, (std::vector<std::string>{"first", "first ends"}));
 }
 
+TEST_F(TabFeedTest, ACallThatEndsTheTabIsFollowedByTheLastOne) {
+  const SoundInfo info{7, nullptr, 48000, 1, 1};
+  const auto play = [&] {
+    feed_.OnSound(info, [](std::vector<float>&) { return true; });
+  };
+  std::string log;
+  feed_.Listen([&](const auto& sound) {
+    log += sound ? "(" : "[";
+    if (sound) {
+      if (log.size() < 2) {
+        play();
+      }
+      feed_.End();
+    }
+    log += sound ? ")" : "]";
+  });
+  play();
+  EXPECT_EQ(log, "()()[]");
+  play();
+  EXPECT_EQ(log, "()()[]") << "nothing comes after the end";
+}
+
+TEST_F(TabFeedTest, NobodyWhoHasStoppedHearsOfTheEnd) {
+  const SubscriberId listener =
+      feed_.Listen([](const auto&) { ADD_FAILURE(); });
+  feed_.WhenPicture({}, [&](const std::optional<FeedPicture>&) {
+    feed_.StopListening(listener);
+  });
+  feed_.End();
+}
+
+TEST_F(TabFeedTest, TheEndIsTheLastCallAlsoWithManyThreads) {
+  const SoundInfo info{7, nullptr, 48000, 1, 1};
+  for (int round = 0; round < 200; ++round) {
+    TabFeed feed("t-1");
+    std::atomic<int> inside{0};
+    std::atomic<bool> ended{false};
+    feed.Listen([&](const std::shared_ptr<const Sound>& sound) {
+      EXPECT_EQ(++inside, 1);
+      EXPECT_FALSE(ended);
+      ended = !sound;
+      --inside;
+    });
+    std::thread player([&] {
+      for (int i = 0; i < 20; ++i) {
+        feed.OnSound(info, [](std::vector<float>&) { return true; });
+      }
+    });
+    feed.End();
+    player.join();
+    EXPECT_TRUE(ended);
+  }
+}
+
 TEST_F(TabFeedTest, KeepsTheLatestPicture) {
   EXPECT_EQ(Latest(), 0u);
   Bring(1);

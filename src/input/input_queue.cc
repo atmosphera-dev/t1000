@@ -89,6 +89,13 @@ std::vector<InputStep> MakeSteps(const std::vector<Input>& inputs) {
   return steps;
 }
 
+InputStep OnlyWhile(InputCheck check, InputStep step) {
+  return [check = std::move(check), step = std::move(step)]() -> StepResult {
+    const auto error = check();
+    return error ? InputResult{*error, ""} : step();
+  };
+}
+
 InputQueue::InputQueue(std::shared_ptr<TaskQueue> core,
                        std::unique_ptr<Host> host,
                        TaskQueue::Duration limit)

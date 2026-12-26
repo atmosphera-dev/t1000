@@ -8,9 +8,11 @@
 namespace t1000::recorder {
 namespace {
 
-// The page has settled after this long without a new picture.
+// A page that has drawn something has settled after this long without another
+// picture.
 constexpr int64_t kQuietUs = 300'000;
-// And a page that never stops moving is taken as it is after this long.
+// One that never stops moving, or draws nothing, is taken as it is after this
+// long.
 constexpr int64_t kLimitUs = 2'000'000;
 
 std::string TextOf(const Json& object, const char* key) {
@@ -115,8 +117,9 @@ void SessionRecording::FinishCall(FinishedCall end) {
     step.title = tab->second.title;
     if (call.acts && !end.hidden) {
       ended.tab = tab->first;
-      ended.ready_us = end.time_us + kQuietUs;
       ended.limit_us = end.time_us + kLimitUs;
+      ended.ready_us =
+          open.mapped().has_drawn ? end.time_us + kQuietUs : ended.limit_us;
     }
   }
   step.start_us = call.time_us;
@@ -135,8 +138,13 @@ void SessionRecording::FinishCall(FinishedCall end) {
 void SessionRecording::AddEvent(int64_t time_us,
                                 const std::string& name,
                                 const Json& data) {
+  Tick(time_us);  // As in ShowPicture().
   if (name == "page.loaded" || name == "page.failed") {
     NoteLoad(TextOf(data, "tab"));
+  }
+  if (name.starts_with("input.")) {
+    // A person did this, so it counts like the next step.
+    WriteAll();
   }
   recording_->AddEvent(time_us, name, data);
 }
@@ -152,12 +160,17 @@ void SessionRecording::ShowPicture(const std::string& name,
   if (tab == tabs_.end()) {
     return;
   }
+  // Nobody may have come to it in time.
+  Tick(time_us);
   tab->second.picture = std::move(picture);
   for (EndedStep& ended : ended_) {
     if (ended.tab == name) {
-      ended.ready_us = std::clamp(time_us + kQuietUs, ended.ready_us,
-                                  std::max(ended.ready_us, ended.limit_us));
+      ended.ready_us = std::clamp(time_us + kQuietUs,
+                                  ended.step.end_us + kQuietUs, ended.limit_us);
     }
+  }
+  for (auto& [id, open] : open_) {
+    open.has_drawn |= open.call.tab == name;
   }
   if (name == active_) {
     ShowInVideo(time_us);
@@ -184,6 +197,12 @@ void SessionRecording::SetBlindfold(int64_t time_us, bool on) {
     WriteAll();
     recording_->Pause(time_us);
   } else {
+    // Nobody has told whether a tab has gone somewhere else meanwhile.
+    for (auto& [name, tab] : tabs_) {
+      tab.url.clear();
+      tab.title.clear();
+      tab.own_load_follows = false;
+    }
     recording_->Resume(time_us);
     ShowInVideo(time_us);
   }

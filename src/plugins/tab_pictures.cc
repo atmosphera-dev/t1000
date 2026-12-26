@@ -4,14 +4,13 @@
 
 #include <algorithm>
 #include <chrono>
-#include <limits>
 #include <utility>
 
 namespace t1000 {
 namespace {
 
-// Until the engine has compared the clocks, which takes some milliseconds.
-constexpr TaskQueue::Duration kRetry = std::chrono::milliseconds(50);
+// Plugins are not told what is only for people.
+const Caller kNoPerson{"", CallerKind::kAgent};
 
 int64_t ToMicroseconds(TaskQueue::TimePoint time) {
   return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -19,7 +18,7 @@ int64_t ToMicroseconds(TaskQueue::TimePoint time) {
       .count();
 }
 
-std::optional<int64_t> MachineTime(const Picture& picture) {
+std::optional<int64_t> TimeShown(const Picture& picture) {
   const PictureInfo& info = picture.info();
   return info.clock ? info.clock->ToMachineTime(info.capture_time_us)
                     : std::nullopt;
@@ -44,8 +43,6 @@ PictureSource::PictureSource(SessionServices services)
     : services_(std::move(services)) {}
 
 void PictureSource::BlindfoldChanged(const std::string& session, bool on) {
-  hidden_until_us_[session] = on ? std::numeric_limits<int64_t>::max()
-                                 : ToMicroseconds(services_.core->Now());
   std::erase_if(followers_, [](const auto& each) { return each.expired(); });
   const auto followers = followers_;
   for (const auto& each : followers) {
@@ -54,16 +51,6 @@ void PictureSource::BlindfoldChanged(const std::string& session, bool on) {
       follower->BlindfoldChanged(on);
     }
   }
-}
-
-std::optional<bool> PictureSource::IsAllowed(
-    const std::string& session,
-    std::optional<int64_t> time_us) const {
-  const auto hidden = hidden_until_us_.find(session);
-  if (hidden == hidden_until_us_.end()) {
-    return true;
-  }
-  return time_us ? std::optional(*time_us > hidden->second) : std::nullopt;
 }
 
 PictureFollower::PictureFollower(
@@ -157,49 +144,33 @@ void PictureFollower::Offer() {
     newest_.reset();
     return;
   }
-  const std::optional<bool> allowed = IsAllowed(*newest_);
-  if (!allowed) {
-    return OfferLater();
+  switch (source_->services_.shown->Ask(kNoPerson, session_, tab_, *newest_)) {
+    case PictureAnswer::kShow:
+      return Give(*std::exchange(newest_, std::nullopt));
+    case PictureAnswer::kPrivate:
+      return newest_.reset();  // Another one is on its way.
+    case PictureAnswer::kNotYetKnown:
+      return OfferLater();
   }
-  if (*allowed) {
-    return Give(*std::exchange(newest_, std::nullopt));
-  }
-  // A page that does not change draws nothing by itself, so without this there
-  // would be no picture any more.
-  newest_.reset();
-  source_->services_.manager->DrawAgain(tab_);
 }
 
 void PictureFollower::OfferLater() {
   if (retry_) {
     return;
   }
-  retry_ =
-      source_->services_.core->PostDelayed(kRetry, [weak = weak_from_this()] {
+  retry_ = source_->services_.core->PostDelayed(
+      ShownPictures::kAskAgain, [weak = weak_from_this()] {
         if (const auto alive = weak.lock()) {
           alive->retry_.reset();
-          alive->source_->services_.manager->StartClock(alive->tab_);
           alive->Offer();
         }
       });
 }
 
-std::optional<bool> PictureFollower::IsAllowed(
-    const FeedPicture& picture) const {
-  for (const auto& part : {picture.page, picture.drop_down}) {
-    const std::optional<bool> allowed =
-        part ? source_->IsAllowed(session_, MachineTime(*part)) : true;
-    if (allowed != true) {
-      return allowed;
-    }
-  }
-  return true;
-}
-
 int64_t PictureFollower::TimeOf(const FeedPicture& picture) const {
-  std::optional<int64_t> time = MachineTime(*picture.page);
+  std::optional<int64_t> time = TimeShown(*picture.page);
   if (picture.drop_down) {
-    time = std::max(time, MachineTime(*picture.drop_down));
+    time = std::max(time, TimeShown(*picture.drop_down));
   }
   // Both parts may be old: a list has closed. And without a clock, now is the
   // best there is.
@@ -209,16 +180,18 @@ int64_t PictureFollower::TimeOf(const FeedPicture& picture) const {
 void PictureFollower::Give(FeedPicture picture) {
   const PictureInfo& info = picture.page->info();
   last_us_ = TimeOf(picture);
+  // Freed without the lock.
+  std::optional<TimedPicture> replaced = TimedPicture{picture, last_us_};
+  {
+    // Before any notice: whoever hears of another size must not get a picture
+    // of the old one.
+    std::lock_guard lock(mutex_);
+    replaced.swap(untaken_);
+  }
   if (info.width != width_ || info.height != height_) {
     width_ = info.width;
     height_ = info.height;
     Tell(PictureNotice::Kind::kResized, last_us_, width_, height_);
-  }
-  // Freed without the lock.
-  std::optional<TimedPicture> replaced = TimedPicture{picture, last_us_};
-  {
-    std::lock_guard lock(mutex_);
-    replaced.swap(untaken_);
   }
   if (!replaced) {
     Tell(PictureNotice::Kind::kPicture, last_us_, width_, height_);

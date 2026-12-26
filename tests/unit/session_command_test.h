@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -115,17 +116,42 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
             std::vector<Element> elements = {},
             int status = 200) {
     ++document_;
+    title_ = title;
     Engine().OnTitleChanged(1, document_, title);
     Engine().OnNavigationComplete(1, ++request_, document_, status);
     Show(std::move(elements));
   }
-  void Show(std::vector<Element> elements) {
-    Element root = Make(1, "rootWebArea", "", std::move(elements));
+  // The engine described it |ago|. It arrives now.
+  void Show(std::vector<Element> elements,
+            TaskQueue::Duration ago = TaskQueue::Duration::zero()) {
+    elements_ = elements;
+    Element root = Make(1, "rootWebArea", title_, std::move(elements));
     root.node.bounds = PageRect{0, 0, 1280, 800};
     PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
     update.document = document_;
+    update.geometry = geometry_;
+    update.clock = session_clock_;
+    update.capture_time_us =
+        Now() -
+        std::chrono::duration_cast<std::chrono::microseconds>(ago).count();
     Engine().OnPageUpdate(1, update);
     Run();
+  }
+
+  // What the engine tells after a blindfold about a page that stands still.
+  void DescribeAgain() {
+    Pass(std::chrono::milliseconds(1));
+    Engine().OnViewGeometry(1, ++geometry_);
+    Show(elements_);
+    Draw(1280, 800);
+  }
+
+  // On the clock of the session, which is that of the test.
+  uint64_t Now() const {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            services.core->Now().time_since_epoch())
+            .count());
   }
 
   // Goes to a page as an agent, which has then been told of it.
@@ -136,8 +162,13 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     EXPECT_EQ(answer.code(), "");
   }
 
-  // The tab shows a gray picture of its page, of this many pixels.
-  void Draw(int width, int height, double scale = 1, size_t stream = 0) {
+  // The tab shows a gray picture of its page, of this many pixels, that the
+  // engine began to draw |ago|.
+  void Draw(int width,
+            int height,
+            double scale = 1,
+            size_t stream = 0,
+            TaskQueue::Duration ago = {}) {
     PictureInfo info;
     info.document = document_;
     info.sequence = ++pictures_;
@@ -145,6 +176,11 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     info.height = height;
     info.stride = static_cast<size_t>(width) * 4;
     info.scale = scale;
+    info.capture_time_us = Now();
+    info.begin_time_us =
+        info.capture_time_us -
+        std::chrono::duration_cast<std::chrono::microseconds>(ago).count();
+    info.clock = session_clock_;
     engine->sessions.at(0)->streams.at(stream)->OnPicture(
         info, [](uint8_t* pixels, size_t size) {
           std::fill_n(pixels, size, uint8_t{0x80});
@@ -167,6 +203,9 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
                      {{"session", session_}})
                   .code(),
               "");
+    if (!on && document_ > 0 && describes_again_) {
+      DescribeAgain();
+    }
   }
 
   // Something that a blindfold hides.
@@ -188,7 +227,24 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     return names;
   }
 
+  // How often the engine was asked for something.
+  long Asked(const std::string& call) const {
+    const auto& calls = engine->sessions.at(0)->calls;
+    return std::count(calls.begin(), calls.end(), call);
+  }
+
+  static std::shared_ptr<SessionClock> SameClock() {
+    auto same = std::make_shared<SessionClock>();
+    same->Set(0, 0);
+    return same;
+  }
+
+  std::shared_ptr<SessionClock> session_clock_ = SameClock();
   std::vector<Event> people_heard_;
+  std::string title_;              // Of the page.
+  std::vector<Element> elements_;  // The same.
+  uint64_t geometry_ = 1;
+  bool describes_again_ = true;  // After a blindfold, by itself.
   std::string session_;
   std::string tab_;
   uint64_t last_call_ = 0;
