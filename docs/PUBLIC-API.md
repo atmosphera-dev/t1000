@@ -275,12 +275,13 @@ has the page described and drawn anew. Until that is there, mostly for some hund
 second, agents do not hear what the page tells, `session.list` has no `title` for them, and
 their calls that read or use the page wait.
 
-**A blindfold clears the history of a tab** that went anywhere under it. Otherwise an agent,
-or the page itself, could go back to what the tab showed then. Only the page that is there
-when the blindfold ends stays, so `tab.back` and `tab.forward` end as `no-such-page`, also
-for people. T1000 asks the browser whether that has worked. Until it has, and while a page
-loads that was asked for under the blindfold, agents can do nothing in the tab: after 5
-seconds their calls end as `private-history`. They can open another tab.
+**A blindfold clears the history of all tabs in its session.** Otherwise an agent, or a page
+itself, could go back to what a tab showed under it. Only the page that is open when the
+blindfold ends stays. So there is no way back or forward from it: `tab.back` ends as
+`no-such-page`, also for people. Use `tab.goto`. A page that a person has asked for and that
+arrives later comes on top of it. T1000 has the browser confirm that the history is gone.
+Until then agents can do nothing in the tab, and after 5 seconds their calls end as
+`private-history`. They can open another tab.
 
 If the client that has taken a request leaves, the request is open again, and the keys
 and buttons the client held are released.

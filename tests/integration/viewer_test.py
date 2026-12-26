@@ -4,11 +4,14 @@
 
 For the variables see serve_test.py.
 """
+import os
 import re
+import time
 import unittest
 from pathlib import Path
 
 import api_test
+from api_test import T1000Error
 from check_test import COLOR
 from serve_test import WITH_RECORDER
 
@@ -58,6 +61,10 @@ const step = () => {
   done();
 };
 </script>"""
+
+
+# How often a page arrives at another moment around the end of a blindfold.
+ARRIVALS = int(os.environ.get("T1000_ARRIVALS", 10))
 
 
 class ViewerTestCase(api_test.ApiTestCase):
@@ -332,7 +339,7 @@ class HelpTest(ViewerTestCase):
         self.assert_stops(service)
 
     def serve_steps(self):
-        for name in ("start", "before", "secret-one", "secret-two", "after"):
+        for name in ("start", "before", "secret-one", "secret-two", "open", "after"):
             self.server.pages["/" + name] = STEPS.replace("NAME", name)
         self.serve_api()
         agent = self.connect("agent")
@@ -392,26 +399,70 @@ class HelpTest(ViewerTestCase):
         self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
         self.assertIn("frame 2", self.press(agent, tab, "Back", 3))
 
-    def test_a_blindfold_without_new_pages_keeps_the_history(self):
+    def test_a_blindfold_ends_the_history_of_every_tab(self):
         agent, person, session, tab = self.serve_steps()
         person.call("blindfold.on", session=session)
-        person.call("page.read", tab=tab)
         person.call("blindfold.off", session=session)
-        self.assertEqual(agent.call("tab.back", tab=tab)["title"], "start")
+        self.assert_leads_nowhere(agent, tab, "before")
 
-    def test_a_page_that_never_ends_does_not_give_the_tab_back(self):
+    def test_a_page_that_arrives_later_comes_on_top(self):
         agent, person, session, tab = self.serve_steps()
         person.call("blindfold.on", session=session)
         self.open(person, tab, "secret-one")
+        self.open(person, tab, "open")
         person.start("tab.goto", tab=tab, url=self.server.url("/held"))
         self.assertTrue(self.server.held.wait(60))
-        person_two = self.connect("second", "person")
-        person_two.call("blindfold.off", session=session)
-        self.assert_fails("private-history", agent.call, "tab.back", tab=tab)
-        self.assert_fails("private-history", agent.call, "page.read", tab=tab)
-        person_two.call("tab.goto", tab=tab, url=self.server.url("/after"))
+        self.connect("second", "person").call("blindfold.off", session=session)
+        # Nobody waits for the page that hangs. Alloy does not describe the one before
+        # any more.
+        self.assertIn("Still loading.", agent.call("page.read", tab=tab)["text"])
+        self.assertNotIn("held", str([agent.events, agent.call("session.list")]))
         self.server.release.set()
-        self.assert_leads_nowhere(agent, tab, "after")
+        person.finish()
+        self.assertEqual(agent.call("tab.back", tab=tab)["title"], "open")
+        self.assert_fails("no-such-page", agent.call, "tab.back", tab=tab)
+        self.assertIn("This is open", self.press(agent, tab, "Back", 1))
+        self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
+
+    def test_a_page_may_arrive_at_any_moment(self):
+        agent, person, session, tab = self.serve_steps()
+        other = self.connect("second", "person")
+        ways_back = []
+        for number in range(ARRIVALS):
+            person.call("blindfold.on", session=session)
+            self.open(person, tab, "secret-one")
+            self.open(person, tab, "open")
+            # It takes some hundredths of a second, so the lift comes before, at the
+            # same moment, and after that.
+            person.start("tab.goto", tab=tab, url=self.server.url("/after"))
+            time.sleep(number * 0.1 / ARRIVALS)
+            other.call("blindfold.off", session=session)
+            agent.call("page.read", tab=tab)
+            person.finish()
+            behind = []
+            while True:
+                try:
+                    behind.append(agent.call("tab.back", tab=tab)["title"])
+                except T1000Error as error:
+                    self.assertEqual(error.code, "no-such-page")
+                    break
+            # Without a way back, "after" was there first, and is the open one.
+            self.assertIn(behind, ([], ["open"]))
+            text = agent.call("page.read", tab=tab)["text"]
+            self.assertIn("This is " + (behind or ["after"])[0], text)
+            ways_back.append(len(behind))
+        print("ways back:", *ways_back)
+        self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
+
+    def test_a_person_goes_back_and_hands_over_at_once(self):
+        agent, person, session, tab = self.serve_steps()
+        other = self.connect("second", "person")
+        person.call("blindfold.on", session=session)
+        self.open(person, tab, "secret-one")
+        person.start("tab.back", tab=tab)
+        other.call("blindfold.off", session=session)
+        person.finish()
+        self.assert_leads_nowhere(agent, tab, "before")
 
     def test_a_private_paste_arrives_before_the_session_is_given_back(self):
         service = self.serve_api()

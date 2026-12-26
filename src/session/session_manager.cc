@@ -61,6 +61,7 @@ struct Aftermath {
   uint64_t geometry = 0;  // Then.
   bool described = false;
   bool drawn = false;
+  int asked = 0;  // How often the page was asked for.
   // How often the view has answered behind all that it had told. Twice,
   // because an address may have been left out for one that comes behind the
   // first answer.
@@ -165,7 +166,10 @@ struct Tab {
   std::optional<Aftermath> aftermath;
   std::shared_ptr<ToolsChannel> tools;
   CrashReports crashes;
-  std::shared_ptr<PrivateHistory> history = PrivateHistory::Create();
+  // After a blindfold, until it is confirmed that nobody can go back to what
+  // the tab showed under it. There is an |aftermath| as long.
+  bool has_private_history = false;
+  bool clears_history = false;  // The browser has not answered yet.
   std::map<uint64_t, HistoryWaiter> history_waiters;
 };
 
@@ -228,14 +232,6 @@ OpenSessionError ChooseOpenError(const std::string& engine_reason,
 // without going anywhere else.
 bool IsSameAddress(const std::string& asked, const std::string& real) {
   return asked == real || asked + "/" == real;
-}
-
-// Whether the tab may have gone somewhere between these two states. If the page
-// that is there has only finished loading, it has not.
-bool IsStep(const NavigationState& before, const NavigationState& now) {
-  return now.url != before.url || now.can_go_back != before.can_go_back ||
-         now.can_go_forward != before.can_go_forward ||
-         (now.is_loading && !before.is_loading);
 }
 
 // Whether |state| says that there is no page for |move|.
@@ -550,9 +546,7 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       for (auto& [view, tab] : session->tabs) {
         if (tab.state != LifeState::kClosing) {
-          tab.history->Begin(tab.tools);
-          // They will hear of the blindfold instead.
-          EndHistoryWaiters(tab);
+          EndHistoryWaiters(tab);  // They will hear of the blindfold instead.
         }
       }
     }
@@ -561,7 +555,7 @@ class SessionManager::State final : public SessionActions,
   bool HasPrivateHistory(const std::string& handle) override {
     const auto [session, tab] = FindTab(handle);
     return tab && tab->state != LifeState::kClosing &&
-           tab->history->is_private() &&
+           tab->has_private_history &&
            !IsBlindfolded(PeriodOf(session->handle));
   }
 
@@ -583,7 +577,9 @@ class SessionManager::State final : public SessionActions,
                        state.EndHistoryWaiter(found->second, id, false);
                      }
                    });
-    ClearHistory(*session, *tab);
+    if (!tab->clears_history) {
+      ClearPrivateHistory(*session, *tab);
+    }
   }
 
   void BlindfoldEnded(const std::string& handle) {
@@ -1434,12 +1430,6 @@ class SessionManager::State final : public SessionActions,
                       Tab& tab,
                       const NavigationState& navigation) {
     const bool has_gone = navigation.url != tab.url;
-    // Once the browser has caught up, this is from after the blindfold.
-    const bool may_be_private = IsBlindfolded(PeriodOf(session.handle)) ||
-                                (tab.aftermath && tab.aftermath->caught_up < 2);
-    if (may_be_private && IsStep(tab.navigation, navigation)) {
-      tab.history->Change();
-    }
     tab.navigation = navigation;
     tab.tells_navigation = true;
     tab.navigation_is_behind = false;
@@ -1463,7 +1453,9 @@ class SessionManager::State final : public SessionActions,
     tab.asked_is_over = false;
     LookAtStops(tab);
     ReportLoads(tab);
-    ClearHistory(session, tab);
+    if (!tab.clears_history) {
+      ClearPrivateHistory(session, tab);  // It may work now.
+    }
   }
 
   // The answers to requests that have worked wait for the address, but not for
@@ -1752,14 +1744,10 @@ class SessionManager::State final : public SessionActions,
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
     StartTools(session, tab);
-    if (IsBlindfolded(popup.period) ||
-        IsBlindfolded(PeriodOf(session.handle))) {
-      tab.history->Change();
-    }
     if (IsBlindfolded(popup.period) &&
         !IsBlindfolded(PeriodOf(session.handle))) {
       // Its page is from under the blindfold.
-      BeginAftermath(session, tab, true);
+      BeginAftermath(session, tab);
     }
   }
 
@@ -1862,14 +1850,11 @@ class SessionManager::State final : public SessionActions,
   }
 
   // See Aftermath.
-  void BeginAftermath(Session& session, Tab& tab, bool was_popup = false) {
+  void BeginAftermath(Session& session, Tab& tab) {
     LeaveAftermath(tab);
-    const bool is_empty = !was_popup && LatestPage(tab) == 0 &&
-                          tab.latest_request == 0 && tab.url.empty() &&
-                          tab.asked_url.empty();
-    if (is_empty) {
-      tab.history->Forget();
-    }
+    const bool is_empty = LatestPage(tab) == 0 && tab.latest_request == 0 &&
+                          tab.url.empty() && tab.asked_url.empty();
+    tab.has_private_history = !is_empty;
     if (tab.state == LifeState::kClosing || is_empty) {
       return;
     }
@@ -1903,8 +1888,9 @@ class SessionManager::State final : public SessionActions,
     session.engine->StartClock(tab.view);
     session.engine->DescribeAgain(tab.view);
     Aftermath& after = *tab.aftermath;
+    ++after.asked;
     session.engine->CatchUp(tab.view, after.catch_up);
-    ClearHistory(session, tab);
+    ClearPrivateHistory(session, tab);
     after.timer =
         StartTimer(after.patience, session.handle,
                    [view = tab.view](State& state, Session& later) {
@@ -1924,45 +1910,52 @@ class SessionManager::State final : public SessionActions,
     tab.aftermath->catch_up = NewId();
     if (++tab.aftermath->caught_up == 1) {
       session.engine->CatchUp(tab.view, tab.aftermath->catch_up);
+      return ClearPrivateHistory(session, tab);
+    }
+    if (tab.url.empty() && LatestPage(tab) == 0) {
+      // Its first page is still on its way, and only that would answer.
+      HistoryIsClean(session, tab);
     } else if (EndAftermath(session, tab)) {
       ShowWhatIsCertain(session, tab);
-    } else {
-      ClearHistory(session, tab);
     }
   }
 
-  // After a blindfold. Does nothing if the history is clean.
-  void ClearHistory(const Session& session, const Tab& tab) {
-    if (!tab.aftermath || !tab.history->is_private() ||
-        tab.state != LifeState::kOpen ||
+  // After a blindfold, as often as it takes. Not before the browser has caught
+  // up once: somebody may have gone back or forward last, which needs the
+  // history.
+  void ClearPrivateHistory(const Session& session, Tab& tab) {
+    if (!tab.has_private_history || !tab.aftermath ||
+        tab.aftermath->caught_up == 0 || tab.state != LifeState::kOpen ||
         IsBlindfolded(PeriodOf(session.handle))) {
       return;
     }
-    tab.history->Clear(
-        tab.tools, StageOf(tab),
-        [weak = weak_from_this(), handle = tab.handle] {
+    if (tab.tools->has_ended()) {
+      StartTools(session, tab);
+    }
+    tab.clears_history = true;
+    ClearHistory(
+        *tab.tools, [weak = weak_from_this(), handle = tab.handle,
+                     period = PeriodOf(session.handle)](bool confirmed) {
           const auto state = weak.lock();
-          if (!state) {
+          const auto [found, same] =
+              state ? state->FindTab(handle) : std::pair<Session*, Tab*>();
+          if (!same) {
             return;
           }
-          const auto [found, same] = state->FindTab(handle);
-          if (same && same->aftermath && state->EndAftermath(*found, *same)) {
-            state->ShowWhatIsCertain(*found, *same);
-          }
-          if (same) {
-            state->EndHistoryWaiters(*same);
+          same->clears_history = false;
+          // Since the lift nothing private has come in, so any answer will do.
+          if (confirmed && state->PeriodOf(found->handle) == period) {
+            state->HistoryIsClean(*found, *same);
           }
         });
   }
 
-  static PrivateHistory::Stage StageOf(const Tab& tab) {
-    if (tab.aftermath->caught_up < 2) {
-      return PrivateHistory::Stage::kBehind;
+  void HistoryIsClean(Session& session, Tab& tab) {
+    tab.has_private_history = false;
+    if (tab.aftermath && EndAftermath(session, tab)) {
+      ShowWhatIsCertain(session, tab);
     }
-    // Agents cannot ask for a page before this is over, so a person has.
-    const bool is_loading = tab.navigation.is_loading || !tab.requests.empty();
-    return is_loading ? PrivateHistory::Stage::kLoading
-                      : PrivateHistory::Stage::kOver;
+    EndHistoryWaiters(tab);
   }
 
   void EndHistoryWaiter(Tab& tab, uint64_t id, bool in_time) {
@@ -2008,8 +2001,11 @@ class SessionManager::State final : public SessionActions,
   // If it is certain now that the tab tells only of the time after the
   // blindfold.
   bool EndAftermath(const Session& session, Tab& tab) {
-    if (!tab.aftermath->described || !tab.aftermath->drawn ||
-        tab.aftermath->caught_up < 2 || tab.history->is_private()) {
+    // Alloy draws nothing of a page when the next one is on its way. What comes
+    // with the pictures is not late by more than the time until the second try.
+    const bool draws = !tab.navigation.is_loading || tab.aftermath->asked < 2;
+    if (!tab.aftermath->described || (draws && !tab.aftermath->drawn) ||
+        tab.aftermath->caught_up < 2 || tab.has_private_history) {
       return false;
     }
     const bool has_new_title = tab.aftermath->has_new_title;
@@ -2266,8 +2262,8 @@ class SessionManager::State final : public SessionActions,
     const PageReader late = std::move(found->second);
     tab.readers.erase(found);
     if (tab.aftermath) {  // What is here may be private.
-      late.refuse(tab.history->is_private() ? PageError::kPrivateHistory
-                                            : PageError::kNotReady);
+      late.refuse(tab.has_private_history ? PageError::kPrivateHistory
+                                          : PageError::kNotReady);
     } else {
       late.read(session, tab);
     }

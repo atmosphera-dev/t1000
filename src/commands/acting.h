@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 
 #include "commands/command.h"
 #include "commands/session_services.h"
@@ -20,11 +21,13 @@ namespace t1000 {
 // done, however long the command has waited.
 //
 // After a blindfold an agent's action waits until nobody can go back to what
-// the tab showed under it, and is refused if that takes too long.
+// the tab showed under it, and is refused if that takes too long. |tab_of|
+// finds the tab if the parameters do not name it; "" is none.
 void Act(const SessionServices& services,
          const CommandCall& call,
          const CommandDone& reply,
-         std::function<void(SessionActions&)> act);
+         std::function<void(SessionActions&)> act,
+         std::function<std::string(SessionActions&)> tab_of = nullptr);
 
 // The check that Act() makes, for what takes effect on a session later than
 // |act|, without another task: call it right before that. It returns the answer
