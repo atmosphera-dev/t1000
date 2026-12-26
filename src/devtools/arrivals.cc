@@ -263,12 +263,41 @@ void InputArrivals::Receipt(uint64_t number, bool accepted) {
 }
 
 bool InputArrivals::WhenActionsAreDone(std::function<void()> done) {
-  if (!std::exchange(has_acted_, false)) {
+  if (!has_acted_ && latest_script_) {
+    latest_script_->push_back(std::move(done));
+    return true;
+  }
+  if (!has_acted_) {
     return false;
   }
-  channel_->Call("Runtime.evaluate", {{"expression", "0"}},
-                 [done = std::move(done)](const ToolsAnswer&) { done(); });
+  RunEmptyScript(std::move(done));
   return true;
+}
+
+void InputArrivals::WhenDealtWith(std::function<void()> done) {
+  auto run = [self = shared_from_this(), done = std::move(done)] {
+    self->RunEmptyScript(done);
+  };
+  if (!WhenThere(run)) {
+    run();
+  }
+}
+
+void InputArrivals::RunEmptyScript(std::function<void()> done) {
+  const auto script = std::make_shared<Wait>(1, std::move(done));
+  if (std::exchange(has_acted_, false)) {
+    latest_script_ = script;
+  }
+  channel_->Call("Runtime.evaluate", {{"expression", "0"}},
+                 [weak = weak_from_this(), script](const ToolsAnswer&) {
+                   const auto alive = weak.lock();
+                   if (alive && alive->latest_script_ == script) {
+                     alive->latest_script_ = nullptr;
+                   }
+                   for (const auto& call : *script) {
+                     call();
+                   }
+                 });
 }
 
 bool InputArrivals::WhenThere(std::function<void()> done) {

@@ -61,6 +61,18 @@ class LateNewsTest : public SessionCommandTest {
     EXPECT_TRUE(Has(emitted_, text)) << text;
   }
 
+  // A page asks something, and the browser says no.
+  void AskInADialog(const std::string& text) {
+    SayInTools({{"method", "Page.javascriptDialogOpening"},
+                {"params", {{"type", "confirm"}, {"message", text}}}});
+    SayInTools({{"method", "Page.javascriptDialogClosed"},
+                {"params", {{"result", false}}}});
+    Run();
+  }
+  void SayInTools(const Json& message) {
+    engine->sessions.at(0)->tools.at(1).back()->OnToolsMessage(message.dump());
+  }
+
   size_t TimesAsked() const {
     const auto& calls = engine->sessions.at(0)->calls;
     return static_cast<size_t>(
@@ -184,6 +196,22 @@ TEST_F(LateNewsTest, KeepsLateFilesPrivate) {
   EXPECT_TRUE(Page()->OnDownload(1, "e", {"menu", "text/plain", "http://a/"}));
   Run();
   ExpectPublic("menu");
+}
+
+// These come on a way of their own, so they can be behind everything else.
+TEST_F(LateNewsTest, KeepsLateDialogsPrivate) {
+  FakeEngineSession& page = *engine->sessions.at(0);
+  page.refuses_tools = false;
+  Lift();
+  const int asked = Json::parse(page.tools_commands.at(1).back()).at("id");
+  DescribeAgain();
+  AskInADialog(kSecret);
+  ExpectPrivate(kSecret);
+  SayInTools({{"id", asked}, {"result", Json::object()}});
+  Run();
+  AskInADialog("Buy it?");
+  ExpectPublic("Buy it?");
+  ExpectPublic("dialog.answered");
 }
 
 TEST_F(LateNewsTest, TakesNoLateCopy) {

@@ -12,6 +12,7 @@
 
 #include "devtools/arrivals.h"
 #include "devtools/channel.h"
+#include "devtools/dialogs.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
@@ -57,6 +58,7 @@ struct Follower {
 // description only says when it was sent, so it has to be one that was asked
 // for: it belongs to a newer geometry.
 struct Aftermath {
+  uint64_t number = 0;  // Grows with each one.
   TaskQueue::TimePoint lifted;
   uint64_t geometry = 0;  // Then.
   bool described = false;
@@ -65,7 +67,8 @@ struct Aftermath {
   // because an address may have been left out for one that comes behind the
   // first answer.
   int caught_up = 0;
-  uint64_t catch_up = 0;  // The number of the answer to wait for.
+  uint64_t catch_up = 0;         // The number of the answer to wait for.
+  bool tools_caught_up = false;  // The same for the developer tools.
   // Requests after this one are from after the blindfold.
   uint64_t last_request = 0;
   bool has_new_title = false;  // Agents have not been told of it.
@@ -147,6 +150,7 @@ struct Tab {
   std::optional<Aftermath> aftermath;
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
+  DialogReader dialogs;
   CrashReports crashes;
 };
 
@@ -603,7 +607,8 @@ class SessionManager::State final : public SessionActions,
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
-    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
+    const InputDone told = OnceDealtWith(handle, caller, done);
+    QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
       const auto& inputs = std::get<std::vector<Input>>(made);
       auto steps = MakeSteps(inputs);
       for (InputStep& step : steps) {
@@ -627,7 +632,8 @@ class SessionManager::State final : public SessionActions,
       return Report(done, InputResult{InputError::kBadInput,
                                       "the value is too long or not UTF-8"});
     }
-    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
+    const InputDone told = OnceDealtWith(handle, caller, done);
+    QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
       std::vector<InputStep> steps =
           StepsFor(session.handle, tab.view, operation);
       steps.insert(steps.begin(), UntilInputIsThere(session.handle, tab.view));
@@ -826,6 +832,11 @@ class SessionManager::State final : public SessionActions,
   }
 
  private:
+  // How long an answer may wait for what else there is to tell. A page that is
+  // busy, or has crashed, cannot say.
+  static constexpr TaskQueue::Duration kLongestTelling =
+      std::chrono::seconds(1);
+
   // The engine's events for one session. Finds it by handle, so events that
   // come too late go nowhere.
   class Events final : public EngineSessionEvents {
@@ -1138,6 +1149,68 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
+  // For what an agent does: |done| hears of it once the page has dealt with it.
+  // So what comes of it at once, like a dialog, is told before. Those who show
+  // a session to a person do not need that.
+  InputDone OnceDealtWith(const std::string& handle,
+                          const std::string& caller,
+                          const InputDone& done) {
+    if (!IsInputOfAgent(caller)) {
+      return done;
+    }
+    return [this, weak = weak_from_this(), handle,
+            done](const InputResult& result) {
+      const auto state = weak.lock();
+      Tab* const tab = state ? FindTab(handle).second : nullptr;
+      if (result.error || !tab) {
+        return done(result);
+      }
+      tab->arrivals->WhenDealtWith(
+          Within(kLongestTelling, [this, done, result] {
+            Report(done, result);  // Behind the news, which are posted, too.
+          }));
+    };
+  }
+
+  // The answer to a request comes on another way than what the page's dialogs
+  // tell. This one comes behind them, however busy the page is.
+  NavigationDone OnceToolsHaveTold(const Tab& tab, NavigationDone done) {
+    return [this, weak = weak_from_this(), handle = tab.handle,
+            done = std::move(done)](const NavigationResult& result) {
+      const auto state = weak.lock();
+      Tab* const same = state ? FindTab(handle).second : nullptr;
+      if (result.outcome != NavigationOutcome::kLoaded || !same) {
+        return done(result);
+      }
+      same->tools->Call(
+          "Page.getNavigationHistory", Json::object(),
+          [call = Within(kLongestTelling, [this, done, result] {
+             Report(done, result);  // Behind the news, which are posted, too.
+           })](const ToolsAnswer&) { call(); });
+    };
+  }
+
+  // Runs |action| when the result is called for the first time, or by itself
+  // after |limit|.
+  std::function<void()> Within(TaskQueue::Duration limit,
+                               std::function<void()> action) {
+    struct Once {
+      std::function<void()> action;
+      std::optional<TaskQueue::TaskId> timer;
+    };
+    const auto once = std::make_shared<Once>(Once{std::move(action), {}});
+    const auto run = [core = core_, once] {
+      if (once->timer) {
+        core->Cancel(*std::exchange(once->timer, std::nullopt));
+      }
+      if (const auto call = std::exchange(once->action, nullptr)) {
+        call();
+      }
+    };
+    once->timer = core_->PostDelayed(limit, run);
+    return run;
+  }
+
   // The page gets keys and clicks on one way, and what is done to an element on
   // another. So whoever goes one of them waits for what went the other before.
   InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
@@ -1393,6 +1466,7 @@ class SessionManager::State final : public SessionActions,
                    const AskForPage& ask,
                    Request request) {
     session.last_use = core_->Now();
+    request.done = OnceToolsHaveTold(tab, std::move(request.done));
     const uint64_t id = ask(*session.engine, tab.view);
     if (id == 0) {
       // A move needs only a view that is there.
@@ -1706,8 +1780,12 @@ class SessionManager::State final : public SessionActions,
       }
     };
     ToolsListener listener;
-    listener.event = [this, in_tab](const std::string& method, const Json&) {
+    listener.event = [this, in_tab](const std::string& method,
+                                    const Json& parameters) {
       in_tab([&](const Session& now, Tab& same) {
+        if (const auto dialog = same.dialogs.Hear(method, parameters)) {
+          TellOfDialog(now, same, *dialog);
+        }
         if (method == "Inspector.targetCrashed") {
           PageCrashed(now, same, CrashReports::Source::kTools,
                       PeriodOf(now, same));
@@ -1723,6 +1801,21 @@ class SessionManager::State final : public SessionActions,
     tab.tools->Listen(std::move(listener));
     session.engine->OpenTools(tab.view, tab.tools->inbox());
     tab.tools->Call("Page.enable", Json::object(), nullptr);
+  }
+
+  void TellOfDialog(const Session& session,
+                    const Tab& tab,
+                    const AnsweredDialog& dialog) {
+    PageNotice notice{"dialog.answered",
+                      tab.handle,
+                      {{"kind", dialog.kind},
+                       {"text", dialog.text},
+                       {"answer", dialog.answer}},
+                      PeriodOf(session, tab)};
+    if (dialog.is_last) {
+      notice.details["more"] = "No more dialogs of this page are told.";
+    }
+    AnnounceNotice(session.handle, std::move(notice));
   }
 
   // One message of more than 64 MiB is enough for Alloy to give up on them. If
@@ -1786,6 +1879,7 @@ class SessionManager::State final : public SessionActions,
       return;
     }
     Aftermath& after = tab.aftermath.emplace();
+    after.number = NewId();
     after.lifted = core_->Now();
     after.geometry = std::max(tab.geometry, tab.page.geometry());
     after.last_request = tab.latest_request;
@@ -1816,6 +1910,7 @@ class SessionManager::State final : public SessionActions,
     session.engine->DescribeAgain(tab.view);
     Aftermath& after = *tab.aftermath;
     session.engine->CatchUp(tab.view, after.catch_up);
+    AskToolsToCatchUp(tab);
     after.timer =
         StartTimer(after.patience, session.handle,
                    [view = tab.view](State& state, Session& later) {
@@ -1838,6 +1933,27 @@ class SessionManager::State final : public SessionActions,
     } else if (EndAftermath(session, tab)) {
       ShowWhatIsCertain(session, tab);
     }
+  }
+
+  // What the page's process told before the script comes before the answer.
+  void AskToolsToCatchUp(const Tab& tab) {
+    if (tab.aftermath->tools_caught_up) {
+      return;
+    }
+    tab.tools->Call(
+        "Runtime.evaluate", {{"expression", "0"}},
+        [this, weak = weak_from_this(), handle = tab.handle,
+         number = tab.aftermath->number](const ToolsAnswer&) {
+          const auto state = weak.lock();
+          const auto [found, same] =
+              state ? FindTab(handle) : std::pair<Session*, Tab*>();
+          if (same && same->aftermath && same->aftermath->number == number) {
+            same->aftermath->tools_caught_up = true;
+            if (EndAftermath(*found, *same)) {
+              ShowWhatIsCertain(*found, *same);
+            }
+          }
+        });
   }
 
   // After EndAftermath(), if no description has brought that about.
@@ -1869,7 +1985,7 @@ class SessionManager::State final : public SessionActions,
   // blindfold.
   bool EndAftermath(const Session& session, Tab& tab) {
     if (!tab.aftermath->described || !tab.aftermath->drawn ||
-        tab.aftermath->caught_up < 2) {
+        tab.aftermath->caught_up < 2 || !tab.aftermath->tools_caught_up) {
       return false;
     }
     const bool has_new_title = tab.aftermath->has_new_title;

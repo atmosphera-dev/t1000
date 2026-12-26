@@ -73,6 +73,7 @@ add_library(t1000_core STATIC
   src/core/utf8.cc
   src/devtools/arrivals.cc
   src/devtools/channel.cc
+  src/devtools/dialogs.cc
   src/devtools/inbox.cc
   src/engine/session_clock.cc
   src/engine/stream_start.cc

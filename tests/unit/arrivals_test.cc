@@ -225,12 +225,36 @@ TEST_F(InputArrivalsTest, AScriptTellsThatActionsAreDone) {
   Send(3, ElementInput());
   Send(4, ElementInput());
   ASSERT_TRUE(when_done());
-  EXPECT_FALSE(when_done());
+  ASSERT_TRUE(when_done());
+  EXPECT_EQ(sent_.size(), 1u);
   EXPECT_EQ(Method(), "Runtime.evaluate");
   EXPECT_FALSE(Asked()["params"].contains("contextId"));
   EXPECT_TRUE(log_.empty());
   Refuse();
-  EXPECT_EQ(log_, Strings{"done"});
+  EXPECT_EQ(log_, (Strings{"done", "done"}));
+  EXPECT_FALSE(when_done());
+}
+
+TEST_F(InputArrivalsTest, ThePageHasDealtWithItAfterItHasArrived) {
+  Start();
+  const auto when_dealt_with = [this] {
+    arrivals_->WhenDealtWith([this] { log_.push_back("dealt with"); });
+  };
+  Send(1, TextInput{"a"});
+  Send(2, ElementInput());
+  when_dealt_with();
+  EXPECT_EQ(Expected(), "[0,0,0,0,1]");
+  AnswerCounts({0, 0, 0, 0, 1});
+  EXPECT_TRUE(log_.empty());
+  EXPECT_EQ(Asked()["params"]["expression"], "0");
+  Refuse();
+  EXPECT_EQ(log_, Strings{"dealt with"});
+  EXPECT_FALSE(arrivals_->WhenActionsAreDone([] {}));
+  // Something may come of what was done long ago, too. But that is no action,
+  // so nobody else waits for it.
+  when_dealt_with();
+  EXPECT_FALSE(arrivals_->WhenActionsAreDone([] {}));
+  EXPECT_EQ(Asked()["params"]["expression"], "0");
 }
 
 TEST_F(InputArrivalsTest, NobodyWaitsForToolsThatAreGone) {

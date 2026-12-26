@@ -107,10 +107,18 @@ Results have the `url` of the tab when it is not the one this agent knows: after
 redirect or a link, or when somebody else has used the tab.
 
 Results also have `events`: what happened in the session since this agent's last
-call, such as a download, a file picker, a crash or a person's input. T1000 tells
+call, such as a download, a file picker, a dialog, a crash or a person's input. T1000 tells
 agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
 HTTP are told apart only by the name of their client, so two with the same name share
 these.
+
+## Dialogs of a page
+
+Nobody can answer a page's `alert`, `confirm` or `prompt` yet: the browser closes
+them at once. **`confirm` and `prompt` always get "Cancel"**, so what a page does
+after "OK" cannot be tried this way. Whoever leaves a page that asks whether to leave
+it, leaves it. The event `dialog.answered` has the text and the answer. It is in the
+result of the call that led to the dialog, if that came at once.
 
 ## Help from a person
 

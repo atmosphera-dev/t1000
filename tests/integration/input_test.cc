@@ -539,6 +539,51 @@ TEST_F(InputTest, APressOpensAFilePicker) {
   ExpectLog("a.txt");
 }
 
+// The answer to an agent comes after all that its action has led to at once.
+TEST_F(InputTest, TellsOfDialogsBeforeItAnswersAnAgent) {
+  const auto notices = std::make_shared<Notices>();
+  manager_->AddNoticeObserver(
+      [notices](const std::string&, const PageNotice& notice) {
+        notices->Add(notice);
+      });
+  Show(LoggingPage(R"html(<style>button{position:absolute;left:0;height:50px}
+</style><button style="top:0" onclick="log(confirm('Delete it?'))">Delete
+</button><button style="top:60px" onclick="log(''+prompt('Name?','Ann'))">Name
+</button><input aria-label=Note style="position:absolute;top:120px"
+oninput="alert(value)"><script>onbeforeunload=event=>event.preventDefault()
+</script>)html"));
+  const auto expect_dialog = [&](size_t count, const std::string& kind,
+                                 const std::string& text,
+                                 const std::string& answer) {
+    ASSERT_EQ(notices->Count("dialog.answered"), count);
+    PageNotice notice = notices->Wait("dialog.answered", count);
+    EXPECT_EQ(notice.tab, tab_);
+    EXPECT_EQ(notice.details["kind"], kind);
+    EXPECT_EQ(notice.details["text"], text);
+    EXPECT_EQ(notice.details["answer"], answer);
+  };
+  Pending<InputResult> pressed;
+  manager_->ActOnElement(
+      tab_, kAgent, {RefOf("button \"Delete\""), ElementAction::kPress, "", {}},
+      pressed.Function());
+  ExpectOk(pressed.Get());
+  expect_dialog(1, "confirm", "Delete it?", "cancel");
+  ExpectOk(StartSending(ClickAt{{10, 80}}, kAgent).Get());
+  expect_dialog(2, "prompt", "Name?", "cancel");
+  ExpectLog("false|null");
+  ExpectOk(Act(RefOf("textbox \"Note\""), ElementAction::kFocus));
+  ExpectOk(StartSending(TypeText{"a"}, kAgent).Get());
+  expect_dialog(3, "alert", "a", "ok");
+  server_.SetPage("/next",
+                  "<title>next</title><script>alert('Hello')</script>");
+  ExpectLoads(tab_, "/next", "next");
+  ASSERT_EQ(notices->Count("dialog.answered"), 5u);
+  PageNotice leaving = notices->Wait("dialog.answered", 4);
+  EXPECT_EQ(leaving.details["kind"], "leave");
+  EXPECT_EQ(leaving.details["answer"], "leave");
+  expect_dialog(5, "alert", "Hello", "ok");
+}
+
 TEST_F(InputTest, ReleasesTheKeysOfACallerThatIsGone) {
   Show(LoggingPage(R"html(<style>body{height:100vh}</style><script>
 onkeydown=event=>log('down '+event.key);onkeyup=event=>log('up '+event.key);

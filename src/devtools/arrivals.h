@@ -60,10 +60,14 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   bool WhenThere(std::function<void()> done);
   // The same for what was done to elements, in any page.
   bool WhenActionsAreDone(std::function<void()> done);
+  // Calls |done| once the page has dealt with all of that, and everything that
+  // came of it at once has been told.
+  void WhenDealtWith(std::function<void()> done);
 
  private:
   enum class State { kNothing, kAsking, kWatching, kUseless };
 
+  void RunEmptyScript(std::function<void()> done);
   void FindFrame();
   void MakeWorld();
   void Install(int context);
@@ -88,7 +92,9 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   std::set<uint64_t> actions_;  // Those without a receipt.
   bool has_acted_ = false;      // Since the latest WhenActionsAreDone().
   using Wait = std::vector<std::function<void()>>;
-  std::shared_ptr<Wait> latest_wait_;  // Null if it is over.
+  // Null when they are over.
+  std::shared_ptr<Wait> latest_wait_;
+  std::shared_ptr<Wait> latest_script_;  // That tells of an action.
 };
 
 }  // namespace t1000

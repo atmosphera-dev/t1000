@@ -57,6 +57,7 @@ add_executable(t1000_core_tests
   unit/crash_reports_test.cc
   unit/crop_test.cc
   unit/delivery_queue_test.cc
+  unit/dialogs_test.cc
   unit/downloads_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc

@@ -296,6 +296,7 @@ connection gets no events.
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
+| `dialog.answered` | `session`, `tab`, `kind` (`alert`, `confirm`, `prompt`, or `leave` for a page that asks whether to leave it), `text`, and `answer`: what the browser said, `ok` or `cancel`, or `leave` or `stay`. For now nobody else can answer. After 50 dialogs, a page's are no longer told; the last one says so in `more` |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
