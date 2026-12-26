@@ -1044,7 +1044,7 @@ class SessionManager::State final : public SessionActions,
   // For a request that was aborted without a document: it had not started yet,
   // and nothing of it has left the browser. Some seconds after an error the
   // browser loads the page again by itself, and that drops a request which
-  // comes at the same moment. Alloy 0.1.0 cannot turn that off. True if the
+  // comes at the same moment. Alloy 0.2.0 cannot turn that off. True if the
   // request is on its way again.
   bool SendAgain(Session& session, Tab& tab, uint64_t id) {
     const auto found = tab.requests.find(id);

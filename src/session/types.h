@@ -110,8 +110,7 @@ enum class NavigationOutcome {
   kLoaded,        // |status| is the HTTP status, or 0 if the page has none.
   kNetworkError,  // |status| is the browser's error, a negative number.
   // The request ended without a page, and no newer request or close caused it:
-  // a download, an empty answer (204) or, with Alloy 0.1.0, sometimes a crash.
-  // |status| is kNavigationAborted.
+  // a download or an empty answer (204). |status| is kNavigationAborted.
   kAborted,
   kCrashed,     // The page's process or the whole session crashed.
   kSuperseded,  // By a newer request in the same tab.
@@ -242,8 +241,8 @@ enum class EndReason {
 
 struct SessionEvent {
   enum class Kind {
-    // The page's process is gone; the tab can go to a new URL. Alloy 0.1.0 only
-    // tells of this while a request is running.
+    // The page's process is gone; the tab can go to a new URL. Alloy tells of
+    // this only while a request is running.
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.

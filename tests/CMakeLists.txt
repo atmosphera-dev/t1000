@@ -143,7 +143,6 @@ add_executable(t1000_unit_tests
   unit/guest_check_flow_test.cc
   unit/guest_check_test.cc
   unit/processes_test.cc
-  unit/renderer_crash_test.cc
   unit/report_test.cc
   unit/result_test.cc
   unit/screenshot_test.cc

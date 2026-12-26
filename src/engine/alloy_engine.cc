@@ -226,6 +226,13 @@ class ViewBridge final : public AlloyGuestViewHandler {
   void OnClosed(CefRefPtr<AlloyGuestView> view,
                 const CefString& reason) override;
 
+  // Not used:
+  void OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
+                                const CefString&,
+                                bool,
+                                bool,
+                                bool) override {}
+
  private:
   // Starts the stream and the description of the page.
   void Follow(AlloyGuestView& view);

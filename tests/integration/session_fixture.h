@@ -25,7 +25,6 @@
 #include "page_server.h"
 #include "print_types.h"
 #include "processes.h"
-#include "renderer_crash.h"
 #include "session/session_manager.h"
 
 namespace t1000 {
@@ -227,14 +226,18 @@ class SessionTest : public testing::Test {
     EXPECT_NE(result.document, 0u) << path;
   }
 
-  // |result| is that of a request in |tab| that met the end of the renderer.
+  // |result| is that of a request in |tab| that met the end of the renderer. It
+  // |may_load| if it can get a new one in time.
   void ExpectCrash(const std::string& tab,
                    const NavigationResult& result,
                    bool may_load) {
     std::cout << "at the crash: " << testing::PrintToString(result)
               << std::endl;
-    EXPECT_TRUE(EndedAsOneOf(
-        result, OutcomesAtRendererCrash(CheckAlloyAbi().actual, may_load)));
+    std::vector<NavigationOutcome> allowed{NavigationOutcome::kCrashed};
+    if (may_load) {
+      allowed.push_back(NavigationOutcome::kLoaded);
+    }
+    EXPECT_TRUE(EndedAsOneOf(result, allowed));
     if (result.outcome == NavigationOutcome::kCrashed) {
       EXPECT_EQ(WaitForEvent(SessionEvent::Kind::kTabCrashed).tab, tab);
     }

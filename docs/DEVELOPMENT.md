@@ -87,21 +87,13 @@ run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 
 ### Known problem: a session sometimes does not start
 
-Alloy 0.1.0 has a race that makes roughly 1 in 470 guest sessions fail to start,
+Alloy has a race that makes roughly 1 in 470 guest sessions fail to start,
 so an integration test fails now and then. The report `t1000 check` prints then
 has exit code 1, `"protection":null`, `"close_reason":"failed"` and the failure
 reason `session-failed`; the session tests print `KNOWN ALLOY START FAILURE`. Run
 the tests again. A failure that looks different, or this one twice in a row, is
 something else and needs a look. T1000 does not retry by itself. A later Alloy
 release will fix this.
-
-### Known problem: a crash can look like an aborted load
-
-When a page's process dies during a request, Alloy 0.1.0 sometimes reports the
-request as aborted (-3) instead of crashed. T1000 then completes it as `kAborted`
-and sends no `kTabCrashed` event; the next request works. The session tests accept
-this only when built with the API hash of Alloy 0.1.0. Alloy has fixed it after
-that release.
 
 ## Ubuntu and AppArmor
 
