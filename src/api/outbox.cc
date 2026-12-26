@@ -33,24 +33,24 @@ ApiMessage Outbox::Take() {
   if (!IsEventNext()) {
     message = answers_.empty() ? nullptr : TakeFirst(answers_);
   } else if (dropped_ > 0) {
-    message = std::make_shared<const std::string>(
+    message = TextMessage(
         ApiEvent({"events.dropped", {{"count", std::exchange(dropped_, 0)}}}));
   } else {
     message = TakeFirst(events_);
   }
-  sending_ = message ? message->size() : 0;
+  sending_ = message ? message->data.size() : 0;
   return message;
 }
 
 void Outbox::Add(Waiting& waiting, ApiMessage message) {
-  bytes_ += message->size();
+  bytes_ += message->data.size();
   waiting.emplace_back(next_number_++, std::move(message));
 }
 
 ApiMessage Outbox::TakeFirst(Waiting& waiting) {
   ApiMessage message = std::move(waiting.front().second);
   waiting.pop_front();
-  bytes_ -= message->size();
+  bytes_ -= message->data.size();
   return message;
 }
 

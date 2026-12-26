@@ -67,6 +67,8 @@ struct Tab {
   uint64_t title_document = 0;
   uint64_t title_period = 0;  // In which the engine told it.
   std::string title;
+  std::string url;          // See TabInfo.
+  uint64_t url_period = 0;  // In which somebody asked for it.
   std::vector<CloseDone> closers;
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
@@ -88,6 +90,7 @@ struct Tab {
 // Undecided.
 struct Popup {
   std::string handle;
+  std::string url;
   EngineViewId opener = 0;
   uint64_t period = 0;  // In which the page opened it.
 };
@@ -245,7 +248,7 @@ class SessionManager::State final : public SessionActions,
       return RefuseTab(OpenTabError::kBadSize, std::move(done));
     }
     session->last_use = core_->Now();
-    StartTab(*session, OpenTabError::kFailed, std::move(done),
+    StartTab(*session, OpenTabError::kFailed, std::move(done), Popup(),
              [&](EngineViewId view, std::shared_ptr<TabFeed> feed) {
                return session->engine->CreateView(view, size, std::move(feed));
              });
@@ -267,8 +270,9 @@ class SessionManager::State final : public SessionActions,
     const auto [session_handle, popup] = found->second;
     Session& session = sessions_.at(session_handle);
     session.last_use = core_->Now();
+    const Popup offered = session.popups.at(popup);
     ForgetPopup(session, popup);
-    StartTab(session, OpenTabError::kClosed, std::move(done),
+    StartTab(session, OpenTabError::kClosed, std::move(done), offered,
              [&, id = popup](EngineViewId view, std::shared_ptr<TabFeed> feed) {
                return session.engine->AcceptPopup(id, view, size,
                                                   std::move(feed));
@@ -331,6 +335,10 @@ class SessionManager::State final : public SessionActions,
     }
     tab->latest_request = request;
     tab->requests[request] = {std::move(done), url, tab->shows_error};
+    tab->url = url;
+    tab->url_period = PeriodOf(session->handle);
+    AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
+                 tab->url_period);
   }
 
   void AgentActs(const std::string& handle) override {
@@ -425,12 +433,24 @@ class SessionManager::State final : public SessionActions,
                  const std::string& caller,
                  const TabInput& input,
                  const InputDone& done) override {
+    SendInputIf([] { return std::nullopt; }, handle, caller, input, done);
+  }
+
+  void SendInputIf(const InputCheck& check,
+                   const std::string& handle,
+                   const std::string& caller,
+                   const TabInput& input,
+                   const InputDone& done) override {
     const auto made = MakeInputs(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
     QueueInput(handle, caller, done, [&](Session&, Tab&) {
-      return MakeSteps(std::get<std::vector<Input>>(made));
+      auto steps = MakeSteps(std::get<std::vector<Input>>(made));
+      for (InputStep& step : steps) {
+        step = OnlyWhile(check, std::move(step));
+      }
+      return steps;
     });
   }
 
@@ -501,6 +521,20 @@ class SessionManager::State final : public SessionActions,
     }
     session->last_use = core_->Now();
     Report(done, tab->feed);
+  }
+
+  void StartClock(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->StartClock(tab->view);
+    }
+  }
+
+  void DrawAgain(const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->state == LifeState::kOpen) {
+      session->engine->DescribeAgain(tab->view);
+    }
   }
 
   void CloseTab(const std::string& handle, CloseDone done) {
@@ -585,7 +619,12 @@ class SessionManager::State final : public SessionActions,
     notice_observers_[id] = std::move(observer);
   }
 
+  void AddNewsObserver(ObserverId id, NewsObserver observer) {
+    news_observers_[id] = std::move(observer);
+  }
+
   void RemoveObserver(ObserverId id) {
+    news_observers_.erase(id);
     observers_.erase(id);
     notice_observers_.erase(id);
   }
@@ -629,7 +668,7 @@ class SessionManager::State final : public SessionActions,
     }
     void OnViewReady(EngineViewId view) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
-        state.TabReady(tab);
+        state.TabReady(session, tab);
         state.WatchForSilence(session, tab);
       });
     }
@@ -643,8 +682,12 @@ class SessionManager::State final : public SessionActions,
                         const std::string& title) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         tab.title_document = document;
-        tab.title = title;
         tab.title_period = state.PeriodOf(session.handle);
+        if (tab.title != title) {
+          tab.title = title;
+          state.AnnounceNews(SessionNews::Kind::kTitleChanged, session,
+                             tab.handle, title, tab.title_period);
+        }
         session.input->Changed(view);
       });
     }
@@ -941,6 +984,8 @@ class SessionManager::State final : public SessionActions,
       session.was_open = true;
       session.last_use = core_->Now();
       ReportOpened(session, std::nullopt);
+      AnnounceNews(SessionNews::Kind::kSessionOpened, session, "",
+                   session.options.name, PeriodOf(session.handle));
     } else if (name == kEngineStateClosing || name == kEngineStateFailed) {
       // Nobody asked for this, so the engine lost the session.
       BeginClose(session, EndReason::kFailed);
@@ -975,7 +1020,7 @@ class SessionManager::State final : public SessionActions,
     ReportShutdown();
   }
 
-  void TabReady(Tab& tab) {
+  void TabReady(const Session& session, Tab& tab) {
     if (tab.state != LifeState::kStarting) {
       return;
     }
@@ -984,6 +1029,12 @@ class SessionManager::State final : public SessionActions,
     OpenTabResult result;
     result.tab = tab.handle;
     Report(std::exchange(tab.opened, nullptr), std::move(result));
+    AnnounceNews(SessionNews::Kind::kTabOpened, session, tab.handle, "",
+                 PeriodOf(session.handle));
+    if (!tab.url.empty()) {
+      AnnounceNews(SessionNews::Kind::kAddressAsked, session, tab.handle,
+                   tab.url, tab.url_period);
+    }
   }
 
   void TabClosed(Session& session, Tab& tab, const std::string& reason) {
@@ -1095,6 +1146,7 @@ class SessionManager::State final : public SessionActions,
     }
     Popup& popup = session.popups[id];
     popup.handle = NewPopupHandle();
+    popup.url = url;
     popup.opener = tab.view;
     popup.period = PeriodOf(session.handle);
     popups_[popup.handle] = {session.handle, id};
@@ -1120,9 +1172,11 @@ class SessionManager::State final : public SessionActions,
   // Opens a tab in the view that |create| makes. If that is false, the tab
   // fails with |error|.
   template <typename Create>
+  // |popup| is what the tab was, or an empty one.
   void StartTab(Session& session,
                 OpenTabError error,
                 OpenTabDone done,
+                const Popup& popup,
                 const Create& create) {
     const EngineViewId view = ++session.last_view;
     const std::string handle = NewTabHandle();
@@ -1135,6 +1189,8 @@ class SessionManager::State final : public SessionActions,
     tab.view = view;
     tab.feed = std::move(feed);
     tab.opened = std::move(done);
+    tab.url = popup.url;
+    tab.url_period = popup.period;
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
   }
@@ -1655,6 +1711,23 @@ class SessionManager::State final : public SessionActions,
     });
   }
 
+  void AnnounceNews(SessionNews::Kind kind,
+                    const Session& session,
+                    const std::string& tab,
+                    const std::string& text,
+                    uint64_t period) {
+    SessionNews news{kind, session.handle, tab, text, period};
+    core_->Post([weak = weak_from_this(), news = std::move(news)] {
+      if (const auto state = weak.lock()) {
+        for (const auto& [id, observer] : state->news_observers_) {
+          if (!state->abandoned_) {
+            observer(news);
+          }
+        }
+      }
+    });
+  }
+
   void AnnounceNotice(const std::string& session, PageNotice notice) {
     core_->Post([weak = weak_from_this(), session, notice = std::move(notice)] {
       if (const auto state = weak.lock()) {
@@ -1707,7 +1780,8 @@ class SessionManager::State final : public SessionActions,
     info.protection = session.protection;
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back({tab.handle, tab.state, tab.title,
-                           !HasTitle(tab) && IsBlindfolded(tab.title_period)});
+                           !HasTitle(tab) && IsBlindfolded(tab.title_period),
+                           tab.url, IsBlindfolded(tab.url_period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -1729,6 +1803,7 @@ class SessionManager::State final : public SessionActions,
   std::map<std::string, std::string> ended_;
   std::map<ObserverId, SessionObserver> observers_;
   std::map<ObserverId, NoticeObserver> notice_observers_;
+  std::map<ObserverId, NewsObserver> news_observers_;
   std::function<uint64_t(const std::string&)> period_;  // Or empty.
   bool shutting_down_ = false;
   std::vector<std::function<void()>> shutdowns_;
@@ -1900,6 +1975,14 @@ void SessionManager::GetFeed(const std::string& tab, FeedDone done) {
   });
 }
 
+void SessionManager::StartClock(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->StartClock(tab); });
+}
+
+void SessionManager::DrawAgain(const std::string& tab) {
+  core_->Post([state = state_, tab] { state->DrawAgain(tab); });
+}
+
 void SessionManager::CloseTab(const std::string& tab, CloseDone done) {
   core_->Post([state = state_, tab, done = std::move(done)] {
     state->CloseTab(tab, done);
@@ -1944,6 +2027,14 @@ ObserverId SessionManager::AddNoticeObserver(NoticeObserver observer) {
   const ObserverId id = state_->NewId();
   core_->Post([state = state_, id, observer = std::move(observer)] {
     state->AddNoticeObserver(id, observer);
+  });
+  return id;
+}
+
+ObserverId SessionManager::AddNewsObserver(NewsObserver observer) {
+  const ObserverId id = state_->NewId();
+  core_->Post([state = state_, id, observer = std::move(observer)] {
+    state->AddNewsObserver(id, observer);
   });
   return id;
 }

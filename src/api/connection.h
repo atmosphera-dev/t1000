@@ -33,6 +33,12 @@ class ApiHost {
                     const std::string& command,
                     Json parameters,
                     CommandDone done) = 0;
+  // The same for a method of LiveTabs. |done| is empty if the client wants no
+  // answer.
+  virtual void CallLive(ApiConnection& connection,
+                        const std::string& method,
+                        Json parameters,
+                        CommandDone done) = 0;
   virtual void OnSubscribed() = 0;
   // The connection has ended. |caller| is null if it never said hello.
   virtual void OnGone(const ApiConnection& connection,
@@ -48,6 +54,9 @@ class ApiHost {
 class ApiCarrier {
  public:
   virtual ~ApiCarrier() = default;
+
+  // Whether a message can bring a file along.
+  virtual bool CarriesFiles() const { return false; }
 
   // Calls the connection's OnSent() when it can take the next one. There is
   // only one at a time.
@@ -95,6 +104,11 @@ class ApiConnection : public std::enable_shared_from_this<ApiConnection> {
   bool Wants(const Event& event) const;
   // |message| is an event it wants.
   void SendEvent(ApiMessage message);
+  // Something that it has asked for and that must not get lost.
+  void Send(ApiMessage message);
+  // Who it is, once it has said hello.
+  const Caller& caller() const { return caller_; }
+  bool CarriesFiles() const { return carrier_.CarriesFiles(); }
   // Takes no more messages. Answers still go out.
   void StopReading() { takes_messages_ = false; }
   // Ends the connection after what is waiting.

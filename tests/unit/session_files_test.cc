@@ -370,13 +370,23 @@ TEST_F(SessionFilesTest, TellsOfPrivateThingsInTheirOwnPeriod) {
   period_ = 2;
   files_.OnDownloadComplete("key");
   EXPECT_EQ(notices_.back().period, 1u);
+  // Only a page that a person has used gets something private.
+  files_.OnActed(kView, true);
+  notices_.clear();
   files_.OnClipboardRead(kView, ClipboardBuffer::kCopyPaste, "text/plain");
+  ASSERT_EQ(notices_.size(), 1u);
+  EXPECT_EQ(notices_.back().kind, "clipboard.read");
   EXPECT_EQ(notices_.back().period, 1u);
   files_.OnFilePickerGone(kView, 1);
   EXPECT_EQ(notices_.back().kind, "filepicker.ended");
   EXPECT_EQ(notices_.back().period, 1u);
   Write(kView, ClipboardBuffer::kCopyPaste, Text("open"));
+  EXPECT_EQ(notices_.back().kind, "clipboard.written");
+  EXPECT_EQ(notices_.back().period, 2u);
+  notices_.clear();
   files_.OnClipboardRead(kView, ClipboardBuffer::kCopyPaste, "text/plain");
+  ASSERT_EQ(notices_.size(), 1u);
+  EXPECT_EQ(notices_.back().kind, "clipboard.read");
   EXPECT_EQ(notices_.back().period, 2u);
 }
 

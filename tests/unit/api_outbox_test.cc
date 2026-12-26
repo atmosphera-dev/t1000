@@ -14,13 +14,13 @@ namespace t1000 {
 namespace {
 
 ApiMessage Message(const std::string& text) {
-  return std::make_shared<const std::string>(text);
+  return TextMessage(text);
 }
 
 std::vector<std::string> TakeAll(Outbox& outbox) {
   std::vector<std::string> texts;
   while (const ApiMessage message = outbox.Take()) {
-    texts.push_back(*message);
+    texts.push_back(message->data);
     outbox.Sent();
   }
   return texts;

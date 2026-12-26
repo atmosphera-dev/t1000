@@ -125,6 +125,13 @@ class WebTestClient {
     return std::nullopt;
   }
 
+  // The next message, which must be a binary one.
+  std::string ReadBinary() {
+    const auto frame = TakeFrame();
+    EXPECT_TRUE(frame && frame->first == kBinary);
+    return frame ? frame->second : "";
+  }
+
   Json Ask(const Json& message) {
     Send(message);
     return Read().value_or(Json());

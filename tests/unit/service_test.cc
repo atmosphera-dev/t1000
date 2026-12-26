@@ -68,6 +68,7 @@ class TestSession final : public EngineSession {
   void AnnounceClipboardChange() override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
+  void StartClock(EngineViewId) override {}
   void CloseView(EngineViewId) override {}
   void Close() override {
     journal_.Add("close");
@@ -121,7 +122,7 @@ class ServiceTest : public testing::Test {
  protected:
   void SetUp() override {
     ScriptedEntry<1>::plugin = &plugin_;
-    plugin_.start = [this] { return plugin_.Subscribe("session."); };
+    plugin_.start = [this] { return plugin_.Subscribe("session.ended"); };
     plugin_.on_event = [this](const std::string& name, const std::string&) {
       journal_.Add(name);
     };

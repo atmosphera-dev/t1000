@@ -4,6 +4,7 @@
 
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 
 #include <array>
@@ -15,6 +16,7 @@
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/beast/core/buffers_suffix.hpp>
 
 #include "api/frames.h"
 #include "api/protocol.h"
@@ -30,6 +32,28 @@ bool IsUser(int client, uid_t user) {
   socklen_t size = sizeof(peer);
   return getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 &&
          peer.uid == user;
+}
+
+// Sends what it can of |parts|, with |file|. Returns how much, or -1.
+ssize_t SendFile(int client,
+                 const std::array<boost::asio::const_buffer, 2>& parts,
+                 int file) {
+  std::array<iovec, 2> data;
+  for (size_t i = 0; i < parts.size(); ++i) {
+    data[i] = {const_cast<void*>(parts[i].data()), parts[i].size()};
+  }
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(file))] = {};
+  msghdr message = {};
+  message.msg_iov = data.data();
+  message.msg_iovlen = data.size();
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  cmsghdr* const header = CMSG_FIRSTHDR(&message);
+  header->cmsg_level = SOL_SOCKET;
+  header->cmsg_type = SCM_RIGHTS;
+  header->cmsg_len = CMSG_LEN(sizeof(file));
+  std::memcpy(CMSG_DATA(header), &file, sizeof(file));
+  return sendmsg(client, &message, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 // Kept alive by its pending operations, and by who holds its connection.
@@ -50,18 +74,21 @@ class UnixClient final : public ApiCarrier,
         });
   }
 
+  bool CarriesFiles() const override { return true; }
+
   void Send(ApiMessage message) override {
-    header_ = FrameHeader(message->size());
-    const std::array<boost::asio::const_buffer, 2> parts = {
-        boost::asio::buffer(header_), boost::asio::buffer(*message)};
-    boost::asio::async_write(
-        socket_, parts,
-        [self = shared_from_this(), message](const error_code& error, size_t) {
+    header_ = FrameHeader(message->data.size());
+    if (!message->file) {
+      return SendRest(message, 0);
+    }
+    // The file goes with the first byte, and Asio cannot send it.
+    socket_.async_wait(
+        Protocol::socket::wait_write,
+        [self = shared_from_this(), message](const error_code& error) {
           if (error) {
-            self->Close();
-          } else {
-            self->connection_->OnSent();
+            return self->Close();
           }
+          self->SendWithFile(message);
         });
   }
 
@@ -73,6 +100,39 @@ class UnixClient final : public ApiCarrier,
   }
 
  private:
+  std::array<boost::asio::const_buffer, 2> PartsOf(const ApiPacket& packet) {
+    return {boost::asio::buffer(header_), boost::asio::buffer(packet.data)};
+  }
+
+  void SendWithFile(const ApiMessage& message) {
+    const auto parts = PartsOf(*message);
+    const ssize_t sent =
+        SendFile(socket_.native_handle(), parts, message->file.get());
+    if (sent > 0) {
+      SendRest(message, static_cast<size_t>(sent));
+    } else if (errno == EAGAIN || errno == EINTR) {
+      Send(message);
+    } else {
+      Cut();
+    }
+  }
+
+  // All of it but the first |sent| bytes, with the header.
+  void SendRest(const ApiMessage& message, size_t sent) {
+    boost::beast::buffers_suffix<std::array<boost::asio::const_buffer, 2>> rest(
+        PartsOf(*message));
+    rest.consume(sent);
+    boost::asio::async_write(
+        socket_, rest,
+        [self = shared_from_this(), message](const error_code& error, size_t) {
+          if (error) {
+            self->Close();
+          } else {
+            self->connection_->OnSent();
+          }
+        });
+  }
+
   void OnRead(const error_code& error, size_t size) {
     if (error) {
       return Close();

@@ -3,12 +3,13 @@
 """Carries messages over a WebSocket, with nothing but the standard library."""
 import base64
 import hashlib
+import json
 import os
 import socket
 import struct
 from urllib.parse import urlsplit
 
-TEXT, CLOSE, PING, PONG = 1, 8, 9, 10
+TEXT, BINARY, CLOSE, PING, PONG = 1, 2, 8, 9, 10
 
 
 class Refused(Exception):
@@ -23,6 +24,7 @@ class WebSocket:
     def __init__(self, url, timeout, **headers):
         address = urlsplit(url)
         self.close_code = None
+        self.pictures = []
         self.socket = socket.create_connection((address.hostname, address.port), timeout)
         self.stream = self.socket.makefile("rb")
         key = base64.b64encode(os.urandom(16)).decode()
@@ -67,6 +69,11 @@ class WebSocket:
             kind, data = self.read_frame()
             if kind == TEXT:
                 return data.decode()
+            if kind == BINARY:
+                (size,) = struct.unpack(">I", data[:4])
+                self.pictures.append(data[4 + size:])
+                about = json.loads(data[4:4 + size])
+                return json.dumps({"method": "picture", "params": about})
             if kind == PING:
                 self.send_frame(PONG, data)
             if kind == CLOSE:
@@ -88,6 +95,13 @@ class WebSocket:
         if len(data) < size:
             raise ConnectionError("T1000 has closed the connection")
         return data
+
+    def take_picture(self, about):
+        """As LocalSocket does it."""
+        picture = self.pictures.pop(0)
+        if len(picture) != about["size"]:
+            raise ValueError("a wrong size")
+        return picture
 
     def close(self):
         self.stream.close()

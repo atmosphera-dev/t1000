@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "api/packet.h"
 #include "commands/event_bus.h"
 #include "commands/json.h"
 #include "commands/registry.h"
@@ -69,6 +70,7 @@ CommandResult DescribeApiHello(const std::string& t1000_version,
 // The messages T1000 sends:
 std::string ApiAnswer(const Json& id, const CommandResult& result);
 std::string ApiEvent(const Event& event);
+ApiMessage ApiNotification(const char* method, Json parameters);
 
 // The number that JSON-RPC has for an error.
 int ApiErrorNumber(const std::string& code);

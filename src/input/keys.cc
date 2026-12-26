@@ -207,6 +207,9 @@ uint32_t ModifierOf(const KeyInput& key) {
 }
 
 std::optional<KeyInput> WhileHeld(KeyInput key) {
+  if (key.as_typed) {
+    return key;
+  }
   if (key.kind == KeyInput::Kind::kCharacter && (key.held & kCommandKeys)) {
     return std::nullopt;
   }

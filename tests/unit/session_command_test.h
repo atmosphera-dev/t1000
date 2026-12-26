@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -53,6 +54,19 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
       }
     });
     Run();
+  }
+
+  // As the service ends: what still waits must not keep everything alive.
+  ~SessionCommandTest() override {
+    services.manager->Shutdown([] {});
+    Run();
+    for (const auto& session : engine->sessions) {
+      if (const auto events = session->events()) {
+        events->OnClosed("closed");
+      }
+    }
+    queue->Stop();
+    queue->Run();
   }
 
   using SessionWorld::engine;
@@ -123,8 +137,13 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     EXPECT_EQ(answer.code(), "");
   }
 
-  // The tab shows a gray picture of its page, of this many pixels.
-  void Draw(int width, int height, double scale = 1) {
+  // The tab shows a gray picture of its page, of this many pixels, that the
+  // engine began to draw |ago|.
+  void Draw(int width,
+            int height,
+            double scale = 1,
+            size_t stream = 0,
+            TaskQueue::Duration ago = {}) {
     PictureInfo info;
     info.document = document_;
     info.sequence = ++pictures_;
@@ -132,7 +151,15 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     info.height = height;
     info.stride = static_cast<size_t>(width) * 4;
     info.scale = scale;
-    engine->sessions.at(0)->streams.at(0)->OnPicture(
+    info.capture_time_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            queue->Now().time_since_epoch())
+            .count();
+    info.begin_time_us =
+        info.capture_time_us -
+        std::chrono::duration_cast<std::chrono::microseconds>(ago).count();
+    info.clock = session_clock_;
+    engine->sessions.at(0)->streams.at(stream)->OnPicture(
         info, [](uint8_t* pixels, size_t size) {
           std::fill_n(pixels, size, uint8_t{0x80});
           return true;
@@ -141,10 +168,10 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   }
 
   // The engine accepts all input until no more comes.
-  void AcceptInput() {
+  void AcceptInput(EngineViewId view = 1) {
     auto& inputs = engine->sessions.at(0)->inputs;
     while (accepted_ < inputs.size()) {
-      Engine().OnInputDone(1, ++accepted_, "accepted");
+      Engine().OnInputDone(view, ++accepted_, "accepted");
       Run();
     }
   }
@@ -175,6 +202,19 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     return names;
   }
 
+  // How often the engine was asked for something.
+  long Asked(const std::string& call) const {
+    const auto& calls = engine->sessions.at(0)->calls;
+    return std::count(calls.begin(), calls.end(), call);
+  }
+
+  static std::shared_ptr<SessionClock> SameClock() {
+    auto same = std::make_shared<SessionClock>();
+    same->Set(0, 0);
+    return same;
+  }
+
+  std::shared_ptr<SessionClock> session_clock_ = SameClock();
   std::vector<Event> people_heard_;
   std::string session_;
   std::string tab_;

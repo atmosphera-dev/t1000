@@ -4,6 +4,9 @@
 
 #include <png.h>
 #include <turbojpeg.h>
+#if T1000_WITH_WEBP
+#include <webp/encode.h>
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -19,14 +22,15 @@ bool IsImage(const Image& image) {
 
 // Blue, green and red of each pixel, on white.
 std::vector<uint8_t> FlattenOnWhite(const Image& image) {
-  std::vector<uint8_t> colors;
-  colors.reserve(image.pixels.size() / 4 * 3);
-  for (size_t i = 0; i < image.pixels.size(); i += 4) {
-    const int white = 255 - image.pixels[i + 3];
-    for (size_t part = 0; part < 3; ++part) {
-      colors.push_back(
-          static_cast<uint8_t>(std::min(image.pixels[i + part] + white, 255)));
-    }
+  const size_t count = image.pixels.size() / 4;
+  std::vector<uint8_t> colors(count * 3);
+  const uint8_t* from = image.pixels.data();
+  uint8_t* to = colors.data();
+  for (size_t i = 0; i < count; ++i, from += 4, to += 3) {
+    const int white = 255 - from[3];
+    to[0] = static_cast<uint8_t>(std::min(from[0] + white, 255));
+    to[1] = static_cast<uint8_t>(std::min(from[1] + white, 255));
+    to[2] = static_cast<uint8_t>(std::min(from[2] + white, 255));
   }
   return colors;
 }
@@ -74,5 +78,43 @@ std::vector<uint8_t> EncodeJpeg(const Image& image, int quality) {
   file.resize(size);
   return file;
 }
+
+bool CanEncodeWebp() {
+  return T1000_WITH_WEBP;
+}
+
+#if T1000_WITH_WEBP
+std::vector<uint8_t> EncodeWebp(const Image& image, int quality) {
+  WebPConfig config;
+  WebPPicture picture;
+  if (!IsImage(image) || image.width > WEBP_MAX_DIMENSION ||
+      image.height > WEBP_MAX_DIMENSION ||
+      !WebPConfigPreset(&config, WEBP_PRESET_DEFAULT,
+                        static_cast<float>(std::clamp(quality, 1, 100))) ||
+      !WebPPictureInit(&picture)) {
+    return {};
+  }
+  config.method = 0;  // The fastest.
+  picture.width = image.width;
+  picture.height = image.height;
+  WebPMemoryWriter writer;
+  WebPMemoryWriterInit(&writer);
+  picture.writer = WebPMemoryWrite;
+  picture.custom_ptr = &writer;
+  std::vector<uint8_t> file;
+  if (WebPPictureImportBGR(&picture, FlattenOnWhite(image).data(),
+                           image.width * 3) &&
+      WebPEncode(&config, &picture)) {
+    file.assign(writer.mem, writer.mem + writer.size);
+  }
+  WebPPictureFree(&picture);
+  WebPMemoryWriterClear(&writer);
+  return file;
+}
+#else
+std::vector<uint8_t> EncodeWebp(const Image&, int) {
+  return {};
+}
+#endif
 
 }  // namespace t1000

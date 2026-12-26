@@ -9,7 +9,8 @@ libopus, and the system libraries Alloy's `libcef.so` links to. On Debian 13 or 
 
 ```sh
 sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
-  libturbojpeg0-dev ninja-build nlohmann-json3-dev pkg-config python3 zstd \
+  libturbojpeg0-dev libwebp-dev ninja-build nlohmann-json3-dev pkg-config \
+  python3 zstd \
   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
   libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -14,6 +15,7 @@
 #include "feed/compose.h"
 #include "feed/encode.h"
 #include "read_png.h"
+#include "session/shown_pictures.h"
 #include "session_fixture.h"
 
 namespace t1000 {
@@ -71,6 +73,40 @@ TEST_F(FeedTest, KeepsThePictureOfAStillPage) {
   EXPECT_EQ(result.picture.page->info().width, 1280);
   EXPECT_EQ(result.picture.page->info().height, 800);
   EXPECT_TRUE(HasColor(kRed)(result.picture));
+}
+
+TEST_F(FeedTest, TellsWhenAPictureWasDrawn) {
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  ExpectLoads(tab, "/color/red", "red");
+  const auto feed = FeedOf(tab);
+  Follower follower(feed);
+  const FeedPicture before = follower.WaitFor(HasColor(kRed));
+  ASSERT_TRUE(before.page);
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(IsDrawnAfter(before, start)) << "nobody has asked for a clock";
+  while (!IsDrawnAfter(before, start) &&
+         std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
+    manager_->StartClock(tab);
+    std::this_thread::sleep_for(ShownPictures::kAskAgain);
+  }
+  EXPECT_EQ(IsDrawnAfter(before, start), false);
+  EXPECT_EQ(IsDrawnAfter(before, start - std::chrono::minutes(5)), true);
+
+  // The page is still, and only a new picture can be from after |then|.
+  const auto then = std::chrono::steady_clock::now();
+  manager_->DrawAgain(tab);
+  const FeedPicture after =
+      follower.WaitFor([then](const FeedPicture& picture) {
+        return IsDrawnAfter(picture, then) == true;
+      });
+  ASSERT_TRUE(after.page);
+  EXPECT_EQ(IsDrawnAfter(after, std::chrono::steady_clock::now()), false);
+  const PictureInfo& info = after.page->info();
+  EXPECT_LE(info.begin_time_us, info.capture_time_us);
+  std::cout << "from the start of a picture to its capture: "
+            << info.capture_time_us - info.begin_time_us << " us\n";
 }
 
 TEST_F(FeedTest, ASubscriberThatNeverTakesHoldsUpNobody) {

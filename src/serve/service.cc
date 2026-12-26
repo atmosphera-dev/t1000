@@ -35,6 +35,7 @@ Service::Service(const MakeEngine& make_engine,
           core_.queue(),
           registry_,
           events_,
+          LiveTabs::Create(sessions_, *events_, pictures_.queue()),
           [sessions = sessions_, events = events_](const Caller& caller) {
             LetGoOf(sessions, caller);
             events->Emit(DescribeGoneCaller(caller));
@@ -68,6 +69,7 @@ void Service::Stop() {
   sessions_.manager->Shutdown([&closed] { closed.set_value(); });
   closed.get_future().wait();
   background_.Stop();
+  pictures_.Stop();
   core_.Stop();
 }
 

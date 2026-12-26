@@ -198,8 +198,13 @@ class EngineSession {
   virtual void RequestPage(EngineViewId view) = 0;
   // Makes the engine look at the page anew, for when it has stopped telling
   // about it, or has never begun, so that the view does not become ready. The
-  // view changes its generation, but not its size.
+  // view changes its generation, but not its size, and makes a new picture.
   virtual void DescribeAgain(EngineViewId view) = 0;
+  // Compares the clock of the session with that of this machine, for
+  // PictureInfo::clock, which knows the time a moment later. That can fail
+  // while a page loads, so ask again if it does not. Does nothing once it is
+  // known.
+  virtual void StartClock(EngineViewId view) = 0;
 };
 
 class Engine {

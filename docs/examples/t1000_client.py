@@ -7,6 +7,7 @@
     t1000_client.py URL    open the page in a new session and print its title
 """
 import json
+import mmap
 import os
 import socket
 import struct
@@ -29,7 +30,8 @@ class LocalSocket:
         runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.socket.connect(path or os.path.join(runtime, "t1000", "api.sock"))
-        self.stream = self.socket.makefile("rb")
+        self.buffer = b""
+        self.files = []  # Descriptors that came along, the oldest first.
 
     def send(self, text):
         data = text.encode()
@@ -43,13 +45,28 @@ class LocalSocket:
         return self.read(size).decode()
 
     def read(self, size):
-        data = self.stream.read(size)
-        if len(data) < size:
-            raise ConnectionError("T1000 has closed the connection")
+        while len(self.buffer) < size:
+            data, files, _, _ = socket.recv_fds(self.socket, 65536, 16)
+            self.files += files
+            if not data:
+                raise ConnectionError("T1000 has closed the connection")
+            self.buffer += data
+        data, self.buffer = self.buffer[:size], self.buffer[size:]
         return data
 
+    def take_picture(self, about):
+        """The bytes of the picture that this description came with."""
+        file = self.files.pop(0)
+        try:
+            with mmap.mmap(file, about["size"], prot=mmap.PROT_READ) as shared:
+                return shared[:]
+        finally:
+            os.close(file)
+
     def close(self):
-        self.stream.close()
+        for file in self.files:
+            os.close(file)
+        self.files = []
         self.socket.close()
 
 
@@ -61,6 +78,7 @@ class Client:
         self.last_id = 0
         self.answers = []
         self.events = []
+        self.others = []
         self.hello = self.call("hello", versions=[0], name=name, kind=kind, **hello)
 
     def call(self, method, **params):
@@ -95,6 +113,30 @@ class Client:
             self.events.append(message["params"])
         elif "id" in message:
             self.answers.append(message)
+        else:  # About live pictures and input.
+            self.others.append(message)
+
+    def notify(self, method, **params):
+        """Sends something that has no answer."""
+        self.carrier.send(json.dumps({"jsonrpc": "2.0", "method": method,
+                                      "params": params}))
+
+    def next_picture(self):
+        """The description and the bytes of the next live picture. Asks for one more."""
+        while True:
+            while not self.others:
+                self.receive()
+            message = self.others.pop(0)
+            if message["method"] == "pictures.ended":
+                raise ConnectionError("the tab is gone")
+            if message["method"] == "picture":
+                break
+        about = message["params"]
+        pixels = self.carrier.take_picture(about)
+        which = {"subscription": about["subscription"]}
+        self.notify("pictures.release", picture=about["picture"], **which)
+        self.notify("pictures.next", **which)
+        return about, pixels
 
     def close(self):
         self.carrier.close()

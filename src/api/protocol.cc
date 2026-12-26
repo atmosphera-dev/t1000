@@ -158,7 +158,7 @@ CommandResult DescribeApiHello(const std::string& t1000_version,
   result.value = {{"version", kApiVersion},
                   {"unstable", true},
                   {"t1000", t1000_version},
-                  {"features", {"commands", "events"}},
+                  {"features", {"commands", "events", "pictures", "input"}},
                   {"caller", label}};
   return result;
 }
@@ -186,6 +186,12 @@ std::string ApiEvent(const Event& event) {
   return ToText({{"jsonrpc", "2.0"},
                  {"method", "event"},
                  {"params", {{"name", event.name}, {"data", event.data}}}});
+}
+
+ApiMessage ApiNotification(const char* method, Json parameters) {
+  return TextMessage(ToText({{"jsonrpc", "2.0"},
+                             {"method", method},
+                             {"params", std::move(parameters)}}));
 }
 
 int ApiErrorNumber(const std::string& code) {

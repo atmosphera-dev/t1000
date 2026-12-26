@@ -70,7 +70,19 @@ Made Make(const HoldButton& hold) {
   PointerInput button = std::get<PointerInput>(inputs[0]);
   button.kind = hold.down ? PointerInput::Kind::kDown : PointerInput::Kind::kUp;
   button.button = hold.button;
+  button.clicks = hold.clicks;
   inputs.push_back(button);
+  return inputs;
+}
+
+Made Make(const KeyEvent& event) {
+  KeyInput key = event.key;
+  key.kind = event.down ? KeyInput::Kind::kDown : KeyInput::Kind::kUp;
+  Inputs inputs = {key};
+  if (event.down && event.types) {
+    key.kind = KeyInput::Kind::kCharacter;
+    inputs.push_back(key);
+  }
   return inputs;
 }
 

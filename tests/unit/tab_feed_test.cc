@@ -234,7 +234,9 @@ TEST_F(TabFeedTest, TheEndCompletesEverythingAndLetsGo) {
   };
   feed_.WhenPicture({.document = 9}, count);
   EXPECT_EQ(refused, 0);
+  EXPECT_FALSE(feed_.HasEnded());
   feed_.End();
+  EXPECT_TRUE(feed_.HasEnded());
   EXPECT_EQ(refused, 1);
   EXPECT_EQ(told_, 2);
   const auto news = feed_.Take(subscriber);

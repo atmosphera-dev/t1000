@@ -51,6 +51,9 @@ struct KeyInput {
   int native_code = 0;   // As in X11: the place of the key.
   char16_t character = 0;
   char16_t plain_character = 0;  // Without Shift.
+  // The character is from the keyboard of a person, who may have any layout and
+  // Caps Lock, so what is held does not change it.
+  bool as_typed = false;
   uint32_t held = 0;
 };
 
