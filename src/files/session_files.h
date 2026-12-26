@@ -109,6 +109,8 @@ class SessionFiles final : public PageRequests {
                                           std::vector<UploadFile> files);
   // Whether the page opened it under a blindfold. False if there is none.
   bool IsPrivatePicker(PickerId picker) const;
+  // The tab that opened it. "" if there is no such picker for |caller|.
+  std::string TabOfPicker(const Caller& caller, PickerId picker) const;
   // False if there is no such picker.
   bool RefusePicker(const Caller& caller, PickerId picker);
 

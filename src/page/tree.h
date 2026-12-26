@@ -40,7 +40,8 @@ class PageTree {
   void MarkStale() { stale_ = true; }
   // A navigation has ended without a page, like one that leads to a download.
   // The page that was there goes on then, and the engine gives it this number.
-  void NavigationEndedAs(uint64_t document) { without_page_ = document; }
+  // That may come before or after this end.
+  void NavigationEndedAs(uint64_t document);
 
   bool stale() const { return stale_; }
   uint64_t document() const { return document_; }
@@ -94,6 +95,8 @@ class PageTree {
   uint64_t document_ = 0;
   uint64_t first_document_ = 0;
   uint64_t numbered_ = 0;  // The last document that had a root.
+  // What |first_document_| is if it turns out that the same page goes on.
+  uint64_t first_if_same_ = 0;
   uint64_t without_page_ = 0;
   std::pair<std::string, int32_t> root_;  // The last one: its frame and node.
   uint64_t geometry_ = 0;

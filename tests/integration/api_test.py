@@ -103,8 +103,16 @@ class ApiTest(ApiTestCase):
         self.assert_fails("bad-parameters", client.call, "tab.close")
         self.assert_fails("unknown-command", client.call, "tab.fly")
         self.assertEqual(client.call("session.close", session=session), {"forced": False})
-        names = [client.next_event()["name"] for _ in range(4)]
-        self.assertEqual(names, ["tab.opened", "tab.address", "tab.title", "tab.address"])
+        events = [client.next_event() for _ in range(5)]
+        self.assertEqual([event["name"] for event in events],
+                         ["tab.opened", "tab.address", "tab.address", "tab.title",
+                          "tab.address"])
+        document = events[2]["data"]["document"]
+        for event, more in ((events[1], {"asked": True}),
+                            (events[2], {"asked": True, "document": document}),
+                            (events[4], {"asked": False, "document": document})):
+            self.assertEqual(event["data"], {"session": session, "tab": tab,
+                                             "url": self.server.url("/"), **more})
         event = client.next_event()
         self.assertEqual(event["name"], "session.ended")
         self.assertEqual(event["data"]["session"], session)

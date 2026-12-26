@@ -23,6 +23,14 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
                                            services.journals, services.sharing);
   KeepJournals(*services.manager, services.sharing);
   // The manager keeps the sharing, so not the other way round as well.
+  services.sharing->ObserveBlindfolds(
+      [manager = std::weak_ptr(services.manager)](const std::string& session,
+                                                  bool on) {
+        const auto alive = on ? manager.lock() : nullptr;
+        if (alive) {
+          alive->BlindfoldBegan(session);
+        }
+      });
   services.sharing->ObserveLifting(
       [core = std::move(core), shown = services.shown,
        manager = std::weak_ptr(services.manager)](const std::string& session) {

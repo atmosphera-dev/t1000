@@ -5,7 +5,12 @@
 // its part of the state, and tells here what the person wants.
 
 import { readAddress } from "./address.js";
-import { AddressView, addressLines, wholeAddress } from "./address_view.js";
+import {
+  AddressView,
+  addressLines,
+  addressTitle,
+  wholeAddress,
+} from "./address_view.js";
 import {
   Connection,
   retryDelay,
@@ -151,9 +156,11 @@ function render(state) {
 function showAddress(state) {
   const tab = entry?.tab ?? null;
   const picture = pictures?.current ?? null;
+  const isChanging = tab !== null && isAddressChanging(state, tab, picture);
   addressView.render(
+    addressTitle(tab, isChanging),
     tab?.url ? linesOf(tab.url) : [],
-    tab !== null && isAddressChanging(state, tab, picture),
+    isChanging,
   );
 }
 

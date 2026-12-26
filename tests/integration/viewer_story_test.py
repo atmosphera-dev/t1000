@@ -17,7 +17,7 @@ from chromium import Chromium
 from viewer_page_test import free_port
 from viewer_test import ViewerTestCase
 
-PASSWORD = "larch-4711"
+PASSWORD = "larch-moss"
 REASON = "Please enter the password for this shop. I will go on with the order afterwards."
 
 SHOP = """<!doctype html><meta charset="utf-8"><title>Sign in</title><style>
@@ -179,6 +179,7 @@ class ViewerStoryTestCase(ViewerTestCase):
 
 
 GREEN = (47, 74, 60)
+CHANGING = "Changing: not the address of this page"
 
 
 class ViewerStoryTest(ViewerStoryTestCase):
@@ -220,7 +221,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertIn("Welcome back, Sam", page)
         known = json.dumps([page, agent.events, agent.call("events.read", session=session),
                             agent.call("help.status", session=session)])
-        self.assertNotIn("4711", known)
+        self.assertNotIn("moss", known)
         self.assertNotIn("larch-", known)
         self.assert_no_errors()
         self.assert_stops(service)
@@ -237,6 +238,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
             ["port", str(self.server.server_port)], ["path", "/account/sign-in"],
             ["query", "return_to=%2Fcheckout%2Freview%3Fcart%3D8841-2207"], ["", "step=2"],
             ["", "utm_campaign=winter-boots-2026"], ["fragment", "password"]])
+        self.assertEqual(self.text("#address p"), "Address")
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -443,6 +445,9 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until("!isSeen('.message')")
         self.until("document.querySelector('.text').textContent"
                    ".startsWith('The last address did not load.')")
+        # Once the picture of the page about it is there.
+        self.until("document.querySelector('#address > p').textContent"
+                   " === 'Last address the agent asked for'")
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -531,48 +536,94 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def until_address(self, path, is_changing):
-        heading = ("Changing: not the address of this page" if is_changing
-                   else "Last address the agent asked for")
+    def until_address(self, path, title="Address"):
         self.until(f"""[...document.querySelectorAll("dt")].some(name =>
             name.textContent === "path" && name.nextElementSibling.textContent
                 === {json.dumps(path)})
-            && document.querySelector("#address > p").textContent === {json.dumps(heading)}""")
+            && document.querySelector("#address > p").textContent === {json.dumps(title)}""")
 
     def test_says_when_the_address_is_not_that_of_the_picture(self):
-        self.server.pages["/link"] = ("""<!doctype html><title>link</title>
-            <a href="/keys" style="position: absolute; inset: 0">Go</a>""")
         service = self.serve_viewer()
         agent, _, tab = self.visit("/review")
         self.open_viewer()
         self.until_drawn(20, 20, GREEN)
-        self.until_address("/review", False)
+        self.until_address("/review")
         # The new picture is late.
         self.browser.run("hold(data => typeof data !== 'string')")
-        agent.call("tab.goto", tab=tab, url=self.server.url("/link"))
-        self.until_address("/link", True)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/keys"))
+        self.until_address("/keys", CHANGING)
         self.browser.run("letGo()")
-        self.until_address("/link", False)
+        self.until_address("/keys")
         # The new address is late.
         self.browser.run("hold(data => typeof data === 'string')")
         agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
         self.until_drawn(20, 20, GREEN)
-        self.until_address("/link", True)
+        self.until_address("/keys", CHANGING)
         self.browser.run("letGo()")
-        self.until_address("/review", False)
+        self.until_address("/review")
         # Some news are lost, until there is another list.
         self.browser.run("hold(data => typeof data === 'string')")
         self.browser.run("""say({ jsonrpc: "2.0", method: "event",
             params: { name: "events.dropped", data: { count: 1 } } })""")
-        self.until_address("/review", True)
+        self.until_address("/review", CHANGING)
         self.assertFalse(self.browser.run("document.querySelector('textarea').disabled"))
         self.browser.run("letGo()")
-        self.until_address("/review", False)
-        # T1000 cannot tell yet where a link leads.
-        agent.call("tab.goto", tab=tab, url=self.server.url("/link"))
-        self.until_address("/link", False)
+        self.until_address("/review")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_knows_the_address_behind_a_link(self):
+        self.server.pages["/link"] = """<!doctype html><title>link</title>
+            <a href="/keys" style="position: absolute; inset: 0">Go</a>"""
+        service = self.serve_viewer()
+        _, _, tab = self.visit("/link")
+        self.open_viewer()
+        self.until_address("/link")
+        self.until_drawn(640, 600, (255, 255, 255))
+        self.browser.run("hold(data => typeof data !== 'string')")
         self.click_in_page(640, 400)
-        self.until_address("/link", True)
+        self.until_address("/keys", CHANGING)
+        self.browser.run("letGo()")
+        self.until_address("/keys")
+        # And the way back.
+        self.connect("other", "person").call("tab.back", tab=tab)
+        self.until_address("/link")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_knows_the_address_behind_a_redirect(self):
+        self.server.redirects = {"/old": "/older", "/older": "/review"}
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/keys")
+        self.open_viewer()
+        self.until_address("/keys")
+        agent.call("tab.goto", tab=tab, url=self.server.url("/old"))
+        self.until_address("/review")
+        self.until_drawn(20, 20, GREEN)
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def test_knows_the_address_while_the_page_still_loads(self):
+        self.server.pages["/slow"] = """<!doctype html><title>slow</title>
+            <style>html { background: #2f4a3c }</style><img src="/held">"""
+        self.server.redirects = {"/old": "/slow"}
+        service = self.serve_viewer()
+        agent, _, tab = self.visit("/keys")
+        self.open_viewer()
+        self.until_address("/keys")
+        for path, title in (("/slow", "Last address the agent asked for"), ("/old", "Address")):
+            with self.subTest(path):
+                self.server.held.clear()
+                self.server.release.clear()
+                agent.start("tab.goto", tab=tab, url=self.server.url(path))
+                self.assertTrue(self.server.held.wait(HANG_SECONDS))
+                self.until_drawn(20, 20, GREEN)
+                self.until_address("/slow", title)
+                self.server.release.set()
+                agent.finish()
+                self.until_address("/slow")
+                agent.call("tab.goto", tab=tab, url=self.server.url("/keys"))
+                self.until_address("/keys")
         self.assert_no_errors()
         self.assert_stops(service)
 

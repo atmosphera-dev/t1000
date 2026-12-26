@@ -54,6 +54,11 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
                                                      const Json& parameters,
                                                      const FindPicture& find);
 
+// Whether a person misses this input if its page is gone. Not a move, and not
+// the release of a key: that has done what it does when it went down. Only
+// Space presses a button when it goes up.
+bool IsMissed(const LiveAction& action);
+
 // Tells a client that |lost| messages for |subscription| came to nothing.
 ApiMessage InputFailed(uint64_t subscription,
                        const CommandError& error,

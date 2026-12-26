@@ -542,6 +542,41 @@ TEST_F(LiveInputTest, AnswersIfAsked) {
       Do(ann_, "input.text", {{"subscription", id_}, {"text", ""}}).code(), "");
 }
 
+// Enter has sent the form, and the next page is there before it goes up.
+TEST_F(LiveInputTest, NobodyMissesTheReleaseOfAKeyOnAPageThatIsGone) {
+  const auto lose_release = [this](const char* key, const char* code) {
+    failures_.clear();
+    Key("down", key, code);
+    AcceptInput();
+    Key("up", key, code);
+    Engine().OnInputDone(1, ++accepted_, "retired");
+    Load("Another page");
+    Draw(1280, 800);
+    AcceptInput();
+    return failures_.size();
+  };
+  EXPECT_EQ(lose_release("Enter", "Enter"), 0u);
+  EXPECT_EQ(lose_release("a", "KeyA"), 0u);
+  // This one presses buttons only when it goes up.
+  EXPECT_EQ(lose_release(" ", "Space"), 1u);
+}
+
+// As in a window that asks for a password.
+TEST_F(LiveInputTest, NobodyMissesTheReleaseOfTheKeyThatClosesTheTab) {
+  Key("down", "Enter", "Enter");
+  AcceptInput();
+  Key("up", "Enter", "Enter");
+  Ask("tab.close", {{"tab", tab_}});
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(failures_.size(), 0u);
+  // Or it only comes afterwards.
+  Key("up", "Enter", "Enter");
+  EXPECT_EQ(failures_.size(), 0u);
+  Key("up", " ", "Space");
+  EXPECT_EQ(failures_.size(), 1u);
+}
+
 TEST_F(LiveInputTest, SaysWhatIsLostWhenTheTabIsGone) {
   Pointer("move", 1);
   AcceptInput();
@@ -565,6 +600,13 @@ TEST_F(LiveInputTest, SaysWhatIsLostWhenTheTabIsGone) {
   const Caller other{"Ben", CallerKind::kPerson};
   live_->Handle(Client(other), "input.key",
                 {{"subscription", 7}, {"action", "down"}, {"key", "a"}}, {});
+  EXPECT_EQ(failures_.size(), 3u);
+  // Those with wrong parameters are not told of.
+  for (const Json& subscription : {Json("7"), Json(-7), Json(1.5), Json()}) {
+    live_->Handle(Client(other), "input.text",
+                  {{"subscription", subscription}, {"text", "x"}}, {});
+  }
+  live_->Handle(Client(other), "input.text", Json::array(), {});
   EXPECT_EQ(failures_.size(), 3u);
 }
 

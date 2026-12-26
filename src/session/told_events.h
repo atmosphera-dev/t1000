@@ -31,6 +31,13 @@ class ToldEvents {
   // what a blindfold hides for now. Nothing for a stranger.
   JournalPage TakeNew(const Caller& caller, const std::string& session);
 
+  // |caller| knows that the tab is at |url|, or will be. True if it did not
+  // know that before. False for a stranger.
+  bool KnowsAddress(const Caller& caller,
+                    const std::string& session,
+                    const std::string& tab,
+                    const std::string& url);
+
   // The newest entry from before the last Act() of |caller|, or from before the
   // first Meet() if there was none. 0 for a stranger.
   uint64_t LastAction(const Caller& caller, const std::string& session) const;
@@ -44,6 +51,7 @@ class ToldEvents {
     // Newer ones up to here have been told if a blindfold does not hide them.
     uint64_t told_visible = 0;
     uint64_t action = 0;
+    std::map<std::string, std::string> addresses;  // By tab.
   };
   using Key = std::tuple<std::string, CallerKind, std::string>;
 

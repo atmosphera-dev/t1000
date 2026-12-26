@@ -112,12 +112,14 @@ void RefuseInput(const LiveClient& client,
   if (done) {
     return done(problem);
   }
-  // Nobody misses a move.
-  const bool is_move = method == "input.pointer" && parameters.is_object() &&
-                       parameters.value("action", Json()) == "move";
-  if (!is_move) {
-    client.send(
-        InputFailed(NumberIn(parameters, "subscription"), *problem.error, 1));
+  // Any place will do, as there is no picture any more.
+  const auto read = ReadLiveInput(
+      method, parameters, [](uint64_t) { return PictureSize{1, 1, 1, 1}; });
+  const auto* const action = std::get_if<LiveAction>(&read);
+  const uint64_t subscription = NumberIn(parameters, "subscription");
+  // Those with wrong parameters are not told of.
+  if (action && IsMissed(*action) && subscription != 0) {
+    client.send(InputFailed(subscription, *problem.error, 1));
   }
 }
 

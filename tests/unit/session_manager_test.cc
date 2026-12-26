@@ -111,6 +111,20 @@ class SessionManagerTest : public testing::Test {
     });
   }
 
+  // As the latest developer tools of the view.
+  void SayInTools(size_t session,
+                  EngineViewId view,
+                  const std::string& method) {
+    fake(session).tools.at(view).back()->OnToolsMessage(
+        R"({"method":")" + method + R"(","params":{}})");
+    Run();
+  }
+
+  void EndTools(size_t session, EngineViewId view) {
+    fake(session).CloseTools(view);
+    Run();
+  }
+
   Answer<OpenSessionResult> StartSession(const SessionOptions& options = {}) {
     Answer<OpenSessionResult> answer;
     manager_->OpenSession(options, answer.Function());
@@ -151,13 +165,37 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> GoTo(const std::string& tab,
                                 const std::string& url = "http://a/") {
     Answer<NavigationResult> answer;
-    manager_->Do(
-        [this, tab, url, done = answer.Function()](SessionActions& actions) {
-          actions.GoToUrl(tab, url, done,
-                          [this](SessionActions&) { return may_go_again_; });
-        });
+    manager_->GoToUrl(tab, url, answer.Function());
     Run();
     return answer;
+  }
+
+  Answer<NavigationResult> Move(const std::string& tab, PageMove move) {
+    Answer<NavigationResult> answer;
+    manager_->Do([&](SessionActions& actions) {
+      actions.MovePage(tab, move, answer.Function());
+    });
+    Run();
+    return answer;
+  }
+
+  Answer<StopResult> StopLoading(const std::string& tab) {
+    Answer<StopResult> answer;
+    manager_->Do([&](SessionActions& actions) {
+      actions.StopLoading(tab, answer.Function());
+    });
+    Run();
+    return answer;
+  }
+
+  // In the first view of the first session.
+  void Tell(const NavigationState& state) {
+    Engine(0, [&](auto& events) { events.OnNavigationState(1, state); });
+  }
+
+  size_t CountCalls(const std::string& call) {
+    return static_cast<size_t>(
+        std::count(fake(0).calls.begin(), fake(0).calls.end(), call));
   }
 
   Answer<CloseResult> CloseTab(const std::string& tab) {
@@ -289,7 +327,6 @@ class SessionManagerTest : public testing::Test {
       std::make_shared<TaskQueue>(clock_.AsClock());
   std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
   std::vector<SessionEvent> events_;
-  bool may_go_again_ = true;
   std::string log_;
   std::optional<SessionManager> manager_;
 };
@@ -638,110 +675,147 @@ TEST_F(SessionManagerTest, TellsAnAbortedLoadFromANetworkError) {
   EXPECT_TRUE(events_.empty()) << "nobody knows that anything crashed";
 }
 
-// After a while the browser loads its error page again by itself. A request
-// that comes at that moment is dropped before it has started, so it has no
-// document.
-TEST_F(SessionManagerTest, SendsARequestAgainThatTheErrorPageHasDropped) {
+// Going back and forward, loading again, and stopping.
+
+TEST_F(SessionManagerTest, GoesBackAndForwardAndLoadsAgain) {
   const std::string tab = OpenTab(OpenSession());
-  GoTo(tab, "http://a/");
-  Complete(0, 1, 1, 1, -102);
-  const auto answer = GoTo(tab, "http://b/");
-  Complete(0, 1, 2, 0, kNavigationAborted);
-  EXPECT_FALSE(answer);
-  EXPECT_EQ(fake(0).calls.back(), "go http://b/");
-  Complete(0, 1, 0, 2, kNavigationAborted);  // The end of that load.
-  EXPECT_FALSE(answer);
-  Complete(0, 1, 3, 3, 200);
-  ASSERT_TRUE(answer);
-  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
-  EXPECT_EQ(answer->document, 3u);
+  Tell({"http://a/", true, true, false});
+  uint64_t request = 0;
+  for (const auto& [move, call] : std::vector<std::pair<PageMove, std::string>>{
+           {PageMove::kBack, "back"},
+           {PageMove::kForward, "forward"},
+           {PageMove::kReload, "reload"},
+           {PageMove::kReloadWithoutCache, "reload without cache"}}) {
+    const auto answer = Move(tab, move);
+    EXPECT_EQ(fake(0).calls.back(), call);
+    EXPECT_FALSE(answer);
+    ++request;
+    Complete(0, 1, request, request, 200);
+    EXPECT_FALSE(answer) << "the engine tells in a moment where the tab is";
+    Tell({"http://a/", true, true, false});
+    ASSERT_TRUE(answer);
+    EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
+    EXPECT_EQ(answer->move, move);
+  }
 }
 
-TEST_F(SessionManagerTest, SendsItAgainAlsoIfThatLoadHasWorkedMeanwhile) {
+TEST_F(SessionManagerTest, KnowsThatThereIsNoSuchPage) {
   const std::string tab = OpenTab(OpenSession());
-  GoTo(tab, "http://a/");
-  Complete(0, 1, 1, 1, -102);
-  const auto answer = GoTo(tab, "http://a/");
-  Complete(0, 1, 0, 2, 200);
-  Complete(0, 1, 2, 0, kNavigationAborted);
-  Complete(0, 1, 3, 3, 201);
-  ASSERT_TRUE(answer);
-  EXPECT_EQ(answer->status, 201);
+  Tell({"", false, false, false});
+  for (const auto move : {PageMove::kBack, PageMove::kForward,
+                          PageMove::kReload, PageMove::kReloadWithoutCache}) {
+    const auto answer = Move(tab, move);
+    ASSERT_TRUE(answer);
+    EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kNowhere));
+    EXPECT_EQ(answer->move, move);
+  }
+  EXPECT_EQ(fake(0).calls.size(), 2u) << "none for these";
+  Tell({"http://b/", true, false, false});
+  EXPECT_FALSE(Move(tab, PageMove::kBack));
+  EXPECT_EQ(Move("t-made-up", PageMove::kBack)->outcome,
+            NavigationOutcome::kUnknownTab);
 }
 
-TEST_F(SessionManagerTest, SendsNothingElseAgain) {
+// The engine tells where the tab is some time after a load has ended.
+TEST_F(SessionManagerTest, AsksTheEngineWhileItMayKnowMore) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"http://a/", false, false, false});
+  GoTo(tab, "http://b/");
+  Complete(0, 1, 1, 1, 200);
+  const auto back = Move(tab, PageMove::kBack);
+  EXPECT_FALSE(back);
+  Tell({"http://b/", true, false, true});
+  Complete(0, 1, 2, 2, 200);
+  // Here the engine has no page before, and it had not told so yet.
+  const auto nowhere = Move(tab, PageMove::kBack);
+  EXPECT_FALSE(nowhere);
+  Tell({"http://a/", false, true, false});
+  EXPECT_TRUE(EndedAs(*back, NavigationOutcome::kLoaded));
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*nowhere, NavigationOutcome::kNowhere));
+  // While it loads, there may be one in a moment.
+  Tell({"http://a/", false, true, true});
+  EXPECT_FALSE(Move(tab, PageMove::kBack));
+}
+
+TEST_F(SessionManagerTest, StopsWhatIsLoading) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"", false, false, false});
+  EXPECT_FALSE(StopLoading(tab)->was_loading);
+  const auto going = GoTo(tab);
+  Tell({"", false, false, true});
+  const auto stop = StopLoading(tab);
+  const auto same = StopLoading(tab);
+  EXPECT_FALSE(stop);
+  EXPECT_EQ(CountCalls("stop"), 3u);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
+  EXPECT_FALSE(stop) << "the page has not said so yet";
+  Tell({"", false, false, false});
+  ASSERT_TRUE(stop);
+  ASSERT_TRUE(same);
+  EXPECT_TRUE(stop->was_loading);
+  GoTo(tab);
+  Tell({"", false, false, true});
+  Complete(0, 1, 2, 2, 200);
+  EXPECT_FALSE(StopLoading(tab)->was_loading) << "that is over";
+  EXPECT_EQ(StopLoading("t-made-up")->error, PageError::kUnknownTab);
+}
+
+TEST_F(SessionManagerTest, AStopDoesNotWaitForWhatComesLater) {
   const std::string session = OpenSession();
   const std::string tab = OpenTab(session);
-  const auto sent = [this] {
-    return std::count_if(
-        fake(0).calls.begin(), fake(0).calls.end(),
-        [](const std::string& call) { return call.starts_with("go "); });
-  };
-  // Without an error page nothing loads by itself.
-  const auto first = GoTo(tab);
+  GoTo(tab);
+  const auto stop = StopLoading(tab);
+  const auto next = GoTo(tab, "http://b/");
+  Tell({"", false, false, true});
+  EXPECT_FALSE(stop);
   Complete(0, 1, 1, 0, kNavigationAborted);
-  EXPECT_TRUE(EndedAs(*first, NavigationOutcome::kAborted));
-  GoTo(tab);
-  Complete(0, 1, 2, 1, -102);
-  // This one had started, like one that leads to a download.
-  const auto download = GoTo(tab);
-  Complete(0, 1, 3, 2, kNavigationAborted);
-  EXPECT_TRUE(EndedAs(*download, NavigationOutcome::kAborted));
-  // A newer one has taken its place.
-  const auto older = GoTo(tab);
-  const auto newer = GoTo(tab);
-  Complete(0, 1, 4, 0, kNavigationAborted);
-  EXPECT_TRUE(EndedAs(*older, NavigationOutcome::kSuperseded));
-  EXPECT_EQ(sent(), 5);
-  // Once is enough: the next such load is seconds away.
-  Complete(0, 1, 5, 0, kNavigationAborted);
-  EXPECT_EQ(sent(), 6);
-  Complete(0, 1, 6, 0, kNavigationAborted);
-  EXPECT_TRUE(EndedAs(*newer, NavigationOutcome::kAborted));
-  EXPECT_EQ(sent(), 6);
-  // A page that works ends it.
-  GoTo(tab);
-  Complete(0, 1, 7, 3, 200);
-  const auto last = GoTo(tab);
-  Complete(0, 1, 8, 0, kNavigationAborted);
-  EXPECT_TRUE(EndedAs(*last, NavigationOutcome::kAborted));
-  EXPECT_EQ(sent(), 8);
-}
-
-TEST_F(SessionManagerTest, AsksBeforeItSendsARequestAgain) {
-  const std::string tab = OpenTab(OpenSession());
-  GoTo(tab);
-  Complete(0, 1, 1, 1, -102);
-  may_go_again_ = false;
-  const size_t calls = fake(0).calls.size();
-  const auto refused = GoTo(tab);
-  Complete(0, 1, 2, 0, kNavigationAborted);
-  ASSERT_TRUE(refused);
-  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
-  Answer<NavigationResult> nobody_to_ask;
-  manager_->GoToUrl(tab, "http://b/", nobody_to_ask.Function());
-  Run();
-  Complete(0, 1, 3, 0, kNavigationAborted);
-  ASSERT_TRUE(nobody_to_ask);
-  EXPECT_TRUE(EndedAs(*nobody_to_ask, NavigationOutcome::kAborted));
-  EXPECT_EQ(fake(0).calls.size(), calls + 2);
-}
-
-TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {
-  const std::string tab = OpenTab(OpenSession());
-  GoTo(tab);
-  Complete(0, 1, 1, 1, -102);
-  const auto refused = GoTo(tab);
-  fake(0).accepts_urls = false;
-  Complete(0, 1, 2, 0, kNavigationAborted);
-  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
-  fake(0).accepts_urls = true;
-  const auto closed = GoTo(tab);
-  Complete(0, 1, 3, 0, kNavigationAborted);
-  EXPECT_FALSE(closed);
+  EXPECT_TRUE(stop);
+  EXPECT_FALSE(next);
+  // Nor for a page that never says so, or that ends.
+  Complete(0, 1, 2, 1, 200);
+  Tell({"http://b/", false, false, true});
+  const auto unheard = StopLoading(tab);
+  EXPECT_FALSE(unheard);
+  Pass(std::chrono::seconds(10));
+  ASSERT_TRUE(unheard);
+  EXPECT_FALSE(unheard->has_stopped);
+  const auto last = StopLoading(tab);
   CloseTab(tab);
-  ASSERT_TRUE(closed);
-  EXPECT_TRUE(EndedAs(*closed, NavigationOutcome::kClosed));
+  EXPECT_EQ(last->error, PageError::kClosed);
+}
+
+TEST_F(SessionManagerTest, EachStopWaitsOnlyForWhatItStops) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  const auto first = StopLoading(tab);
+  GoTo(tab, "http://b/");
+  const auto second = StopLoading(tab);
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->has_stopped);
+  EXPECT_FALSE(second);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_TRUE(second);
+}
+
+// The answer to a load waits only so long for the browser to tell where it led.
+TEST_F(SessionManagerTest, AnOldStateDoesNotProveThatThereIsNoPage) {
+  const std::string tab = OpenTab(OpenSession());
+  Tell({"http://a/", false, false, false});
+  const auto going = GoTo(tab, "http://b/");
+  Complete(0, 1, 1, 2, 200);
+  Pass(std::chrono::milliseconds(250));
+  EXPECT_TRUE(going);
+  const auto back = Move(tab, PageMove::kBack);
+  EXPECT_EQ(CountCalls("back"), 1u) << "the browser may know a page by now";
+  EXPECT_FALSE(back);
+}
+
+TEST_F(SessionManagerTest, SaysWhichMoveFoundNoTab) {
+  EXPECT_EQ(Move("t-made-up", PageMove::kReload)->move, PageMove::kReload);
+  EXPECT_EQ(GoTo("t-made-up")->move, std::nullopt);
 }
 
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
@@ -816,6 +890,79 @@ TEST_F(SessionManagerTest, TellsOfACrashWithoutARequest) {
   Complete(0, 1, 0, 3, kNavigationCrashed);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
+}
+
+TEST_F(SessionManagerTest, TheToolsTellOfACrashAtAnyTime) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
+  EXPECT_EQ(events_[0].session, session);
+  EXPECT_EQ(events_[0].tab, tab);
+  SayInTools(0, 1, "Inspector.targetReloadedAfterCrash");
+  const auto next = GoTo(tab);
+  Complete(0, 1, 1, 4, 200);
+  EXPECT_TRUE(EndedAs(*next, NavigationOutcome::kLoaded));
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  EXPECT_EQ(events_.size(), 3u);
+}
+
+TEST_F(SessionManagerTest, TellsOnceOfACrashThatBothReport) {
+  const std::string tab = OpenTab(OpenSession());
+  const auto first = GoTo(tab);
+  Complete(0, 1, 1, 3, kNavigationCrashed);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].load, first->load);
+  const auto second = GoTo(tab);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  Complete(0, 1, 2, 4, kNavigationCrashed);
+  ASSERT_EQ(events_.size(), 2u);
+  EXPECT_EQ(events_[1].load, second->load);
+  EXPECT_NE(first->load, second->load);
+}
+
+TEST_F(SessionManagerTest, OpensTheToolsAgainIfTheyBreak) {
+  const std::string tab = OpenTab(OpenSession());
+  const std::string enable = R"({"id":1,"method":"Page.enable","params":{}})";
+  EXPECT_EQ(fake(0).tools_commands[1], (Calls{enable}));
+  SayInTools(0, 1, "Page.any");
+  EndTools(0, 1);
+  EXPECT_EQ(fake(0).tools[1].size(), 2u);
+  EXPECT_EQ(fake(0).tools_commands[1], (Calls{enable, enable}));
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  EXPECT_EQ(events_.size(), 1u);
+  // These have not said anything, so that would go on forever.
+  EndTools(0, 1);
+  EndTools(0, 1);
+  EXPECT_EQ(fake(0).tools[1].size(), 3u);
+}
+
+TEST_F(SessionManagerTest, ToolsThatDoNotOpenAreNotTriedForever) {
+  const std::string session = OpenSession();
+  fake(0).opens_tools = false;
+  OpenTab(session);
+  EXPECT_EQ(fake(0).tools[1].size(), 1u);
+  // Nor those that refuse something.
+  fake(0).opens_tools = true;
+  OpenTab(session);
+  fake(0).tools.at(2).back()->OnToolsMessage(
+      R"({"id":1,"error":{"message":"No."}})");
+  Run();
+  EXPECT_EQ(fake(0).tools[2].size(), 1u);
+}
+
+TEST_F(SessionManagerTest, AClosedTabHasNoTools) {
+  const std::string tab = OpenTab(OpenSession());
+  SayInTools(0, 1, "Page.any");
+  CloseTab(tab);
+  EndTools(0, 1);
+  EndView(0, 1);
+  SayInTools(0, 1, "Inspector.targetCrashed");
+  EXPECT_EQ(fake(0).tools[1].size(), 1u);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabEnded);
 }
 
 TEST_F(SessionManagerTest, ASessionCrashEndsEverythingInItAndNothingElse) {
@@ -1539,6 +1686,77 @@ TEST_F(PageReadingTest, SaysThatThePageIsStillLoading) {
   EXPECT_FALSE(Shows(*Read(), "Still loading."));
   GoTo(tab_);
   EXPECT_TRUE(Shows(*Read(), "Still loading."));
+}
+
+// Nobody has to wait for the rest, and what is there is the page.
+TEST_F(PageReadingTest, APageThatWasStoppedIsAllThatComes) {
+  const auto going = GoTo(tab_);
+  PageUpdate half = Page(1, 1, "There");
+  half.frames[0].loaded = false;
+  Send(half);
+  EXPECT_TRUE(Shows(*Read(), "Still loading."));
+  StopLoading(tab_);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"There\""));
+  EXPECT_FALSE(Shows(*answer, "Still loading."));
+}
+
+TEST_F(PageReadingTest, WhoReadsHearsThatThePageWasStopped) {
+  Load(1);
+  Send(Page(1, 1, "Here"));
+  PageUpdate half = Page(2, 2, "There");
+  half.frames[0].loaded = false;
+  Send(half);
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Engine(0, [](auto& events) {
+    events.OnNavigationComplete(1, 0, 2, kNavigationAborted);
+  });
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"There\""));
+}
+
+TEST_F(PageReadingTest, AsksAboutAStoppedPageIfNothingComes) {
+  GoTo(tab_);
+  StopLoading(tab_);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Half"); });
+  const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Pass(seconds(2));
+  EXPECT_TRUE(Asked(0, "describe again"));
+  PageUpdate half = Page(1, 1, "Buy");
+  half.frames[0].loaded = false;
+  Send(half);
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Buy\""));
+}
+
+// The browser counts the page anew as soon as it asks for the next one.
+TEST_F(PageReadingTest, KeepsTheTitleWhenTheNextPageIsStopped) {
+  Load(1);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Shop"); });
+  Send(Page(1, 1, "Save"));
+  GoTo(tab_);
+  Send(Page(2, 2, "Save"));
+  StopLoading(tab_);
+  Complete(0, 1, 2, 2, kNavigationAborted);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"Shop\""));
+}
+
+// The page got another number before it was described for the first time.
+TEST_F(PageReadingTest, KnowsTheTitleThatThePageIsDescribedWith) {
+  Load(1);
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Shop"); });
+  GoTo(tab_);
+  Complete(0, 1, 2, 2, kNavigationAborted);
+  PageUpdate page = Page(2, 2, "Save");
+  page.frames[0].nodes[0].name = "Shop";
+  Send(page);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"Shop\""));
 }
 
 TEST_F(PageReadingTest, TellsTheTitleOfThisPageOnly) {

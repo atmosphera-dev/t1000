@@ -3,7 +3,7 @@ T1000 is a browser for agents. It has no window; a person can watch and help.
 2. Act by ref: page_act with "press" for buttons, links, checkboxes and options, and "set-value" for fields. With read: true you also get the page as it is afterwards.
 3. "Done" means that the browser did it, not that the page has reacted. If the effect takes time, use wait instead of reading again and again.
 4. A stale ref means that the page has changed: read it again. Use page_screenshot for looks only; page_click at a position is for things without a ref.
-5. "events" in a result tells what happened since your last call: downloads, file pickers, crashes, what a person did.
+5. "events" in a result tells what happened since your last call: downloads, file pickers, crashes, what a person did. "url" tells where the tab is if you do not know yet, as after a link.
 6. A window that a page opens comes as the event "popup.offered": popup_accept makes a tab of it. For a file picker, answer with files_answer. For a download, wait for the event "download.ended", then use download_read.
 7. When you need a person (captcha, login, a choice that is theirs), call help_ask, then wait with until "help-ended".
 8. If they will type a real password or anything else private, call blindfold_on before help_ask. You see nothing until they give the session back.

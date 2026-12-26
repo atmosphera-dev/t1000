@@ -144,6 +144,18 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     Engine().OnViewGeometry(1, ++geometry_);
     Show(elements_);
     Draw(1280, 800);
+    CatchUp();
+  }
+
+  // The engine has nothing more to tell.
+  void CatchUp() {
+    auto& open = engine->sessions.at(0)->catch_ups;
+    while (!open.empty()) {
+      for (const auto& [view, number] : std::exchange(open, {})) {
+        Engine().OnCaughtUp(view, number);
+      }
+      Run();
+    }
   }
 
   // On the clock of the session, which is that of the test.

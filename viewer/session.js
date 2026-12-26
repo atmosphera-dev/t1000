@@ -10,8 +10,10 @@ function newTab(tab) {
   return {
     tab,
     title: "",
-    url: "", // Last asked for. Links may have led elsewhere since.
-    document: null, // The number of the page that came of it, once it is there.
+    url: "",
+    // The tab is not at |url|: somebody asked for it, and it loads or has failed.
+    asked: false,
+    document: null, // The number of the page at |url|, or null if nobody knows.
     cursor: "default", // A CSS name for the mouse pointer.
     crashed: false,
     loadError: null, // Chromium's number.
@@ -60,6 +62,7 @@ export function readSessions({ sessions }, caller) {
       ...newTab(tab.tab),
       title: tab.title ?? "",
       url: tab.url ?? "",
+      asked: tab.asked ?? false,
       document: tab.document ?? null,
       cursor: readCursor(tab.cursor ?? "default"),
       crashed: tab.crashed ?? false,
@@ -73,12 +76,20 @@ function readCursor(cursor) {
   return cursor === "custom" ? "default" : cursor;
 }
 
+// Whether a "tab.address" comes because somebody asks for the address. It comes
+// again with the |document| when the page is there.
+function hasJustAsked({ asked, document }) {
+  return asked && document === undefined;
+}
+
 const TAB_CHANGES = {
-  // Comes when somebody asks for it, and with the |document| when that is there.
-  "tab.address": ({ url, document = null }) =>
-    document === null
-      ? { url, document, crashed: false, loadError: null }
-      : { url, document },
+  // After a crash or a failed load it tells where the tab still is.
+  "tab.address": (data) => ({
+    url: data.url,
+    asked: data.asked,
+    document: data.document ?? null,
+    ...(hasJustAsked(data) && { crashed: false, loadError: null }),
+  }),
   "tab.title": ({ title }) => ({ title }),
   "tab.cursor": ({ cursor }) => ({ cursor: readCursor(cursor) }),
   "tab.crashed": () => ({ crashed: true }),
@@ -99,8 +110,9 @@ const SESSION_CHANGES = {
   }),
   "help.given-back": () => ({ help: null }),
   "help.withdrawn": () => ({ help: null, hasWithdrawn: true }),
-  "tab.address": (_, { document }) =>
-    document === undefined ? { hasWithdrawn: false } : {},
+  // Links and the page itself also lead to other addresses.
+  "tab.address": (_, data) =>
+    hasJustAsked(data) ? { hasWithdrawn: false } : {},
   "blindfold.on": () => ({ blindfold: true }),
   "blindfold.off": () => ({ blindfold: false }),
 };

@@ -42,12 +42,7 @@ class WaitingPageTest : public testing::Test {
     OnCore([&] { waits_.emplace(queue, manager_, journals_, sharing_); });
     const auto session = Get<OpenSessionResult>(
         [&](auto done) { manager_->OpenSession({}, done); });
-    // See "Known problem" in docs/DEVELOPMENT.md.
-    ASSERT_FALSE(session.error)
-        << (session.engine_reason == "failed" &&
-                    session.protection.filesystem.empty()
-                ? "KNOWN ALLOY START FAILURE"
-                : "the session did not start");
+    ASSERT_FALSE(session.error) << session.engine_reason;
     session_ = session.session;
     const auto tab = Get<OpenTabResult>(
         [&](auto done) { manager_->OpenTab(session_, {}, done); });

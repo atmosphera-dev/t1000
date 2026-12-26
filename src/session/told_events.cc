@@ -37,6 +37,15 @@ JournalPage ToldEvents::TakeNew(const Caller& caller,
   return page;
 }
 
+bool ToldEvents::KnowsAddress(const Caller& caller,
+                              const std::string& session,
+                              const std::string& tab,
+                              const std::string& url) {
+  const auto found = positions_.find(KeyOf(caller, session));
+  return found != positions_.end() &&
+         std::exchange(found->second.addresses[tab], url) != url;
+}
+
 uint64_t ToldEvents::LastAction(const Caller& caller,
                                 const std::string& session) const {
   const auto found = positions_.find(KeyOf(caller, session));
@@ -60,7 +69,7 @@ ToldEvents::Position& ToldEvents::Find(const Caller& caller,
   const auto [found, is_new] = positions_.try_emplace(KeyOf(caller, session));
   if (is_new) {
     const uint64_t last = sharing_->LastEntry(session);
-    found->second = {last, last, last};
+    found->second = {last, last, last, {}};
   }
   return found->second;
 }

@@ -244,6 +244,12 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
   return ReadText(parameters, method == "input.paste");
 }
 
+bool IsMissed(const LiveAction& action) {
+  const auto* const key = As<KeyEvent>(action);
+  const bool is_done = key && !key->down && key->name != " ";
+  return !is_done && !As<PointAt>(action);
+}
+
 ApiMessage InputFailed(uint64_t subscription,
                        const CommandError& error,
                        int lost) {
@@ -675,11 +681,12 @@ void LiveInput::Fail(const Item& item,
   if (item.done) {
     item.done(problem);
   }
-  const bool is_move = As<PointAt>(item.action);
+  bool is_missed = IsMissed(item.action);
   if (drops_others) {
     for (const Item& other : waiting_) {
       if (!other.task) {
         lost += other.done ? 0 : other.messages;
+        is_missed |= !other.done && IsMissed(other.action);
         if (other.done) {
           other.done(problem);
         }
@@ -691,8 +698,8 @@ void LiveInput::Fail(const Item& item,
     LetGo();  // Or it would stay down, and nobody would let go of it again.
   }
   RefuseTasks(problem);
-  // The next move is as good as one for a page that has gone.
-  if (lost > 0 && (drops_others || !is_move)) {
+  const bool is_page_gone = !drops_others || problem.error->code == "closed";
+  if (lost > 0 && (is_missed || !is_page_gone)) {
     send_(InputFailed(item.subscription, *problem.error, lost));
   }
 }

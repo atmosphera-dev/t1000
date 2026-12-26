@@ -192,6 +192,10 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
+| `tab.back` | `tab`, `read`? | As `tab.goto` |
+| `tab.forward` | `tab`, `read`? | As `tab.goto` |
+| `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
+| `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
@@ -240,11 +244,12 @@ from the start of the recording.
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
-of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
-or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
-`document` is the number of the page that came of it, as in the description of a live picture.
-It is left out until that page is there.
-For an agent, an address from under a blindfold is left out, also when that is over.
+of `tab`, `state`, `title`, `url`, `asked` and `document`. `url` is the address of the page that is there.
+If `asked` is `true`, the tab is not there: somebody has asked for this address, and it is
+still loading or has failed. An address from under a blindfold is left out for agents;
+when that is over, they get the one the page has then. `document` is the number of the page
+at the address, as in the description of a live picture. It is left out while T1000 does not
+know it: after `tab.goto`, or when the tab has just gone elsewhere.
 A person also gets what the events have told before: `cursor`; and `crashed` (`true`) and
 `load_error` (Chromium's number) if that is how the page is now. A
 `state` is `starting`, `open` or `closing`.
@@ -276,6 +281,14 @@ has the page described and drawn anew. Until that is there, mostly for some hund
 second, agents do not hear what the page tells, `session.list` has no `title` for them, and
 their calls that read or use the page wait.
 
+**A blindfold clears the history of all tabs in its session.** Otherwise an agent, or a page
+itself, could go back to what a tab showed under it. Only the page that is open when the
+blindfold ends stays. So there is no way back or forward from it: `tab.back` ends as
+`no-such-page`, also for people. Use `tab.goto`. A page that a person has asked for and that
+arrives later comes on top of it. T1000 has the browser confirm that the history is gone.
+Until then agents can do nothing in the tab, and after 5 seconds their calls end as
+`private-history`. They can open another tab.
+
 If the client that has taken a request leaves, the request is open again, and the keys
 and buttons the client held are released.
 
@@ -296,7 +309,7 @@ connection gets no events.
 | `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
 | `tab.opened` | `session`, `tab` |
-| `tab.address` | `session`, `tab`, `url`: somebody has asked for this address. Comes again with the `document` when its page has loaded or failed, and when that page gets another number |
+| `tab.address` | `session`, `tab`, `url`, `asked`: as in `session.list`. Comes when somebody asks for an address, when the page is there, and when a link or a script has led it elsewhere; and again when the `document` is known or has another number. Without a `document`, `asked` means that somebody has just asked |
 | `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
@@ -337,7 +350,9 @@ the account that T1000 runs as, to an agent that must not see what a blindfold h
 
 For an agent, the result of a call with a `session`, `tab` or `popup` can also have
 `events`, a list of what happened in the session since its last call, each with `event`
-and `number`. In an error it is `data.events`.
+and `number`. In an error it is `data.events`. The result of a call with a `tab` can also
+have `url`: where the tab is now, if this agent does not know yet. That is so when a
+server, a link, a script or somebody else has led it there.
 
 Events and answers come in the order in which T1000 learned of them. The
 `call.finished` of a call comes before its answer.
@@ -508,7 +523,10 @@ If something could not be passed on, this comes, because there is no answer that
 ```
 
 It also comes if the `subscription` is over, for example because the tab has just closed: a
-click that nobody hears of could be the one that mattered. Only a lost `move` is not worth it.
+click that nobody hears of could be the one that mattered. If the page or the tab is gone, you
+do not hear of a `move`, nor of a key that went `up`: it did its work when it went down, and
+often that is why the page is gone. Only Space counts, because it presses buttons on its way up.
+The code is `unknown-subscription` then, and it is about this one message only.
 A message with wrong parameters is not told about in this way. While you write a client,
 send an `id`: then you get an answer, once the browser has taken the input.
 
@@ -589,7 +607,7 @@ Commands have more codes. Those of the commands above:
 
 | Command | Codes |
 |---|---|
-| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping` |
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping`, `private-history` |
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
@@ -601,7 +619,9 @@ Commands have more codes. Those of the commands above:
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
-| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `url-rejected` |
+| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
+| `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
+| `tab.stop` | `no-answer` |
 
 ## The end
 
