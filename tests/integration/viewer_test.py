@@ -42,8 +42,14 @@ class ViewerTestCase(api_test.ApiTestCase):
     def show(self, client, path):
         """Open a page in a new tab."""
         session, tab = self.open_tab(client)
-        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        self.go(client, tab, path)
         return session, tab
+
+    def go(self, client, tab, path):
+        """Until a viewer that comes now sees this page. When a page has loaded, the tab
+        may still show the one before, and nobody can click on that any more."""
+        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        client.call("page.screenshot", tab=tab)
 
     def watch(self, viewer, tab, **wishes):
         return viewer.call("pictures.subscribe", tab=tab, **wishes)["subscription"]
@@ -244,7 +250,8 @@ class HelpTest(ViewerTestCase):
         self.assert_stops(service)
 
     def test_people_get_what_a_blindfold_hides(self):
-        self.server.pages["/bank"] = FORM.replace("</button>", """</button>
+        self.server.pages["/bank"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)").replace(
+            "</button>", """</button>
             <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
                href="data:text/plain,4711" download="statement.txt">Statement</a>""")
         service = self.serve_api()
@@ -258,7 +265,7 @@ class HelpTest(ViewerTestCase):
         viewer.call("blindfold.on", session=session)
         address = self.server.url("/bank")
         viewer.call("tab.goto", tab=tab, url=address)
-        person.wait_for((1, 2, 3))
+        person.wait_for((7, 8, 9))
         person.click(400, 220)
         person.text("paste", "H\u00e9llo W\u00f6rld")
         person.wait_for((0, 255, 0))
@@ -296,7 +303,7 @@ class HelpTest(ViewerTestCase):
         agent = self.connect("agent")
         session, tab = self.show(agent, "/form")
         for _ in range(5):
-            agent.call("tab.goto", tab=tab, url=self.server.url("/form"))
+            self.go(agent, tab, "/form")
             agent.call("help.ask", session=session, reason="Log in.")
             viewer = self.connect("viewer", "person")
             person = Person(self, viewer, tab)
@@ -308,6 +315,23 @@ class HelpTest(ViewerTestCase):
             viewer.call("help.give-back", session=session)
             person.wait_for((0, 255, 0))
             viewer.close()
+        self.assert_stops(service)
+
+    def test_a_click_is_for_the_page_that_the_person_saw(self):
+        self.server.pages["/other"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)")
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/form")
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/other"))
+        # The button is at the same place there, but the person has not seen that.
+        self.assert_fails("page-changed", viewer.call, "input.pointer", action="down",
+                          subscription=person.subscription, picture=person.about["picture"],
+                          x=400, y=120)
+        person.wait_for((7, 8, 9))
+        person.click(400, 120)
+        person.wait_for((0, 0, 255))
         self.assert_stops(service)
 
     def test_what_is_held_goes_up_when_the_viewer_leaves(self):
@@ -334,12 +358,14 @@ class RecordingTest(ViewerTestCase):
         self.server.pages["/bank"] = FORM
         service = self.serve_api()
         agent = self.connect("agent")
-        session, tab = self.show(agent, "/color")
+        session, tab = self.show(agent, "/")
         agent.call("tab.open", session=session)
         viewer = self.connect("viewer", "person")
         recording = agent.call("recording.start", session=session)
-        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        # Before the page changes: a still one may give no second picture.
         person = Person(self, viewer, tab)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        person.about = self.picture_with(viewer, 640, 400, COLOR)
         person.click(20, 20)
 
         viewer.call("blindfold.on", session=session)

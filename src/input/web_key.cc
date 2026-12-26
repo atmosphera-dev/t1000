@@ -15,7 +15,7 @@ namespace {
 // Keys whose |code| is not that of a character or of their name.
 struct Place {
   std::string_view code;
-  int windows_code;
+  int windows_code;  // 0: as its character has it.
   int native_code;
 };
 
@@ -30,7 +30,9 @@ constexpr Place kPlaces[] = {
     {"Numpad8", 104, 80},        {"Numpad9", 105, 81},
     {"NumpadMultiply", 106, 63}, {"NumpadAdd", 107, 86},
     {"NumpadSubtract", 109, 82}, {"NumpadDecimal", 110, 91},
-    {"NumpadDivide", 111, 106},
+    {"NumpadDivide", 111, 106},  {"NumpadEqual", 0, 125},
+    {"NumpadComma", 0, 129},     {"IntlRo", 226, 97},
+    {"IntlYen", 220, 132},
 };
 
 // The codes of the keys with a character, and what they type on a US keyboard.
@@ -116,7 +118,8 @@ std::optional<KeyInput> KeyFromWeb(std::string_view key,
   if (place != std::end(kPlaces)) {
     input->native_code = place->native_code;
     // Without NumLock these are "End" and the like.
-    if (character != 0 || ModifierOf(*input) != 0) {
+    if (place->windows_code != 0 &&
+        (character != 0 || ModifierOf(*input) != 0)) {
       input->windows_code = place->windows_code;
     }
   }

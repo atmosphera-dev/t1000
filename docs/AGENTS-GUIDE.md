@@ -124,4 +124,5 @@ moment, agents can see.
 The blindfold ends when the person gives the session back, or with `blindfold_off`. One
 that a person turned on can only be turned off by a person.
 
-A person needs a program that shows them the session. T1000 has none yet.
+A person watches and helps in the page that T1000 serves. `t1000 viewer` prints its link,
+once `api.websocket.enabled` is on; see [the README](../README.md#use-it-from-other-programs).

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,15 @@
 #include "session/types.h"
 
 namespace t1000 {
+
+// What has to be true when input gets to its page. It is asked again before
+// each step.
+struct InputConditions {
+  InputCheck check{};  // May be empty.
+  // The page that it is for, as in PictureInfo. It fails as kPageChanged if
+  // another one is there.
+  std::optional<uint64_t> document{};
+};
 
 // What a SessionManager can do to a session at once, in the task of whoever
 // calls. See the methods of the same names there; what they start completes in
@@ -44,9 +54,9 @@ class SessionActions {
       const std::string& caller,
       const TabInput& input,
       const std::function<void(const InputResult&)>& done) = 0;
-  // The same, but asks |check| before each step gets to the page.
+  // The same, as long as |only_if| holds.
   virtual void SendInputIf(
-      const InputCheck& check,
+      const InputConditions& only_if,
       const std::string& tab,
       const std::string& caller,
       const TabInput& input,

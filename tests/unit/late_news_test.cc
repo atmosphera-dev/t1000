@@ -207,6 +207,50 @@ TEST_F(LateNewsTest, KeepsALateCursorPrivate) {
   EXPECT_FALSE(Has(emitted_, "tab.cursor"));
 }
 
+// The answer to a person also goes to plugins.
+TEST_F(LateNewsTest, KeepsLateTroubleInTheListPrivate) {
+  Lift();
+  Engine().OnCursorChanged(1, "wait");
+  Run();
+  const auto tab = [this] {
+    return CallAs(kPerson, "session.list").value()["sessions"][0]["tabs"][0];
+  };
+  EXPECT_EQ(tab()["cursor"], "wait");
+  Engine().OnCursorChanged(1, "pointer");
+  DescribeAgain();
+  Engine().OnCursorChanged(1, "help");
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Run();
+  EXPECT_EQ(tab()["load_error"], -105);
+  EXPECT_FALSE(Has(emitted_, "wait"));
+  // Afterwards it is for all again.
+  EXPECT_TRUE(Has(emitted_, "load_error"));
+}
+
+TEST_F(LateNewsTest, KeepsALateFailureInTheListPrivate) {
+  Lift();
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Run();
+  EXPECT_EQ(CallAs(kPerson, "session.list")
+                .value()["sessions"][0]["tabs"][0]["load_error"],
+            -105);
+  EXPECT_FALSE(Has(emitted_, "load_error"));
+}
+
+TEST_F(LateNewsTest, ACrashDoesNotTellOfAFailureBefore) {
+  Engine().OnNavigationComplete(1, 0, document_, -105);
+  Lift();
+  DescribeAgain();
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  Run();
+  emitted_.clear();
+  const Json tab =
+      CallAs(kPerson, "session.list").value()["sessions"][0]["tabs"][0];
+  EXPECT_EQ(tab["crashed"], true);
+  EXPECT_EQ(tab["load_error"], -105);
+  EXPECT_FALSE(Has(emitted_, "load_error"));
+}
+
 // Its description may be from under the blindfold, too.
 TEST_F(LateNewsTest, ReadsThePageOnlyAsItIsAfterwards) {
   Show({Make(2, "button", kSecret)});

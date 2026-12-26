@@ -113,6 +113,8 @@ add_executable(t1000_core_tests
   unit/told_events_test.cc
   unit/utf8_test.cc
   unit/view_geometry_test.cc
+  unit/viewer_files_test.cc
+  unit/viewer_link_test.cc
   unit/wait_commands_test.cc
   unit/waiting_test.cc
   unit/web_key_test.cc
@@ -185,6 +187,40 @@ add_test(NAME rust_cmake
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/rust_cmake_test.py")
 set_tests_properties(rust_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
 
+find_program(T1000_NODE NAMES node nodejs)
+# Older ones cannot set the clock as the tests do it.
+set(oldest_node 20.11)
+if(T1000_NODE)
+  execute_process(COMMAND "${T1000_NODE}" --version
+    OUTPUT_VARIABLE node_version OUTPUT_STRIP_TRAILING_WHITESPACE)
+  string(REGEX REPLACE "^v" "" node_version "${node_version}")
+endif()
+if(T1000_NODE AND node_version VERSION_GREATER_EQUAL oldest_node)
+  set(has_node TRUE)
+else()
+  set(has_node FALSE)
+endif()
+if(has_node)
+  add_test(NAME viewer_modules
+    COMMAND "${T1000_NODE}" --test
+      viewer/address_test.mjs
+      viewer/connection_test.mjs
+      viewer/input_test.mjs
+      viewer/lost_input_test.mjs
+      viewer/pictures_test.mjs
+      viewer/session_test.mjs
+      viewer/situation_test.mjs
+      viewer/suffixes_test.mjs
+      viewer/views_test.mjs
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+find_program(T1000_CHROMIUM
+  NAMES chromium chromium-browser google-chrome google-chrome-stable)
+if(NOT has_node OR NOT T1000_CHROMIUM)
+  message(WARNING "Without Node.js ${oldest_node} and Chromium, some tests of the viewer are "
+    "left out. Set T1000_NODE and T1000_CHROMIUM to where they are.")
+endif()
+
 add_test(NAME version COMMAND t1000 --version)
 set_tests_properties(version PROPERTIES
   PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")
@@ -242,6 +278,24 @@ T1000_RUST=$<BOOL:${T1000_RUST}>;\
 T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
+
+if(T1000_CHROMIUM)
+  # The modules in a page of the test's own, and the viewer itself.
+  foreach(name viewer_page viewer_story)
+    add_test(NAME integration.${name}
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/${name}_test.py" -v)
+    set_tests_properties(integration.${name} PROPERTIES
+      LABELS integration
+      ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>;\
+T1000_CHROMIUM=${T1000_CHROMIUM}"
+      RUN_SERIAL ON
+      TIMEOUT 900)
+  endforeach()
+endif()
 
 add_executable(t1000_session_tests
   integration/engine_order_test.cc

@@ -1,0 +1,304 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What there is to watch, and who works on it: the state that a view shows, and
+// what a person can do about it.
+
+const EVENTS = ["session.", "tab.", "page.", "help.", "blindfold."];
+
+function newTab(tab) {
+  return {
+    tab,
+    title: "",
+    url: "", // Last asked for. Links may have led elsewhere since.
+    cursor: "default", // A CSS name for the mouse pointer.
+    crashed: false,
+    loadError: null, // Chromium's number.
+  };
+}
+
+// |hasWithdrawn|: the agent has taken its last request back, and has not opened
+// another address since.
+function newSession(session, name) {
+  return {
+    session,
+    name,
+    blindfold: false,
+    help: null,
+    hasWithdrawn: false,
+    tabs: [],
+  };
+}
+
+// An open request for help. |helper| is null until somebody takes it. |isMine|:
+// this connection has.
+function newHelp(reason, askedBy, helper, caller) {
+  return {
+    reason,
+    askedBy,
+    helper,
+    isMine: helper !== null && helper === caller,
+  };
+}
+
+// The answer to "session.list" as sessions of the state. |caller| is the name of
+// this connection.
+export function readSessions({ sessions }, caller) {
+  return sessions.map((known) => ({
+    ...newSession(known.session, known.name),
+    blindfold: known.blindfold,
+    help: known.help
+      ? newHelp(
+          known.help.reason,
+          known.help.asked_by,
+          known.help.helper ?? null,
+          caller,
+        )
+      : null,
+    tabs: known.tabs.map((tab) => ({
+      ...newTab(tab.tab),
+      title: tab.title ?? "",
+      url: tab.url ?? "",
+      cursor: readCursor(tab.cursor ?? "default"),
+      crashed: tab.crashed ?? false,
+      loadError: tab.load_error ?? null,
+    })),
+  }));
+}
+
+// The page's own image does not come along.
+function readCursor(cursor) {
+  return cursor === "custom" ? "default" : cursor;
+}
+
+const TAB_CHANGES = {
+  "tab.address": ({ url }) => ({ url, crashed: false, loadError: null }),
+  "tab.title": ({ title }) => ({ title }),
+  "tab.cursor": ({ cursor }) => ({ cursor: readCursor(cursor) }),
+  "tab.crashed": () => ({ crashed: true }),
+  "page.loaded": () => ({ crashed: false, loadError: null }),
+  "page.failed": ({ error }) => ({ loadError: error }),
+};
+
+const SESSION_CHANGES = {
+  "help.asked": (_, { reason, by }) => ({
+    help: newHelp(reason, by, null, null),
+    hasWithdrawn: false,
+  }),
+  "help.taken": ({ help }, { by }, caller) => ({
+    help: help && newHelp(help.reason, help.askedBy, by, caller),
+  }),
+  "help.left": ({ help }) => ({
+    help: help && newHelp(help.reason, help.askedBy, null, null),
+  }),
+  "help.given-back": () => ({ help: null }),
+  "help.withdrawn": () => ({ help: null, hasWithdrawn: true }),
+  "tab.address": () => ({ hasWithdrawn: false }),
+  "blindfold.on": () => ({ blindfold: true }),
+  "blindfold.off": () => ({ blindfold: false }),
+};
+
+function changeTabs(tabs, name, data) {
+  if (name === "tab.opened") {
+    const isKnown = tabs.some(({ tab }) => tab === data.tab);
+    return isKnown ? tabs : [...tabs, newTab(data.tab)];
+  }
+  if (name === "tab.ended") {
+    return tabs.filter(({ tab }) => tab !== data.tab);
+  }
+  const change = TAB_CHANGES[name];
+  return change
+    ? tabs.map((tab) =>
+        tab.tab === data.tab ? { ...tab, ...change(data) } : tab,
+      )
+    : tabs;
+}
+
+// |sessions| after an event. Nothing is changed in place. An event that they
+// already tell of does no harm.
+export function applyEvent(sessions, name, data, caller) {
+  if (name === "session.opened") {
+    const isKnown = sessions.some(({ session }) => session === data.session);
+    return isKnown
+      ? sessions
+      : [...sessions, newSession(data.session, data.name)];
+  }
+  if (name === "session.ended") {
+    return sessions.filter(({ session }) => session !== data.session);
+  }
+  const change = SESSION_CHANGES[name] ?? (() => ({}));
+  return sessions.map((session) =>
+    session.session === data.session
+      ? {
+          ...session,
+          ...change(session, data, caller),
+          tabs: changeTabs(session.tabs, name, data),
+        }
+      : session,
+  );
+}
+
+// Follows the sessions of T1000 over |connection| from start() to stop(). Whenever
+// something is different, |onChange| gets a new state:
+//   connection  as in Connection
+//   problem     why T1000 refuses the connection, or null
+//   isKnown     false until T1000 has told what there is, also after the
+//               connection was lost: the sessions are then those from before
+//   sessions    a list of |session|, |name|, |blindfold|, |help| and |tabs|, see
+//               newSession(), newHelp() and newTab()
+//   pending     the actions that T1000 has not answered yet, as {method, session}
+//   failure     why the last action failed: {method, session, code, message}, or
+//               null
+//
+// The actions promise whether they worked. What they change comes as a new state.
+export class Sessions {
+  #connection;
+  #onChange;
+  #state;
+  #stopListening = null;
+  // What came before the answer to "session.list", which may tell of it already;
+  // null if there is no such call.
+  #early = null;
+
+  constructor({ connection, onChange }) {
+    this.#connection = connection;
+    this.#onChange = onChange;
+    this.#state = {
+      connection: connection.state,
+      problem: connection.problem,
+      isKnown: false,
+      sessions: [],
+      pending: [],
+      failure: null,
+    };
+  }
+
+  get state() {
+    return this.#state;
+  }
+
+  start() {
+    if (this.#stopListening) {
+      return;
+    }
+    this.#stopListening = this.#connection.listen({
+      changed: () => this.#onConnection(),
+      event: (name, data) => this.#onEvent(name, data),
+    });
+    this.#onConnection();
+  }
+
+  stop() {
+    this.#stopListening?.();
+    this.#stopListening = null;
+    this.#early = null;
+  }
+
+  // Takes the request for help. The agent waits from then on.
+  take(session) {
+    return this.#act("help.take", session);
+  }
+
+  // Also ends the blindfold. T1000 first carries out all input that was sent before.
+  // What of it has failed is known by then, and |mayGoOn()| says whether to give back
+  // all the same.
+  giveBack(session, mayGoOn) {
+    return this.#act("help.give-back", session, mayGoOn);
+  }
+
+  turnBlindfoldOn(session) {
+    return this.#act("blindfold.on", session);
+  }
+
+  // As giveBack(): agents see the page again.
+  turnBlindfoldOff(session, mayGoOn) {
+    return this.#act("blindfold.off", session, mayGoOn);
+  }
+
+  #change(difference) {
+    this.#state = { ...this.#state, ...difference };
+    this.#onChange(this.#state);
+  }
+
+  #onConnection() {
+    const { state, problem } = this.#connection;
+    this.#early = null;
+    this.#change({ connection: state, problem, isKnown: false });
+    if (state === "open" && this.#stopListening) {
+      this.#ignoreLoss(
+        this.#connection.call("events.subscribe", { prefixes: EVENTS }),
+      );
+      this.#list();
+    }
+  }
+
+  // Asks for everything. What happens before the answer is applied to it again.
+  async #list() {
+    const early = [];
+    this.#early = early;
+    const answer = await this.#ignoreLoss(
+      this.#connection.call("session.list"),
+    );
+    if (answer === null || early !== this.#early) {
+      return; // Another connection, or a later question.
+    }
+    this.#early = null;
+    const { caller } = this.#connection;
+    let sessions = readSessions(answer, caller);
+    for (const [name, data] of early) {
+      sessions = applyEvent(sessions, name, data, caller);
+    }
+    this.#change({ sessions, isKnown: true });
+  }
+
+  // The answer, or null if there is none because the connection has ended. Then
+  // everything starts again with the next one.
+  async #ignoreLoss(call) {
+    try {
+      return await call;
+    } catch (error) {
+      if (["connection-lost", "shutting-down"].includes(error.code)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  #onEvent(name, data) {
+    if (name === "events.dropped") {
+      this.#list();
+      return;
+    }
+    this.#early?.push([name, data]);
+    if (this.#state.isKnown) {
+      const { sessions } = this.#state;
+      const { caller } = this.#connection;
+      this.#change({ sessions: applyEvent(sessions, name, data, caller) });
+    }
+  }
+
+  async #act(method, session, mayGoOn = null) {
+    const action = { method, session };
+    this.#change({ pending: [...this.#state.pending, action], failure: null });
+    let failure = null;
+    let isDone = false;
+    try {
+      if (mayGoOn) {
+        // Any command on the session waits for the input before it, and whatever
+        // T1000 tells comes in its order.
+        await this.#connection.call("help.status", { session });
+      }
+      if (!mayGoOn || mayGoOn()) {
+        await this.#connection.call(method, { session });
+        isDone = true;
+      }
+    } catch ({ code, message }) {
+      failure = { ...action, code, message };
+    }
+    this.#change({
+      pending: this.#state.pending.filter((other) => other !== action),
+      failure: failure ?? this.#state.failure,
+    });
+    return isDone;
+  }
+}

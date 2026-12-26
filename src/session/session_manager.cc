@@ -73,6 +73,14 @@ struct Request {
   bool sent_again = false;
 };
 
+// What went wrong with the page of a tab.
+struct Trouble {
+  bool crashed = false;
+  uint64_t crash_period = 0;
+  int load_error = 0;
+  uint64_t error_period = 0;
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -90,6 +98,9 @@ struct Tab {
   std::string title;
   std::string url;          // See TabInfo.
   uint64_t url_period = 0;  // In which somebody asked for it.
+  std::string cursor;
+  uint64_t cursor_period = 0;
+  Trouble trouble;
   std::vector<CloseDone> closers;
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
@@ -361,6 +372,7 @@ class SessionManager::State final : public SessionActions,
                               tab->shows_error};
     tab->url = url;
     tab->url_period = PeriodOf(session->handle);
+    tab->trouble = Trouble();
     AnnounceNews(SessionNews::Kind::kAddressAsked, *session, tab->handle, url,
                  tab->url_period);
   }
@@ -465,10 +477,10 @@ class SessionManager::State final : public SessionActions,
                  const std::string& caller,
                  const TabInput& input,
                  const InputDone& done) override {
-    SendInputIf([] { return std::nullopt; }, handle, caller, input, done);
+    SendInputIf(InputConditions(), handle, caller, input, done);
   }
 
-  void SendInputIf(const InputCheck& check,
+  void SendInputIf(const InputConditions& only_if,
                    const std::string& handle,
                    const std::string& caller,
                    const TabInput& input,
@@ -477,10 +489,16 @@ class SessionManager::State final : public SessionActions,
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
-    QueueInput(handle, caller, done, [&](Session&, Tab&) {
+    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
       auto steps = MakeSteps(std::get<std::vector<Input>>(made));
       for (InputStep& step : steps) {
-        step = OnlyWhile(check, std::move(step));
+        if (only_if.check) {
+          step = OnlyWhile(only_if.check, std::move(step));
+        }
+        if (only_if.document) {
+          step = OnlyWhile(IsOn(session.handle, tab.view, *only_if.document),
+                           std::move(step));
+        }
       }
       return steps;
     });
@@ -721,8 +739,12 @@ class SessionManager::State final : public SessionActions,
                         const std::string& title) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         tab.title_document = document;
-        tab.title_period = state.PeriodOf(session, tab);
-        if (tab.title != title) {
+        // Agents have not heard of one from under a blindfold, so it is news
+        // for them when it comes again.
+        const uint64_t before =
+            std::exchange(tab.title_period, state.PeriodOf(session, tab));
+        if (tab.title != title ||
+            (IsBlindfolded(before) && before != tab.title_period)) {
           tab.title = title;
           if (tab.aftermath) {
             tab.aftermath->has_new_title = true;
@@ -933,6 +955,25 @@ class SessionManager::State final : public SessionActions,
     session->input->Add(tab->view, caller, std::move(steps), done);
   }
 
+  // Whether the page that had this number, for example in a picture, is still
+  // there. The same page can get a new one, see PageTree::NavigationEndedAs().
+  static bool IsStillThere(const Tab& tab, uint64_t document) {
+    const uint64_t current = CurrentDocument(tab);
+    return document == current ||
+           (IsPageHere(tab) && tab.page.document() == current &&
+            document >= tab.page.first_document() && document < current);
+  }
+
+  InputCheck IsOn(const std::string& session,
+                  EngineViewId view,
+                  uint64_t document) {
+    return [this, session, view, document]() -> std::optional<InputError> {
+      return IsStillThere(sessions_.at(session).tabs.at(view), document)
+                 ? std::nullopt
+                 : std::optional(InputError::kPageChanged);
+    };
+  }
+
   using ElementStep = std::function<StepResult(const PageTree&, NodePlace)>;
 
   // A step that needs the element as it is now.
@@ -1127,7 +1168,9 @@ class SessionManager::State final : public SessionActions,
                  PeriodOf(session.handle));
     if (!tab.url.empty()) {
       AnnounceNews(SessionNews::Kind::kAddressAsked, session, tab.handle,
-                   tab.url, tab.url_period);
+                   tab.url,
+                   PeriodToTell({tab.url_period, tab.url_period},
+                                PeriodOf(session.handle)));
     }
     if (tab.aftermath) {
       AskForAftermath(session, tab);
@@ -1214,6 +1257,11 @@ class SessionManager::State final : public SessionActions,
       Report(found->second.done, std::move(result));
       tab.requests.erase(found);
     }
+    const bool is_recent =
+        tab.aftermath && request > tab.aftermath->last_request;
+    const uint64_t period =
+        is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
+    NoteTrouble(tab, status, period);
     if (is_told) {
       SessionEvent event;
       event.kind = status == kNavigationCrashed
@@ -1222,15 +1270,32 @@ class SessionManager::State final : public SessionActions,
       event.session = session.handle;
       event.tab = tab.handle;
       event.status = status;
-      const bool is_recent =
-          tab.aftermath && request > tab.aftermath->last_request;
-      event.period =
-          is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
+      event.period = period;
       event.load = load;
       Post(std::move(event));
     }
     if (status != kNavigationCrashed) {
       ShowPage(session, tab);
+    }
+  }
+
+  // Whether any of it is from under a blindfold.
+  static bool IsPrivate(const Trouble& trouble) {
+    return (trouble.crashed && IsBlindfolded(trouble.crash_period)) ||
+           (trouble.load_error != 0 && IsBlindfolded(trouble.error_period));
+  }
+
+  static void NoteTrouble(Tab& tab, int status, uint64_t period) {
+    if (status >= 0) {
+      tab.trouble = Trouble();
+    } else if (status != kNavigationAborted) {
+      if (status == kNavigationCrashed) {
+        tab.trouble.crashed = true;
+        tab.trouble.crash_period = period;
+      } else {
+        tab.trouble.load_error = status;
+        tab.trouble.error_period = period;
+      }
     }
   }
 
@@ -1267,8 +1332,10 @@ class SessionManager::State final : public SessionActions,
   }
 
   void CursorChanged(const Session& session,
-                     const Tab& tab,
+                     Tab& tab,
                      const std::string& name) {
+    tab.cursor = name;
+    tab.cursor_period = PeriodOf(session, tab);
     if (tab.state != LifeState::kOpen) {
       return;
     }
@@ -2018,7 +2085,9 @@ class SessionManager::State final : public SessionActions,
       info.tabs.push_back(
           {tab.handle, tab.state, tab.title,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
-           tab.url, IsBlindfolded(tab.url_period)});
+           tab.url, IsBlindfolded(tab.url_period), tab.cursor,
+           IsBlindfolded(tab.cursor_period), tab.trouble.crashed,
+           tab.trouble.load_error, IsPrivate(tab.trouble)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

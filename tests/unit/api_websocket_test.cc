@@ -19,6 +19,7 @@
 
 #include "api/protocol.h"
 #include "api/server.h"
+#include "api/viewer_files.h"
 #include "api_client.h"
 #include "api_web_client.h"
 #include "commands/event_bus.h"
@@ -67,6 +68,27 @@ class ApiWebSocketTest : public testing::Test {
     }
     return hello;
   }
+  // The whole answer to a request. |headers| are lines.
+  std::string Fetch(const std::string& method,
+                    const std::string& path,
+                    const std::string& headers = "",
+                    const std::string& host = "localhost") {
+    const UniqueFd client = ConnectTo(url_);
+    const std::string request = method + " " + path +
+                                " HTTP/1.1\r\nHost: " + host + "\r\n" +
+                                headers + "\r\n";
+    EXPECT_EQ(send(client.get(), request.data(), request.size(), MSG_NOSIGNAL),
+              static_cast<ssize_t>(request.size()));
+    std::string answer;
+    char bytes[65536];
+    ssize_t size = 0;
+    while ((size = recv(client.get(), bytes, sizeof(bytes), 0)) > 0) {
+      answer.append(bytes, size);
+    }
+    EXPECT_EQ(size, 0) << std::strerror(errno);
+    return answer;
+  }
+
   static std::string Label(const Json& answer) {
     return answer.value("/result/caller"_json_pointer, ToText(answer));
   }
@@ -165,9 +187,49 @@ TEST_F(ApiWebSocketTest, RefusesForeignPagesAndNames) {
 TEST_F(ApiWebSocketTest, AnswersOtherRequests) {
   Start();
   const std::string base = url_.substr(0, url_.rfind('/'));
-  EXPECT_EQ(WebTestClient(base + "/").status(), 404);
   EXPECT_EQ(WebTestClient(base + "/apis").status(), 404);
   EXPECT_EQ(WebTestClient(url_, {{"Upgrade", ""}}).status(), 426);
+}
+
+TEST_F(ApiWebSocketTest, ServesTheViewerWithoutAToken) {
+  Start();
+  for (const ViewerFile& file : ViewerFiles()) {
+    const std::string answer = Fetch("GET", "/" + std::string(file.name));
+    EXPECT_TRUE(answer.starts_with("HTTP/1.1 200 "));
+    EXPECT_EQ(answer.substr(answer.find("\r\n\r\n") + 4), file.content);
+    for (const std::string& line :
+         {"Content-Type: " + std::string(ContentTypeOf(file.name)),
+          "Content-Length: " + std::to_string(file.content.size()),
+          "Content-Security-Policy: " + std::string(kViewerPolicy),
+          std::string("X-Content-Type-Options: nosniff"),
+          std::string("Referrer-Policy: no-referrer")}) {
+      EXPECT_NE(answer.find("\r\n" + line + "\r\n"), std::string::npos)
+          << file.name << ": " << line;
+    }
+  }
+  EXPECT_EQ(Fetch("GET", "/?a=1"), Fetch("GET", "/index.html"));
+  // Without a word about the token of the proxy in between.
+  EXPECT_EQ(Fetch("GET", "/", "Authorization: Basic eDp5\r\n"),
+            Fetch("GET", "/"));
+  const std::string head = Fetch("HEAD", "/");
+  EXPECT_TRUE(Fetch("GET", "/").starts_with(head));
+  EXPECT_TRUE(head.ends_with("\r\n\r\n"));
+}
+
+TEST_F(ApiWebSocketTest, ServesNothingElse) {
+  Start();
+  for (const char* path :
+       {"/viewer/index.html", "/../api.json", "/%2e%2e/api.json", "/api.json",
+        "/package.json", "//", "/index.html/", "index.html", "*"}) {
+    EXPECT_TRUE(Fetch("GET", path).starts_with("HTTP/1.1 404 ")) << path;
+  }
+  EXPECT_TRUE(Fetch("POST", "/").starts_with("HTTP/1.1 405 "));
+  // As for the WebSocket.
+  const std::string evil =
+      Fetch("GET", "/", "Origin: https://evil.example\r\n");
+  EXPECT_TRUE(evil.starts_with("HTTP/1.1 403 "));
+  EXPECT_TRUE(
+      Fetch("GET", "/", "", "evil.example").starts_with("HTTP/1.1 403 "));
 }
 
 TEST_F(ApiWebSocketTest, OnlyTakesText) {

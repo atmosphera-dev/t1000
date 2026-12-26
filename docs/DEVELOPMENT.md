@@ -18,6 +18,9 @@ sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
   libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 ```
 
+The tests of the viewer also need Node.js 20.11 or newer (Debian: `nodejs`) and
+Chromium or Chrome. Without them CMake says so and leaves these tests out.
+
 ## Build
 
 ```sh
@@ -78,6 +81,28 @@ cargo test --locked
 
 The tests in `rust/t1000-mcp/tests/service.rs` need a built T1000 with guests. Cargo
 skips them, and `ctest` runs them as `integration.mcp`.
+
+### The viewer
+
+`viewer/` has the JavaScript modules of the page for people who watch and help.
+Browsers load them as they are: there is no build step, and nothing comes from
+elsewhere. A module gets what it needs from who uses it, and tells of news by calling
+back. `viewer.js` joins them: the views (`*_view.js`, `session_menu.js`) show state and pass
+on what the person wants, and know neither each other nor the connection. `situation.js`
+makes what they show from the state. `node --test tests/viewer/*_test.mjs` runs the unit
+tests. `integration.viewer_page` uses the modules in a headless browser with the bare page in
+`tests/viewer/page`, and `integration.viewer_story` uses the viewer itself.
+
+T1000 serves the files that `viewer_files` in `CMakeLists.txt` names, at the port of the
+WebSocket. They are compiled in, so build again after a change.
+
+`viewer/public_suffix_list.dat` says which part of a host name somebody has registered.
+It is a copy of the original and must stay one, with its license notice. To update it, and
+then run the tests:
+
+```sh
+curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat
+```
 
 ### After a change of the plugin interface
 

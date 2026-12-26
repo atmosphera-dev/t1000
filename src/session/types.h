@@ -214,6 +214,13 @@ struct TabInfo {
   // with. The page may have gone elsewhere since.
   std::string url;
   bool url_is_private = false;  // That was under a blindfold.
+  // As the events about them say. Empty until the engine has told of one.
+  std::string cursor;
+  bool cursor_is_private = false;  // It is from under a blindfold.
+  // What happened to the page since somebody last asked for one, or one loaded.
+  bool crashed = false;
+  int load_error = 0;               // As in NavigationResult, or 0.
+  bool trouble_is_private = false;  // That was under a blindfold.
 };
 
 struct SessionInfo {

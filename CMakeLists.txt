@@ -34,6 +34,37 @@ endfunction()
 add_library(t1000_plugin_interface INTERFACE)
 target_include_directories(t1000_plugin_interface INTERFACE include)
 
+# What T1000 serves of viewer/, compiled in. Nothing else there can be fetched.
+set(viewer_files
+  index.html
+  viewer.css
+  address.js
+  address_view.js
+  connection.js
+  input.js
+  lost_input.js
+  page_view.js
+  pictures.js
+  public_suffix_list.dat
+  session.js
+  session_menu.js
+  situation.js
+  status_view.js
+  suffixes.js
+  viewer.js
+)
+list(TRANSFORM viewer_files PREPEND "${PROJECT_SOURCE_DIR}/viewer/"
+  OUTPUT_VARIABLE viewer_sources)
+list(JOIN viewer_files "," viewer_names)
+set(viewer_code "${PROJECT_BINARY_DIR}/viewer_files_content.cc")
+add_custom_command(OUTPUT "${viewer_code}"
+  COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${viewer_code}"
+    "-DDIRECTORY=${PROJECT_SOURCE_DIR}/viewer" "-DFILES=${viewer_names}"
+    -P "${PROJECT_SOURCE_DIR}/cmake/EmbedFiles.cmake"
+  DEPENDS cmake/EmbedFiles.cmake ${viewer_sources}
+  COMMENT "Embedding the viewer"
+  VERBATIM)
+
 # Must not use Alloy: the sanitizer build covers exactly this library.
 add_library(t1000_core STATIC
   src/api/access.cc
@@ -47,6 +78,8 @@ add_library(t1000_core STATIC
   src/api/protocol.cc
   src/api/server.cc
   src/api/unix_server.cc
+  src/api/viewer_files.cc
+  src/api/viewer_link.cc
   src/api/websocket_server.cc
   src/commands/acting.cc
   src/commands/base64.cc
@@ -116,6 +149,7 @@ add_library(t1000_core STATIC
   src/session/shown_pictures.cc
   src/session/told_events.cc
   src/session/waiting.cc
+  "${viewer_code}"
 )
 target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
 target_link_libraries(t1000_core PUBLIC

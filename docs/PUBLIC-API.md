@@ -52,13 +52,19 @@ is cut off. T1000 sends a ping after about 2.5 minutes without a sign of life, a
 client off if nothing comes back for as long again. WebSocket libraries answer pings by
 themselves while you read.
 
+The same port serves the files of T1000's own viewer, at `/` and a few fixed paths, to
+anybody who asks with a `Host` that T1000 knows: there is nothing secret in them. The page
+needs the token like any other client, and gets it from its link, which `t1000 viewer`
+prints: `http://127.0.0.1:41234/#token=0f3a...`. Browsers do not send the part behind the `#`.
+
 T1000 answers with an HTTP error instead of a WebSocket if something is wrong:
 
 | Status | Meaning |
 |---|---|
 | 401 | The token in the header is wrong |
 | 403 | `Host` is not a name of this machine that T1000 knows (`localhost`, `127.0.0.1`, `[::1]`, the configured `listen` and `hosts`), or `Origin` is there and is neither T1000's own address nor in the configured `origins` |
-| 404 | The path is not `/api` |
+| 404 | The path is neither `/api` nor a file of the viewer |
+| 405 | A file of the viewer can only be fetched |
 | 426 | It is not a request for a WebSocket |
 
 | Close code | Meaning |
@@ -236,7 +242,9 @@ from the start of the recording.
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
 of `tab`, `state`, `title` and `url`: the address that somebody last asked for with `tab.goto`,
 or that a popup was opened with. Where links have led since then, T1000 cannot tell yet.
-For an agent, an address from under a blindfold is left out, also when that is over. A
+For an agent, an address from under a blindfold is left out, also when that is over.
+A person also gets what the events have told before: `cursor`; and `crashed` (`true`) and
+`load_error` (Chromium's number) if that is how the page is now. A
 `state` is `starting`, `open` or `closing`.
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
@@ -371,9 +379,14 @@ What came between is skipped. So a slow client gets fewer pictures, never old on
 `pictures.next` stands for one picture. Over a long distance, ask for two or three
 at the start, so that the next one is already on its way while you draw.
 
+`pictures.change`, with the `subscription`, `max_width`? and `max_height`?, sets new limits,
+for example when a window has another size. Without a number there is none. The picture
+that was sent last then counts as new, so the next one comes also if the page is still.
+
 `pictures.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
 
-These three have nothing to say in an answer, so leave out the `id`. With an `id` the
+`pictures.next`, `pictures.change`, `pictures.unsubscribe` and, below, `pictures.release`
+have nothing to say in an answer, so leave out the `id`. With an `id` the
 result is `{}`.
 
 ### On the WebSocket
@@ -451,7 +464,8 @@ the tab the person is looking at, so all of them have its `subscription`. Leave 
 | `input.paste` | `text` |
 
 - **Positions** are in pixels of the picture that the person saw, from its upper left corner,
-  and `picture` is its number. T1000 finds the place on the page, whatever size the picture
+  and `picture` is its number. If the tab has gone to another page since that picture, the
+  input fails with `page-changed`: nobody clicks on something they have not seen. T1000 finds the place on the page, whatever size the picture
   had. Fractions are fine. `right` and `down` say how far the wheel moves the page, in the
   same pixels; less than 0 is left and up.
 - **Clicks:** send `down` and `up`. `clicks` is 2 for the second click of a double-click and 3
@@ -496,6 +510,10 @@ release of a key or a button that was lost. The codes are those of `page.click` 
 `blindfold-changed`: somebody else turned a blindfold on or off after T1000 got the input and
 before the page did. It was meant for the time before that, so it goes nowhere. Your own
 `blindfold.on` and `blindfold.off` keep their place among your input, and end nothing.
+
+`help.give-back` and `blindfold.off` let agents see the page again, so they need the input
+before them: if some of it fails while they wait for it, they are not carried out either,
+and have the same `code` in their error. Look at the page, and call them again.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed
