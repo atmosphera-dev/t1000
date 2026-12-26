@@ -444,10 +444,10 @@ class SessionManager::State final : public SessionActions,
                  const std::string& caller,
                  const TabInput& input,
                  const InputDone& done) override {
-    SendInputIf([] { return std::nullopt; }, handle, caller, input, done);
+    SendInputIf(InputConditions(), handle, caller, input, done);
   }
 
-  void SendInputIf(const InputCheck& check,
+  void SendInputIf(const InputConditions& only_if,
                    const std::string& handle,
                    const std::string& caller,
                    const TabInput& input,
@@ -456,10 +456,16 @@ class SessionManager::State final : public SessionActions,
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
-    QueueInput(handle, caller, done, [&](Session&, Tab&) {
+    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
       auto steps = MakeSteps(std::get<std::vector<Input>>(made));
       for (InputStep& step : steps) {
-        step = OnlyWhile(check, std::move(step));
+        if (only_if.check) {
+          step = OnlyWhile(only_if.check, std::move(step));
+        }
+        if (only_if.document) {
+          step = OnlyWhile(IsOn(session.handle, tab.view, *only_if.document),
+                           std::move(step));
+        }
       }
       return steps;
     });
@@ -693,8 +699,12 @@ class SessionManager::State final : public SessionActions,
                         const std::string& title) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         tab.title_document = document;
-        tab.title_period = state.PeriodOf(session.handle);
-        if (tab.title != title) {
+        // Agents have not heard of one from under a blindfold, so it is news
+        // for them when it comes again.
+        const uint64_t before =
+            std::exchange(tab.title_period, state.PeriodOf(session.handle));
+        if (tab.title != title ||
+            (IsBlindfolded(before) && before != tab.title_period)) {
           tab.title = title;
           state.AnnounceNews(SessionNews::Kind::kTitleChanged, session,
                              tab.handle, title, tab.title_period);
@@ -880,6 +890,25 @@ class SessionManager::State final : public SessionActions,
     session->input->Add(tab->view, caller, make_steps(*session, *tab), done);
   }
 
+  // Whether the page that had this number, for example in a picture, is still
+  // there. The same page can get a new one, see PageTree::NavigationEndedAs().
+  static bool IsStillThere(const Tab& tab, uint64_t document) {
+    const uint64_t current = CurrentDocument(tab);
+    return document == current ||
+           (IsPageHere(tab) && tab.page.document() == current &&
+            document >= tab.page.first_document() && document < current);
+  }
+
+  InputCheck IsOn(const std::string& session,
+                  EngineViewId view,
+                  uint64_t document) {
+    return [this, session, view, document]() -> std::optional<InputError> {
+      return IsStillThere(sessions_.at(session).tabs.at(view), document)
+                 ? std::nullopt
+                 : std::optional(InputError::kPageChanged);
+    };
+  }
+
   using ElementStep = std::function<StepResult(const PageTree&, NodePlace)>;
 
   // A step that needs the element as it is now.
@@ -1044,7 +1073,9 @@ class SessionManager::State final : public SessionActions,
                  PeriodOf(session.handle));
     if (!tab.url.empty()) {
       AnnounceNews(SessionNews::Kind::kAddressAsked, session, tab.handle,
-                   tab.url, tab.url_period);
+                   tab.url,
+                   PeriodToTell({tab.url_period, tab.url_period},
+                                PeriodOf(session.handle)));
     }
   }
 

@@ -364,7 +364,8 @@ that was sent last then counts as new, so the next one comes also if the page is
 
 `pictures.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
 
-All of these have nothing to say in an answer, so leave out the `id`. With an `id` the
+`pictures.next`, `pictures.change`, `pictures.unsubscribe` and, below, `pictures.release`
+have nothing to say in an answer, so leave out the `id`. With an `id` the
 result is `{}`.
 
 ### On the WebSocket
@@ -442,7 +443,8 @@ the tab the person is looking at, so all of them have its `subscription`. Leave 
 | `input.paste` | `text` |
 
 - **Positions** are in pixels of the picture that the person saw, from its upper left corner,
-  and `picture` is its number. T1000 finds the place on the page, whatever size the picture
+  and `picture` is its number. If the tab has gone to another page since that picture, the
+  input fails with `page-changed`: nobody clicks on something they have not seen. T1000 finds the place on the page, whatever size the picture
   had. Fractions are fine. `right` and `down` say how far the wheel moves the page, in the
   same pixels; less than 0 is left and up.
 - **Clicks:** send `down` and `up`. `clicks` is 2 for the second click of a double-click and 3
@@ -487,6 +489,10 @@ release of a key or a button that was lost. The codes are those of `page.click` 
 `blindfold-changed`: somebody else turned a blindfold on or off after T1000 got the input and
 before the page did. It was meant for the time before that, so it goes nowhere. Your own
 `blindfold.on` and `blindfold.off` keep their place among your input, and end nothing.
+
+`help.give-back` and `blindfold.off` let agents see the page again, so they need the input
+before them: if some of it fails while they wait for it, they are not carried out either,
+and have the same `code` in their error. Look at the page, and call them again.
 
 The agent can see what a person did, unless there is a blindfold: as the events
 `input.click`, `input.drag`, `input.scroll`, `input.type`, `input.press` and `input.paste`. Typed

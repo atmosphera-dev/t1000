@@ -487,7 +487,27 @@ TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
   EXPECT_FALSE(answer);
   EXPECT_GT(Asked("describe again"), 0);
   Draw(400, 300);
-  Pass(std::chrono::seconds(1));
+  // Several timers, one after the other.
+  for (int i = 0; !answer && i < 100; ++i) {
+    Pass(std::chrono::milliseconds(50));
+  }
+  EXPECT_EQ(answer.value()["pixels"], "400x300");
+}
+
+TEST_F(AfterBlindfoldTest, TakesAScreenshotOfAPageThatNeverStopsMoving) {
+  session_clock_ = std::make_shared<SessionClock>();
+  Blindfold(true);
+  Blindfold(false);
+  const CallAnswer answer = Ask("page.screenshot", {{"tab", tab_}});
+  // The clock is known only when somebody has asked for it.
+  for (int i = 0; !answer && i < 100; ++i) {
+    Pass(std::chrono::milliseconds(100));
+    Draw(400, 300);
+    if (Asked("start clock") > 0) {
+      session_clock_->Set(0, 0);
+    }
+  }
+  EXPECT_EQ(answer.code(), "");
   EXPECT_EQ(answer.value()["pixels"], "400x300");
 }
 

@@ -231,14 +231,15 @@ MadePicture MakePicture(const FeedPicture& picture,
   const PictureInfo& info = picture.page->info();
   Image image = Fit(Compose(picture), options);
   MadePicture made;
-  made.size = {image.width, image.height,
-               static_cast<int>(std::lround(info.width / info.scale)),
-               static_cast<int>(std::lround(info.height / info.scale))};
+  made.about.document = info.document;
+  made.about.size = {image.width, image.height,
+                     static_cast<int>(std::lround(info.width / info.scale)),
+                     static_cast<int>(std::lround(info.height / info.scale))};
   const std::vector<uint8_t> bytes = Encode(std::move(image), options.format);
   if (bytes.empty()) {
     return made;
   }
-  Json description = SizeJson(made.size);
+  Json description = SizeJson(made.about.size);
   description["subscription"] = subscription;
   description["picture"] = number;
   description["format"] = PictureFormatName(options.format);
@@ -391,13 +392,13 @@ void PictureStream::Made(const MadePicture& made, uint64_t period) {
   } else {
     ++last_number_;
     --asked_;
-    if (last_size_ != made.size) {
-      last_size_ = made.size;
-      Json size = SizeJson(made.size);
+    if (last_size_ != made.about.size) {
+      last_size_ = made.about.size;
+      Json size = SizeJson(made.about.size);
       size["subscription"] = subscription_;
       host_.send(ApiNotification("pictures.resized", std::move(size)));
     }
-    host_.sent(last_number_, made.size);
+    host_.sent(last_number_, made.about);
     host_.send(made.message);
   }
   Continue();

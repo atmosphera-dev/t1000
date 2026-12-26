@@ -400,6 +400,38 @@ TEST_F(ViewerNewsTest, KnowsTheAddressOfAPopup) {
   EXPECT_EQ(List()["tabs"][1]["url"], "http://pay/");
 }
 
+TEST_F(ViewerNewsTest, TellsAgentsOfAPopupFromBeforeTheBlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  const std::string popup = services.journals->Read(session_, 0)
+                                .entries.back()
+                                .event.details.at("popup");
+  Blindfold(true);
+  Blindfold(false);
+  emitted_.clear();
+  Ask("popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
+                                "tab.opened", "tab.address http://pay/"}));
+}
+
+TEST_F(ViewerNewsTest, TellsAgentsATitleThatWasPrivateBefore) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true);
+  Load("Bank");
+  Blindfold(false);
+  emitted_.clear();
+  people_heard_.clear();
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{"tab.title Bank"});
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{}) << "no news";
+}
+
 TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   OpenTab();
   GoTo("Shop");

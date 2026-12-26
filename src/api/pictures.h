@@ -64,9 +64,17 @@ struct PictureSize {
   bool operator==(const PictureSize&) const = default;
 };
 
+// What T1000 remembers of a picture that a client has.
+struct SentPicture {
+  PictureSize size;
+  uint64_t document = 0;  // The page that it shows, see PictureInfo.
+
+  bool operator==(const SentPicture&) const = default;
+};
+
 struct MadePicture {
   ApiMessage message;  // Null if it could not be made.
-  PictureSize size;
+  SentPicture about;
 };
 
 // Takes its time, so not on the core thread.
@@ -90,7 +98,7 @@ class PictureStream : public std::enable_shared_from_this<PictureStream> {
     std::function<PictureAnswer(const FeedPicture& picture)> ask;
     // The client has a picture less to look at, or it has one more.
     std::function<bool()> has_room;
-    std::function<void(uint64_t number, const PictureSize& size)> sent;
+    std::function<void(uint64_t number, const SentPicture& picture)> sent;
     // The picture that was being made is not sent.
     std::function<void()> dropped;
     // The tab is gone. May destroy the stream.

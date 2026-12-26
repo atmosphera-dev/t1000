@@ -126,7 +126,7 @@ TEST(MakePictureTest, PutsPixelsIntoAFileThatNobodyCanChange) {
       MakePicture(Shown(20, 10, 2),
                   {.tab = "t", .format = PictureFormat::kBgra}, true, 7, 3);
   ASSERT_TRUE(made.message);
-  EXPECT_EQ(made.size, (PictureSize{20, 10, 10, 5}));
+  EXPECT_EQ(made.about.size, (PictureSize{20, 10, 10, 5}));
   const Json message = *ParseJson(made.message->data);
   EXPECT_EQ(message["method"], "picture");
   EXPECT_EQ(message["params"], Json({{"subscription", 7},
@@ -164,7 +164,7 @@ TEST(MakePictureTest, MakesLargePicturesFit) {
     return MakePicture(Shown(400, 200),
                        {.tab = "t", .limits = {max_width, max_height}}, false,
                        1, 1)
-        .size;
+        .about.size;
   };
   EXPECT_EQ(size(100, 0), (PictureSize{100, 50, 400, 200}));
   EXPECT_EQ(size(0, 100), (PictureSize{200, 100, 400, 200}));
@@ -190,7 +190,7 @@ class PictureStreamTest : public testing::Test {
     host.period = [this] { return period_; };
     host.ask = [this](const FeedPicture&) { return answer_; };
     host.has_room = [this] { return has_room_; };
-    host.sent = [this](uint64_t number, const PictureSize&) { sent_ = number; };
+    host.sent = [this](uint64_t number, const SentPicture&) { sent_ = number; };
     host.dropped = [this] { ++dropped_; };
     host.ended = [this] { stream_.reset(); };
     PictureOptions options;
@@ -355,7 +355,7 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   host.period = [this] { return period_; };
   host.ask = [this](const FeedPicture&) { return answer_; };
   host.has_room = [] { return true; };
-  host.sent = [](uint64_t, const PictureSize&) {};
+  host.sent = [](uint64_t, const SentPicture&) {};
   host.dropped = [this] { ++dropped_; };
   stream_ = std::make_shared<PictureStream>(queue_, slow, feed_,
                                             PictureOptions(), false, 1, host);
