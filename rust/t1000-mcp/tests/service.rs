@@ -361,10 +361,14 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     assert!(pasted.contains("my own text"), "{pasted}");
     let told = serde_json::to_string(&told).unwrap();
     let heard = agent.heard().await;
-    for secret in [SECRET, "statement.csv", "private.csv", "clipboard.written"] {
+    for secret in [SECRET, "statement.csv", "private.csv"] {
         assert!(!told.contains(secret), "{told}");
         assert!(!heard.contains(secret), "{heard}");
     }
+    // As an event. A description of a command names it, too.
+    let copied = ":\"clipboard.written\"";
+    assert!(!told.contains("clipboard.written"), "{told}");
+    assert!(!heard.contains(copied), "{heard}");
     // It is still there for people.
     let read = agent.text_as_person("download.read", download).await;
     assert_eq!(read, SECRET);

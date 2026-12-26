@@ -244,7 +244,9 @@ CommandDefinition ReadClipboardCommand(const SessionServices& services) {
       "clipboard.read",
       "Returns what was copied in this session, for example by "
       "a page's \"Copy\" "
-      "button. Every session has a clipboard of its own.",
+      "button. The copy comes a moment after the press: wait for it with until "
+      "\"event\" and event \"clipboard.written\". Every session has a "
+      "clipboard of its own.",
       PageUse::kSee, services, Json::object(), Json::array(),
       [](SessionFiles& files, const Caller& caller, const Json&) {
         return DescribeClipboard(files.ReadClipboard(caller));
