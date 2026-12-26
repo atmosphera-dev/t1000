@@ -31,6 +31,7 @@ void TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
     return;
   }
   calling_ = true;
+  caller_ = std::this_thread::get_id();
   while (!waiting_.empty()) {
     const std::shared_ptr<const Sound> next = std::move(waiting_.front());
     waiting_.pop_front();
@@ -39,12 +40,16 @@ void TabFeed::Listener::Give(const std::shared_ptr<const Sound>& sound) {
     lock.lock();
   }
   calling_ = false;
+  idle_.notify_all();
 }
 
 void TabFeed::Listener::Stop() {
-  std::lock_guard lock(mutex_);
+  std::unique_lock lock(mutex_);
   over_ = true;
   waiting_.clear();
+  idle_.wait(lock, [this] {
+    return !calling_ || caller_ == std::this_thread::get_id();
+  });
 }
 
 TabFeed::TabFeed(std::string tab)
@@ -112,11 +117,16 @@ SubscriberId TabFeed::Listen(SoundTaker take) {
 }
 
 void TabFeed::StopListening(SubscriberId listener) {
-  std::lock_guard lock(mutex_);
-  const auto found = listeners_.find(listener);
-  if (found != listeners_.end()) {
-    found->second->Stop();
-    listeners_.erase(found);
+  Listeners stopping;
+  {
+    std::lock_guard lock(mutex_);
+    if (auto found = listeners_.extract(listener)) {
+      stopping.insert(std::move(found));
+    }
+  }
+  // Without the lock, as the call that this waits for may use the feed.
+  for (const auto& [id, each] : stopping) {
+    each->Stop();
   }
 }
 

@@ -3,6 +3,7 @@
 #ifndef T1000_FEED_TAB_FEED_H_
 #define T1000_FEED_TAB_FEED_H_
 
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -77,8 +79,8 @@ class TabFeed final : public EngineViewStream {
   // |take| gets every piece of sound from now on, and null when the tab ends,
   // which may be at once. Its calls come one after the other, never inside one
   // another: what comes while one is going on follows it. Null is the last one.
-  // After StopListening(), one that is going on may still end, but none
-  // follows.
+  // StopListening() waits for the one that is going on, unless it is called
+  // from there, and none follows. So do not hold a lock that |take| needs.
   using SoundTaker = std::function<void(const std::shared_ptr<const Sound>&)>;
   SubscriberId Listen(SoundTaker take);
   void StopListening(SubscriberId listener);
@@ -113,10 +115,12 @@ class TabFeed final : public EngineViewStream {
    private:
     const SoundTaker take_;
     std::mutex mutex_;
+    std::condition_variable idle_;  // |calling_| has become false.
     // Guarded by |mutex_|.
     std::deque<std::shared_ptr<const Sound>> waiting_;
     bool calling_ = false;
-    bool over_ = false;  // Nothing more is taken in.
+    std::thread::id caller_;  // While |calling_|.
+    bool over_ = false;       // Nothing more is taken in.
   };
   using Listeners = std::map<SubscriberId, std::shared_ptr<Listener>>;
   using Waiter =

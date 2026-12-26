@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -167,6 +169,34 @@ TEST_F(TabFeedTest, NobodyWhoHasStoppedHearsOfTheEnd) {
     feed_.StopListening(listener);
   });
   feed_.End();
+}
+
+TEST_F(TabFeedTest, WhoStopsWaitsForTheCallThatIsGoingOn) {
+  const SoundInfo info{7, nullptr, 48000, 1, 1};
+  std::promise<void> begun;
+  std::promise<void> go_on;
+  std::atomic<bool> over{false};
+  const SubscriberId listener = feed_.Listen([&](const auto&) {
+    begun.set_value();
+    go_on.get_future().wait();
+    // It may use the feed meanwhile.
+    feed_.WhenPicture({}, [](const std::optional<FeedPicture>&) {});
+    over = true;
+  });
+  std::thread player(
+      [&] { feed_.OnSound(info, [](std::vector<float>&) { return true; }); });
+  begun.get_future().wait();
+  std::atomic<bool> stopped{false};
+  std::thread stopper([&] {
+    feed_.StopListening(listener);
+    EXPECT_TRUE(over);
+    stopped = true;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT_FALSE(stopped);
+  go_on.set_value();
+  stopper.join();
+  player.join();
 }
 
 TEST_F(TabFeedTest, TheEndIsTheLastCallAlsoWithManyThreads) {

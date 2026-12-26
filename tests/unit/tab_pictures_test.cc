@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -44,6 +45,7 @@ class TabPicturesTest : public SessionCommandTest {
           }
           told_ += " ";
           last_ = notice;
+          on_notice_();
         });
     follower->Start();
     Run();
@@ -94,6 +96,7 @@ class TabPicturesTest : public SessionCommandTest {
   uint64_t drawing_us_ = 0;  // It takes this long.
   std::string told_;
   PictureNotice last_;
+  std::function<void()> on_notice_ = [] {};
 };
 
 TEST_F(TabPicturesTest, TellsOnceAndGivesTheNewest) {
@@ -112,6 +115,19 @@ TEST_F(TabPicturesTest, TellsOnceAndGivesTheNewest) {
   EXPECT_FALSE(follower->Take());
   Show();
   EXPECT_EQ(Told(), "new ");
+}
+
+// The plugin may be faster than the thread that tells it.
+TEST_F(TabPicturesTest, HasNoPictureForWhoHearsOfABlindfold) {
+  const auto follower = Follow();
+  Show();
+  Told();
+  bool has_picture = true;
+  on_notice_ = [&] { has_picture = follower->Take().has_value(); };
+  Blindfold(true);
+  EXPECT_EQ(Told(), "hidden ");
+  EXPECT_FALSE(has_picture);
+  on_notice_ = [] {};
 }
 
 TEST_F(TabPicturesTest, ForgetsThoseThatHaveEnded) {

@@ -202,12 +202,13 @@ void PictureFollower::BlindfoldChanged(bool on) {
   if (!feed_) {
     return;
   }
-  Tell(on ? PictureNotice::Kind::kHidden : PictureNotice::Kind::kShown, Now(),
-       0, 0);
   if (on) {
+    // Before the notice: whoever hears it must not get a picture any more.
     newest_.reset();
     Take();
+    Tell(PictureNotice::Kind::kHidden, Now(), 0, 0);
   } else {
+    Tell(PictureNotice::Kind::kShown, Now(), 0, 0);
     source_->services_.manager->DrawAgain(tab_);
   }
 }
