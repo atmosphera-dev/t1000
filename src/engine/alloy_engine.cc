@@ -516,6 +516,13 @@ class AlloySession final : public EngineSession,
     return false;
   }
 
+  void CloseTools(EngineViewId id) override {
+    const auto found = views_.find(id);
+    if (found != views_.end() && found->second.tools) {
+      found->second.tools->Stop();
+    }
+  }
+
   // Alloy forgets a page each time one of its frames goes somewhere, and asks
   // for all of it again. Sometimes the page never answers. Alloy asks once more
   // when the view gets a size, even if that is the one it has.

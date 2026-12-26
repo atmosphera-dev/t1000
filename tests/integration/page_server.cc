@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <algorithm>
 
 #include <chrono>
 #include <cstdio>
@@ -320,7 +321,8 @@ void PageServer::Serve(int connection) {
       return;
     }
     const std::string response = Response(path, request);
-    const size_t at_once = path == "/half"   ? response.size() - kHalfPage / 2
+    const size_t held_back = std::min(response.size(), kHalfPage / 2);
+    const size_t at_once = path == "/half"   ? response.size() - held_back
                            : path == "/held" ? 0
                                              : response.size();
     SendAll(connection, response.substr(0, at_once));

@@ -104,6 +104,18 @@ TEST_F(AddressTest, ARedirectIsToldWithTheAnswer) {
 }
 
 // The engine leaves out a state for a newer one, which can come late.
+// What the browser tells can be about the request before.
+TEST_F(AddressTest, KeepsWhatIsAskedForUntilItsLoadIsOver) {
+  Go("http://a/");
+  Go("http://b/");
+  Tell("http://a/", true);
+  EXPECT_EQ(Listed(), "asked http://b/");
+  ++request_;  // The first one has been replaced.
+  Load("", {}, -105);
+  Tell("http://b/");
+  EXPECT_EQ(Listed(), "asked http://b/") << "it has failed";
+}
+
 TEST_F(AddressTest, AnAnswerWaitsForTheAddress) {
   Go("http://a/");
   Arrive("http://a/");
