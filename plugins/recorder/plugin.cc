@@ -197,10 +197,9 @@ class RecorderPlugin final : public plugin::Plugin {
   std::optional<int64_t> Tick();
 
   // Ends it and calls |done| on the worker's thread when all is written.
-  void End(Active active,
-           int64_t time_us,
-           std::function<void(const std::string& id)> done);
-  Json DescribeEnd(const std::string& id) const;
+  using EndDone =
+      std::function<void(const std::string& id, const Recording::Outcome&)>;
+  void End(Active active, int64_t time_us, EndDone done);
   // Answers from the files.
   Answer Look(std::string_view command, const Json& parameters) const;
   Answer LookAt(const HistoryReader& history,
@@ -581,37 +580,29 @@ void RecorderPlugin::StopRecording(uint64_t call, const std::string& session) {
     active = std::move(found->second);
     active_.erase(found);
   }
+  // Not from the files: what could not be written is not in them.
   End(std::move(active), NowUs(),
-      [this, call](const std::string& id) { Reply(call, DescribeEnd(id)); });
+      [this, call](const std::string& id, const Recording::Outcome& outcome) {
+        Reply(call, DescribeEnded(id, store_.folder() + "/" + id, outcome.index,
+                                  outcome.steps));
+      });
 }
 
-void RecorderPlugin::End(Active active,
-                         int64_t time_us,
-                         std::function<void(const std::string&)> done) {
+void RecorderPlugin::End(Active active, int64_t time_us, EndDone done) {
   for (const uint64_t follower : active.followers) {
     pictures_->Unfollow(follower);
   }
   for (const uint64_t listener : active.listeners) {
     sounds_->Unlisten(listener);
   }
-  // Destroying it waits until all is written.
   worker_->Post([recording = std::shared_ptr<Recording>(
                      active.recording->Finish(time_us)),
                  done = std::move(done)]() mutable {
-    const std::string id = recording->id();
-    recording.reset();
+    const Recording::Outcome outcome = recording->WaitForEnd();
     if (done) {
-      done(id);
+      done(recording->id(), outcome);
     }
   });
-}
-
-Json RecorderPlugin::DescribeEnd(const std::string& id) const {
-  const auto history = store_.Read(id);
-  const RecordingIndex index = history ? history->index() : RecordingIndex();
-  return DescribeEnded(
-      id, store_.folder() + "/" + id, index,
-      history ? history->Summarize()["counts"]["steps"].get<uint64_t>() : 0);
 }
 
 std::optional<int64_t> RecorderPlugin::Tick() {
