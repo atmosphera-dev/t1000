@@ -16,6 +16,7 @@
 #include "devtools/dialogs.h"
 #include "devtools/emulation.h"
 #include "devtools/listening.h"
+#include "devtools/login.h"
 #include "devtools/network.h"
 #include "page/bounds.h"
 #include "page/refs.h"
@@ -171,6 +172,9 @@ struct Tab {
   std::shared_ptr<ElementReader> elements;  // The same.
   DialogReader dialogs;
   std::optional<TabEmulation> emulation;
+  uint64_t emulation_number = 0;  // Grows with every change of it.
+  std::string login_url;          // Of a page that wants a login. Else "".
+  std::shared_ptr<LoginAttempt> login;  // While one is tried.
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
@@ -217,6 +221,7 @@ struct Session {
   std::optional<TaskQueue::TaskId> close_timer;
   std::vector<CloseDone> closers;
   BlindfoldTimes blindfolds;
+  bool has_login_of_person = false;
 };
 
 EngineSessionOptions ForEngine(const SessionOptions& options) {
@@ -602,6 +607,74 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  void AnswerLogin(
+      const std::string& handle,
+      const std::string& caller,
+      const Credentials& credentials,
+      MayGoAgain may_go_again,
+      const std::function<void(const AnswerLoginResult&)>& done) override {
+    using Error = AnswerLoginResult::Error;
+    AnswerLoginResult result;
+    const auto [session, tab] =
+        FindOpenTab(handle, [done](const NavigationResult& navigation) {
+          AnswerLoginResult closed;
+          closed.navigation = navigation;
+          done(closed);
+        });
+    if (!tab) {
+      return;
+    }
+    if (tab->login_url.empty() || tab->login) {
+      result.error = Error::kNoLogin;
+      return Report(done, result);
+    }
+    const std::string url = tab->login_url;
+    result.origin = OriginOf(url);
+    if (IsInputOfPerson(caller)) {
+      session->has_login_of_person = true;
+    }
+    const auto attempt = tab->login =
+        std::make_shared<LoginAttempt>(tab->tools, result.origin, credentials);
+    const NavigationDone loaded = [this, self = shared_from_this(), handle,
+                                   attempt, done,
+                                   result](const NavigationResult& navigation) {
+      attempt->Finish();
+      if (Tab* const same = FindTab(handle).second;
+          same && same->login == attempt) {
+        same->login = nullptr;
+      }
+      Report(done, DescribeAttempt(*attempt, navigation, result));
+    };
+    attempt->Start([this, self = shared_from_this(), handle, url, loaded,
+                    may_go_again = std::move(may_go_again)](bool) {
+      // If this does not work, the load fails like the one before.
+      GoToUrl(handle, url, loaded, may_go_again);
+    });
+  }
+
+  static AnswerLoginResult DescribeAttempt(const LoginAttempt& attempt,
+                                           const NavigationResult& navigation,
+                                           AnswerLoginResult result) {
+    using Error = AnswerLoginResult::Error;
+    result.navigation = navigation;
+    switch (attempt.state()) {
+      case LoginAttempt::State::kWrong:
+        result.error = Error::kWrong;
+        break;
+      case LoginAttempt::State::kElsewhere:
+        result.error = Error::kElsewhere;
+        result.origin = attempt.elsewhere();
+        break;
+      case LoginAttempt::State::kNotAsked:
+      case LoginAttempt::State::kAnswered:
+        if (navigation.status == kNavigationNeedsLogin) {
+          result.error = Error::kRefused;
+        }
+        break;
+    }
+    return result;
+  }
+
   void Emulate(const std::string& handle,
                const std::string& caller,
                const Emulation& wanted,
@@ -615,29 +688,31 @@ class SessionManager::State final : public SessionActions,
       return Report(
           done, EmulateResult{std::nullopt, EmulationProblem::kBadLanguage});
     }
+    // At once, so that it also ends if its caller leaves meanwhile.
+    const std::optional<TabEmulation> before = tab->emulation;
+    const uint64_t number = ++tab->emulation_number;
+    tab->emulation.reset();
+    if (wanted != Emulation()) {
+      tab->emulation = TabEmulation{wanted, caller};
+    }
     t1000::Emulate(
         tab->tools, wanted,
-        [this, self = shared_from_this(), handle, caller, wanted,
+        [this, self = shared_from_this(), handle, before, number,
          done](EmulationProblem problem) {
           Tab* const same = FindTab(handle).second;
           if (!same) {
             return Report(done, EmulateResult{PageError::kClosed, problem});
           }
-          if (problem != EmulationProblem::kNone) {
-            // A part of it is in force.
-            t1000::Emulate(
-                same->tools,
-                same->emulation ? same->emulation->what : Emulation(),
-                [this, self, done, problem](EmulationProblem) {
-                  Report(done, EmulateResult{std::nullopt, problem});
-                });
-            return;
+          if (problem == EmulationProblem::kNone ||
+              same->emulation_number != number) {
+            return Report(done, EmulateResult{std::nullopt, problem});
           }
-          same->emulation.reset();
-          if (wanted != Emulation()) {
-            same->emulation = TabEmulation{wanted, caller};
-          }
-          Report(done, EmulateResult{});
+          // A part of it is in force.
+          same->emulation = before;
+          t1000::Emulate(same->tools, before ? before->what : Emulation(),
+                         [this, self, done, problem](EmulationProblem) {
+                           Report(done, EmulateResult{std::nullopt, problem});
+                         });
         });
   }
 
@@ -646,6 +721,7 @@ class SessionManager::State final : public SessionActions,
       for (auto& [view, tab] : session.tabs) {
         if (tab.emulation && tab.emulation->by == caller) {
           tab.emulation.reset();
+          ++tab.emulation_number;
           t1000::Emulate(tab.tools, Emulation(), [](EmulationProblem) {});
         }
       }
@@ -748,6 +824,7 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       session->blindfolds.End(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
+        tab.login_url.clear();  // Nobody may learn where that was.
         BeginAftermath(*session, tab);
       }
     }
@@ -2038,6 +2115,10 @@ class SessionManager::State final : public SessionActions,
       wakes_readers = document != 0;
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
+      const bool needs_login = status == kNavigationNeedsLogin;
+      tab.login_url = !needs_login            ? ""
+                      : tab.asked_url.empty() ? tab.url
+                                              : tab.asked_url;
     }
     const bool is_latest =
         request >= tab.latest_request || tab.requests.empty();
@@ -2226,6 +2307,9 @@ class SessionManager::State final : public SessionActions,
           TellOfDialog(now, same, *dialog);
         }
         same.elements->OnEvent(method, parameters);
+        if (same.login) {
+          same.login->OnEvent(method, parameters);
+        }
         if (same.listening) {
           same.listening->OnEvent(method, parameters);
         }
@@ -2298,6 +2382,12 @@ class SessionManager::State final : public SessionActions,
       return !same || same->blindfolds.Overlap(from_ms, to_ms);
     };
     surroundings.now_ms = [] { return SystemTimeMs(); };
+    surroundings.has_login_of_person = [this, weak = weak_from_this(),
+                                        name = session.handle] {
+      const auto state = weak.lock();
+      const Session* const same = state ? FindSession(name) : nullptr;
+      return !same || same->has_login_of_person;
+    };
     tab.network = std::make_shared<NetworkLog>(std::move(surroundings));
     tab.listening = std::make_shared<PageListening>(
         [console = tab.console](const std::string& main_frame) {

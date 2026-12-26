@@ -88,6 +88,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `tab_emulate` | Lets a tab pretend a dark theme, a slow network, another language and more |
 | `tab_goto` | Goes to a URL |
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
+| `login_answer` | A user name and a password for a server that wants them |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
@@ -156,6 +157,13 @@ the pages it has opened: load it again first, with `tab_reload`. But a script th
 left in a page **before** the blindfold goes on running and can see what a person types
 there. So before you ask a person for something private, open the page in a new tab in
 which no scripts were run.
+
+## Pages that want a login first
+
+Some servers want a user name and a password before they show anything, without a form.
+`tab_goto` then ends with `login-needed`. `login_answer` gives them and loads the page
+again. If they belong to a person, ask with `help_ask`: the person's password is not
+told to agents, neither in events nor in the headers that `network_read` shows.
 
 ## Dialogs of a page
 

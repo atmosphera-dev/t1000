@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "commands/json.h"
 #include "session/caller.h"
@@ -102,6 +103,9 @@ struct CommandDefinition {
   CommandHandler handler;
   Audience audience = Audience::kAgent;
   PageUse page_use = PageUse::kNone;
+  // Parameters that nobody but the handler gets to see: in events about a call
+  // there is "..." instead.
+  std::vector<std::string> secrets = {};
 };
 
 }  // namespace t1000

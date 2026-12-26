@@ -70,13 +70,14 @@ class NetworkLogTest : public testing::Test {
   bool tells_private_ = false;
   double blindfold_from_ = 0;  // 0: there was none.
   double blindfold_to_ = 0;
+  bool has_login_ = false;
   NetworkLog log_{{[this] { return tells_private_; },
                    [this](double from, double to) {
                      return blindfold_from_ > 0 &&
                             (from <= 0 ||
                              (to > blindfold_from_ && from < blindfold_to_));
                    },
-                   [this] { return now_ms_; }}};
+                   [this] { return now_ms_; }, [this] { return has_login_; }}};
 };
 
 TEST_F(NetworkLogTest, FollowsARequest) {
@@ -330,6 +331,15 @@ TEST_F(NetworkLogTest, HidesTheValuesOfLoginsAfterABlindfold) {
   EXPECT_EQ(request.sent.at("x-one"), "1");
   EXPECT_EQ(request.received.at("set-cookie"), "sid=...\nb=...");
   EXPECT_EQ(log_.Find("r1", true)->sent.at("authorization"), "Bearer hunter2");
+}
+
+TEST_F(NetworkLogTest, HidesTheLoginOfAPerson) {
+  Send("a", "Fetch",
+       {{"request", {{"headers", {{"Authorization", "Basic aHVudGVyMg=="}}}}}});
+  EXPECT_EQ(log_.Find("r1", false)->sent.at("authorization"),
+            "Basic aHVudGVyMg==");
+  has_login_ = true;
+  EXPECT_EQ(log_.Find("r1", false)->sent.at("authorization"), "...");
 }
 
 TEST_F(NetworkLogTest, KeepsTheNewest) {

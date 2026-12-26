@@ -82,6 +82,7 @@ add_library(t1000_core STATIC
   src/devtools/emulation.cc
   src/devtools/inbox.cc
   src/devtools/listening.cc
+  src/devtools/login.cc
   src/devtools/network.cc
   src/devtools/remote_value.cc
   src/devtools/script.cc

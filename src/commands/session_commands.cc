@@ -477,6 +477,82 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
   std::abort();
 }
 
+CommandResult DescribeLoginProblem(const AnswerLoginResult& result) {
+  switch (*result.error) {
+    case AnswerLoginResult::Error::kNoLogin:
+      return Failed("no-login",
+                    "This tab does not wait for a login. That is only so right "
+                    "after a page has ended with login-needed. A form on a "
+                    "page is filled in with page.act.");
+    case AnswerLoginResult::Error::kWrong:
+      return Failed("wrong-login",
+                    result.origin +
+                        " does not take this user name and password. Check "
+                        "them and try again.",
+                    {{"origin", result.origin}});
+    case AnswerLoginResult::Error::kElsewhere:
+      return Failed("login-elsewhere",
+                    "The login is not for this address but for " +
+                        result.origin +
+                        ", where it leads. That server got nothing. If it is "
+                        "the right one, go there first with tab.goto.",
+                    {{"origin", result.origin}});
+    case AnswerLoginResult::Error::kRefused:
+      return Failed("refused",
+                    "The browser could not log in. Load the page again with "
+                    "tab.goto.");
+  }
+  std::abort();
+}
+
+CommandDefinition AnswerLoginCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "login.answer";
+  command.description =
+      "Gives a server the user name and the password that it wants before it "
+      "shows a page, and loads the page again. For a tab whose page has ended "
+      "with login-needed. The browser remembers them until the session ends.";
+  command.schema =
+      ObjectSchema({{"tab", TabProperty()},
+                    {"user", TextProperty("The user name.")},
+                    {"password", TextProperty("The password. It is not shown "
+                                              "to anybody and not recorded.")},
+                    {"read", ReadProperty()}},
+                   {"tab", "user", "password"});
+  command.page_use = PageUse::kAct;
+  command.secrets = {"password"};
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    const PageLoad load = LoadFor(services, call, reply);
+    const uint64_t period = services.sharing->Period(call.session);
+    const Json& given = call.parameters;
+    const std::string tab = given["tab"];
+    const Caller by = call.caller;
+    Act(services, call, reply,
+        [load, reply, tab, by, period, services, session = call.session,
+         credentials = Credentials{given["user"], given["password"]}](
+            SessionActions& actions) {
+          actions.AnswerLogin(
+              tab, InputCaller(by), credentials, load.may_go_again,
+              [=](const AnswerLoginResult& result) {
+                if (result.error) {
+                  return reply(DescribeLoginProblem(result));
+                }
+                if (by.kind == CallerKind::kPerson) {
+                  services.sharing->Note(session, period,
+                                         {"input.login",
+                                          tab,
+                                          {{"by", by.label},
+                                           {"by_kind", "person"},
+                                           {"origin", result.origin}}});
+                }
+                load.done(result.navigation);
+              });
+        });
+  };
+  return command;
+}
+
 }  // namespace
 
 CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
@@ -512,6 +588,14 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
       return Succeeded(
           {{"status", navigation.status}, {"title", navigation.title}});
     case NavigationOutcome::kNetworkError:
+      if (navigation.status == kNavigationNeedsLogin) {
+        return Failed("login-needed",
+                      "This server wants a user name and a password before it "
+                      "shows the page. Give them with login.answer. If they "
+                      "belong to a person, let that person do it: ask with "
+                      "help.ask.",
+                      {{"status", navigation.status}});
+      }
       return Failed("network-error",
                     "The page did not load (Chromium network error " +
                         std::to_string(navigation.status) +
@@ -653,8 +737,9 @@ void RegisterSessionCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
        {OpenSessionCommand, ListSessionsCommand, ProtectionCommand,
-        CloseSessionCommand, OpenTabCommand, CloseTabCommand, GoToUrlCommand,
-        GoBackCommand, GoForwardCommand, ReloadCommand, StopCommand}) {
+        CloseSessionCommand, OpenTabCommand, CloseTabCommand,
+        AnswerLoginCommand, GoToUrlCommand, GoBackCommand, GoForwardCommand,
+        ReloadCommand, StopCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }

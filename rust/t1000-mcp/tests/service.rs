@@ -11,7 +11,7 @@ use support::{
     Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
 };
 
-const TOOLS: [&str; 41] = [
+const TOOLS: [&str; 42] = [
     "blindfold_off",
     "blindfold_on",
     "clipboard_read",
@@ -27,6 +27,7 @@ const TOOLS: [&str; 41] = [
     "help_ask",
     "help_status",
     "help_withdraw",
+    "login_answer",
     "network_list",
     "network_read",
     "page_act",

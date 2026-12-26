@@ -189,6 +189,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
+| `login.answer` | `tab`, `user`, `password`, `read`? | As `tab.goto`. For a tab whose page has ended with `login-needed`. The password is `"..."` in events |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.emulate` | `tab`, `color_scheme`? (`light` or `dark`), `reduced_motion`?, `touch`?, `network`? (`slow` or `offline`), `language`? | `emulates`: what the tab pretends from now on. Replaces what was there before; with only `tab` it ends. It also ends when the client leaves that has asked for it |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
@@ -314,6 +315,7 @@ connection gets no events.
 | `dialog.answered` | `session`, `tab`, `kind` (`alert`, `confirm`, `prompt`, or `leave` for a page that asks whether to leave it), `text`, and `answer`: what the browser said, `ok` or `cancel`, or `leave` or `stay`. For now nobody else can answer. After 50 dialogs, a page's are no longer told; the last one says so in `more` |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
+| `input.login` | `session`, `tab`, `by`, `by_kind`, `origin`: a person has logged in there with `login.answer`. Without the user name and the password |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
@@ -601,8 +603,9 @@ Commands have more codes. Those of the commands above:
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `set-by-person`, `only-agents`, `only-people` |
-| `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
+| `tab.goto` | `network-error` (`details.status` is Chromium's number), `login-needed`, `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
 | `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
+| `login.answer` | As `tab.goto`, and `no-login`, `wrong-login`, `login-elsewhere` (`details.origin`), `refused` |
 | `tab.stop` | `no-answer` |
 
 ## The end

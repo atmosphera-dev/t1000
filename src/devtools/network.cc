@@ -239,7 +239,8 @@ bool NetworkLog::IsPrivate(const Entry& entry) const {
 NetworkRequest NetworkLog::Show(const Entry& entry, bool has_private) const {
   NetworkRequest request = entry.request;
   request.number = has_private ? entry.order : entry.public_order;
-  if (!has_private && surroundings_.had_blindfold(0, 0)) {
+  if (!has_private && (surroundings_.had_blindfold(0, 0) ||
+                       surroundings_.has_login_of_person())) {
     request.sent = WithoutSecrets(std::move(request.sent));
     request.received = WithoutSecrets(std::move(request.received));
   }

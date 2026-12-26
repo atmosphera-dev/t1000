@@ -79,6 +79,14 @@ class SessionActions {
       const std::string& caller,
       const Emulation& wanted,
       const std::function<void(const EmulateResult&)>& done) = 0;
+  // Loads the page again that has failed because its server wants a login, and
+  // answers with this one.
+  virtual void AnswerLogin(
+      const std::string& tab,
+      const std::string& caller,
+      const Credentials& credentials,
+      MayGoAgain may_go_again,
+      const std::function<void(const AnswerLoginResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.
   virtual void AgentActs(const std::string& tab) = 0;

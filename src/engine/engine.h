@@ -34,6 +34,8 @@ inline constexpr std::string_view kEngineStateFailed = "FAILED";
 
 // Navigation results that are not a network error or an HTTP status.
 inline constexpr int kNavigationAborted = -3;
+// Chromium's error for a page whose server wants a login.
+inline constexpr int kNavigationNeedsLogin = -338;
 inline constexpr int kNavigationCrashed = -10000;
 
 // The outcome of input that the engine has taken, see OnInputDone().

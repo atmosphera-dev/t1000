@@ -14,6 +14,7 @@
 #include "devtools/console.h"
 #include "devtools/element_reader.h"
 #include "devtools/emulation.h"
+#include "devtools/login.h"
 #include "devtools/network.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
@@ -301,6 +302,21 @@ struct ReadElementResult {
   std::optional<PageError> page_error;
   std::optional<Error> error;
   ElementDetails element;  // Without an error.
+};
+
+// A server that asks for a user name and a password by HTTP.
+
+struct AnswerLoginResult {
+  enum class Error {
+    kNoLogin,    // The tab's last load has not ended because of one.
+    kWrong,      // The server does not take it.
+    kElsewhere,  // Another server asks, see |origin|. It got nothing.
+    kRefused,    // By the browser.
+  };
+  std::optional<Error> error;
+  std::string origin;
+  // Of loading the page again. Without an error, or if the tab is not open.
+  NavigationResult navigation;
 };
 
 // What a page says in its console.

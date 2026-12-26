@@ -256,6 +256,18 @@ std::string PageServer::Response(const std::string& path,
   } else if (path.starts_with("/moved/")) {
     status = "302 Found";
     headers = "Location: " + path.substr(6) + "\r\n";
+  } else if (path == "/to-login") {
+    status = "302 Found";
+    headers = "Location: " + Url("/login/a") + "\r\n";
+  } else if (path.starts_with("/login/")) {
+    // "ann:hunter2" in base64.
+    if (request.find("Basic YW5uOmh1bnRlcjI=") != std::string::npos) {
+      body = Page("welcome");
+    } else {
+      status = "401 Unauthorized";
+      headers = "WWW-Authenticate: Basic realm=\"Shop\"\r\n";
+      body = Page("closed");
+    }
   } else if (path == "/set-cookie") {
     headers = "Set-Cookie: test=yes; Path=/\r\n";
     body = Page("set");

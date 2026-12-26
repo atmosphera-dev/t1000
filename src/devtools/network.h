@@ -77,6 +77,9 @@ class NetworkLog {
     // milliseconds since 1970. 0 for the first: at any time at all.
     std::function<bool(double from_ms, double to_ms)> had_blindfold;
     std::function<double()> now_ms;
+    // Whether a person has logged in by HTTP. Then the header has what they
+    // typed.
+    std::function<bool()> has_login_of_person;
   };
   explicit NetworkLog(Surroundings surroundings);
 

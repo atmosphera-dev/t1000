@@ -296,6 +296,24 @@ TEST_F(EmulateCommandTest, KeepsWhatThereWasIfSomethingIsWrong) {
   EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
 }
 
+TEST_F(EmulateCommandTest, EndsAlsoIfItsAgentLeavesMeanwhile) {
+  Ask("tab.emulate", {{"tab", tab_}, {"touch", true}});
+  LetGoOf(services, kAgent);
+  AnswerAll();
+  EXPECT_TRUE(Listed().is_null());
+  const Json last = LatestCommand();
+  EXPECT_EQ(last["method"], "Network.emulateNetworkConditions");
+  size_t on = 0;
+  size_t off = 0;
+  const auto& commands = page().tools_commands.at(1);
+  for (size_t i = 0; i < commands.size(); ++i) {
+    if (commands[i].find("setTouchEmulationEnabled") != std::string::npos) {
+      (commands[i].find("true") != std::string::npos ? on : off) = i;
+    }
+  }
+  EXPECT_GT(off, on) << "the last word is that there is none";
+}
+
 TEST_F(EmulateCommandTest, EndsWithItsAgentAndSurvivesNewTools) {
   Emulate({{"touch", true}});
   const auto times = [this] {
@@ -313,6 +331,36 @@ TEST_F(EmulateCommandTest, EndsWithItsAgentAndSurvivesNewTools) {
   EXPECT_FALSE(Listed().is_null());
   LetGoOf(services, kAgent);
   EXPECT_TRUE(Listed().is_null());
+}
+
+// It would be in events for everybody, and in recordings.
+TEST_F(TestingCommandsTest, TellsNobodyAPassword) {
+  Engine().OnNavigationComplete(1, 0, ++document_, kNavigationNeedsLogin);
+  SessionCommandTest::Run();
+  emitted_.clear();
+  people_heard_.clear();
+  const CallAnswer answer =
+      CallAs(kPerson, "login.answer",
+             {{"tab", tab_}, {"user", "ann"}, {"password", "hunter2"}});
+  EXPECT_EQ(LatestMethod(), "Fetch.enable");
+  Answer(Json::object());
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(answer.code(), "");
+  bool heard = false;
+  for (const auto* const events : {&emitted_, &people_heard_}) {
+    for (const auto& event : *events) {
+      const std::string text = ToText(event.data);
+      EXPECT_EQ(text.find("hunter2"), std::string::npos) << text;
+      heard |= text.find("login.answer") != std::string::npos;
+    }
+  }
+  EXPECT_TRUE(heard);
+  const Json journal =
+      Ask("events.read", {{"session", session_}, {"after", 0}}).value();
+  EXPECT_NE(ToText(journal).find("input.login"), std::string::npos) << journal;
+  EXPECT_EQ(ToText(journal).find("hunter2"), std::string::npos) << journal;
 }
 
 TEST_F(TestingCommandsTest, ReadsAnElement) {
