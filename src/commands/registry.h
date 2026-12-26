@@ -37,10 +37,12 @@ struct RegisterError {
 // work until the core thread stops; those made later complete nothing.
 //
 // Every call emits "call.started" {call, plugin, caller: {label, kind},
-// command, parameters} and "call.finished" {call, result or error,
-// duration_ms}, also a call that is refused. Where the guard of the call does
-// not let them know, both have "hidden": true instead of the parameters and of
-// the result or error, except for people, who hear all of it.
+// command, session if it names one, page_use if there is such a command,
+// parameters} and "call.finished"
+// {call, result or error, duration_ms}, also a call that is refused. Where the
+// guard of the call does not let them know, both have "hidden": true instead of
+// the parameters and of the result or error, except for people, who hear all of
+// it.
 class CommandRegistry {
  public:
   // Without a |guard| all calls may do everything.

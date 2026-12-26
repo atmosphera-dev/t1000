@@ -5,7 +5,7 @@ use std::fmt;
 
 use t1000_plugin_sys as sys;
 
-use crate::caller::{Audience, Caller};
+use crate::caller::{Audience, Caller, PageUse};
 use crate::glue::contain;
 use crate::text::{borrow, view};
 
@@ -104,6 +104,16 @@ impl Host {
         host_call!(self, log, sys::T1000_LOG_INFO, borrow(message));
     }
 
+    /// The table of an additional part, or null.
+    pub(crate) fn get_api(&self, id: &str) -> *const c_void {
+        host_call!(self, get_api, borrow(id))
+    }
+
+    /// For the functions of an additional part.
+    pub(crate) fn handle(&self) -> *mut sys::t1000_host {
+        self.host
+    }
+
     /// Asks for all events whose name starts with `prefix`, `""` for all.
     pub fn subscribe(&self, prefix: &str) -> Result<(), HostError> {
         HostError::check(host_call!(self, subscribe, borrow(prefix)))
@@ -118,6 +128,7 @@ impl Host {
         description: &str,
         schema: &str,
         audience: Audience,
+        page_use: PageUse,
     ) -> Result<(), HostError> {
         HostError::check(host_call!(
             self,
@@ -125,7 +136,8 @@ impl Host {
             borrow(name),
             borrow(description),
             borrow(schema),
-            audience.code()
+            audience.code(),
+            page_use.code()
         ))
     }
 

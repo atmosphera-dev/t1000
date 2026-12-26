@@ -5,9 +5,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <memory>
+#include <vector>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -41,13 +41,21 @@ std::string HashParts(
   return text;
 }
 
-const uint8_t* RowOf(const Picture& picture, int y) {
-  return picture.pixels.get() + static_cast<ptrdiff_t>(y) * picture.stride;
+// |row| of |picture| as it is seen.
+void CopyRow(const Picture& picture, int row, std::vector<uint8_t>& to) {
+  Picture one = picture;
+  one.pixels = {
+      picture.pixels,
+      picture.pixels.get() + static_cast<ptrdiff_t>(row) * picture.stride};
+  one.height = 1;
+  to.resize(static_cast<size_t>(picture.width) * 4);
+  CopyPixels(one, to.data(), picture.width * 4);
 }
 
 void CopyColors(const Picture& picture, AVFrame& frame) {
+  std::vector<uint8_t> from;
   for (int y = 0; y < picture.height; ++y) {
-    const uint8_t* const from = RowOf(picture, y);
+    CopyRow(picture, y, from);
     uint8_t* const to =
         frame.data[0] + static_cast<ptrdiff_t>(y) * frame.linesize[0];
     for (int x = 0; x < picture.width; ++x) {
@@ -98,13 +106,10 @@ std::string HashPixels(const Picture& picture) {
   return HashParts([&picture](const auto& add) {
     add(std::to_string(picture.width) + "x" + std::to_string(picture.height) +
         ":");
-    std::string row(static_cast<size_t>(picture.width) * 4, '\0');
+    std::vector<uint8_t> row;
     for (int y = 0; y < picture.height; ++y) {
-      std::memcpy(row.data(), RowOf(picture, y), row.size());
-      for (size_t unused = 3; unused < row.size(); unused += 4) {
-        row[unused] = 0;
-      }
-      add(row);
+      CopyRow(picture, y, row);
+      add({reinterpret_cast<const char*>(row.data()), row.size()});
     }
   });
 }

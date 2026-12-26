@@ -125,6 +125,7 @@ TEST_F(RegistryTest, EmitsTheStartAndTheEndOfEveryCall) {
                   {"plugin", "me"},
                   {"caller", {{"label", "me"}, {"kind", "agent"}}},
                   {"command", "a.b"},
+                  {"page_use", "none"},
                   {"parameters", {{"number", 7}}}}));
   replies_[0](Value({{"x", 1}}));
   Run();

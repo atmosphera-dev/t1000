@@ -38,6 +38,13 @@ class SessionActions {
       const std::string& caller,
       const TabInput& input,
       const std::function<void(const InputResult&)>& done) = 0;
+  // The same, but asks |check| before each step gets to the page.
+  virtual void SendInputIf(
+      const InputCheck& check,
+      const std::string& tab,
+      const std::string& caller,
+      const TabInput& input,
+      const std::function<void(const InputResult&)>& done) = 0;
   virtual void ActOnElement(
       const std::string& tab,
       const std::string& caller,
@@ -114,6 +121,9 @@ class SessionManager {
   // clipboard if that was copied under it. On the core thread only, and done
   // when it returns.
   void EmptyPrivateClipboard(const std::string& session);
+  // On the core thread, right when it ends. What its tabs tell from now on
+  // counts as from under it until it is certain that it is not.
+  void BlindfoldEnded(const std::string& session);
 
   // The page as text, with references to its elements. Waits a moment for a
   // page that has just loaded or changed its size, or that nobody asked for,
@@ -157,6 +167,8 @@ class SessionManager {
   // For those who need PictureInfo::clock, see EngineSession::StartClock().
   // Does nothing if there is no such open tab, like the next one.
   void StartClock(const std::string& tab);
+  // For those who listen to the feed, see EngineSession::StartSound().
+  void StartSound(const std::string& tab);
   // Makes a new picture of the page, also if nothing has changed.
   void DrawAgain(const std::string& tab);
 

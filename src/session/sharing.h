@@ -88,6 +88,11 @@ class Sharing {
   std::optional<SharingError> TurnBlindfoldOff(const Caller& caller,
                                                const std::string& session);
 
+  // |observer| is told at once when a blindfold starts or ends, but not when
+  // its session does. It must not call this object, except to ask.
+  void ObserveBlindfolds(
+      std::function<void(const std::string& session, bool on)> observer);
+
   // Help. An agent asks, one person takes it and gives the session back, which
   // also ends any blindfold. An agent can withdraw the request at any time.
   std::optional<SharingError> AskForHelp(const Caller& caller,
@@ -160,6 +165,7 @@ class Sharing {
   void LiftBlindfold(const std::string& handle,
                      Session& session,
                      const Caller& caller);
+  void TellOfBlindfold(const std::string& handle, bool on) const;
   void EndHelp(const std::string& handle,
                Session& session,
                HelpState state,
@@ -167,6 +173,7 @@ class Sharing {
 
   const std::shared_ptr<SessionJournals> journals_;
   std::function<void(const std::string&, const JournalEvent&)> hidden_;
+  std::vector<std::function<void(const std::string&, bool)>> blindfolds_;
   std::function<void(const std::string&)> lifted_;
   std::function<void(const std::string&, bool)> helping_;
   uint64_t changes_ = 0;

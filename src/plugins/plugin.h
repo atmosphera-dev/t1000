@@ -3,6 +3,7 @@
 #ifndef T1000_PLUGINS_PLUGIN_H_
 #define T1000_PLUGINS_PLUGIN_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,7 +19,11 @@
 #include "commands/event_bus.h"
 #include "commands/registry.h"
 #include "plugins/delivery_queue.h"
+#include "plugins/tab_pictures.h"
+#include "plugins/tab_sound.h"
+#include "t1000/pictures.h"
 #include "t1000/plugin.h"
+#include "t1000/sound.h"
 
 namespace t1000 {
 
@@ -42,6 +47,9 @@ std::optional<Caller> ReadCaller(const t1000_caller& caller,
 // Nothing if it is not one of T1000_FOR_*.
 std::optional<Audience> ReadAudience(int32_t audience);
 
+// Nothing if it is not one of T1000_PAGE_*.
+std::optional<PageUse> ReadPageUse(int32_t page_use);
+
 // One line of the log: "[ID] message", with the level if it is not information.
 std::string LogLine(const std::string& id,
                     int32_t level,
@@ -56,7 +64,8 @@ class Plugin {
   Plugin(const t1000_entry& entry,
          std::string config,
          std::shared_ptr<CommandRegistry> registry,
-         LogSink log);
+         LogSink log,
+         std::shared_ptr<PictureSource> pictures = nullptr);
   Plugin(const Plugin&) = delete;
   Plugin& operator=(const Plugin&) = delete;
 
@@ -87,7 +96,8 @@ class Plugin {
   t1000_status RegisterCommand(std::string_view name,
                                std::string_view description,
                                std::string_view schema,
-                               int32_t audience);
+                               int32_t audience,
+                               int32_t page_use);
   t1000_status Call(std::string_view command,
                     std::string_view parameters,
                     const t1000_caller* caller,
@@ -96,6 +106,18 @@ class Plugin {
                     uint64_t* number);
   t1000_status Cancel(uint64_t number);
   t1000_status Reply(uint64_t call, int32_t outcome, std::string_view json);
+  const void* GetApi(std::string_view id) const;
+  t1000_status Follow(std::string_view tab,
+                      t1000_on_picture on_notice,
+                      void* user_data,
+                      uint64_t* follower);
+  void Unfollow(uint64_t follower);
+  const t1000_picture* TakePicture(uint64_t follower);
+  t1000_status Listen(std::string_view tab,
+                      t1000_on_sound on_sound,
+                      void* user_data,
+                      uint64_t* listener);
+  void Unlisten(uint64_t listener);
 
  private:
   enum class State { kStarting, kRunning, kStopping, kStopped };
@@ -104,6 +126,7 @@ class Plugin {
   std::optional<std::string> CreateAndStart();
   std::string TakeError(const char* function, t1000_status status);
   void DeliverAll();
+  void DeliverText(const EventText& event);
   void StopPlugin();
 
   // On the core thread, by the registry.
@@ -111,11 +134,23 @@ class Plugin {
 
   t1000_status Refuse(const std::string& function, const std::string& reason);
   void SetState(State state);
+  // On the core thread.
+  void DeliverNotice(uint64_t follower,
+                     t1000_on_picture on_notice,
+                     void* user_data,
+                     const PictureNotice& notice);
+  // The same. |waiting| counts the pieces that the plugin has not got yet.
+  void DeliverSound(uint64_t listener,
+                    t1000_on_sound on_sound,
+                    void* user_data,
+                    const std::shared_ptr<std::atomic<size_t>>& waiting,
+                    const TimedSound& sound);
 
   const t1000_entry& entry_;
   const std::string id_;
   const std::string config_;
   const LogSink log_;
+  const bool has_pictures_;
   DeliveryQueue queue_{kMaxWaitingEvents};
   std::thread thread_;
   // Set by create(), before anything else can use them.
@@ -125,10 +160,16 @@ class Plugin {
   std::mutex mutex_;
   // Everything below is guarded by |mutex_|.
   State state_ = State::kStarting;
-  std::shared_ptr<CommandRegistry> registry_;  // Null once stopped.
+  // These are null once stopped, and the second one if there are none.
+  std::shared_ptr<CommandRegistry> registry_;
+  std::shared_ptr<PictureSource> pictures_;
   std::string error_;
   std::vector<std::string> prefixes_;
   std::map<uint64_t, CommandDone> unanswered_;
+  uint64_t last_follower_ = 0;  // Or listener.
+  // Until their end has been told.
+  std::map<uint64_t, std::shared_ptr<PictureFollower>> followers_;
+  std::map<uint64_t, std::shared_ptr<SoundListener>> listeners_;
 };
 
 }  // namespace t1000

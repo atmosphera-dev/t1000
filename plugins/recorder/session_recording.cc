@@ -1,0 +1,284 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "session_recording.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace t1000::recorder {
+namespace {
+
+// A page that has drawn something has settled after this long without another
+// picture.
+constexpr int64_t kQuietUs = 300'000;
+// One that never stops moving, or draws nothing, is taken as it is after this
+// long.
+constexpr int64_t kLimitUs = 2'000'000;
+
+std::string TextOf(const Json& object, const char* key) {
+  if (object.is_object()) {
+    const auto member = object.find(key);
+    if (member != object.end() && member->is_string()) {
+      return *member;
+    }
+  }
+  return "";
+}
+
+}  // namespace
+
+SessionRecording::SessionRecording(
+    std::unique_ptr<Recording> recording,
+    std::function<void(const std::string&)> follow)
+    : recording_(std::move(recording)),
+      follow_(std::move(follow)),
+      last_video_us_(recording_->index().start_us) {}
+
+void SessionRecording::AddTab(const std::string& tab) {
+  if (tab.empty()) {
+    return;
+  }
+  const auto [added, is_new] = tabs_.try_emplace(tab);
+  if (is_new) {
+    added->second.last_use = ++uses_;
+    follow_(tab);
+  }
+}
+
+void SessionRecording::SetActiveTab(const std::string& tab, int64_t time_us) {
+  if (tab.empty()) {
+    return;
+  }
+  AddTab(tab);
+  tabs_[tab].last_use = ++uses_;
+  if (std::exchange(active_, tab) != tab) {
+    ShowInVideo(time_us);
+  }
+}
+
+void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
+  WriteAll();
+  tabs_.erase(tab);
+  if (tab != active_) {
+    return;
+  }
+  active_.clear();
+  const auto next = std::max_element(
+      tabs_.begin(), tabs_.end(), [](const auto& a, const auto& b) {
+        return a.second.last_use < b.second.last_use;
+      });
+  if (next != tabs_.end()) {
+    SetActiveTab(std::string(next->first), time_us);
+  }
+}
+
+void SessionRecording::StartCall(StartedCall call) {
+  // What this one does must not get into the pictures of those before.
+  WriteAll();
+  AddTab(call.tab);
+  if (call.acts) {
+    SetActiveTab(call.tab, call.time_us);
+  }
+  OpenCall open;
+  if (const auto tab = tabs_.find(call.tab); tab != tabs_.end()) {
+    if (call.acts) {
+      open.before = tab->second.picture;
+    }
+    if (call.command == "tab.goto") {
+      ++tab->second.open_gotos;
+      tab->second.loaded_meanwhile = false;
+    }
+  }
+  const uint64_t id = call.id;
+  open.call = std::move(call);
+  open_[id] = std::move(open);
+}
+
+void SessionRecording::FinishCall(FinishedCall end) {
+  auto open = open_.extract(end.id);
+  if (open.empty()) {
+    return;
+  }
+  StartedCall& call = open.mapped().call;
+  // A call that opens a tab names it only now.
+  const std::string opened =
+      call.command == "tab.open" || call.command == "popup.accept"
+          ? TextOf(end.result, "tab")
+          : "";
+  SetActiveTab(opened, end.time_us);
+  EndedStep ended;
+  Step& step = ended.step;
+  if (const auto tab = tabs_.find(opened.empty() ? call.tab : opened);
+      tab != tabs_.end()) {
+    if (call.command == "tab.goto") {
+      NoteGoto(tab->second, call, end);
+    }
+    step.url = tab->second.url;
+    step.title = tab->second.title;
+    if (call.acts && !end.hidden) {
+      ended.tab = tab->first;
+      ended.limit_us = end.time_us + kLimitUs;
+      ended.ready_us =
+          open.mapped().has_drawn ? end.time_us + kQuietUs : ended.limit_us;
+    }
+  }
+  step.start_us = call.time_us;
+  step.end_us = end.time_us;
+  step.caller = std::move(call.caller);
+  step.command = std::move(call.command);
+  step.params = std::move(call.params);
+  step.result = std::move(end.result);
+  step.error = std::move(end.error);
+  step.withheld = end.hidden;
+  step.before = std::move(open.mapped().before);
+  ended_.push_back(std::move(ended));
+  Tick(end.time_us);
+}
+
+void SessionRecording::AddEvent(int64_t time_us,
+                                const std::string& name,
+                                const Json& data) {
+  Tick(time_us);  // As in ShowPicture().
+  if (name == "page.loaded" || name == "page.failed") {
+    NoteLoad(TextOf(data, "tab"));
+  }
+  if (name.starts_with("input.")) {
+    // A person did this, so it counts like the next step.
+    WriteAll();
+  }
+  recording_->AddEvent(time_us, name, data);
+}
+
+void SessionRecording::AddGap(int64_t time_us, const std::string& what) {
+  recording_->AddGap(time_us, what);
+}
+
+void SessionRecording::ShowPicture(const std::string& name,
+                                   int64_t time_us,
+                                   Picture picture) {
+  const auto tab = tabs_.find(name);
+  if (tab == tabs_.end()) {
+    return;
+  }
+  // Nobody may have come to it in time.
+  Tick(time_us);
+  tab->second.picture = std::move(picture);
+  for (EndedStep& ended : ended_) {
+    if (ended.tab == name) {
+      ended.ready_us = std::clamp(time_us + kQuietUs,
+                                  ended.step.end_us + kQuietUs, ended.limit_us);
+    }
+  }
+  for (auto& [id, open] : open_) {
+    open.has_drawn |= open.call.tab == name;
+  }
+  if (name == active_) {
+    ShowInVideo(time_us);
+  }
+}
+
+void SessionRecording::PlaySound(const std::string& tab,
+                                 int64_t time_us,
+                                 Sound sound) {
+  if (tab == active_) {
+    recording_->AddSound(time_us, std::move(sound));
+  }
+}
+
+void SessionRecording::HidePicture(const std::string& name) {
+  WriteAll();
+  if (const auto tab = tabs_.find(name); tab != tabs_.end()) {
+    tab->second.picture = Picture();
+  }
+}
+
+void SessionRecording::SetBlindfold(int64_t time_us, bool on) {
+  if (on) {
+    WriteAll();
+    recording_->Pause(time_us);
+  } else {
+    // Nobody has told whether a tab has gone somewhere else meanwhile.
+    for (auto& [name, tab] : tabs_) {
+      tab.url.clear();
+      tab.title.clear();
+      tab.own_load_follows = false;
+    }
+    recording_->Resume(time_us);
+    ShowInVideo(time_us);
+  }
+}
+
+void SessionRecording::Tick(int64_t now_us) {
+  while (!ended_.empty() && ended_.front().ready_us <= now_us) {
+    EndedStep ended = std::move(ended_.front());
+    ended_.pop_front();
+    Write(std::move(ended));
+  }
+}
+
+std::optional<int64_t> SessionRecording::NextTick() const {
+  return ended_.empty() ? std::nullopt : std::optional(ended_.front().ready_us);
+}
+
+std::unique_ptr<Recording> SessionRecording::Finish(int64_t time_us) {
+  WriteAll();
+  recording_->Finish(time_us);
+  return std::move(recording_);
+}
+
+// The page's address is only known from tab.goto. When something else has
+// loaded, nobody knows it any more.
+void SessionRecording::NoteLoad(const std::string& name) {
+  const auto found = tabs_.find(name);
+  if (found == tabs_.end()) {
+    return;
+  }
+  Tab& tab = found->second;
+  if (tab.open_gotos > 0) {
+    tab.loaded_meanwhile = true;
+  } else if (!std::exchange(tab.own_load_follows, false)) {
+    tab.url.clear();
+    tab.title.clear();
+  }
+}
+
+void SessionRecording::NoteGoto(Tab& tab,
+                                const StartedCall& call,
+                                const FinishedCall& end) {
+  --tab.open_gotos;
+  const bool loaded = !end.hidden && end.error.is_null();
+  tab.url = loaded ? TextOf(call.params, "url") : "";
+  tab.title = loaded ? TextOf(end.result, "title") : "";
+  // The event of this load may come before or after the answer.
+  tab.own_load_follows = loaded && !tab.loaded_meanwhile;
+}
+
+void SessionRecording::Write(EndedStep ended) {
+  if (const auto tab = tabs_.find(ended.tab); tab != tabs_.end()) {
+    ended.step.after = tab->second.picture;
+    // The page may have gone somewhere else in the meantime.
+    ended.step.url = tab->second.url;
+    ended.step.title = tab->second.title;
+  }
+  recording_->AddStep(std::move(ended.step));
+}
+
+void SessionRecording::WriteAll() {
+  while (!ended_.empty()) {
+    EndedStep ended = std::move(ended_.front());
+    ended_.pop_front();
+    Write(std::move(ended));
+  }
+}
+
+// From |time_us| on. The video needs times that go up, and those of pictures
+// and of what happens are not that exact.
+void SessionRecording::ShowInVideo(int64_t time_us) {
+  const auto tab = tabs_.find(active_);
+  if (tab != tabs_.end() && tab->second.picture.pixels) {
+    last_video_us_ = std::max(time_us, last_video_us_ + 1);
+    recording_->AddPicture(last_video_us_, tab->second.picture);
+  }
+}
+
+}  // namespace t1000::recorder

@@ -81,11 +81,14 @@ std::optional<std::filesystem::path> ChooseConfigFile(
 std::vector<PluginFile> ChoosePlugins(
     const Config& config,
     const std::filesystem::path& own_directory,
-    bool built) {
+    const BuiltPlugins& built) {
   std::vector<PluginFile> plugins = config.plugins;
-  if (config.mcp.enabled.value_or(built)) {
-    plugins.push_back(
-        {own_directory / "plugins/t1000-mcp.so", config.mcp.settings});
+  const auto own = own_directory / "plugins";
+  if (config.recorder.enabled.value_or(built.recorder)) {
+    plugins.push_back({own / "t1000-recorder.so", config.recorder.settings});
+  }
+  if (config.mcp.enabled.value_or(built.mcp)) {
+    plugins.push_back({own / "t1000-mcp.so", config.mcp.settings});
   }
   return plugins;
 }
@@ -112,8 +115,9 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
   }
   // From here on, a signal waits until the start is over.
   StopSignals signals;
-  const LoadedSources plugins =
-      LoadPlugins(ChoosePlugins(read.config, OwnDirectory(), T1000_WITH_MCP));
+  const LoadedSources plugins = LoadPlugins(
+      ChoosePlugins(read.config, OwnDirectory(),
+                    {.recorder = T1000_WITH_RECORDER, .mcp = T1000_WITH_MCP}));
   if (!plugins.error.empty()) {
     return Fail(plugins.error, kExitNotStarted);
   }

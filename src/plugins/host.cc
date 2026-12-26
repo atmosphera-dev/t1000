@@ -60,11 +60,13 @@ LoadedSources LoadPlugins(const std::vector<PluginFile>& files) {
 PluginHost::PluginHost(std::shared_ptr<TaskQueue> core,
                        std::shared_ptr<CommandRegistry> registry,
                        std::shared_ptr<EventBus> events,
-                       LogSink log)
+                       LogSink log,
+                       std::shared_ptr<PictureSource> pictures)
     : core_(std::move(core)),
       registry_(std::move(registry)),
       events_(std::move(events)),
-      log_(std::move(log)) {}
+      log_(std::move(log)),
+      pictures_(std::move(pictures)) {}
 
 std::optional<std::string> PluginHost::Start(
     const std::vector<PluginSource>& sources) {
@@ -73,7 +75,7 @@ std::optional<std::string> PluginHost::Start(
   }
   for (const PluginSource& source : sources) {
     Plugin* const plugin = Keep(std::make_unique<Plugin>(
-        *source.entry, ToText(source.config), registry_, log_));
+        *source.entry, ToText(source.config), registry_, log_, pictures_));
     events_->AddObserver(
         [plugin](const Event& event) { plugin->DeliverEvent(event); });
     if (const auto problem = plugin->Start()) {

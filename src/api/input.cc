@@ -206,12 +206,6 @@ bool IsRelease(const LiveAction& action) {
   return (key && !key->down) || (button && !button->down);
 }
 
-CommandResult PasteCameTooLate() {
-  return Failed("blindfold-changed",
-                "A blindfold was turned on or off before the text was in the "
-                "clipboard, so it was not pasted. Paste it again.");
-}
-
 constexpr uint32_t kCommandKeys = kControlHeld | kAltHeld | kMetaHeld;
 
 bool HoldsCommandKey(const std::map<int, KeyInput>& held) {
@@ -407,9 +401,11 @@ void LiveInput::Add(uint64_t subscription,
                     const std::string& tab,
                     LiveAction action,
                     CommandDone done) {
+  const uint64_t period = services_.sharing->Period(session_);
   if (!done && !waiting_.empty()) {
     Item& last = waiting_.back();
-    if (!last.task && !last.done && last.subscription == subscription) {
+    if (!last.task && !last.done && last.subscription == subscription &&
+        last.period == period) {
       const auto* const move = As<PointAt>(action);
       auto* const earlier_move = As<PointAt>(last.action);
       const auto* const wheel = std::get_if<ScrollBy>(&action);
@@ -434,7 +430,7 @@ void LiveInput::Add(uint64_t subscription,
   item.tab = tab;
   item.action = std::move(action);
   item.done = std::move(done);
-  item.period = services_.sharing->Period(session_);
+  item.period = period;
   waiting_.push_back(std::move(item));
   Advance();
 }
@@ -478,12 +474,25 @@ void LiveInput::Advance() {
     Item item = std::move(waiting_.front());
     waiting_.pop_front();
     if (item.task) {
-      item.task();
+      RunInLine(item.task);
     } else {
       Start(std::move(item));
     }
   }
   advancing_ = false;
+}
+
+void LiveInput::RunInLine(const std::function<void()>& task) {
+  const uint64_t before = services_.sharing->Period(session_);
+  task();
+  const uint64_t after = services_.sharing->Period(session_);
+  // The client itself has turned the blindfold on or off, and what is behind
+  // that was meant for the time after it.
+  for (Item& item : waiting_) {
+    if (item.period == before) {
+      item.period = after;
+    }
+  }
 }
 
 bool LiveInput::WaitsForClipboard(const Item& item) {
@@ -514,10 +523,9 @@ void LiveInput::Start(Item item) {
     return;
   }
   busy_ = true;
-  const uint64_t period = services_.sharing->Period(session_);
-  Send(item, [weak = weak_from_this(), item, period](const Outcome& outcome) {
+  Send(item, [weak = weak_from_this(), item](const InputResult& result) {
     if (const auto input = weak.lock()) {
-      input->Done(item, period, outcome);
+      input->Done(item, result);
     }
   });
 }
@@ -560,65 +568,65 @@ LiveAction LiveInput::Resolve(const std::string& tab, LiveAction action) {
   return action;
 }
 
-LiveInput::Outcome LiveInput::OutcomeOf(const InputResult& result) {
-  if (!result.error) {
-    return {};
-  }
-  // A page that has gone takes nothing with it but this.
-  return {DescribeInput(result), *result.error != InputError::kPageChanged};
+std::optional<InputError> LiveInput::WhyNotNow(uint64_t period) const {
+  return services_.sharing->Period(session_) == period
+             ? std::nullopt
+             : std::optional(InputError::kBlindfoldChanged);
 }
 
 void LiveInput::Send(const Item& item,
-                     std::function<void(const Outcome&)> done) {
-  const std::string name = InputCaller(caller_);
-  const auto sent = [done](const InputResult& result) {
-    done(OutcomeOf(result));
-  };
-  const auto* const paste = std::get_if<PasteText>(&item.action);
-  if (!paste) {
-    return services_.manager->SendInput(item.tab, name,
-                                        std::get<TabInput>(item.action), sent);
+                     const std::function<void(const InputResult&)>& done) {
+  if (std::holds_alternative<PasteText>(item.action)) {
+    ++pastes_;
+    pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
   }
-  ++pastes_;
-  pasting_in_ = item.tab;  // It may take the text before we hear of the keys.
-  services_.manager->Do([sharing = services_.sharing, caller = caller_,
-                         session = session_, tab = item.tab, text = paste->text,
-                         period = item.period, name, done,
-                         sent](SessionActions& actions) {
-    // The text may have waited for a while. What was meant for a time under a
-    // blindfold must not get into the clipboard after it.
-    if (sharing->Period(session) != period) {
-      return done({PasteCameTooLate(), true});
+  // However long the input waits, here or for its page.
+  const auto check = [weak = weak_from_this(), period = item.period] {
+    const auto input = weak.lock();
+    return input ? input->WhyNotNow(period)
+                 : std::optional(InputError::kCallerGone);
+  };
+  services_.manager->Do([check, caller = caller_, session = session_,
+                         tab = item.tab, action = item.action,
+                         done](SessionActions& actions) {
+    const std::string name = InputCaller(caller);
+    const auto* const paste = std::get_if<PasteText>(&action);
+    if (!paste) {
+      return actions.SendInputIf(check, tab, name, std::get<TabInput>(action),
+                                 done);
+    }
+    if (const auto error = check()) {
+      return done({*error, ""});
     }
     const auto files = actions.FilesOf(session);
     if (!files) {
-      return sent({InputError::kClosed, ""});
+      return done({InputError::kClosed, ""});
     }
     ClipboardContents contents;
-    contents.formats["text/plain"] = text;
+    contents.formats["text/plain"] = paste->text;
     files->WriteClipboard(caller, std::move(contents));
-    actions.SendInput(tab, name, PressKeys{"Control+v"}, sent);
+    actions.SendInputIf(check, tab, name, PressKeys{"Control+v"}, done);
   });
 }
 
-void LiveInput::Done(const Item& item,
-                     uint64_t period,
-                     const Outcome& outcome) {
+void LiveInput::Done(const Item& item, const InputResult& result) {
   busy_ = false;
   if (std::holds_alternative<PasteText>(item.action)) {
-    if (outcome.problem) {
+    if (result.error) {
       pasting_in_.clear();
     }
     EndPasteIn(kPasteLimit);
   }
-  if (outcome.problem) {
-    Fail(item, *outcome.problem, outcome.drops_others);
+  if (result.error) {
+    // A page that has gone takes nothing with it but this.
+    Fail(item, DescribeInput(result),
+         *result.error != InputError::kPageChanged);
     return Advance();
   }
   if (IsRelease(item.action)) {
     Released(item.tab, item.action);
   }
-  notes_.Add(period, item.tab, item.action);
+  notes_.Add(item.period, item.tab, item.action);
   const uint64_t added = ++notes_added_;
   services_.core->PostDelayed(kQuiet, [weak = weak_from_this(), added] {
     const auto input = weak.lock();

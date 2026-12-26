@@ -175,6 +175,7 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
     }
     const Json sessions = Ask("session.list").value()["sessions"];
     EXPECT_EQ(sessions[0]["blindfold"], false);
+    DescribeAgain();
   }
 };
 
@@ -476,6 +477,7 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearOfTheEndOfAHiddenPopup) {
 }
 
 TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
+  describes_again_ = false;
   Blindfold(true);
   Pass(std::chrono::seconds(1));
   Draw(300, 200);
@@ -492,6 +494,7 @@ TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
 }
 
 TEST_F(AfterBlindfoldTest, AScreenshotThatNeverComesSaysSo) {
+  describes_again_ = false;
   Blindfold(true);
   Draw(300, 200);
   Blindfold(false);
@@ -500,7 +503,9 @@ TEST_F(AfterBlindfoldTest, AScreenshotThatNeverComesSaysSo) {
   EXPECT_EQ(answer.code(), "no-picture");
   const long asked = Asked("describe again");
   Pass(std::chrono::seconds(10));
-  EXPECT_EQ(Asked("describe again"), asked) << "nobody waits any more";
+  // The screenshot does not wait any more. Only the tab itself still asks, ever
+  // less often.
+  EXPECT_LE(Asked("describe again"), asked + 1);
 }
 
 TEST_F(AfterBlindfoldTest, TheListOfSessionsHasNoTitleOfAPageOfThatTime) {

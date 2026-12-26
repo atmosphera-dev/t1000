@@ -129,6 +129,7 @@ impl Home {
             .arg("serve")
             .env("XDG_RUNTIME_DIR", self.0.path())
             .env("XDG_CONFIG_HOME", self.0.path())
+            .env("XDG_DATA_HOME", self.0.path().join("data"))
             .stdout(Stdio::piped())
             .stderr(self.open_log())
             .kill_on_drop(true)
@@ -153,6 +154,11 @@ impl Home {
     /// All that T1000 has written to stderr.
     pub fn log(&self) -> String {
         fs::read_to_string(self.log_file()).unwrap_or_default()
+    }
+
+    /// Where the recordings are.
+    pub fn recordings(&self) -> PathBuf {
+        self.0.path().join("data/t1000/recordings")
     }
 
     pub fn access_file(&self) -> PathBuf {
@@ -200,6 +206,70 @@ fn program(variable: &str) -> PathBuf {
     env::var_os(variable)
         .unwrap_or_else(|| panic!("${variable} must name the program; run this with ctest"))
         .into()
+}
+
+/// Whether T1000 was built with the recorder.
+pub fn has_recorder() -> bool {
+    env::var_os("T1000_READ_VIDEO").is_some()
+}
+
+/// What a video shows from `time` on, in milliseconds.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown {
+    pub time: u64,
+    /// It says "Not recorded".
+    pub not_recorded: bool,
+    /// 0xRRGGBB, in the middle.
+    pub color: u32,
+}
+
+#[derive(Debug)]
+pub struct Video {
+    pub pictures: Vec<Shown>,
+    /// The time in milliseconds of each piece, and how loud it is, up to 100.
+    pub sounds: Vec<(u64, u32)>,
+}
+
+pub async fn read_video(file: &Path) -> Video {
+    let mut command = Command::new(program("T1000_READ_VIDEO"));
+    let output = within(command.arg(file).output()).await.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut video = Video {
+        pictures: vec![],
+        sounds: vec![],
+    };
+    for line in text.lines() {
+        let [time, kind, value] = line.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let (time, value) = (time.parse().unwrap(), value.parse().unwrap());
+        if kind == "sound" {
+            video.sounds.push((time, value));
+        } else {
+            video.pictures.push(Shown {
+                time,
+                not_recorded: kind == "not-recorded",
+                color: value,
+            });
+        }
+    }
+    video
+}
+
+/// All files in a directory and below, with their content.
+pub fn read_files(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(read_files(&path));
+        } else {
+            let content = fs::read(&path).unwrap();
+            files.push((path, content));
+        }
+    }
+    files
 }
 
 fn client_config(name: &str) -> ClientConfig {
@@ -255,11 +325,11 @@ impl Client {
         within(self.0.call_tool(request)).await.unwrap()
     }
 
-    /// The structured result of a call that has to work.
+    /// The structured result of a call that has to work. Null if there is none.
     pub async fn result(&self, tool: &str, arguments: Value) -> Value {
         let result = self.call(tool, arguments).await;
         assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
-        result.structured_content.unwrap()
+        result.structured_content.unwrap_or_default()
     }
 
     /// The page that a call returns, which has to work.

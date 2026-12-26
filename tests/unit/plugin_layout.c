@@ -8,7 +8,8 @@
  */
 #include "plugin_layout.h"
 
-#include "t1000/plugin.h"
+#include "t1000/pictures.h"
+#include "t1000/sound.h"
 
 #define CHECK_SIZE(type, size) \
   _Static_assert(sizeof(type) == (size), "size of " #type)

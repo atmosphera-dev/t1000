@@ -7,7 +7,9 @@ mod support;
 
 use rmcp::service::ClientLifecycleMode;
 use serde_json::{Value, json};
-use support::{Home, Pages, SECRET, current, guests, reference};
+use support::{
+    Home, Pages, SECRET, current, guests, has_recorder, read_files, read_video, reference,
+};
 
 const TOOLS: [&str; 31] = [
     "blindfold_off",
@@ -43,6 +45,27 @@ const TOOLS: [&str; 31] = [
     "wait",
 ];
 
+/// Those of the recorder.
+const RECORDER_TOOLS: [&str; 8] = [
+    "recording_compare",
+    "recording_delete",
+    "recording_list",
+    "recording_picture",
+    "recording_start",
+    "recording_step",
+    "recording_steps",
+    "recording_stop",
+];
+
+fn all_tools() -> Vec<&'static str> {
+    let mut tools = TOOLS.to_vec();
+    if has_recorder() {
+        tools.extend(RECORDER_TOOLS);
+        tools.sort_unstable();
+    }
+    tools
+}
+
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
 async fn an_agent_opens_a_page() {
@@ -51,7 +74,7 @@ async fn an_agent_opens_a_page() {
     let home = Home::new();
     let t1000 = home.start_t1000().await;
     let agent = home.connect("agent").await;
-    assert_eq!(agent.tool_names().await, TOOLS);
+    assert_eq!(agent.tool_names().await, all_tools());
 
     let (session, tab) = agent.open_tab().await;
     let page = json!({"tab": tab, "url": pages.url("/")});
@@ -149,7 +172,7 @@ async fn wrapper_goes_on_when_t1000_starts_again() {
     let mut agents = Vec::new();
     for lifecycle in [current(), ClientLifecycleMode::Initialize] {
         let agent = home.connect_through_stdio("agent", lifecycle).await;
-        assert_eq!(agent.tool_names().await, TOOLS);
+        assert_eq!(agent.tool_names().await, all_tools());
         agents.push(agent);
     }
     let old = (home.access("url"), home.access("token"));
@@ -379,10 +402,14 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     assert!(pasted.contains("my own text"), "{pasted}");
     let told = serde_json::to_string(&told).unwrap();
     let heard = agent.heard().await;
-    for secret in [SECRET, "statement.csv", "private.csv", "clipboard.written"] {
+    for secret in [SECRET, "statement.csv", "private.csv"] {
         assert!(!told.contains(secret), "{told}");
         assert!(!heard.contains(secret), "{heard}");
     }
+    // As an event. A description of a command names it, too.
+    let copied = ":\"clipboard.written\"";
+    assert!(!told.contains("clipboard.written"), "{told}");
+    assert!(!heard.contains(copied), "{heard}");
     // It is still there for people.
     let read = agent.text_as_person("download.read", download).await;
     assert_eq!(read, SECRET);
@@ -447,6 +474,8 @@ async fn a_blindfold_hides_what_the_person_does() {
     let home_page = json!({"tab": tab, "url": pages.url("/")});
     agent.as_person("tab.goto", home_page).await;
     agent.as_person("help.give-back", in_session.clone()).await;
+    // Waits until it is certain what the page shows now. The list does not.
+    agent.page("page_read", json!({"tab": tab})).await;
     for (tool, arguments) in looks {
         told.push(agent.call(tool, arguments).await);
     }
@@ -698,6 +727,211 @@ async fn an_agent_decides_about_popups() {
     let list = agent.result("session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["tabs"].as_array().unwrap().len(), 2);
     t1000.stop().await;
+}
+
+/// The proof that an agent can record itself, and that nothing of a blindfolded
+/// time gets into a recording.
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_records_itself() {
+    if !has_recorder() {
+        return;
+    }
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    let start = json!({"session": session, "name": "Sign up"});
+    let started = agent.result("recording_start", start).await;
+    let form = json!({"tab": tab, "url": pages.url("/form"), "read": true});
+    let page = agent.page("tab_goto", form).await;
+    let act = |page: &str, element: &str, action: &str, value: Option<&str>| {
+        let mut call = json!({"tab": tab, "ref": reference(page, element), "action": action});
+        if let Some(value) = value {
+            call["value"] = value.into();
+        }
+        call
+    };
+    let name = "textbox \"Name\"";
+    let bob = act(&page, name, "set-value", Some("Bob"));
+    agent.result("page_act", bob).await;
+    let a_moment = std::time::Duration::from_secs(1);
+    tokio::time::sleep(a_moment).await;
+
+    // A person types something private where everybody could read it, and takes
+    // it away again.
+    agent.result("blindfold_on", in_session.clone()).await;
+    let help = json!({"session": session, "reason": "Your real name, please."});
+    agent.result("help_ask", help).await;
+    agent.as_person("help.take", in_session.clone()).await;
+    let secret = act(&page, name, "set-value", Some(SECRET));
+    agent.as_person("page.act", secret).await;
+    tokio::time::sleep(a_moment).await;
+    let read = json!({"tab": tab}).to_string();
+    let read = json!({"command": "page.read", "parameters": read});
+    let seen = agent.page("person_call", read).await;
+    assert!(seen.contains(SECRET), "{seen}");
+    let ann = act(&page, name, "set-value", Some("Ann"));
+    agent.as_person("page.act", ann).await;
+    tokio::time::sleep(a_moment).await;
+    agent.as_person("help.give-back", in_session.clone()).await;
+
+    let page = agent.page("page_read", json!({"tab": tab})).await;
+    assert!(page.contains("Ann"), "{page}");
+    let agree = act(&page, "checkbox", "press", None);
+    agent.result("page_act", agree).await;
+    let mut send = act(&page, "button \"Create account\"", "press", None);
+    send["read"] = true.into();
+    let page = agent.page("page_act", send).await;
+    assert!(page.contains("heading \"Welcome\""), "{page}");
+    let stopped = agent.result("recording_stop", in_session.clone()).await;
+    assert_eq!(stopped["recording"], started["recording"]);
+    assert_eq!(stopped.get("problems"), None, "{stopped}");
+
+    let recording = stopped["recording"].clone();
+    let all = json!({"recording": recording});
+    let steps = agent.result("recording_steps", all).await;
+    let steps = steps["steps"].as_array().unwrap().clone();
+    let commands: Vec<_> = steps
+        .iter()
+        .filter_map(|line| line["command"].as_str().or(line["kind"].as_str()))
+        .filter(|name| *name != "event")
+        .collect();
+    let expected = [
+        "tab.goto",
+        "page.act",
+        "paused",
+        "blindfold.on",
+        "resumed",
+        "page.read",
+        "page.act",
+        "page.act",
+    ];
+    assert_eq!(commands, expected, "{steps:?}");
+    let filled_in = json!({"recording": recording, "step": 2, "when": "after"});
+    let filled_in = agent.call("recording_picture", filled_in).await.content;
+    let empty = json!({"recording": recording, "step": 2, "when": "before"});
+    let empty = agent.call("recording_picture", empty).await.content;
+    let picture = |content: &[rmcp::model::ContentBlock]| {
+        content.last().unwrap().as_image().unwrap().data.clone()
+    };
+    assert_ne!(picture(&empty), picture(&filled_in));
+    let last = json!({"recording": recording, "step": stopped["steps"]});
+    let step = agent.page("recording_step", last.clone()).await;
+    assert!(step.contains("Welcome"), "{step}");
+    let picture = agent.call("recording_picture", last).await;
+    assert_eq!(picture.is_error, Some(false), "{picture:?}");
+    let image = picture.content.last().unwrap().as_image().unwrap();
+    assert!(image.data.starts_with("iVBOR"));
+
+    let folder = home.recordings().join(recording.as_str().unwrap());
+    assert_eq!(stopped["folder"], folder.to_str().unwrap());
+    keep(&folder);
+    let files = read_files(&folder);
+    assert!(files.len() >= 5, "{}", files.len());
+    let has = |text: &str| {
+        let text = text.as_bytes();
+        let within = |content: &[u8]| content.windows(text.len()).any(|part| part == text);
+        files.iter().any(|(_, content)| within(content))
+    };
+    assert!(!has(SECRET));
+    assert!(has("Bob") && has("Ann"));
+    let video = read_video(&folder.join("video-1.webm")).await.pictures;
+    let not_recorded: Vec<_> = (0..video.len())
+        .filter(|at| video[*at].not_recorded)
+        .collect();
+    let [pause] = not_recorded[..] else {
+        panic!("{video:?}");
+    };
+    // Nothing for all of that time, and then it goes on.
+    assert!(pause > 0 && pause + 1 < video.len(), "{video:?}");
+    assert!(
+        video[pause + 1].time - video[pause].time >= 2000,
+        "{video:?}"
+    );
+    assert!(video.is_sorted_by(|a, b| a.time < b.time), "{video:?}");
+    let seconds = stopped["seconds"].as_f64().unwrap();
+    let end = video.last().unwrap().time as f64 / 1000.0;
+    assert!(end <= seconds && end > seconds - 5.0, "{end} of {seconds}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_recording_has_the_sound_of_the_page() {
+    if !has_recorder() {
+        return;
+    }
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    let beeper = json!({"tab": tab, "url": pages.url("/beeper"), "read": true});
+    let page = agent.page("tab_goto", beeper).await;
+    let started = agent.result("recording_start", in_session.clone()).await;
+    let play = json!({"tab": tab, "ref": reference(&page, "button \"Play\""), "action": "press"});
+    agent.result("page_act", play).await;
+    let some_time = std::time::Duration::from_secs(2);
+    tokio::time::sleep(some_time).await;
+    // It goes on beeping under the blindfold.
+    agent.result("blindfold_on", in_session.clone()).await;
+    tokio::time::sleep(some_time).await;
+    agent.result("blindfold_off", in_session.clone()).await;
+    tokio::time::sleep(some_time).await;
+    let stopped = agent.result("recording_stop", in_session).await;
+    assert_eq!(stopped.get("problems"), None, "{stopped}");
+    let folder = home
+        .recordings()
+        .join(started["recording"].as_str().unwrap());
+    keep(&folder);
+    let video = read_video(&folder.join("video-1.webm")).await;
+    let pause = video.pictures.iter().position(|shown| shown.not_recorded);
+    let pause = pause.expect("no pause");
+    let from = video.pictures[pause].time;
+    let until = video.pictures[pause + 1].time;
+    assert!(until - from >= 1900, "{from} to {until}");
+    let is_loud = |sound: &&(u64, u32)| sound.1 > 10;
+    // What came just before the pause may be for a moment after it began.
+    let secret = video.sounds.iter().filter(is_loud);
+    let secret: Vec<_> = secret
+        .filter(|(time, _)| (from + 50..until + 100).contains(time))
+        .collect();
+    assert!(secret.is_empty(), "{secret:?} in {from} to {until}");
+
+    // Every flash has its beep, except close to the pause and the end. Sound
+    // starts again a moment after the pictures.
+    let end = video.pictures.last().unwrap().time;
+    let is_clear = |time: u64| time + 100 < from || (time > until + 300 && time + 100 < end);
+    let mut before = None;
+    let mut compared = [0, 0];
+    for shown in &video.pictures {
+        let is_white = !shown.not_recorded && shown.color > 0xf0_f0_f0;
+        if is_white && before == Some(false) && is_clear(shown.time) {
+            let beep = video.sounds.iter().filter(is_loud);
+            let beep = beep
+                .map(|(time, _)| time.abs_diff(shown.time))
+                .min()
+                .unwrap();
+            assert!(beep <= 100, "{beep} ms at {}", shown.time);
+            compared[usize::from(shown.time > until)] += 1;
+        }
+        before = (!shown.not_recorded).then_some(is_white);
+    }
+    assert!(compared.iter().all(|count| *count >= 2), "{compared:?}");
+    t1000.stop().await;
+}
+
+/// For people who want to see it.
+fn keep(folder: &std::path::Path) {
+    if let Some(place) = std::env::var_os("T1000_KEEP_RECORDING") {
+        let mut copy = std::process::Command::new("cp");
+        let status = copy.arg("-r").arg(folder).arg(place).status();
+        assert!(status.unwrap().success());
+    }
 }
 
 #[tokio::test]
