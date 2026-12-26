@@ -261,10 +261,14 @@ struct RunScriptResult {
     // The page was there while a blindfold was on, or one that belongs to it
     // was. A script could read what a person typed then.
     kPrivatePage,
+    // A blindfold has begun since an agent asked for this. What a script finds
+    // meanwhile, and what comes of it, is never told.
+    kBlindfold,
   };
   std::optional<PageError> page_error;
   std::optional<Error> error;
-  ScriptResult script;  // Without an error.
+  bool has_begun = false;  // For kBlindfold: the script may still be running.
+  ScriptResult script;     // Without an error.
 };
 
 // What a page says in its console.

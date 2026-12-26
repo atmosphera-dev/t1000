@@ -114,6 +114,22 @@ TEST_F(ScriptTest, CutsWhatIsTooLong) {
   EXPECT_EQ(Value("'x'.repeat(98)"), "\"" + std::string(98, 'x') + "\"");
 }
 
+// One message may only have 64 MiB.
+TEST_F(ScriptTest, CutsErrorsThatAreTooLong) {
+  Show("");
+  for (const char* script :
+       {"({toJSON() { throw 'x'.repeat(70 << 20); }})",
+        "throw 'x'.repeat(70 << 20)", "throw new Error('x'.repeat(70 << 20))",
+        "throw {a: 'x'.repeat(70 << 20)}"}) {
+    const RunScriptResult result = Run(script);
+    EXPECT_TRUE(result.script.outcome == Outcome::kThrew ||
+                result.script.outcome == Outcome::kNotJson)
+        << script << " " << static_cast<int>(result.script.outcome);
+    EXPECT_LT(result.script.error.size(), 5000u) << script;
+    EXPECT_NE(result.script.error.find("xxx"), std::string::npos) << script;
+  }
+}
+
 TEST_F(ScriptTest, SaysWhereAScriptFails) {
   Show("<script>\nfunction buy(){throw new TypeError('sold out')}</script>");
   RunScriptResult result = Run("const a = 1;\n  missing(a);");
@@ -233,6 +249,24 @@ TEST_F(ScriptTest, RunsAfterWhatWasTypedBefore) {
     ASSERT_EQ(Value("document.querySelector('input').value.length"),
               std::to_string(typed.size()));
   }
+}
+
+TEST_F(ScriptTest, ABlindfoldEndsTheCallOfAnAgentAtOnce) {
+  Show("<title>ready</title>");
+  RunScriptOptions options;
+  options.script =
+      "await new Promise(done => setTimeout(done, 60000)); return 'secret'";
+  Pending<RunScriptResult> by_agent = Start(options);
+  options.script =
+      "await new Promise(done => setTimeout(done, 1500)); return 'mine'";
+  Pending<RunScriptResult> by_person = Start(options, kPerson);
+  EXPECT_EQ(Value("1"), "1");  // Both are running now.
+  core_->queue()->Post([this] { manager_->BlindfoldBegan(session_); });
+  // Long before the script would have ended.
+  const RunScriptResult ended = by_agent.Get();
+  EXPECT_TRUE(ended.error);
+  EXPECT_FALSE(ended.script.value);
+  EXPECT_EQ(by_person.Get().script.value, Json("mine"));
 }
 
 // What a person typed there is still in the page.

@@ -107,6 +107,24 @@ TEST_F(RunScriptTest, GivesTheElementToTheScript) {
   EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
 }
 
+// Agents may call several tools at once.
+TEST_F(RunScriptTest, DoesNotReleaseTheElementOfAnother) {
+  FindAndKeep();
+  const auto group_of = [](const Json& command) {
+    return command["params"].value("objectGroup", "");
+  };
+  Returns(false);
+  Returns({{"json", "1"}, {"length", 1}});
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
+  const std::string first = group_of(tools_.Asked());
+  tools_.Answer(Json::object());
+  result_.reset();
+  Start("element.id", ElementPath{{{1, 12}}});
+  EXPECT_NE(first, "");
+  EXPECT_NE(group_of(tools_.Asked()), "");
+  EXPECT_NE(group_of(tools_.Asked()), first);
+}
+
 TEST_F(RunScriptTest, RunsWhereThePageCannotKeepTheElement) {
   FindAndKeep();
   Returns(false);

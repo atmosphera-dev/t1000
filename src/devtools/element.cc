@@ -15,9 +15,11 @@ class Finder : public std::enable_shared_from_this<Finder> {
  public:
   Finder(std::shared_ptr<ToolsChannel> channel,
          ElementPath path,
+         std::string group,
          std::function<void(const ElementInTools&)> done)
       : channel_(std::move(channel)),
         path_(std::move(path)),
+        group_(std::move(group)),
         done_(std::move(done)) {}
 
   void Start() {
@@ -25,7 +27,7 @@ class Finder : public std::enable_shared_from_this<Finder> {
       return done_({State::kGone, ""});
     }
     Ask("Runtime.evaluate",
-        {{"expression", "document"}, {"objectGroup", kObjectGroup}},
+        {{"expression", "document"}, {"objectGroup", group_}},
         [](Finder& self, const Json& result) {
           const Json::json_pointer object("/result/objectId");
           self.Describe({{"objectId", result.value(object, "")}},
@@ -82,8 +84,7 @@ class Finder : public std::enable_shared_from_this<Finder> {
   }
 
   void Resolve(int32_t node) {
-    Ask("DOM.resolveNode",
-        {{"backendNodeId", node}, {"objectGroup", kObjectGroup}},
+    Ask("DOM.resolveNode", {{"backendNodeId", node}, {"objectGroup", group_}},
         [](Finder& self, const Json& result) {
           const Json::json_pointer object("/object/objectId");
           const std::string id = result.value(object, "");
@@ -93,6 +94,7 @@ class Finder : public std::enable_shared_from_this<Finder> {
 
   const std::shared_ptr<ToolsChannel> channel_;
   const ElementPath path_;
+  const std::string group_;
   const std::function<void(const ElementInTools&)> done_;
 };
 
@@ -100,8 +102,11 @@ class Finder : public std::enable_shared_from_this<Finder> {
 
 void FindElement(const std::shared_ptr<ToolsChannel>& channel,
                  ElementPath path,
+                 std::string group,
                  std::function<void(const ElementInTools&)> done) {
-  std::make_shared<Finder>(channel, std::move(path), std::move(done))->Start();
+  std::make_shared<Finder>(channel, std::move(path), std::move(group),
+                           std::move(done))
+      ->Start();
 }
 
 }  // namespace t1000

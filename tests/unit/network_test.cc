@@ -162,6 +162,61 @@ TEST_F(NetworkLogTest, TakesARedirectForTwoRequests) {
   EXPECT_EQ(Handles(), (Strings{"r1", "r2", "r3"}));
 }
 
+TEST_F(NetworkLogTest, FindsTheFirstRedirectBehindOtherRequests) {
+  Load("old");
+  Send("a", "Document");
+  Load("other");
+  Send("a", "Document", {{"redirectResponse", {{"status", 302}}}});
+  Navigate("a");
+  EXPECT_EQ(Handles(), (Strings{"r2", "r3", "r4"}));
+}
+
+// These come on a way of their own, so they can be late or early.
+TEST_F(NetworkLogTest, GivesEachRedirectItsOwnHeaders) {
+  const auto extra = [this](const std::string& way, const std::string& value) {
+    Json parameters = {{"requestId", "a"}, {"headers", {{"X", value}}}};
+    if (way == "responseReceived") {
+      parameters["statusCode"] = 200;
+    }
+    log_.Hear("Network." + way + "ExtraInfo", parameters);
+  };
+  extra("requestWillBeSent", "sent 1");
+  Send("a");
+  Send("a", "Script",
+       {{"redirectHasExtraInfo", true},
+        {"redirectResponse", {{"status", 301}}}});
+  extra("responseReceived", "received 1");
+  // This one never has any.
+  Send("a", "Script",
+       {{"redirectHasExtraInfo", false},
+        {"redirectResponse", {{"status", 307}}}});
+  extra("requestWillBeSent", "sent 3");
+  Respond("a");
+  extra("responseReceived", "received 3");
+  const auto requests = log_.List({}).requests;
+  ASSERT_EQ(requests.size(), 3u);
+  EXPECT_EQ(requests[0].sent.at("x"), "sent 1");
+  EXPECT_EQ(requests[0].received.at("x"), "received 1");
+  EXPECT_EQ(requests[0].status, 301);
+  EXPECT_FALSE(requests[1].sent.contains("x"));
+  EXPECT_FALSE(requests[1].received.contains("x"));
+  EXPECT_EQ(requests[2].sent.at("x"), "sent 3");
+  EXPECT_EQ(requests[2].received.at("x"), "received 3");
+}
+
+// The browser does not give the answer to the page, but there was one.
+TEST_F(NetworkLogTest, KnowsTheStatusOfAnAnswerThatCorsForbids) {
+  Send("a", "Fetch");
+  log_.Hear(
+      "Network.responseReceivedExtraInfo",
+      {{"requestId", "a"}, {"statusCode", 403}, {"headers", {{"X", "1"}}}});
+  log_.Hear("Network.loadingFailed",
+            {{"requestId", "a"}, {"errorText", "net::ERR_FAILED"}});
+  const NetworkRequest request = log_.List({}).requests.at(0);
+  EXPECT_EQ(request.status, 403);
+  EXPECT_EQ(request.error, "net::ERR_FAILED");
+}
+
 TEST_F(NetworkLogTest, BeginsAnewWithEachPage) {
   Load("a");
   EXPECT_FALSE(log_.List({}).is_complete);
@@ -264,6 +319,11 @@ TEST_F(NetworkLogTest, KeepsTheNewest) {
 TEST_F(NetworkLogTest, KnowsWebSockets) {
   log_.Hear("Network.webSocketCreated",
             {{"requestId", "w"}, {"url", "ws://a/live"}});
+  log_.Hear("Network.webSocketWillSendHandshakeRequest",
+            {{"requestId", "w"},
+             {"timestamp", 10},
+             {"wallTime", 1},
+             {"request", {{"headers", {{"Origin", "http://a"}}}}}});
   log_.Hear("Network.webSocketHandshakeResponseReceived",
             {{"requestId", "w"}, {"response", {{"status", 101}}}});
   const NetworkRequest request = log_.List({}).requests.at(0);
@@ -271,6 +331,11 @@ TEST_F(NetworkLogTest, KnowsWebSockets) {
   EXPECT_EQ(request.url, "ws://a/live");
   EXPECT_EQ(request.status, 101);
   EXPECT_TRUE(request.is_pending);
+  EXPECT_EQ(request.sent, (Headers{{"origin", "http://a"}}));
+  log_.Hear("Network.webSocketClosed", {{"requestId", "w"}, {"timestamp", 12}});
+  const auto requests = log_.List({}).requests;
+  ASSERT_EQ(requests.size(), 1u);
+  EXPECT_DOUBLE_EQ(requests[0].milliseconds.value_or(0), 2000);
 }
 
 TEST_F(NetworkLogTest, StandsStrangeEvents) {

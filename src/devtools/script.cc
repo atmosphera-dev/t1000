@@ -31,13 +31,23 @@ constexpr const char* kStart = R"js((script => async (element, limit) => {
         kind => item instanceof kind);
     return isList ? [...item] : item;
   };
-  const value = await script(element);
+  // Neither must an error be longer than a message.
+  const cut = 1000;
+  let value;
+  try {
+    value = await script(element);
+  } catch (error) {
+    const text = typeof error === 'object' && error && !error.stack ?
+        JSON.stringify(error) : String(error?.stack ?? error);
+    if (text && text.length > 100 * cut) throw text.slice(0, cut);
+    throw error;
+  }
   try {
     const text = JSON.stringify(value, show);
     return text === undefined ? {} :
         {json: text.slice(0, limit), length: text.length};
   } catch (error) {
-    return {problem: String(error)};
+    return {problem: String(error).slice(0, cut)};
   }
 })(async element => )js";
 
@@ -190,7 +200,8 @@ class Runner : public std::enable_shared_from_this<Runner> {
     if (!order_.element) {
       return Compile(true);
     }
-    FindElement(channel_, *order_.element,
+    group_ = channel_->NewObjectGroup();
+    FindElement(channel_, *order_.element, group_,
                 [self = shared_from_this()](const ElementInTools& found) {
                   switch (found.state) {
                     case ElementInTools::State::kFound:
@@ -204,6 +215,21 @@ class Runner : public std::enable_shared_from_this<Runner> {
                       return self->Finish(WithOutcome(Outcome::kEnded));
                   }
                 });
+  }
+
+  // Nobody may hear of it any more.
+  void GiveUp() {
+    if (!done_) {
+      return;
+    }
+    if (!kept_.empty()) {
+      channel_->Call(
+          "Runtime.evaluate",
+          {{"expression", "delete globalThis[" + ToText(kept_) + "]"}},
+          nullptr);
+    }
+    done_ = [](const ScriptResult&) {};
+    Finish({});
   }
 
  private:
@@ -257,6 +283,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
     // page keeps the script with its element for a moment.
     const std::string name =
         "t1000-" + std::to_string(core_->Now().time_since_epoch().count());
+    kept_ = name;
     const std::string keep =
         "(element, limit, name) => { const run = () => (" + function +
         ")(element, limit); try { Object.defineProperty(top, name, {value: "
@@ -275,6 +302,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
             // A frame of the same site, but not of the same origin.
             return self.RunWithoutLimit(function);
           }
+          self.kept_.clear();
           const std::string quoted = ToText(name);
           self.Evaluate("(() => { const run = globalThis[" + quoted +
                         "]; delete globalThis[" + quoted +
@@ -340,8 +368,8 @@ class Runner : public std::enable_shared_from_this<Runner> {
     }
     channel_->Forget(command_);
     if (order_.element) {
-      channel_->Call("Runtime.releaseObjectGroup",
-                     {{"objectGroup", kObjectGroup}}, nullptr);
+      channel_->Call("Runtime.releaseObjectGroup", {{"objectGroup", group_}},
+                     nullptr);
     }
     done(result);
   }
@@ -351,18 +379,26 @@ class Runner : public std::enable_shared_from_this<Runner> {
   const ScriptOrder order_;
   std::function<void(const ScriptResult&)> done_;  // Null once it is over.
   std::string object_;                             // The element.
+  std::string group_;                              // Of it.
+  std::string kept_;  // The name under which the page keeps the script.
   std::optional<TaskQueue::TaskId> timer_;
   ToolsCommandId command_ = 0;
 };
 
 }  // namespace
 
-void RunScript(const std::shared_ptr<TaskQueue>& core,
-               const std::shared_ptr<ToolsChannel>& channel,
-               ScriptOrder order,
-               std::function<void(const ScriptResult&)> done) {
-  std::make_shared<Runner>(core, channel, std::move(order), std::move(done))
-      ->Start();
+std::function<void()> RunScript(const std::shared_ptr<TaskQueue>& core,
+                                const std::shared_ptr<ToolsChannel>& channel,
+                                ScriptOrder order,
+                                std::function<void(const ScriptResult&)> done) {
+  const auto runner = std::make_shared<Runner>(core, channel, std::move(order),
+                                               std::move(done));
+  runner->Start();
+  return [weak = std::weak_ptr(runner)] {
+    if (const auto alive = weak.lock()) {
+      alive->GiveUp();
+    }
+  };
 }
 
 }  // namespace t1000

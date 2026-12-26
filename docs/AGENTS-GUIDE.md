@@ -121,6 +121,9 @@ these.
 like `document.querySelectorAll("li").length` returns its value; statements need a
 `return`, and `await` works in both. With a `ref` the script has that element as
 `element`. If the script fails, the error says where.
+If a blindfold begins before a script has ended, the call ends at once and nothing of
+the result is told. But the script itself cannot be stopped: one that waits for
+something goes on, and can still change the page.
 
 `console_read` lists the messages and errors of the page, also those from before the
 first call. A page that writes thousands of messages gets slower from then on. After

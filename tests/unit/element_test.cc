@@ -17,10 +17,11 @@ using State = ElementInTools::State;
 class FindElementTest : public testing::Test {
  protected:
   void Find(const std::vector<ElementPath::Step>& steps) {
-    FindElement(tools_.channel, {steps}, [this](const ElementInTools& found) {
-      EXPECT_FALSE(found_) << "told twice";
-      found_ = found;
-    });
+    FindElement(tools_.channel, {steps}, "group",
+                [this](const ElementInTools& found) {
+                  EXPECT_FALSE(found_) << "told twice";
+                  found_ = found;
+                });
   }
   void AnswerDocument(int id) {
     EXPECT_EQ(tools_.Parameters()["expression"], "document");

@@ -34,15 +34,14 @@ struct ElementInTools {
     kEnded,  // See ToolsAnswer.
   };
   State state = State::kFound;
-  std::string object;  // For "Runtime" and "DOM". See kObjectGroup.
+  std::string object;  // For "Runtime" and "DOM".
 };
 
-// Those who are done release this group.
-inline constexpr const char* kObjectGroup = "t1000";
-
-// Finds the element at |path| and calls |done| once.
+// Finds the element at |path| and calls |done| once. The caller releases
+// |group|, see ToolsChannel::NewObjectGroup().
 void FindElement(const std::shared_ptr<ToolsChannel>& channel,
                  ElementPath path,
+                 std::string group,
                  std::function<void(const ElementInTools&)> done);
 
 }  // namespace t1000

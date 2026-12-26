@@ -143,12 +143,18 @@ CommandDefinition RunCommand(const SessionServices& services) {
     }
     Act(services, call, reply,
         [sharing = services.sharing, session = call.session, tab = given["tab"],
-         by = call.caller, options, reply](SessionActions& actions) {
+         by = call.caller, options, reply,
+         period =
+             services.sharing->Period(call.session)](SessionActions& actions) {
           // It does not only act, it looks, too. And what it leaves in the page
           // could look on.
           if (const auto problem =
                   sharing->Check(by, session, SessionUse::kSee)) {
             return reply(AlwaysVisible(DescribeSharingError(*problem)));
+          }
+          if (by.kind == CallerKind::kAgent &&
+              sharing->Period(session) != period) {
+            return reply(BlindfoldChanged());
           }
           actions.RunScript(tab, InputCaller(by), options,
                             [reply](const RunScriptResult& result) {
@@ -478,6 +484,15 @@ CommandResult DescribeRun(const RunScriptResult& result) {
                     "scripts. Load it again with tab.reload; if another tab "
                     "opened this one, or this one another, load that again, "
                     "too.");
+    case RunScriptResult::Error::kBlindfold:
+      return AlwaysVisible(Failed(
+          "blindfolded",
+          result.has_begun
+              ? "A blindfold was turned on before the script had ended, so "
+                "nothing of its result is told. It may still be running: "
+                "nothing can stop a script that waits for something."
+              : "A blindfold was turned on before the script could begin, so "
+                "it was not run."));
   }
   std::abort();
 }

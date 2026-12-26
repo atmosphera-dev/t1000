@@ -110,6 +110,11 @@ struct Stopping {
   std::optional<TaskQueue::TaskId> timer;
 };
 
+struct RunningScript {
+  std::function<void(const RunScriptResult&)> done;  // Null once it is over.
+  std::function<void()> give_up;                     // Null until it begins.
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -163,6 +168,7 @@ struct Tab {
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   DialogReader dialogs;
+  std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
   std::shared_ptr<PageListening> listening;
@@ -559,24 +565,45 @@ class SessionManager::State final : public SessionActions,
     if (result.error || result.page_error) {
       return Report(done, result);
     }
+    const auto running = std::make_shared<RunningScript>();
+    running->done = done;
+    const uint64_t id = NewId();
+    if (IsInputOfAgent(caller)) {
+      tab->scripts_of_agents[id] = running;
+    }
     const auto run = [this, self = shared_from_this(), tools = tab->tools,
-                      order, done, handle, caller] {
-      const auto [now, same] = FindTab(handle);
-      if (same && IsInputOfAgent(caller) && IsNearPrivatePage(*now, *same)) {
-        RunScriptResult refused;  // There was a blindfold meanwhile.
-        refused.error = RunScriptResult::Error::kPrivatePage;
-        return Report(done, refused);
+                      order, handle, id, running] {
+      if (!running->done) {
+        return;  // There is a blindfold by now.
       }
-      t1000::RunScript(core_, tools, order,
-                       [this, self, done](const ScriptResult& script) {
-                         RunScriptResult answer;
-                         answer.script = script;
-                         Report(done, answer);  // Behind the news.
-                       });
+      running->give_up = t1000::RunScript(
+          core_, tools, order,
+          [this, self, handle, id, running](const ScriptResult& script) {
+            if (Tab* const same = FindTab(handle).second) {
+              same->scripts_of_agents.erase(id);
+            }
+            RunScriptResult answer;
+            answer.script = script;
+            // Behind the news.
+            Report(std::exchange(running->done, nullptr), answer);
+          });
     };
     const auto start = Within(kLongestTelling, run);
     if (!tab->arrivals->WhenThere(start)) {
       start();
+    }
+  }
+
+  // A script belongs to the time in which it was accepted.
+  void EndScriptsOfAgents(Tab& tab) {
+    for (const auto& [id, running] : std::exchange(tab.scripts_of_agents, {})) {
+      RunScriptResult result;
+      result.error = RunScriptResult::Error::kBlindfold;
+      result.has_begun = !!running->give_up;
+      if (running->give_up) {
+        running->give_up();
+      }
+      Report(std::exchange(running->done, nullptr), result);
     }
   }
 
@@ -610,6 +637,7 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       session->blindfolds.Begin(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
+        EndScriptsOfAgents(tab);
         if (tab.state != LifeState::kClosing) {
           tab.history->Begin(tab.tools);
           // They will hear of the blindfold instead.

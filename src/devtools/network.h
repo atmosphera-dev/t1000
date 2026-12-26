@@ -95,21 +95,39 @@ class NetworkLog {
     double began = 0;  // Seconds, on the clock of the tools.
   };
 
+  // All with one ID of the tools: a request and where it was redirected to. The
+  // headers that were really sent and received come on a way of their own, in
+  // the order of the redirects. Some redirects have none.
+  struct Chain {
+    struct Extra {
+      Headers headers;
+      int status = 0;
+    };
+    std::vector<uint64_t> orders;
+    std::vector<std::optional<Extra>> sent;
+    std::vector<std::optional<Extra>> received;
+  };
+
   Entry* Latest(const Json& parameters);
+  Entry* FindEntry(uint64_t order);
+  void HearExtra(const Json& parameters, bool is_sent);
+  // Gives the headers in |chain| to its requests.
+  void Spread(const Chain& chain);
+  void DropOldest();
   bool IsPrivate(const Entry& entry) const;
   // As somebody may see it.
   NetworkRequest Show(const Entry& entry, bool has_private) const;
 
   void Begin(const Json& parameters);
+  void TakeStart(Entry& entry, const Json& parameters) const;
   void HearResponse(Entry& entry, const Json& response);
   void Complete(Entry& entry, const Json& parameters);
   void PageLoaded(const Json& parameters);
 
   const Surroundings surroundings_;
-  std::map<uint64_t, Entry> entries_;       // By order.
-  std::map<std::string, uint64_t> latest_;  // By the ID of the tools.
-  // Headers that came before their request.
-  std::map<std::string, Headers> early_;
+  std::map<uint64_t, Entry> entries_;  // By order.
+  // By the ID of the tools. One without orders waits for its request.
+  std::map<std::string, Chain> chains_;
   uint64_t last_ = 0;
   uint64_t last_public_ = 0;
   uint64_t last_private_ = 0;

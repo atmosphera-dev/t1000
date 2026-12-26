@@ -210,7 +210,7 @@ note.oninput=()=>log(JSON.stringify(note.value));</script>)html"));
 // another way overtakes them.
 std::string SlowPage(const std::string& body) {
   return LoggingPage(R"html(<body><script>
-const slow=()=>{const end=performance.now()+40;while(performance.now()<end);};
+function slow(){const end=performance.now()+40;while(performance.now()<end);}
 addEventListener('keydown',slow);addEventListener('pointerdown',slow);
 </script>)html" + body);
 }

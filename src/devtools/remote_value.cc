@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "devtools/remote_value.h"
 
+#include <charconv>
+#include <cmath>
 #include <cstddef>
+#include <system_error>
 
 namespace t1000 {
 namespace {
@@ -23,6 +26,25 @@ std::string DescribeProperty(const Json& property) {
   return type == "function" ? "function" : value.empty() ? type : value;
 }
 
+std::string DescribePreview(const Json& preview);
+
+// A key or value of a collection, which has a preview of its own.
+std::string DescribeEntry(const Json& entry, const char* name) {
+  const auto part = entry.find(name);
+  if (part == entry.end() || !part->is_object()) {
+    return "";
+  }
+  const std::string type = TextOf(*part, "type");
+  if (type == "object" && TextOf(*part, "subtype") != "null") {
+    return DescribePreview(*part);
+  }
+  const std::string text = TextOf(*part, "description");
+  return type == "string"     ? "\"" + text + "\""
+         : type == "function" ? "function"
+         : text.empty()       ? type
+                              : text;
+}
+
 std::string DescribePreview(const Json& preview) {
   const bool is_list = TextOf(preview, "subtype") == "array";
   std::string text;
@@ -37,11 +59,9 @@ std::string DescribePreview(const Json& preview) {
   }
   for (const Json& entry : preview.value("entries", Json::array())) {
     if (entry.is_object() && entry.contains("value")) {
-      const std::string value = DescribeProperty(
-          entry["value"].is_object() ? entry["value"] : Json::object());
-      add(entry.contains("key") && entry["key"].is_object()
-              ? DescribeProperty(entry["key"]) + " => " + value
-              : value);
+      const std::string value = DescribeEntry(entry, "value");
+      add(entry.contains("key") ? DescribeEntry(entry, "key") + " => " + value
+                                : value);
     }
   }
   if (preview.value("overflow", false)) {
@@ -51,6 +71,23 @@ std::string DescribePreview(const Json& preview) {
   const std::string inside = is_list ? "[" + text + "]" : "{" + text + "}";
   return name.empty() || name == "Object" || is_list ? inside
                                                      : name + " " + inside;
+}
+
+// The number at the start of |text|, as parseInt() and parseFloat() find it.
+std::string NumberIn(const std::string& text, bool is_whole) {
+  const size_t start = text.find_first_not_of(" \t\n");
+  double number = 0;
+  if (start == std::string::npos ||
+      std::from_chars(text.data() + start, text.data() + text.size(), number)
+              .ec != std::errc() ||
+      !std::isfinite(number)) {
+    return "NaN";
+  }
+  const double whole = std::trunc(number);
+  if ((is_whole || whole == number) && std::fabs(whole) < 1e15) {
+    return std::to_string(static_cast<long long>(whole));
+  }
+  return Json(is_whole ? whole : number).dump();
 }
 
 }  // namespace
@@ -92,7 +129,10 @@ std::string DescribeArguments(const Json& arguments) {
                  std::string("sdifoOc").find(kind) != std::string::npos) {
         // "%c" is only about how it looks.
         const std::string value = DescribeRemote(arguments[next++]);
-        filled += kind == 'c' ? "" : value;
+        filled += kind == 'c'                  ? ""
+                  : kind == 'd' || kind == 'i' ? NumberIn(value, true)
+                  : kind == 'f'                ? NumberIn(value, false)
+                                               : value;
         ++i;
       } else {
         filled += text[i];

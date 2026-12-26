@@ -52,10 +52,12 @@ struct ScriptResult {
 };
 
 // Runs a script in the page, among the page's own ones, and calls |done| once.
-void RunScript(const std::shared_ptr<TaskQueue>& core,
-               const std::shared_ptr<ToolsChannel>& channel,
-               ScriptOrder order,
-               std::function<void(const ScriptResult&)> done);
+// The result does not let it begin any more and keeps |done| from being called.
+// But nothing can stop a script that runs already.
+std::function<void()> RunScript(const std::shared_ptr<TaskQueue>& core,
+                                const std::shared_ptr<ToolsChannel>& channel,
+                                ScriptOrder order,
+                                std::function<void(const ScriptResult&)> done);
 
 }  // namespace t1000
 

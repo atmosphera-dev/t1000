@@ -2728,16 +2728,23 @@ TEST_F(PageInputTest, TellsOfADialogBeforeItAnswers) {
   ask("Leave?");
   AnswerTools("getNavigationHistory", Json::object());
   EXPECT_EQ(log, "dialog.answered confirm Leave? cancel, loaded, ");
-  log.clear();
+}
 
-  // The page is too busy to say anything.
+TEST_F(PageInputTest, AnswersEvenIfThePageIsTooBusyToSayAnything) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  fake(0).refuses_tools = false;
+  Answer<InputResult> pressed;
   manager_->ActOnElement(tab_, "agent one",
                          {"e1", ElementAction::kPress, "", {}},
-                         [&log](const InputResult&) { log += "gone, "; });
+                         pressed.Function());
   Run();
-  AcceptAll();
-  Pass(seconds(20));
-  EXPECT_EQ(log, "gone, ");
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  Pass(milliseconds(900));
+  EXPECT_FALSE(pressed);
+  Pass(milliseconds(200));
+  ASSERT_TRUE(pressed);
+  EXPECT_FALSE(pressed->error);
 }
 
 TEST_F(PageInputTest, APersonDoesNotWaitForTheTools) {

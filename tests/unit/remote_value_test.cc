@@ -42,9 +42,16 @@ TEST(RemoteValueTest, DescribesObjectsWithTheirFirstProperties) {
             "[1, undefined]");
   EXPECT_EQ(Value(R"js({"type":"object","subtype":"map","preview":{
         "subtype":"map","description":"Map(1)","properties":[],"entries":[
-        {"key":{"type":"string","value":"a"},
-         "value":{"type":"number","value":"1"}}]}})js"),
+        {"key":{"type":"string","description":"a"},
+         "value":{"type":"number","description":"1"}}]}})js"),
             "Map(1) {\"a\" => 1}");
+  EXPECT_EQ(Value(R"js({"type":"object","subtype":"set","preview":{
+        "subtype":"set","description":"Set(2)","properties":[],"entries":[
+        {"value":{"type":"object","description":"Object","properties":[
+            {"name":"n","type":"number","value":"1"}]}},
+        {"value":{"type":"object","subtype":"null","description":"null"}}
+        ]}})js"),
+            "Set(2) {{n: 1}, null}");
   // The description of an error has its text.
   EXPECT_EQ(Value(R"js({"type":"object","subtype":"error",
         "description":"Error: no\n    at x","preview":{"properties":[]}})js"),
@@ -63,6 +70,27 @@ TEST(RemoteValueTest, PutsArgumentsTogether) {
                           {"type":"number","value":3}])js"),
       "Ann has 3 of 100%, %s");
   EXPECT_EQ(Arguments(R"js([{"type":"string","value":"100%s"}])js"), "100%s");
+}
+
+TEST(RemoteValueTest, TurnsArgumentsIntoNumbers) {
+  const auto format = [](const std::string& kind, const Json& argument) {
+    return DescribeArguments(
+        {{{"type", "string"}, {"value", "%" + kind}}, argument});
+  };
+  const auto number = [](double value) {
+    return Json({{"type", "number"}, {"value", value}});
+  };
+  const auto text = [](const char* value) {
+    return Json({{"type", "string"}, {"value", value}});
+  };
+  EXPECT_EQ(format("i", number(1.9)), "1");
+  EXPECT_EQ(format("d", number(-1.9)), "-1");
+  EXPECT_EQ(format("d", text("42px")), "42");
+  EXPECT_EQ(format("d", text("no")), "NaN");
+  EXPECT_EQ(format("f", text("12.5ms")), "12.5");
+  EXPECT_EQ(format("f", number(3)), "3");
+  EXPECT_EQ(format("f", {{"type", "undefined"}}), "NaN");
+  EXPECT_EQ(format("s", number(1.9)), "1.9");
 }
 
 }  // namespace

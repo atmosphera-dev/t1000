@@ -47,9 +47,10 @@ class TestingCommandsTest : public SessionCommandTest {
     Answer(Json::object());
     Answer({{"result", {{"value", {{"json", "3"}, {"length", 1}}}}}});
   }
-  std::string LatestMethod() {
-    return Json::parse(page().tools_commands.at(1).back())["method"];
+  Json LatestCommand() {
+    return Json::parse(page().tools_commands.at(1).back());
   }
+  std::string LatestMethod() { return LatestCommand()["method"]; }
 };
 
 TEST_F(TestingCommandsTest, RunsAScript) {
@@ -110,6 +111,67 @@ TEST_F(TestingCommandsTest, KeepsOutOfAPageThatHasSeenABlindfold) {
        {"params",
         {{"frame", {{"id", "F"}}}, {"type", "BackForwardCacheRestore"}}}});
   EXPECT_EQ(Run("1").code(), "private-page");
+}
+
+// A script belongs to the time in which it was accepted.
+TEST_F(TestingCommandsTest, EndsTheCallOfAScriptWhenABlindfoldBegins) {
+  const CallAnswer answer = Run("await later()");
+  Answer(Json::object());
+  const Json running = LatestCommand();
+  EXPECT_NE(ToText(running).find("await later()"), std::string::npos);
+  EXPECT_EQ(answer.code(), "none");
+  Blindfold(true, kPerson);
+  EXPECT_EQ(answer.code(), "blindfolded");
+  EXPECT_NE(answer.error().message.find("may still be running"),
+            std::string::npos);
+  Say({{"id", running["id"]},
+       {"result",
+        {{"result", {{"value", {{"json", "\"secret\""}, {"length", 8}}}}}}}});
+  EXPECT_EQ(answer.code(), "blindfolded");
+}
+
+TEST_F(TestingCommandsTest, ABlindfoldThatIsOverHidesAScriptToo) {
+  const CallAnswer answer = Run("await later()");
+  Answer(Json::object());
+  const Json running = LatestCommand();
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  Say({{"id", running["id"]},
+       {"result",
+        {{"result", {{"value", {{"json", "\"secret\""}, {"length", 8}}}}}}}});
+  EXPECT_EQ(answer.code(), "blindfolded");
+}
+
+TEST_F(TestingCommandsTest, ABlindfoldLeavesTheScriptsOfPeopleAlone) {
+  const CallAnswer answer = Run("1 + 2", kPerson);
+  Answer(Json::object());
+  const Json running = LatestCommand();
+  Blindfold(true, kPerson);
+  Say({{"id", running["id"]},
+       {"result", {{"result", {{"value", {{"json", "3"}, {"length", 1}}}}}}}});
+  EXPECT_EQ(answer.value()["value"], 3);
+}
+
+TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  const Json waiting = LatestCommand();
+  ASSERT_NE(ToText(waiting).find("t1000Input.wait"), std::string::npos);
+  const CallAnswer answer = Run("steal()");
+  EXPECT_EQ(LatestCommand(), waiting) << "it waits for the text";
+  Blindfold(true, kPerson);
+  EXPECT_EQ(answer.code(), "blindfolded");
+  EXPECT_NE(answer.error().message.find("was not run"), std::string::npos);
+  Say({{"id", waiting["id"]}, {"result", Json::object()}});
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("steal()"), std::string::npos) << command;
+  }
 }
 
 TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
@@ -316,6 +378,28 @@ TEST_F(NetworkCommandTest, TellsNothingIfABlindfoldStartsBeforeTheBody) {
   Say({{"id", asked["id"]},
        {"result", {{"body", "secret"}, {"base64Encoded", false}}}});
   EXPECT_EQ(received.code(), "blindfolded");
+}
+
+TEST_F(NetworkCommandTest, TellsNothingIfABlindfoldCameAndWentMeanwhile) {
+  Load("one");
+  const size_t before = page().tools_commands.at(1).size();
+  const CallAnswer list = CallAs(kAgent, "network.list", {{"tab", tab_}});
+  const CallAnswer said = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  const CallAnswer received = Read("r1", "received");
+  const Json asked = LatestCommand();
+  EXPECT_EQ(asked["method"], "Network.getResponseBody");
+  answered_ = before;  // The other two still wait.
+  EXPECT_EQ(list.code(), "none");
+  Blindfold(true, kPerson);
+  Load("secret");
+  Blindfold(false, kPerson);
+  Say({{"id", asked["id"]},
+       {"result", {{"body", "secret"}, {"base64Encoded", false}}}});
+  AnswerAll();
+  DescribeAgain();
+  EXPECT_EQ(received.code(), "blindfolded");
+  EXPECT_EQ(list.code(), "blindfolded");
+  EXPECT_EQ(said.code(), "blindfolded");
 }
 
 TEST(DescribeRequestTest, TellsWhatIsKnown) {
