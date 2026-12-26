@@ -81,6 +81,7 @@ const std::vector<CommandCase> kCommands = {
     {"session.close", PageUse::kNone, {{"session", "SESSION"}}},
     {"session.list", PageUse::kFilter, Json::object()},
     {"session.open", PageUse::kNone, Json::object()},
+    {"session.protection", PageUse::kNone, {{"session", "SESSION"}}},
     {"tab.close", PageUse::kNone, {{"tab", "TAB"}}},
     {"tab.goto",
      PageUse::kAct,
@@ -106,7 +107,8 @@ class SessionGuardTest : public SessionCommandTest,
     requests->OnFilePicker(1, 1, {}, [](const auto&) {});
     ClipboardContents copied;
     copied.formats["text/plain"] = kSecret;
-    requests->OnClipboardWrite(1, {}, copied, 0);
+    requests->OnClipboardWrite(1, {}, copied,
+                               *requests->OnClipboardOffer(1, {}));
     Engine().OnPopupOffered(1, 1, "http://b/");
     Run();
     popup_ = services.journals->Read(session_, 0)
@@ -194,6 +196,7 @@ class SessionGuardTest : public SessionCommandTest,
   void TurnOff() {
     services.sharing->TurnBlindfoldOff(kPerson, session_);
     Run();
+    DescribeAgain();
   }
 };
 
@@ -269,6 +272,40 @@ TEST_P(SessionGuardTest, OnlyActionsWaitForAPersonWhoHelps) {
   FinishWork();
   ASSERT_TRUE(answer);
   EXPECT_EQ(answer.code() == "helping", GetParam().page_use == PageUse::kAct);
+}
+
+// Between the check of a call and its work there is a task or more.
+TEST_P(SessionGuardTest, NoActionTakesEffectOnceAPersonHelps) {
+  const auto& session = *engine->sessions[0];
+  const auto calls = session.calls;
+  const size_t inputs = session.inputs.size();
+  CallAnswer answer;
+  registry_->Call("mcp", kAgent, GetParam().name, Parameters(),
+                  answer.Function());
+  core_->Post([&] {
+    services.sharing->AskForHelp({"codex"}, session_, "Log in.");
+    services.sharing->TakeHelp(kPerson, session_);
+  });
+  Run();
+  if (GetParam().page_use != PageUse::kAct) {
+    EXPECT_NE(answer.code(), "helping");
+    return;
+  }
+  EXPECT_EQ(answer.code(), "helping");
+  EXPECT_EQ(session.calls, calls);
+  EXPECT_EQ(session.inputs.size(), inputs);
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}})
+                .value()["text"],
+            kSecret);
+  EXPECT_EQ(CallAs(kPerson, "download.list", {{"session", session_}})
+                .value()["downloads"]
+                .size(),
+            1u);
+  EXPECT_EQ(
+      CallAs(kPerson, "files.refuse", {{"session", session_}, {"picker", 1}})
+          .code(),
+      "")
+      << "it still waits";
 }
 
 std::string TestName(const testing::TestParamInfo<CommandCase>& info) {
@@ -405,11 +442,11 @@ TEST_F(SessionGuardRulesTest, LetsGoOfACallerThatHasLeft) {
   AcceptInput();
   const size_t sent = engine->sessions[0]->inputs.size();
   LetGoOf(services, kPerson);
+  EXPECT_GT(engine->sessions[0]->inputs.size(), sent) << "in the same task";
   Run();
   AcceptInput();
   EXPECT_EQ(Ask("help.status", {{"session", session_}}).value()["state"],
             "waiting");
-  ASSERT_GT(engine->sessions[0]->inputs.size(), sent);
   const auto* const release =
       std::get_if<PointerInput>(&engine->sessions[0]->inputs.back().input);
   ASSERT_TRUE(release);
@@ -500,6 +537,38 @@ TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
   EXPECT_EQ(moved.value()["status"], 200);
   ASSERT_EQ(EventsWith(moved), Names{"page.loaded"});
   EXPECT_EQ(moved.value()["events"][0]["status"], 404);
+}
+
+TEST_F(SessionGuardRulesTest, ALoadJustBeforeANavigationIsNews) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  // The load ends when the call has come and the page has not been left yet.
+  // Its event is written down only after the call has begun.
+  CallAnswer answer;
+  registry_->Call("mcp", kAgent, "tab.goto",
+                  {{"tab", tab_}, {"url", "http://c/"}}, answer.Function());
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 404);
+  Run();
+  Load("Mine");
+  ASSERT_EQ(answer.value()["status"], 200);
+  ASSERT_EQ(EventsWith(answer), Names{"page.loaded"});
+  EXPECT_EQ(answer.value()["events"][0]["status"], 404);
+}
+
+TEST_F(SessionGuardRulesTest, ALateAnswerDoesNotBringBackWhoHasLeft) {
+  CallAnswer late;
+  registry_->Call(
+      "mcp", kAgent, "wait",
+      {{"session", session_}, {"until", "event"}, {"event", "second.event"}},
+      late.Function());
+  Run();
+  Happen("first.event");
+  LetGoOf(services, kAgent);
+  Happen("second.event");
+  ASSERT_TRUE(late);
+  EXPECT_EQ(EventsWith(late), Names{});
+  Happen("third.event");
+  // It would be told of the third one if it were still known.
+  EXPECT_EQ(EventsWith(Ask("help.status", {{"session", session_}})), Names{});
 }
 
 TEST_F(SessionGuardRulesTest, ClosingIsNoNewsForWhoCloses) {

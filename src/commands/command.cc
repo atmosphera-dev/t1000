@@ -35,4 +35,18 @@ Json ErrorJson(const CommandError& error) {
   return json;
 }
 
+const char* NameOf(PageUse use) {
+  switch (use) {
+    case PageUse::kNone:
+      return "none";
+    case PageUse::kFilter:
+      return "filter";
+    case PageUse::kSee:
+      return "see";
+    case PageUse::kAct:
+      return "act";
+  }
+  return "unknown";
+}
+
 }  // namespace t1000

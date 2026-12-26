@@ -633,6 +633,93 @@ TEST_F(SessionManagerTest, TellsAnAbortedLoadFromANetworkError) {
   EXPECT_TRUE(events_.empty()) << "nobody knows that anything crashed";
 }
 
+// After a while the browser loads its error page again by itself. A request
+// that comes at that moment is dropped before it has started, so it has no
+// document.
+TEST_F(SessionManagerTest, SendsARequestAgainThatTheErrorPageHasDropped) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab, "http://a/");
+  Complete(0, 1, 1, 1, -102);
+  const auto answer = GoTo(tab, "http://b/");
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_FALSE(answer);
+  EXPECT_EQ(fake(0).calls.back(), "go http://b/");
+  Complete(0, 1, 0, 2, kNavigationAborted);  // The end of that load.
+  EXPECT_FALSE(answer);
+  Complete(0, 1, 3, 3, 200);
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
+  EXPECT_EQ(answer->document, 3u);
+}
+
+TEST_F(SessionManagerTest, SendsItAgainAlsoIfThatLoadHasWorkedMeanwhile) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab, "http://a/");
+  Complete(0, 1, 1, 1, -102);
+  const auto answer = GoTo(tab, "http://a/");
+  Complete(0, 1, 0, 2, 200);
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  Complete(0, 1, 3, 3, 201);
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->status, 201);
+}
+
+TEST_F(SessionManagerTest, SendsNothingElseAgain) {
+  const std::string session = OpenSession();
+  const std::string tab = OpenTab(session);
+  const auto sent = [this] {
+    return std::count_if(
+        fake(0).calls.begin(), fake(0).calls.end(),
+        [](const std::string& call) { return call.starts_with("go "); });
+  };
+  // Without an error page nothing loads by itself.
+  const auto first = GoTo(tab);
+  Complete(0, 1, 1, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*first, NavigationOutcome::kAborted));
+  GoTo(tab);
+  Complete(0, 1, 2, 1, -102);
+  // This one had started, like one that leads to a download.
+  const auto download = GoTo(tab);
+  Complete(0, 1, 3, 2, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*download, NavigationOutcome::kAborted));
+  // A newer one has taken its place.
+  const auto older = GoTo(tab);
+  const auto newer = GoTo(tab);
+  Complete(0, 1, 4, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*older, NavigationOutcome::kSuperseded));
+  EXPECT_EQ(sent(), 5);
+  // Once is enough: the next such load is seconds away.
+  Complete(0, 1, 5, 0, kNavigationAborted);
+  EXPECT_EQ(sent(), 6);
+  Complete(0, 1, 6, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*newer, NavigationOutcome::kAborted));
+  EXPECT_EQ(sent(), 6);
+  // A page that works ends it.
+  GoTo(tab);
+  Complete(0, 1, 7, 3, 200);
+  const auto last = GoTo(tab);
+  Complete(0, 1, 8, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*last, NavigationOutcome::kAborted));
+  EXPECT_EQ(sent(), 8);
+}
+
+TEST_F(SessionManagerTest, ARequestThatIsSentAgainEndsWithTheTab) {
+  const std::string tab = OpenTab(OpenSession());
+  GoTo(tab);
+  Complete(0, 1, 1, 1, -102);
+  const auto refused = GoTo(tab);
+  fake(0).accepts_urls = false;
+  Complete(0, 1, 2, 0, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*refused, NavigationOutcome::kAborted));
+  fake(0).accepts_urls = true;
+  const auto closed = GoTo(tab);
+  Complete(0, 1, 3, 0, kNavigationAborted);
+  EXPECT_FALSE(closed);
+  CloseTab(tab);
+  ASSERT_TRUE(closed);
+  EXPECT_TRUE(EndedAs(*closed, NavigationOutcome::kClosed));
+}
+
 TEST_F(SessionManagerTest, ANewerRequestSupersedesTheOlderOne) {
   const std::string tab = OpenTab(OpenSession());
   const auto first = GoTo(tab, "http://a/");
@@ -1277,6 +1364,33 @@ TEST_F(PageReadingTest, WaitsForAPageThatNobodyAskedFor) {
   Send(Page(2, 2, "Hello"));
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "- button \"Hello\""));
+}
+
+TEST_F(PageReadingTest, KeepsReferencesAndTitleAfterADownload) {
+  Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Files"); });
+  Load(1);
+  Send(Page(1, 1, "Save"));
+  ASSERT_TRUE(Read());
+  const auto locate = [this] {
+    Answer<LocateResult> answer;
+    manager_->LocateElement(tab_, "e1", answer.Function());
+    Run();
+    return answer;
+  };
+  EXPECT_FALSE(locate()->error);
+  // A link leads to a download, for which Alloy gives the page a new number.
+  PageUpdate nothing = WholePage(2, {});
+  nothing.document = 2;
+  Send(nothing);
+  Complete(0, 1, 0, 2, kNavigationAborted);
+  Send(Page(3, 2, "Save"));
+  EXPECT_FALSE(locate()->error);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"Files\""));
+  // The next page is another one.
+  Load(3);
+  Send(Page(4, 3, "Save"));
+  EXPECT_EQ(locate()->error, PageError::kStaleReference);
+  EXPECT_TRUE(Shows(*Read(), "Page: \"\""));
 }
 
 TEST_F(PageReadingTest, AsksForANewStartIfTheEngineFallsSilent) {
@@ -2187,14 +2301,74 @@ TEST_F(PageInputTest, ChoosesInADropDownList) {
                    "default main/4", "collapse main/2"}));
 }
 
-TEST_F(PageInputTest, SelectsAllWithTheKeyboard) {
-  LoadWith({Make(2, "textField", "Name").With([](PageNode& node) {
-    node.states = {"editable", "focusable"};
-  })});
-  Read();
+// A page with a field, for text that follows an action on it.
+class PageFieldTest : public PageInputTest {
+ protected:
+  void SetUp() override {
+    PageInputTest::SetUp();
+    LoadWith({Field()});
+    Read();
+  }
+
+  static Element Field() {
+    return Make(2, "textField", "Name").With([](PageNode& node) {
+      node.states = {"editable", "focusable"};
+    });
+  }
+
+  // The page says that this node has the focus.
+  void Focus(int32_t node) {
+    Element root = Make(1, "rootWebArea", "", {Field()});
+    PageUpdate update = WholePage(++sequence_, {MakeFrame("main", root)});
+    update.focused = true;
+    update.frames[0].focus = node;
+    Send(update);
+  }
+};
+
+TEST_F(PageFieldTest, SelectsAllWithTheKeyboard) {
   const auto answer = Act(ElementAction::kSelectText);
+  EXPECT_EQ(AcceptAll(), Calls{"focus main/2"}) << "keys could be there first";
+  Focus(1);
+  EXPECT_EQ(AcceptAll(), Calls{"focus main/2"});
+  Focus(2);
   EXPECT_EQ(AcceptAll(), (Calls{"focus main/2", "key down 17 C",
                                 "key down 65 C", "key up 65 C", "key up 17"}));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageFieldTest, TextWaitsForTheFocus) {
+  for (const ElementAction action :
+       {ElementAction::kPress, ElementAction::kFocus}) {
+    Focus(1);
+    const size_t before = AcceptAll().size();
+    const auto answer = Act(action);
+    const auto text = SendTo(tab_, TypeText{"a"});
+    EXPECT_EQ(AcceptAll().size(), before + 1);
+    EXPECT_FALSE(answer);
+    Focus(2);
+    EXPECT_EQ(AcceptAll().back(), "text a");
+    EXPECT_FALSE(answer->error);
+    EXPECT_FALSE(text->error);
+  }
+}
+
+TEST_F(PageFieldTest, GoesOnIfThePagePutsTheFocusElsewhere) {
+  const auto answer = Act(ElementAction::kPress);
+  AcceptAll();
+  Pass(std::chrono::milliseconds(999));
+  EXPECT_FALSE(answer);
+  Pass(std::chrono::milliseconds(1));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageFieldTest, GoesOnIfTheFieldIsGone) {
+  const auto answer = Act(ElementAction::kPress);
+  AcceptAll();
+  Describe(1, {Make(3, "button", "Stop")});
+  ASSERT_TRUE(answer);
   EXPECT_FALSE(answer->error);
 }
 

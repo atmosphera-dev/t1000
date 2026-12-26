@@ -65,6 +65,7 @@ add_executable(t1000_core_tests
   unit/input_queue_test.cc
   unit/json_test.cc
   unit/keys_test.cc
+  unit/late_news_test.cc
   unit/list_command_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
@@ -82,6 +83,7 @@ add_executable(t1000_core_tests
   unit/plugin_layout.c
   unit/plugin_layout_test.cc
   unit/plugin_loader_test.cc
+  unit/plugin_pictures_test.cc
   unit/plugin_test.cc
   unit/popup_commands_test.cc
   unit/print_types_test.cc
@@ -103,6 +105,8 @@ add_executable(t1000_core_tests
   unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
+  unit/tab_pictures_test.cc
+  unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
   unit/utf8_test.cc
@@ -172,7 +176,19 @@ add_test(NAME rust_cmake
 set_tests_properties(rust_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
 
 find_program(T1000_NODE NAMES node nodejs)
+# Older ones cannot set the clock as the tests do it.
+set(oldest_node 20.11)
 if(T1000_NODE)
+  execute_process(COMMAND "${T1000_NODE}" --version
+    OUTPUT_VARIABLE node_version OUTPUT_STRIP_TRAILING_WHITESPACE)
+  string(REGEX REPLACE "^v" "" node_version "${node_version}")
+endif()
+if(T1000_NODE AND node_version VERSION_GREATER_EQUAL oldest_node)
+  set(has_node TRUE)
+else()
+  set(has_node FALSE)
+endif()
+if(has_node)
   add_test(NAME viewer_modules
     COMMAND "${T1000_NODE}" --test
       viewer/address_test.mjs
@@ -187,8 +203,8 @@ if(T1000_NODE)
 endif()
 find_program(T1000_CHROMIUM
   NAMES chromium chromium-browser google-chrome google-chrome-stable)
-if(NOT T1000_NODE OR NOT T1000_CHROMIUM)
-  message(WARNING "Without Node.js and Chromium, some tests of the viewer are "
+if(NOT has_node OR NOT T1000_CHROMIUM)
+  message(WARNING "Without Node.js ${oldest_node} and Chromium, some tests of the viewer are "
     "left out. Set T1000_NODE and T1000_CHROMIUM to where they are.")
 endif()
 
@@ -221,7 +237,8 @@ set_tests_properties(integration.serve PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
-T1000_RUST=$<BOOL:${T1000_RUST}>"
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
@@ -232,7 +249,8 @@ set_tests_properties(integration.api PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
-T1000_RUST=$<BOOL:${T1000_RUST}>"
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
@@ -243,7 +261,8 @@ set_tests_properties(integration.viewer PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
-T1000_RUST=$<BOOL:${T1000_RUST}>"
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
@@ -258,6 +277,7 @@ if(T1000_CHROMIUM)
       ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
 T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>;\
 T1000_CHROMIUM=${T1000_CHROMIUM}"
       RUN_SERIAL ON
       TIMEOUT 900)
@@ -275,6 +295,7 @@ add_executable(t1000_session_tests
   integration/popup_test.cc
   integration/processes.cc
   integration/session_test.cc
+  integration/tab_pictures_test.cc
   integration/waiting_test.cc
 )
 target_include_directories(t1000_session_tests PRIVATE .)
@@ -297,13 +318,17 @@ if(T1000_RUST)
     COMMENT "Building the MCP test"
     VERBATIM)
   add_dependencies(mcp_test rust_workspace)
+  set(read_video)
+  if(T1000_RECORDER)
+    set(read_video ";T1000_READ_VIDEO=$<TARGET_FILE:t1000_read_video>")
+  endif()
   add_test(NAME integration.mcp
     COMMAND ${mcp_test} -- --ignored --test-threads=1 --nocapture)
   set_tests_properties(integration.mcp PROPERTIES
     LABELS integration
     ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_MCP_STDIO=${T1000_RUST_OUTPUT}/t1000-mcp-stdio;\
-T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:person>"
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:person>${read_video}"
     RUN_SERIAL ON
     TIMEOUT 900)
 endif()

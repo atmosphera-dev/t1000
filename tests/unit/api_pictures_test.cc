@@ -81,7 +81,7 @@ TEST(ReadPictureOptionsTest, HasDefaults) {
   const PictureOptions options = Options({{"tab", "t"}});
   EXPECT_EQ(options.tab, "t");
   EXPECT_EQ(options.format, PictureFormat::kJpeg);
-  EXPECT_EQ(options.max_width, 0);
+  EXPECT_EQ(options.limits, PictureLimits());
   EXPECT_EQ(options.rate, 30);
 }
 
@@ -95,6 +95,14 @@ TEST(ReadPictureOptionsTest, TakesTheFirstFormatThatItHas) {
   EXPECT_EQ(error.details["formats"][0], "jpeg");
   EXPECT_EQ(Problem({{"tab", "t"}, {"formats", Json::array()}}).code,
             "no-format");
+}
+
+TEST(ReadPictureLimitsTest, HasNoneWithoutNumbers) {
+  EXPECT_EQ(std::get<PictureLimits>(ReadPictureLimits(Json::object())),
+            PictureLimits());
+  EXPECT_EQ(std::get<PictureLimits>(
+                ReadPictureLimits({{"max_width", 5}, {"max_height", 6}})),
+            (PictureLimits{5, 6}));
 }
 
 TEST(ReadPictureOptionsTest, SaysWhatIsWrong) {
@@ -118,7 +126,7 @@ TEST(MakePictureTest, PutsPixelsIntoAFileThatNobodyCanChange) {
       MakePicture(Shown(20, 10, 2),
                   {.tab = "t", .format = PictureFormat::kBgra}, true, 7, 3);
   ASSERT_TRUE(made.message);
-  EXPECT_EQ(made.size, (PictureSize{20, 10, 10, 5}));
+  EXPECT_EQ(made.about.size, (PictureSize{20, 10, 10, 5}));
   const Json message = *ParseJson(made.message->data);
   EXPECT_EQ(message["method"], "picture");
   EXPECT_EQ(message["params"], Json({{"subscription", 7},
@@ -153,11 +161,10 @@ TEST(MakePictureTest, PutsTheDescriptionInFrontOfTheImage) {
 
 TEST(MakePictureTest, MakesLargePicturesFit) {
   const auto size = [](int max_width, int max_height) {
-    return MakePicture(
-               Shown(400, 200),
-               {.tab = "t", .max_width = max_width, .max_height = max_height},
-               false, 1, 1)
-        .size;
+    return MakePicture(Shown(400, 200),
+                       {.tab = "t", .limits = {max_width, max_height}}, false,
+                       1, 1)
+        .about.size;
   };
   EXPECT_EQ(size(100, 0), (PictureSize{100, 50, 400, 200}));
   EXPECT_EQ(size(0, 100), (PictureSize{200, 100, 400, 200}));
@@ -183,7 +190,7 @@ class PictureStreamTest : public testing::Test {
     host.period = [this] { return period_; };
     host.ask = [this](const FeedPicture&) { return answer_; };
     host.has_room = [this] { return has_room_; };
-    host.sent = [this](uint64_t number, const PictureSize&) { sent_ = number; };
+    host.sent = [this](uint64_t number, const SentPicture&) { sent_ = number; };
     host.dropped = [this] { ++dropped_; };
     host.ended = [this] { stream_.reset(); };
     PictureOptions options;
@@ -297,6 +304,25 @@ TEST_F(PictureStreamTest, DoesNotHoldUpAPageThatKeepsToTheRateItself) {
   }
 }
 
+TEST_F(PictureStreamTest, SendsAStillPageAgainInItsNewSize) {
+  Draw(20);
+  Start();
+  Pass(milliseconds(100));
+  Got();
+  Next();
+  stream_->SetLimits({0, 0});
+  Pass(milliseconds(100));
+  EXPECT_EQ(Got(), Lines{}) << "nothing is different";
+  stream_->SetLimits({10, 0});
+  queue_->RunDue();
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 10", "picture 2 of 10"}));
+  stream_->SetLimits({});
+  Pass(milliseconds(100));
+  EXPECT_EQ(Got(), Lines{}) << "nobody has asked for another one";
+  Next();
+  EXPECT_EQ(Got(), (Lines{"pictures.resized 20", "picture 3 of 20"}));
+}
+
 TEST_F(PictureStreamTest, WaitsForRoom) {
   has_room_ = false;
   Draw(20);
@@ -329,7 +355,7 @@ TEST_F(PictureStreamTest, DropsAPictureThatWasMadeWhenABlindfoldCame) {
   host.period = [this] { return period_; };
   host.ask = [this](const FeedPicture&) { return answer_; };
   host.has_room = [] { return true; };
-  host.sent = [](uint64_t, const PictureSize&) {};
+  host.sent = [](uint64_t, const SentPicture&) {};
   host.dropped = [this] { ++dropped_; };
   stream_ = std::make_shared<PictureStream>(queue_, slow, feed_,
                                             PictureOptions(), false, 1, host);

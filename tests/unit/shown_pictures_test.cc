@@ -82,5 +82,14 @@ TEST(ShownPicturesTest, KnowsTheLastBlindfoldOfEachSession) {
             PictureAnswer::kNotYetKnown);
 }
 
+TEST(ShownPicturesTest, KnowsWhatIsAfterAllBlindfolds) {
+  ShownPictures shown({});
+  EXPECT_TRUE(shown.IsAfterBlindfolds("s-1", At(1)));
+  shown.BlindfoldEnded("s-1", At(500));
+  EXPECT_FALSE(shown.IsAfterBlindfolds("s-1", At(500)));
+  EXPECT_TRUE(shown.IsAfterBlindfolds("s-1", At(501)));
+  EXPECT_TRUE(shown.IsAfterBlindfolds("s-2", At(1)));
+}
+
 }  // namespace
 }  // namespace t1000

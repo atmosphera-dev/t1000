@@ -71,9 +71,10 @@ class AfterBlindfoldTest : public SessionCommandTest {
             ClipboardBuffer buffer = ClipboardBuffer::kCopyPaste) {
     ClipboardOffer offer = Offer(text);
     offer.buffer = buffer;
-    const auto began = Page()->OnClipboardOffer(1, offer);
-    ASSERT_TRUE(began);
-    Page()->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""}, *began);
+    const auto start = Page()->OnClipboardOffer(1, offer);
+    ASSERT_TRUE(start);
+    EXPECT_TRUE(Page()->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""},
+                                         *start));
     Run();
   }
 
@@ -174,6 +175,7 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
     }
     const Json sessions = Ask("session.list").value()["sessions"];
     EXPECT_EQ(sessions[0]["blindfold"], false);
+    DescribeAgain();
   }
 };
 
@@ -210,13 +212,13 @@ TEST_P(ClipboardAfterBlindfoldTest, KeepsWhatWasCopiedBefore) {
 
 TEST_P(ClipboardAfterBlindfoldTest, DoesNotTakeWhatWasStillOnItsWay) {
   TurnOn();
-  const auto began = Page()->OnClipboardOffer(1, Offer(kSecret));
-  ASSERT_TRUE(began);
+  const auto start = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(start);
   TurnOff();
   // A new one overtakes it.
   Copy("after");
-  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""},
-                           *began);
+  EXPECT_FALSE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *start));
   Run();
   EXPECT_EQ(Pasted(), "after");
   EXPECT_EQ(Ask("clipboard.read", In()).value()["text"], "after");
@@ -234,6 +236,60 @@ INSTANTIATE_TEST_SUITE_P(
                false,
                {{"help.give-back", kPerson}}}),
     [](const testing::TestParamInfo<WayOut>& one) { return one.param.name; });
+
+// A page may ask for it at any moment, also right behind the change.
+TEST_F(AfterBlindfoldTest, ThePrivateClipboardIsGoneInTheSameTask) {
+  Sharing& sharing = *services.sharing;
+  const auto copy = [this] {
+    Copy(kSecret);
+    Press(kPerson);
+    EXPECT_EQ(Pasted(), kSecret);
+  };
+  sharing.TurnBlindfoldOn(kPerson, session_);
+  copy();
+  sharing.TurnBlindfoldOff(kPerson, session_);
+  EXPECT_EQ(Pasted(), "");
+
+  sharing.AskForHelp(kAgent, session_, "Log in.");
+  sharing.TakeHelp(kPerson, session_);
+  sharing.TurnBlindfoldOn(kAgent, session_);
+  copy();
+  sharing.GiveBack(kPerson, session_);
+  EXPECT_EQ(Pasted(), "");
+}
+
+TEST_F(AfterBlindfoldTest, ACopyIsOnlyForTheBlindfoldInWhichItBegan) {
+  Blindfold(true, kPerson);
+  const auto first = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(first);
+  Blindfold(false, kPerson);
+  Blindfold(true, kPerson);
+  Press(kPerson);
+  Copy("of the next person");
+  const size_t before = people_heard_.size();
+  EXPECT_FALSE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *first));
+  Run();
+  EXPECT_EQ(Pasted(), "of the next person");
+  EXPECT_EQ(people_heard_.size(), before);
+}
+
+TEST_F(AfterBlindfoldTest, WhatAnAgentDoesDuringACopyCounts) {
+  Blindfold(true);
+  Press(kPerson);
+  const auto start = Page()->OnClipboardOffer(1, Offer(kSecret));
+  ASSERT_TRUE(start);
+  Press(kAgent);
+  Press(kPerson);
+  EXPECT_TRUE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *start));
+  EXPECT_EQ(Pasted(), "") << "the page may still read it for the agent";
+  Copy(kSecret);
+  EXPECT_EQ(Pasted(), kSecret);
+  // A page also hears of a new size, and can read the clipboard then.
+  Ask("tab.resize", {{"tab", tab_}, {"width", 300}, {"height", 200}});
+  EXPECT_EQ(Pasted(), "");
+}
 
 TEST_F(AfterBlindfoldTest, OnlyAPersonPastesWhatWasCopiedUnderIt) {
   Copy("open");
@@ -331,8 +387,8 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearWhatWasCopied) {
   const auto late = Page()->OnClipboardOffer(1, Offer(kSecret));
   ASSERT_TRUE(late);
   Blindfold(false);
-  Page()->OnClipboardWrite(1, Offer(kSecret), {{{"text/plain", kSecret}}, ""},
-                           *late);
+  EXPECT_FALSE(Page()->OnClipboardWrite(
+      1, Offer(kSecret), {{{"text/plain", kSecret}}, ""}, *late));
   Run();
   const std::string all = AllForAgents(before);
   EXPECT_FALSE(Has(all, kSecret)) << all;
@@ -421,6 +477,7 @@ TEST_F(AfterBlindfoldTest, AgentsDoNotHearOfTheEndOfAHiddenPopup) {
 }
 
 TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
+  describes_again_ = false;
   Blindfold(true);
   Pass(std::chrono::seconds(1));
   Draw(300, 200);
@@ -432,11 +489,32 @@ TEST_F(AfterBlindfoldTest, AScreenshotShowsNothingOfThatTime) {
   EXPECT_FALSE(answer);
   EXPECT_GT(Asked("describe again"), 0);
   Draw(400, 300);
-  Pass(std::chrono::seconds(1));
+  // Several timers, one after the other.
+  for (int i = 0; !answer && i < 100; ++i) {
+    Pass(std::chrono::milliseconds(50));
+  }
+  EXPECT_EQ(answer.value()["pixels"], "400x300");
+}
+
+TEST_F(AfterBlindfoldTest, TakesAScreenshotOfAPageThatNeverStopsMoving) {
+  session_clock_ = std::make_shared<SessionClock>();
+  Blindfold(true);
+  Blindfold(false);
+  const CallAnswer answer = Ask("page.screenshot", {{"tab", tab_}});
+  // The clock is known only when somebody has asked for it.
+  for (int i = 0; !answer && i < 100; ++i) {
+    Pass(std::chrono::milliseconds(100));
+    Draw(400, 300);
+    if (Asked("start clock") > 0) {
+      session_clock_->Set(0, 0);
+    }
+  }
+  EXPECT_EQ(answer.code(), "");
   EXPECT_EQ(answer.value()["pixels"], "400x300");
 }
 
 TEST_F(AfterBlindfoldTest, AScreenshotThatNeverComesSaysSo) {
+  describes_again_ = false;
   Blindfold(true);
   Draw(300, 200);
   Blindfold(false);
@@ -445,7 +523,9 @@ TEST_F(AfterBlindfoldTest, AScreenshotThatNeverComesSaysSo) {
   EXPECT_EQ(answer.code(), "no-picture");
   const long asked = Asked("describe again");
   Pass(std::chrono::seconds(10));
-  EXPECT_EQ(Asked("describe again"), asked) << "nobody waits any more";
+  // The screenshot does not wait any more. Only the tab itself still asks, ever
+  // less often.
+  EXPECT_LE(Asked("describe again"), asked + 1);
 }
 
 TEST_F(AfterBlindfoldTest, TheListOfSessionsHasNoTitleOfAPageOfThatTime) {

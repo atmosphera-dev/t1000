@@ -29,6 +29,17 @@ class Chromium:
              f"--user-data-dir={profile}", "--no-first-run", "--disable-gpu",
              "--window-size=1000,900", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        self.reader = None
+        self.socket = None
+        self.last_id = 0
+        self.errors = []  # Of the page.
+        try:
+            self.connect(timeout)
+        except BaseException:
+            self.close()  # Nobody else can.
+            raise
+
+    def connect(self, timeout):
         port = self.read_port()
         # Its processes may write at any time, and must not wait for a reader.
         self.reader = threading.Thread(target=self.process.stderr.read, daemon=True)
@@ -37,8 +48,6 @@ class Chromium:
                                     timeout=timeout) as answer:
             (page,) = [target for target in json.load(answer) if target["type"] == "page"]
         self.socket = WebSocket(page["webSocketDebuggerUrl"], timeout)
-        self.last_id = 0
-        self.errors = []  # Of the page.
         self.call("Runtime.enable")
         self.call("Page.enable")
 
@@ -110,11 +119,13 @@ class Chromium:
         self.call("Input.dispatchKeyEvent", type="keyUp", **control)
 
     def close(self):
-        self.socket.close()
+        if self.socket:
+            self.socket.close()
         self.process.terminate()
         self.process.wait()
         # Ends with the last process that has the pipe. Until then they may still write
         # to the directory.
-        self.reader.join()
+        if self.reader:
+            self.reader.join()
         self.process.stderr.close()
         self.directory.cleanup()

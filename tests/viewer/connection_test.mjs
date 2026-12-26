@@ -131,6 +131,25 @@ test("waits longer after each failure, up to a limit", () => {
   );
 });
 
+test("tells nothing to a listener that another one has just ended", async () => {
+  const { connection, sockets } = connect();
+  const heard = [];
+  const added = { changed: (state) => heard.push(`added ${state}`) };
+  connection.listen({
+    changed: () => {
+      endSecond();
+      connection.listen(added);
+    },
+  });
+  const endSecond = connection.listen({
+    changed: (state) => heard.push(`second ${state}`),
+  });
+  await sockets[0].answer(HELLO);
+  assert.deepEqual(heard, []);
+  connection.close();
+  assert.deepEqual(heard, ["added closed"]);
+});
+
 test("says hello as a person", async () => {
   const { connection, sockets, heard } = connect();
   assert.deepEqual(sockets[0].sent, [

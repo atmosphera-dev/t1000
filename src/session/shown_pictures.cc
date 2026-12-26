@@ -36,6 +36,12 @@ void ShownPictures::BlindfoldEnded(const std::string& session,
   ends_[session] = now;
 }
 
+bool ShownPictures::IsAfterBlindfolds(const std::string& session,
+                                      TaskQueue::TimePoint time) const {
+  const auto end = ends_.find(session);
+  return end == ends_.end() || time > end->second;
+}
+
 PictureAnswer ShownPictures::Ask(const Caller& caller,
                                  const std::string& session,
                                  const std::string& tab,

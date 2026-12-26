@@ -19,17 +19,18 @@ namespace {
 class SessionCommandsTest : public SessionCommandTest {
  protected:
   // The handle of a new open session.
-  std::string OpenSession(const Json& parameters = Json::object()) {
+  std::string OpenSession(const Json& parameters = Json::object(),
+                          const ProtectionReached& protection = {
+                              "data-writes-denied", "all", "ram", "userns",
+                              "a long text"}) {
     const CallAnswer answer = Call("session.open", parameters);
-    ProtectionReached protection;
-    protection.filesystem = "data-writes-denied";
     const size_t session = engine->sessions.size() - 1;
     Engine(session).OnPrepared(protection, {});
     Engine(session).OnStateChanged("ACTIVE");
     Run();
     EXPECT_EQ(answer.code(), "");
-    EXPECT_EQ(answer.value()["protection"]["filesystem"], "data-writes-denied");
-    return answer.value()["session"];
+    opened_ = answer.value();
+    return opened_["session"];
   }
 
   // The handle of a new open tab in the first session.
@@ -50,6 +51,8 @@ class SessionCommandsTest : public SessionCommandTest {
     }
     return names;
   }
+
+  Json opened_;  // The last answer of session.open.
 };
 
 TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
@@ -92,6 +95,56 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
                                       "tab.ended", "session.ended"}));
   EXPECT_EQ(Call("session.close", {{"session", session}}).code(), "");
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
+}
+
+TEST_F(SessionCommandsTest, SaysInOneWordWhetherASessionIsProtected) {
+  const std::string session = OpenSession();
+  EXPECT_EQ(opened_, Json({{"session", session}, {"protected", true}}));
+  Call("session.open");  // This one is still starting.
+  const Json list = Call("session.list").value()["sessions"];
+  ASSERT_EQ(list.size(), 2u);
+  EXPECT_EQ(list[0]["protected"], true);
+  EXPECT_FALSE(list[0].contains("why_unprotected"));
+  EXPECT_EQ(list[1]["protected"], false);
+  EXPECT_EQ(list[1]["why_unprotected"], "It has not started yet.");
+  EXPECT_EQ(ToText(list).find("a long text"), std::string::npos);
+}
+
+TEST_F(SessionCommandsTest, SaysWhyASessionIsNotProtected) {
+  OpenSession({{"allow_unprotected", true}}, {"unavailable", "", "", "", ""});
+  EXPECT_EQ(opened_["protected"], false);
+  EXPECT_EQ(opened_["why_unprotected"],
+            "It was opened with allow_unprotected.");
+  const Json list = Call("session.list").value()["sessions"];
+  EXPECT_EQ(list[0]["why_unprotected"], opened_["why_unprotected"]);
+}
+
+TEST_F(SessionCommandsTest, TellsTheProtectionInFullWhenAsked) {
+  const std::string session = OpenSession();
+  EXPECT_EQ(Call("session.protection", {{"session", session}}).value(),
+            Json({{"filesystem", "data-writes-denied"},
+                  {"process_coverage", "all"},
+                  {"scratch", "ram"},
+                  {"sandbox", "userns"},
+                  {"limits", "a long text"}}));
+  EXPECT_EQ(Call("session.protection", {{"session", "s-0"}}).code(),
+            "unknown-session");
+  Call("session.open");
+  const Json list = Call("session.list").value()["sessions"];
+  EXPECT_EQ(
+      Call("session.protection", {{"session", list[1]["session"]}}).code(),
+      "not-ready");
+  Call("session.close", {{"session", session}});
+  Engine(0).OnClosed("closed");
+  Run();
+  EXPECT_EQ(Call("session.protection", {{"session", session}}).code(),
+            "session-ended");
+  // It is of no use to agents, so it is not among their tools.
+  for (const auto& command : registry_->List()) {
+    if (command->name == "session.protection") {
+      EXPECT_EQ(command->audience, Audience::kPerson);
+    }
+  }
 }
 
 TEST_F(SessionCommandsTest, PassesTheOptionsOn) {
@@ -347,6 +400,38 @@ TEST_F(ViewerNewsTest, KnowsTheAddressOfAPopup) {
   EXPECT_EQ(List()["tabs"][1]["url"], "http://pay/");
 }
 
+TEST_F(ViewerNewsTest, TellsAgentsOfAPopupFromBeforeTheBlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Engine().OnPopupOffered(1, 1, "http://pay/");
+  Run();
+  const std::string popup = services.journals->Read(session_, 0)
+                                .entries.back()
+                                .event.details.at("popup");
+  Blindfold(true);
+  Blindfold(false);
+  emitted_.clear();
+  Ask("popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Run();
+  EXPECT_EQ(News(emitted_), (std::vector<std::string>{
+                                "tab.opened", "tab.address http://pay/"}));
+}
+
+TEST_F(ViewerNewsTest, TellsAgentsATitleThatWasPrivateBefore) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true);
+  Load("Bank");
+  Blindfold(false);
+  emitted_.clear();
+  people_heard_.clear();
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{"tab.title Bank"});
+  Load("Bank");
+  EXPECT_EQ(News(emitted_), std::vector<std::string>{}) << "no news";
+}
+
 TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   OpenTab();
   GoTo("Shop");
@@ -383,6 +468,57 @@ TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   // The next one is for all again.
   GoTo("Shop");
   EXPECT_EQ(List(kAgent)["tabs"][0]["url"], "http://a/");
+}
+
+TEST_F(ViewerNewsTest, ListsWhatALateViewerHasMissed) {
+  OpenTab();
+  GoTo("Shop");
+  const auto tab = [this](const Caller& caller = kPerson) {
+    return List(caller)["tabs"][0];
+  };
+  for (const char* name : {"cursor", "crashed", "load_error"}) {
+    EXPECT_FALSE(tab().contains(name)) << name;
+  }
+  Engine().OnCursorChanged(1, "pointer");
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  EXPECT_EQ(tab()["cursor"], "pointer");
+  EXPECT_EQ(tab()["load_error"], -102);
+  EXPECT_FALSE(tab().contains("crashed"));
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationAborted);
+  EXPECT_EQ(tab()["load_error"], -102) << "a download changes nothing";
+  Engine().OnNavigationComplete(1, 0, 0, kNavigationCrashed);
+  EXPECT_EQ(tab()["crashed"], true);
+  for (const char* name : {"cursor", "crashed", "load_error"}) {
+    EXPECT_FALSE(tab(kAgent).contains(name)) << name;
+  }
+  // Somebody asks for another page, and it is as if nothing had happened.
+  const CallAnswer answer =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_FALSE(tab().contains("crashed"));
+  EXPECT_FALSE(tab().contains("load_error"));
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  Load("Shop");
+  EXPECT_FALSE(tab().contains("load_error")) << "it has loaded after all";
+}
+
+TEST_F(ViewerNewsTest, TellsOnlyPeopleOfTroubleUnderABlindfold) {
+  OpenTab();
+  GoTo("Shop");
+  Blindfold(true, kPerson);
+  Engine().OnCursorChanged(1, "help");
+  Engine().OnNavigationComplete(1, 0, 0, -102);
+  Run();
+  Blindfold(false, kPerson);
+  emitted_.clear();
+  const Json tab = List(kPerson)["tabs"][0];
+  EXPECT_EQ(tab["cursor"], "help");
+  EXPECT_EQ(tab["load_error"], -102);
+  // Plugins hear of the answer to a person as well.
+  EXPECT_FALSE(emitted_.empty());
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("load_error"), std::string::npos)
+        << event.name;
+  }
 }
 
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {

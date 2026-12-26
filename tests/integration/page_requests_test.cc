@@ -255,7 +255,10 @@ class Guest final : public AlloyGuestSessionHandler {
         files_(std::make_shared<SessionFiles>(
             uint64_t{1} << 30,
             SessionFiles::Callbacks{
-                [] { return uint64_t{0}; },
+                [period = period_, step = step_] { return *period += *step; },
+                [period = period_, step = step_](EngineViewId) {
+                  return *period += *step;
+                },
                 [notices = notices_](const PageNotice& notice) {
                   notices->Add(notice);
                 },
@@ -279,6 +282,20 @@ class Guest final : public AlloyGuestSessionHandler {
     return session &&
            monitor_.Wait([this] { return active_ || closed_; }, "a session") &&
            monitor_.Get([this] { return active_ && !closed_; });
+  }
+
+  // From now on nothing begins and ends in the same period, as if there were a
+  // short blindfold all the time.
+  void KeepMovingOn() {
+    With([step = step_](SessionFiles&) { return *step = 2; });
+  }
+  // Waits until |count| things have asked for the period since then.
+  void WaitUntilAskedForPeriod(uint64_t count) {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (With([this](SessionFiles&) { return *period_; }) < 2 * count) {
+      ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
   }
 
   CefRefPtr<PageView> OpenView() {
@@ -332,6 +349,9 @@ class Guest final : public AlloyGuestSessionHandler {
  private:
   const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<Notices> notices_ = std::make_shared<Notices>();
+  // For the core thread.
+  const std::shared_ptr<uint64_t> period_ = std::make_shared<uint64_t>(0);
+  const std::shared_ptr<uint64_t> step_ = std::make_shared<uint64_t>(0);
   const std::shared_ptr<SessionFiles> files_;
   std::vector<CefRefPtr<PageView>> views_;
   EngineViewId last_view_ = 0;
@@ -527,6 +547,26 @@ TEST_F(PageRequestsTest, CopiesInOneTabAndPastesInAnotherOfTheSameSession) {
   EXPECT_TRUE(other->With(read).formats.empty());
 }
 
+TEST_F(PageRequestsTest, RefusesACopyThatCameTooLate) {
+  const auto guest = OpenGuest();
+  ASSERT_TRUE(guest);
+  guest->With([](SessionFiles& files) {
+    return files.WriteClipboard(kPerson, {{{"text/plain", "before"}}, ""});
+  });
+  const auto page = OpenPage(
+      *guest,
+      PageThat("await navigator.clipboard.writeText('late');show('written');"));
+  const auto to = OpenPage(*guest, PageThat(kPasteScript));
+  guest->KeepMovingOn();
+  page->Click();
+  // Chromium tells the page so whatever the answer is.
+  page->ExpectTitle("written");
+  guest->WaitUntilAskedForPeriod(2);  // At its start and at its end.
+  to->Click();
+  to->ExpectTitle("read:before");
+  EXPECT_EQ(guest->notices().Count("clipboard.written"), 0u);
+}
+
 TEST_F(PageRequestsTest, RefusesACopyThatIsTooLargeAndKeepsTheOldOne) {
   const auto guest = OpenGuest();
   ASSERT_TRUE(guest);
@@ -554,13 +594,16 @@ TEST_F(PageRequestsTest, EditsWithTheClipboardOfTheSession) {
   const std::string editor =
       "<div class=all contenteditable>one <b>two</b></div>";
   const auto page = OpenPage(
-      *guest,
-      PageThat("", editor) +
-          "<script>document.oncopy=()=>show('copied');document.onpaste=event=>{"
-          "event.preventDefault();const data=event.clipboardData;"
-          "show(data.getData('text/html')+'|'+data.getData('text'))}"
-          "</script>");
+      *guest, PageThat("", editor) +
+                  "<script>document.onclick=()=>show('clicked');"
+                  "document.oncopy=()=>show('copied');document.onpaste=event=>{"
+                  "event.preventDefault();const data=event.clipboardData;"
+                  "show(data.getData('text/html')+'|'+data.getData('text'))}"
+                  "</script>");
   page->Click();
+  // Alloy brings a click and an edit to the page on different ways, and accepts
+  // both before they are there. An edit can overtake the click.
+  page->ExpectTitle("clicked");
   page->Edit(MENU_ID_SELECT_ALL);
   page->Edit(MENU_ID_COPY);
   page->ExpectTitle("copied");

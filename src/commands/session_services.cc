@@ -4,7 +4,6 @@
 
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "session/journal_feed.h"
 
@@ -29,6 +28,7 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
        manager = std::weak_ptr(services.manager)](const std::string& session) {
         shown->BlindfoldEnded(session, core->Now());
         if (const auto alive = manager.lock()) {
+          alive->BlindfoldEnded(session);
           alive->EmptyPrivateClipboard(session);
         }
       });
@@ -46,13 +46,7 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
 void LetGoOf(const SessionServices& services, const Caller& caller) {
   services.sharing->CallerGone(caller);
   services.told->Forget(caller);
-  services.manager->ListSessions(
-      [manager = services.manager,
-       name = InputCaller(caller)](const std::vector<SessionInfo>& sessions) {
-        for (const SessionInfo& session : sessions) {
-          manager->ReleaseInput(session.session, name);
-        }
-      });
+  services.manager->ReleaseAllInput(InputCaller(caller));
 }
 
 }  // namespace t1000

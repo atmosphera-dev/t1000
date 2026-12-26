@@ -18,8 +18,18 @@ pub const T1000_PERSON: i32 = 1;
 pub const T1000_FOR_AGENTS: i32 = 0;
 pub const T1000_FOR_PEOPLE: i32 = 1;
 pub const T1000_FOR_PLUGINS: i32 = 2;
+pub const T1000_PAGE_NONE: i32 = 0;
+pub const T1000_PAGE_SEE: i32 = 1;
+pub const T1000_PAGE_ACT: i32 = 2;
 pub const T1000_RESULT: i32 = 0;
 pub const T1000_ERROR: i32 = 1;
+pub const T1000_SOUND: &[u8; 14] = b"t1000.sound/0\0";
+pub const T1000_PICTURES: &[u8; 17] = b"t1000.pictures/0\0";
+pub const T1000_PICTURE_NEW: i32 = 1;
+pub const T1000_PICTURE_RESIZED: i32 = 2;
+pub const T1000_PICTURE_HIDDEN: i32 = 3;
+pub const T1000_PICTURE_SHOWN: i32 = 4;
+pub const T1000_PICTURE_ENDED: i32 = 5;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct t1000_string {
@@ -81,6 +91,7 @@ pub struct t1000_host_api {
             description: t1000_string,
             schema: t1000_string,
             audience: i32,
+            page_use: i32,
         ) -> t1000_status,
     >,
     pub call: ::core::option::Option<
@@ -217,4 +228,176 @@ const _: () = {
         [::core::mem::offset_of!(t1000_entry, version) - 32usize];
     ["Offset of field: t1000_entry::create"]
         [::core::mem::offset_of!(t1000_entry, create) - 48usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_sound {
+    pub time_us: i64,
+    pub samples: *const f32,
+    pub rate: i32,
+    pub channels: i32,
+    pub frames: i32,
+    pub reserved: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_sound"][::core::mem::size_of::<t1000_sound>() - 32usize];
+    ["Alignment of t1000_sound"][::core::mem::align_of::<t1000_sound>() - 8usize];
+    ["Offset of field: t1000_sound::time_us"]
+        [::core::mem::offset_of!(t1000_sound, time_us) - 0usize];
+    ["Offset of field: t1000_sound::samples"]
+        [::core::mem::offset_of!(t1000_sound, samples) - 8usize];
+    ["Offset of field: t1000_sound::rate"][::core::mem::offset_of!(t1000_sound, rate) - 16usize];
+    ["Offset of field: t1000_sound::channels"]
+        [::core::mem::offset_of!(t1000_sound, channels) - 20usize];
+    ["Offset of field: t1000_sound::frames"]
+        [::core::mem::offset_of!(t1000_sound, frames) - 24usize];
+    ["Offset of field: t1000_sound::reserved"]
+        [::core::mem::offset_of!(t1000_sound, reserved) - 28usize];
+};
+pub type t1000_on_sound = ::core::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, sound: *const t1000_sound),
+>;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_sound_api {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub listen: ::core::option::Option<
+        unsafe extern "C" fn(
+            host: *mut t1000_host,
+            tab: t1000_string,
+            on_sound: t1000_on_sound,
+            user_data: *mut ::core::ffi::c_void,
+            listener: *mut u64,
+        ) -> t1000_status,
+    >,
+    pub unlisten:
+        ::core::option::Option<unsafe extern "C" fn(host: *mut t1000_host, listener: u64)>,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_sound_api"][::core::mem::size_of::<t1000_sound_api>() - 24usize];
+    ["Alignment of t1000_sound_api"][::core::mem::align_of::<t1000_sound_api>() - 8usize];
+    ["Offset of field: t1000_sound_api::struct_size"]
+        [::core::mem::offset_of!(t1000_sound_api, struct_size) - 0usize];
+    ["Offset of field: t1000_sound_api::reserved"]
+        [::core::mem::offset_of!(t1000_sound_api, reserved) - 4usize];
+    ["Offset of field: t1000_sound_api::listen"]
+        [::core::mem::offset_of!(t1000_sound_api, listen) - 8usize];
+    ["Offset of field: t1000_sound_api::unlisten"]
+        [::core::mem::offset_of!(t1000_sound_api, unlisten) - 16usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_pixels {
+    pub data: *const u8,
+    pub stride: u64,
+    pub width: i32,
+    pub height: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_pixels"][::core::mem::size_of::<t1000_pixels>() - 24usize];
+    ["Alignment of t1000_pixels"][::core::mem::align_of::<t1000_pixels>() - 8usize];
+    ["Offset of field: t1000_pixels::data"][::core::mem::offset_of!(t1000_pixels, data) - 0usize];
+    ["Offset of field: t1000_pixels::stride"]
+        [::core::mem::offset_of!(t1000_pixels, stride) - 8usize];
+    ["Offset of field: t1000_pixels::width"]
+        [::core::mem::offset_of!(t1000_pixels, width) - 16usize];
+    ["Offset of field: t1000_pixels::height"]
+        [::core::mem::offset_of!(t1000_pixels, height) - 20usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_picture {
+    pub time_us: i64,
+    pub page: t1000_pixels,
+    pub scale: f64,
+    pub list: t1000_pixels,
+    pub list_x: i32,
+    pub list_y: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_picture"][::core::mem::size_of::<t1000_picture>() - 72usize];
+    ["Alignment of t1000_picture"][::core::mem::align_of::<t1000_picture>() - 8usize];
+    ["Offset of field: t1000_picture::time_us"]
+        [::core::mem::offset_of!(t1000_picture, time_us) - 0usize];
+    ["Offset of field: t1000_picture::page"][::core::mem::offset_of!(t1000_picture, page) - 8usize];
+    ["Offset of field: t1000_picture::scale"]
+        [::core::mem::offset_of!(t1000_picture, scale) - 32usize];
+    ["Offset of field: t1000_picture::list"]
+        [::core::mem::offset_of!(t1000_picture, list) - 40usize];
+    ["Offset of field: t1000_picture::list_x"]
+        [::core::mem::offset_of!(t1000_picture, list_x) - 64usize];
+    ["Offset of field: t1000_picture::list_y"]
+        [::core::mem::offset_of!(t1000_picture, list_y) - 68usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_picture_notice {
+    pub kind: i32,
+    pub reserved: i32,
+    pub time_us: i64,
+    pub width: i32,
+    pub height: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_picture_notice"][::core::mem::size_of::<t1000_picture_notice>() - 24usize];
+    ["Alignment of t1000_picture_notice"][::core::mem::align_of::<t1000_picture_notice>() - 8usize];
+    ["Offset of field: t1000_picture_notice::kind"]
+        [::core::mem::offset_of!(t1000_picture_notice, kind) - 0usize];
+    ["Offset of field: t1000_picture_notice::reserved"]
+        [::core::mem::offset_of!(t1000_picture_notice, reserved) - 4usize];
+    ["Offset of field: t1000_picture_notice::time_us"]
+        [::core::mem::offset_of!(t1000_picture_notice, time_us) - 8usize];
+    ["Offset of field: t1000_picture_notice::width"]
+        [::core::mem::offset_of!(t1000_picture_notice, width) - 16usize];
+    ["Offset of field: t1000_picture_notice::height"]
+        [::core::mem::offset_of!(t1000_picture_notice, height) - 20usize];
+};
+pub type t1000_on_picture = ::core::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, notice: *const t1000_picture_notice),
+>;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_pictures_api {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub follow: ::core::option::Option<
+        unsafe extern "C" fn(
+            host: *mut t1000_host,
+            tab: t1000_string,
+            on_notice: t1000_on_picture,
+            user_data: *mut ::core::ffi::c_void,
+            follower: *mut u64,
+        ) -> t1000_status,
+    >,
+    pub unfollow:
+        ::core::option::Option<unsafe extern "C" fn(host: *mut t1000_host, follower: u64)>,
+    pub take: ::core::option::Option<
+        unsafe extern "C" fn(host: *mut t1000_host, follower: u64) -> *const t1000_picture,
+    >,
+    pub release: ::core::option::Option<
+        unsafe extern "C" fn(host: *mut t1000_host, picture: *const t1000_picture),
+    >,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_pictures_api"][::core::mem::size_of::<t1000_pictures_api>() - 40usize];
+    ["Alignment of t1000_pictures_api"][::core::mem::align_of::<t1000_pictures_api>() - 8usize];
+    ["Offset of field: t1000_pictures_api::struct_size"]
+        [::core::mem::offset_of!(t1000_pictures_api, struct_size) - 0usize];
+    ["Offset of field: t1000_pictures_api::reserved"]
+        [::core::mem::offset_of!(t1000_pictures_api, reserved) - 4usize];
+    ["Offset of field: t1000_pictures_api::follow"]
+        [::core::mem::offset_of!(t1000_pictures_api, follow) - 8usize];
+    ["Offset of field: t1000_pictures_api::unfollow"]
+        [::core::mem::offset_of!(t1000_pictures_api, unfollow) - 16usize];
+    ["Offset of field: t1000_pictures_api::take"]
+        [::core::mem::offset_of!(t1000_pictures_api, take) - 24usize];
+    ["Offset of field: t1000_pictures_api::release"]
+        [::core::mem::offset_of!(t1000_pictures_api, release) - 32usize];
 };

@@ -69,6 +69,72 @@ TEST_F(InputCommandsTest, ActsOnAnElement) {
   EXPECT_EQ(fill.code(), "");
 }
 
+// Pages that copy when they get the keys for that, or do not.
+class CopyKeysTest : public InputCommandsTest {
+ protected:
+  CallAnswer Press(const std::string& keys, const Caller& caller = kAgent) {
+    const CallAnswer answer = Do("page.press", {{"keys", keys}}, caller);
+    AcceptInput();
+    return answer;
+  }
+  void Copy(const std::string& text) {
+    const auto page = engine->sessions[0]->requests();
+    ClipboardOffer offer;
+    offer.formats = {"text/plain"};
+    offer.size = text.size();
+    const auto began = page->OnClipboardOffer(1, offer);
+    ASSERT_TRUE(began);
+    page->OnClipboardWrite(1, offer, {{{"text/plain", text}}, ""}, *began);
+    Run();
+  }
+};
+
+TEST_F(CopyKeysTest, AnswersWhenTheCopyIsThere) {
+  Copy("old");
+  for (const char* keys : {"Control+c", "Control+x"}) {
+    const CallAnswer answer = Press(keys);
+    EXPECT_FALSE(answer) << "the clipboard still has the old text";
+    Copy(keys);
+    ASSERT_TRUE(answer);
+    EXPECT_EQ(answer.value()["copied"], true);
+    EXPECT_TRUE(answer.value().contains("note"));
+    EXPECT_EQ(Ask("clipboard.read", {{"session", session_}}).value()["text"],
+              keys);
+  }
+}
+
+TEST_F(CopyKeysTest, SaysThatNothingWasCopied) {
+  Copy("old");
+  const CallAnswer answer = Press("Control+c");
+  Pass(milliseconds(999));
+  EXPECT_FALSE(answer);
+  Pass(milliseconds(1));
+  EXPECT_EQ(answer.value()["copied"], false);
+}
+
+TEST_F(CopyKeysTest, OtherKeysDoNotWait) {
+  for (const char* keys : {"Control+a", "c", "Control+Shift+c", "Enter"}) {
+    const CallAnswer answer = Press(keys);
+    ASSERT_TRUE(answer) << keys;
+    EXPECT_FALSE(answer.value().contains("copied")) << keys;
+  }
+}
+
+TEST_F(CopyKeysTest, SaysNothingUnderABlindfold) {
+  Blindfold(true, kPerson);
+  for (const Caller& caller : {kPerson, kAgent}) {
+    const CallAnswer answer = Press("Control+c", caller);
+    ASSERT_TRUE(answer);
+    EXPECT_FALSE(answer.value().contains("copied"));
+  }
+  Blindfold(false, kPerson);
+  const CallAnswer answer = Press("Control+c");
+  Blindfold(true, kPerson);
+  Pass(milliseconds(1000));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer.code().empty() && answer.value().contains("copied"));
+}
+
 TEST_F(InputCommandsTest, OnlySetValueTakesAValue) {
   EXPECT_EQ(Do("page.act", {{"ref", "e2"}, {"action", "set-value"}}).code(),
             "bad-parameters");
@@ -163,6 +229,22 @@ TEST_F(InputCommandsTest, APersonWhoHelpsHasThePageForThemselves) {
   const CallAnswer after = Do("page.press", {{"keys", "d"}});
   EXPECT_FALSE(Sent().empty());
   EXPECT_EQ(after.code(), "");
+}
+
+TEST_F(InputCommandsTest, NothingMoreGetsOutOnceAPersonHasTakenThePage) {
+  Do("page.press", {{"keys", "a"}});
+  Sent();
+  const CallAnswer click = Do("page.click", {{"x", 5}, {"y", 6}});
+  const auto& inputs = engine->sessions[0]->inputs;
+  ASSERT_EQ(inputs.size(), seen_ + 1) << "the move, but not the button";
+  services.sharing->AskForHelp(kAgent, session_, "?");
+  services.sharing->TakeHelp(kPerson, session_);
+  // The browser has taken it, which comes before any other task runs.
+  Engine().OnInputDone(1, inputs.size(), "accepted");
+  EXPECT_EQ(inputs.size(), seen_ + 1);
+  Run();
+  EXPECT_EQ(click.code(), "helping");
+  EXPECT_EQ(inputs.size(), seen_ + 1);
 }
 
 TEST_F(InputCommandsTest, TheAgentsInputWaitsUntilHelpIsWithdrawn) {

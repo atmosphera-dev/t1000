@@ -101,8 +101,9 @@ class ViewerPageTest(ViewerTestCase):
         self.wait("viewer.state.sessions[0].help.isMine")
 
     def assert_no_errors(self):
-        self.assertEqual(self.browser.errors, [])
+        # Asking brings the errors that are still on their way.
         self.assertEqual(self.browser.run("viewer.failures"), [])
+        self.assertEqual(self.browser.errors, [])
 
     def test_a_person_helps(self):
         service = self.serve_viewer()
@@ -201,6 +202,10 @@ class ViewerPageTest(ViewerTestCase):
         agent.call("tab.resize", tab=tab, width=400, height=800)
         self.wait("viewer.shown.pageWidth === 400 && viewer.shown.pageHeight === 800")
         self.assertEqual(self.browser.run("[surface.width, surface.height]"), [400, 800])
+        # The page is still, and comes again all the same.
+        self.browser.run("viewer.setLimits({ maxHeight: 200 })")
+        self.wait("viewer.shown.width === 100 && viewer.shown.height === 200")
+        self.assertEqual(self.browser.run("viewer.shown.pageHeight"), 800)
         agent.call("tab.close", tab=tab)
         self.wait("viewer.ended.length && viewer.state.sessions[0].tabs.length === 0")
         self.assertEqual(self.browser.run("viewer.ended"), [tab])

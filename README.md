@@ -6,8 +6,8 @@ to do work on the web and to test web development. It has no windows of its own;
 people can watch, and help when the agent asks.
 
 **Status:** early development. Agents can browse over MCP: read and use pages, take
-screenshots, and exchange files with them. There is no program yet with which a
-person can watch or help.
+screenshots, and exchange files with them. People can watch and help in a page that T1000
+serves.
 
 ## Check your machine
 
@@ -68,6 +68,10 @@ are allowed:
   "api": {
     "socket": {"enabled": true},    // false: no socket for other programs
     "websocket": {"enabled": false} // See "Use it from other programs"
+  },
+  "recorder": {
+    "enabled": true,             // false: no commands for recording
+    "folder": "/srv/recordings"  // Else ~/.local/share/t1000/recordings
   },
   "plugins": [
     // Started in this order. A relative path starts at this file.
@@ -142,11 +146,17 @@ the token is in it. The page shows what an agent sees, says when it asks for hel
 passes on clicks and keys. While you help, you can blindfold the agent, for example to type
 a password.
 
+## Record what happens
+
+An agent, or any other program, can record a session: a video with sound, and all steps
+with pictures. [docs/RECORDING.md](docs/RECORDING.md) says how, and what is in it.
+
 ## Write a plugin
 
 A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
-describes the interface, and is all a plugin in C needs. The interface is version
-0: it may change with every release.
+describes the interface, and is all a plugin in C needs. `pictures.h` and `sound.h`
+beside it are for plugins that want to know what tabs show and play. The interface is
+version 0: it may change with every release.
 
 | Language | Use | Example |
 |---|---|---|

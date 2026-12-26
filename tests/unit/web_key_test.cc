@@ -59,6 +59,11 @@ INSTANTIATE_TEST_SUITE_P(
                     // A Russian and a German one.
                     Case{"\u0444", "KeyA", 'A', 38, u'\u0444', u'\u0444'},
                     Case{"<", "IntlBackslash", 226, 94, '<', '<'},
+                    // Japanese and Brazilian ones have more keys.
+                    Case{"\u00a5", "IntlYen", 220, 132, u'\u00a5', u'\u00a5'},
+                    Case{"\\", "IntlRo", 226, 97, '\\', '\\'},
+                    Case{",", "NumpadComma", 188, 129, ',', ','},
+                    Case{"=", "NumpadEqual", 187, 125, '=', '='},
                     Case{"\u20ac", "KeyE", 'E', 26, u'\u20ac', u'\u20ac'},
                     // A phone's keyboard often gives no code.
                     Case{"a", "", 'A', 38, 'a', 'a'},

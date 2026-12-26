@@ -160,11 +160,17 @@ class CommandRegistry::State final
                  {"plugin", call.plugin},
                  {"caller", CallerJson(call.caller)},
                  {"command", call.command}}};
+    const auto command = Find(call.command);
+    if (!call.session.empty()) {
+      event.data["session"] = call.session;
+    }
+    if (command) {
+      event.data["page_use"] = NameOf(command->page_use);
+    }
     Tell(event, guard.MayBeTold(), "parameters", call.parameters);
     if (refusing_) {
       return Finish(call.id, ShuttingDown());
     }
-    const auto command = Find(call.command);
     if (!command) {
       return Finish(call.id,
                     Failed("unknown-command",

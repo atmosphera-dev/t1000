@@ -52,7 +52,8 @@ document.querySelector("#one").focus();
 
 # Waits in the page until something is so, looking before each frame.
 HELPERS = """window.until = test => new Promise(resolve => {
-  const look = () => test() ? resolve(true) : requestAnimationFrame(look);
+  const look = () => document.readyState !== "loading" && test()
+    ? resolve(true) : requestAnimationFrame(look);
   look();
 });
 window.boxOf = selector => {

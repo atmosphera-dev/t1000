@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/page_commands.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/acting.h"
 #include "commands/base64.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -71,24 +73,32 @@ struct Viewer {
 };
 
 // Calls |*done| with a picture that |viewer| may see, once the page has
-// settled, or with nothing when the tab ends. Stops when |*done| is null.
+// settled, or with nothing when the tab ends. Stops when |*done| is null. All
+// tries together have the time until |deadline| to find a quiet moment: a page
+// that never stops moving is then taken as it is.
 void WhenSettledFor(const SessionServices& services,
                     const Viewer& viewer,
                     const std::shared_ptr<TabFeed>& feed,
+                    TaskQueue::TimePoint deadline,
                     const std::shared_ptr<PictureDone>& done) {
-  WhenSettled(
-      services.core, feed, {}, [=](const std::optional<FeedPicture>& picture) {
-        const PictureDone take = *done;
-        if (!take) {
-          return;
-        }
-        if (picture &&
-            services.shown->Ask(viewer.caller, viewer.session, viewer.tab,
-                                *picture) != PictureAnswer::kShow) {
-          return WhenSettledFor(services, viewer, feed, done);
-        }
-        take(picture);
-      });
+  SettleOptions options;
+  options.limit =
+      std::max(deadline - services.core->Now(), TaskQueue::Duration::zero());
+  WhenSettled(services.core, feed, options,
+              [=](const std::optional<FeedPicture>& picture) {
+                const PictureDone take = *done;
+                if (!take) {
+                  return;
+                }
+                if (!picture || services.shown->Ask(
+                                    viewer.caller, viewer.session, viewer.tab,
+                                    *picture) == PictureAnswer::kShow) {
+                  return take(picture);
+                }
+                services.core->PostDelayed(ShownPictures::kAskAgain, [=] {
+                  WhenSettledFor(services, viewer, feed, deadline, done);
+                });
+              });
 }
 
 CommandDefinition ScreenshotCommand(const SessionServices& services) {
@@ -152,7 +162,8 @@ CommandDefinition ScreenshotCommand(const SessionServices& services) {
       if (!feed) {
         return reply(TabNotOpen());
       }
-      WhenSettledFor(services, viewer, feed, done);
+      WhenSettledFor(services, viewer, feed,
+                     services.core->Now() + SettleOptions().limit, done);
     });
   };
   return command;
@@ -181,16 +192,18 @@ CommandDefinition ResizeCommand(const SessionServices& services) {
                                  {"scale", std::move(scale)}},
                                 {"tab", "width", "height"});
   command.page_use = PageUse::kAct;
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 const CommandDone& reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     ViewSize size;
     size.width = call.parameters["width"];
     size.height = call.parameters["height"];
     size.scale = call.parameters.value("scale", 1);
-    manager->ResizeTab(call.parameters["tab"], size,
-                       [reply](const ResizeTabResult& resized) {
-                         reply(DescribeResize(resized));
-                       });
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], size, reply](SessionActions& actions) {
+          actions.ResizeTab(tab, size, [reply](const ResizeTabResult& resized) {
+            reply(DescribeResize(resized));
+          });
+        });
   };
   return command;
 }

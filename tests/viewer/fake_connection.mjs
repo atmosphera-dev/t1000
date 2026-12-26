@@ -59,7 +59,9 @@ export class FakeConnection {
 
   tell(what, ...details) {
     for (const listener of [...this.#listeners]) {
-      listener[what]?.(...details);
+      if (this.#listeners.has(listener)) {
+        listener[what]?.(...details);
+      }
     }
   }
 

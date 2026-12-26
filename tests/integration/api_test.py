@@ -12,8 +12,10 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 import unittest
 
+import hints
 import serve_test
 from check_test import HANG_SECONDS, TITLE
 
@@ -142,6 +144,35 @@ class ApiTest(ApiTestCase):
             self.assertIn(f"| `{command['name']}` |", document)
         self.assert_stops(service)
 
+    def test_hints_name_only_what_exists(self):
+        service = self.serve_api()
+        commands = self.connect().call("command.list")["commands"]
+        self.assert_stops(service)
+        parameters = hints.names_of(commands)
+        tools = {command["name"].replace(".", "_") for command in commands}
+        document = (EXAMPLES.parent / "PUBLIC-API.md").read_text()
+        commands = {command["name"] for command in commands}
+        sentences = list(hints.sentences())
+        self.assertGreater(len(sentences), 100)
+        for file, text in sentences:
+            with self.subTest(file=file, text=text):
+                names, dotted = hints.names_in(text)
+                known = tools if file == "instructions.txt" else set()
+                self.assertEqual(names - parameters - known, set())
+                self.assertEqual({name for name in dotted - commands
+                                  if f"`{name}`" not in document}, set())
+
+    def test_names_in_hints_are_found(self):
+        for text, names in {
+                "Raise max_characters, or stop.": {"max_characters"},
+                "Pass its reference as root.": {"root"},
+                'With a larger "characters" there is more.': {"characters"},
+                'Wait with until "gone".': {"until", "gone"},
+                "Call it with read: true.": {"read"},
+                "Without it: 1. Nothing here.": set()}.items():
+            self.assertEqual(hints.names_in(text), (names, set()))
+        self.assertEqual(hints.names_in("See page.read."), (set(), {"page.read"}))
+
     def test_the_example_opens_a_page(self):
         service = self.serve_api()
         example = subprocess.run([*EXAMPLE, self.server.url("/")], env=self.environment,
@@ -204,6 +235,43 @@ class ApiTest(ApiTestCase):
         self.assertNotIn(self.server.url("/"), json.dumps(hidden))
         self.assertEqual(watcher.call("help.take", session=session)["state"], "taken")
         self.assertEqual(watcher.call("help.give-back", session=session)["state"], "given-back")
+        self.assert_stops(service)
+
+    def test_no_title_from_under_a_blindfold_comes_late(self):
+        # The first of two is over at once. Both have the clock of this machine.
+        self.server.pages["/clock"] = """<!doctype html><title>0</title><p>Tick<script>
+            setInterval(() => {
+              const now = Date.now();
+              document.title = "a " + now;
+              document.title = "b " + now;
+            }, 4)</script>"""
+        service = self.serve_api()
+        agent = self.connect("agent")
+        person = self.connect("person", "person")
+        session, tab = self.open_tab(agent)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/clock"))
+        for client in (agent, person):
+            client.call("events.subscribe", prefixes=["tab.title", "blindfold."])
+
+        def next_title(client):
+            while (event := client.next_event())["name"] != "tab.title":
+                pass
+            return event["data"]["title"]
+
+        for _ in range(30):
+            agent.call("blindfold.on", session=session)
+            time.sleep(0.03)
+            before = int(time.time() * 1000)
+            agent.call("blindfold.off", session=session)
+            while agent.next_event()["name"] != "blindfold.off":
+                pass
+            told = next_title(agent)
+            while next_title(person) != told:
+                pass
+            # The page still had it after the blindfold: another one followed only then.
+            while (following := next_title(person)) == told:
+                pass
+            self.assertGreaterEqual(int(following[2:]), before, f"{told} was over already")
         self.assert_stops(service)
 
     def test_guests_do_not_get_the_connections(self):

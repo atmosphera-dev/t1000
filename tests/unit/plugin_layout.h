@@ -43,6 +43,43 @@
   OFFSET(t1000_entry, reserved, 12);            \
   OFFSET(t1000_entry, id, 16);                  \
   OFFSET(t1000_entry, version, 32);             \
-  OFFSET(t1000_entry, create, 48);
+  OFFSET(t1000_entry, create, 48);              \
+  SIZE(t1000_pixels, 24);                       \
+  OFFSET(t1000_pixels, data, 0);                \
+  OFFSET(t1000_pixels, stride, 8);              \
+  OFFSET(t1000_pixels, width, 16);              \
+  OFFSET(t1000_pixels, height, 20);             \
+  SIZE(t1000_picture, 72);                      \
+  OFFSET(t1000_picture, time_us, 0);            \
+  OFFSET(t1000_picture, page, 8);               \
+  OFFSET(t1000_picture, scale, 32);             \
+  OFFSET(t1000_picture, list, 40);              \
+  OFFSET(t1000_picture, list_x, 64);            \
+  OFFSET(t1000_picture, list_y, 68);            \
+  SIZE(t1000_picture_notice, 24);               \
+  OFFSET(t1000_picture_notice, kind, 0);        \
+  OFFSET(t1000_picture_notice, reserved, 4);    \
+  OFFSET(t1000_picture_notice, time_us, 8);     \
+  OFFSET(t1000_picture_notice, width, 16);      \
+  OFFSET(t1000_picture_notice, height, 20);     \
+  SIZE(t1000_pictures_api, 40);                 \
+  OFFSET(t1000_pictures_api, struct_size, 0);   \
+  OFFSET(t1000_pictures_api, reserved, 4);      \
+  OFFSET(t1000_pictures_api, follow, 8);        \
+  OFFSET(t1000_pictures_api, unfollow, 16);     \
+  OFFSET(t1000_pictures_api, take, 24);         \
+  OFFSET(t1000_pictures_api, release, 32);      \
+  SIZE(t1000_sound, 32);                        \
+  OFFSET(t1000_sound, time_us, 0);              \
+  OFFSET(t1000_sound, samples, 8);              \
+  OFFSET(t1000_sound, rate, 16);                \
+  OFFSET(t1000_sound, channels, 20);            \
+  OFFSET(t1000_sound, frames, 24);              \
+  OFFSET(t1000_sound, reserved, 28);            \
+  SIZE(t1000_sound_api, 24);                    \
+  OFFSET(t1000_sound_api, struct_size, 0);      \
+  OFFSET(t1000_sound_api, reserved, 4);         \
+  OFFSET(t1000_sound_api, listen, 8);           \
+  OFFSET(t1000_sound_api, unlisten, 16);
 
 #endif /* T1000_TESTS_UNIT_PLUGIN_LAYOUT_H_ */

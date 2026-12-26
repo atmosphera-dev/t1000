@@ -258,7 +258,10 @@ export class Connection {
 
   #tell(what, ...details) {
     for (const listener of [...this.#listeners]) {
-      listener[what]?.(...details);
+      // One before it may have ended it.
+      if (this.#listeners.has(listener)) {
+        listener[what]?.(...details);
+      }
     }
   }
 }

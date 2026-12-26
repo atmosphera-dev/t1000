@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "commands/acting.h"
 #include "commands/base64.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -42,13 +43,19 @@ CommandDefinition FilesCommand(
   required.push_back("session");
   command.schema = ObjectSchema(std::move(properties), std::move(required));
   command.page_use = page_use;
-  command.handler = [manager = services.manager, action = std::move(action)](
+  command.handler = [services, page_use, action = std::move(action)](
                         const CommandCall& call, const CommandDone& reply) {
-    manager->GetFiles(
-        call.session,
-        [action, reply, caller = call.caller, parameters = call.parameters](
-            const std::shared_ptr<SessionFiles>& files) {
-          reply(files ? action(*files, caller, parameters) : SessionNotOpen());
+    const auto use = [action, reply, caller = call.caller,
+                      parameters = call.parameters](
+                         const std::shared_ptr<SessionFiles>& files) {
+      reply(files ? action(*files, caller, parameters) : SessionNotOpen());
+    };
+    if (page_use != PageUse::kAct) {
+      return services.manager->GetFiles(call.session, use);
+    }
+    Act(services, call, reply,
+        [use, session = call.session](SessionActions& actions) {
+          use(actions.FilesOf(session));
         });
   };
   return command;
@@ -244,7 +251,9 @@ CommandDefinition ReadClipboardCommand(const SessionServices& services) {
       "clipboard.read",
       "Returns what was copied in this session, for example by "
       "a page's \"Copy\" "
-      "button. Every session has a clipboard of its own.",
+      "button. The copy comes a moment after the press: wait for it with until "
+      "\"event\" and event \"clipboard.written\". Every session has a "
+      "clipboard of its own.",
       PageUse::kSee, services, Json::object(), Json::array(),
       [](SessionFiles& files, const Caller& caller, const Json&) {
         return DescribeClipboard(files.ReadClipboard(caller));

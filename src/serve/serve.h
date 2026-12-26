@@ -25,13 +25,19 @@ std::optional<std::filesystem::path> ChooseConfigFile(
     const std::string& given,
     const std::optional<std::filesystem::path>& standard);
 
-// The plugins to start, in this order. The one for MCP comes from
-// |own_directory|, if it is |built| and not turned off, or if it is turned on.
-// It is the last: agents then find the commands of all others.
+// The plugins that come with T1000 and were built with it.
+struct BuiltPlugins {
+  bool recorder = false;
+  bool mcp = false;
+};
+
+// The plugins to start, in this order. T1000's own come from |own_directory|,
+// if they are |built| and not turned off, or if they are turned on. The one for
+// MCP is the last: agents then find the commands of all others.
 std::vector<PluginFile> ChoosePlugins(
     const Config& config,
     const std::filesystem::path& own_directory,
-    bool built);
+    const BuiltPlugins& built);
 
 std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
                       size_t plugins);

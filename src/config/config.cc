@@ -119,6 +119,21 @@ McpConfig ReadMcp(const Json& json, const std::filesystem::path& directory) {
   return mcp;
 }
 
+RecorderConfig ReadRecorder(const Json& json,
+                            const std::filesystem::path& directory) {
+  RequireObject(json, "recorder");
+  RequireKnownKeys(json, "recorder.", {"enabled", "folder"});
+  RecorderConfig recorder;
+  if (json.contains("enabled")) {
+    recorder.enabled = ReadSwitch(json["enabled"], "recorder.enabled");
+  }
+  if (json.contains("folder")) {
+    RequireText(json["folder"], "recorder.folder");
+    recorder.settings["folder"] = directory / json["folder"].get<std::string>();
+  }
+  return recorder;
+}
+
 // Nothing if it is not turned on. Its settings must be right all the same.
 std::optional<WebSocketOptions> ReadWebSocket(
     const Json& json,
@@ -177,13 +192,16 @@ PluginFile ReadPlugin(const Json& json,
 
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
-  RequireKnownKeys(json, "", {"sessions", "mcp", "api", "plugins"});
+  RequireKnownKeys(json, "", {"sessions", "mcp", "api", "recorder", "plugins"});
   Config config;
   if (json.contains("sessions")) {
     ReadSessions(json["sessions"], config);
   }
   if (json.contains("mcp")) {
     config.mcp = ReadMcp(json["mcp"], directory);
+  }
+  if (json.contains("recorder")) {
+    config.recorder = ReadRecorder(json["recorder"], directory);
   }
   if (json.contains("api")) {
     config.api = ReadApi(json["api"], directory);

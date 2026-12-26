@@ -30,6 +30,7 @@ const viewer = {
   until,
   colorAt,
   placeOf,
+  setLimits: (limits) => pictures.setLimits(limits),
 };
 window.viewer = viewer;
 
@@ -76,7 +77,10 @@ const input = new PersonInput({
   surface,
   keyboard: byId("keyboard"),
   picture: () => pictures?.current ?? null,
-  onFailed: (failure) => viewer.failures.push(failure),
+  onFailed: (failure) => {
+    viewer.failures.push(failure);
+    changed();
+  },
 });
 
 function watch(tab) {

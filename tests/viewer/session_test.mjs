@@ -101,6 +101,22 @@ test("reads the list", () => {
   assert.deepEqual(readSessions(listed(), ME), [SESSION]);
 });
 
+test("reads what happened to a tab before", () => {
+  const read = (more) =>
+    readSessions(
+      listed({ tabs: [{ tab: "t", state: "open", ...more }] }),
+      ME,
+    )[0].tabs[0];
+  assert.deepEqual(read({}), TAB);
+  assert.deepEqual(read({ cursor: "text", crashed: true, load_error: -102 }), {
+    ...TAB,
+    cursor: "text",
+    crashed: true,
+    loadError: -102,
+  });
+  assert.equal(read({ cursor: "custom" }).cursor, "default");
+});
+
 test("follows sessions", () => {
   const opened = ["session.opened", { session: "u", name: "" }];
   assert.deepEqual(after([opened, opened]), [

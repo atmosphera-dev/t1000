@@ -5,9 +5,11 @@
 For the variables see serve_test.py.
 """
 import unittest
+from pathlib import Path
 
 import api_test
 from check_test import COLOR
+from serve_test import WITH_RECORDER
 
 # A button that colors the page, and a field that colors it when the right text is in.
 FORM = """<!doctype html><title>form</title><style>
@@ -40,8 +42,14 @@ class ViewerTestCase(api_test.ApiTestCase):
     def show(self, client, path):
         """Open a page in a new tab."""
         session, tab = self.open_tab(client)
-        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        self.go(client, tab, path)
         return session, tab
+
+    def go(self, client, tab, path):
+        """Until a viewer that comes now sees this page. When a page has loaded, the tab
+        may still show the one before, and nobody can click on that any more."""
+        client.call("tab.goto", tab=tab, url=self.server.url(path))
+        client.call("page.screenshot", tab=tab)
 
     def watch(self, viewer, tab, **wishes):
         return viewer.call("pictures.subscribe", tab=tab, **wishes)["subscription"]
@@ -242,7 +250,8 @@ class HelpTest(ViewerTestCase):
         self.assert_stops(service)
 
     def test_people_get_what_a_blindfold_hides(self):
-        self.server.pages["/bank"] = FORM.replace("</button>", """</button>
+        self.server.pages["/bank"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)").replace(
+            "</button>", """</button>
             <a style="position: absolute; left: 200px; top: 300px; font-size: 30px"
                href="data:text/plain,4711" download="statement.txt">Statement</a>""")
         service = self.serve_api()
@@ -256,7 +265,7 @@ class HelpTest(ViewerTestCase):
         viewer.call("blindfold.on", session=session)
         address = self.server.url("/bank")
         viewer.call("tab.goto", tab=tab, url=address)
-        person.wait_for((1, 2, 3))
+        person.wait_for((7, 8, 9))
         person.click(400, 220)
         person.text("paste", "H\u00e9llo W\u00f6rld")
         person.wait_for((0, 255, 0))
@@ -294,7 +303,7 @@ class HelpTest(ViewerTestCase):
         agent = self.connect("agent")
         session, tab = self.show(agent, "/form")
         for _ in range(5):
-            agent.call("tab.goto", tab=tab, url=self.server.url("/form"))
+            self.go(agent, tab, "/form")
             agent.call("help.ask", session=session, reason="Log in.")
             viewer = self.connect("viewer", "person")
             person = Person(self, viewer, tab)
@@ -306,6 +315,23 @@ class HelpTest(ViewerTestCase):
             viewer.call("help.give-back", session=session)
             person.wait_for((0, 255, 0))
             viewer.close()
+        self.assert_stops(service)
+
+    def test_a_click_is_for_the_page_that_the_person_saw(self):
+        self.server.pages["/other"] = FORM.replace("rgb(1, 2, 3)", "rgb(7, 8, 9)")
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/form")
+        viewer = self.connect("viewer", "person")
+        person = Person(self, viewer, tab)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/other"))
+        # The button is at the same place there, but the person has not seen that.
+        self.assert_fails("page-changed", viewer.call, "input.pointer", action="down",
+                          subscription=person.subscription, picture=person.about["picture"],
+                          x=400, y=120)
+        person.wait_for((7, 8, 9))
+        person.click(400, 120)
+        person.wait_for((0, 0, 255))
         self.assert_stops(service)
 
     def test_what_is_held_goes_up_when_the_viewer_leaves(self):
@@ -323,6 +349,57 @@ class HelpTest(ViewerTestCase):
         self.picture_with(agent, 20, 20, (0, 0, 255))
         viewer.close()
         self.picture_with(agent, 20, 20, (0, 255, 0))
+        self.assert_stops(service)
+
+
+@unittest.skipUnless(WITH_RECORDER, "built without the recorder")
+class RecordingTest(ViewerTestCase):
+    def test_a_recording_has_only_what_agents_may_see_of_a_viewer(self):
+        self.server.pages["/bank"] = FORM
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/")
+        agent.call("tab.open", session=session)
+        viewer = self.connect("viewer", "person")
+        recording = agent.call("recording.start", session=session)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        person = Person(self, viewer, tab)
+        person.about = self.picture_with(viewer, 640, 400, COLOR)
+        person.click(20, 20)
+
+        viewer.call("blindfold.on", session=session)
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/bank"))
+        person.wait_for((1, 2, 3))
+        person.click(400, 220)
+        person.text("paste", "H\u00e9llo W\u00f6rld")
+        person.wait_for((0, 255, 0))
+        # What is still there would be seen by all.
+        viewer.call("tab.goto", tab=tab, url=self.server.url("/color"))
+        viewer.call("blindfold.off", session=session)
+
+        viewer.call("session.list")
+        person.about = self.picture_with(viewer, 640, 400, COLOR)
+        agent.call("page.read", tab=tab)
+        viewer.call("events.subscribe", prefixes=["input."])
+        person.click(30, 30)
+        viewer.next_event()
+        agent.call("page.press", tab=tab, keys="Tab")
+        stopped = agent.call("recording.stop", session=session)
+        self.assertNotIn("problems", stopped)
+        files = {file: file.read_bytes() for file in Path(recording["folder"]).rglob("*")
+                 if file.is_file()}
+        self.assertGreaterEqual(len(files), 4)
+        for secret in ("/bank", "llo W"):
+            for file, content in files.items():
+                self.assertNotIn(secret.encode(), content, file)
+        lines = agent.call("recording.steps", recording=stopped["recording"])["steps"]
+        told = [line.get("command") or line.get("type") or line["kind"] for line in lines]
+        self.assertEqual([line for line in told if not line.startswith("page.loaded")],
+                         ["tab.goto", "input.click", "paused", "blindfold.on", "resumed", "page.read",
+                          "input.click", "page.press"])
+        # Nobody has told where the tab is after that.
+        self.assertEqual(["page" in line for line in lines if "step" in line],
+                         [True, False, False, False])
         self.assert_stops(service)
 
 

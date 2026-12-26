@@ -38,7 +38,8 @@ enum class InputError {
   kRefused,      // By the engine; |detail| has its reason.
   kNoAnswer,     // From the engine, in time.
   kCallerGone,
-  kExcluded,  // See InputQueue::Exclude().
+  kExcluded,          // See InputQueue::Exclude().
+  kBlindfoldChanged,  // It was meant for a time that is over. See Sharing.
 };
 
 // Without an error, the browser has taken all of it. That does not mean that
@@ -70,6 +71,12 @@ using StepResult = std::variant<SendIt, NothingToDo, AskAgain, InputResult>;
 using InputStep = std::function<StepResult()>;
 
 std::vector<InputStep> MakeSteps(const std::vector<Input>& inputs);
+
+// Why an operation must not go on, or nothing.
+using InputCheck = std::function<std::optional<InputError>()>;
+
+// |step|, but only while |check| has no objection, each time it is asked.
+InputStep OnlyWhile(InputCheck check, InputStep step);
 
 // The input of one session. Operations run one after the other, whoever sends
 // them, so none of them gets into the middle of another one. Keys and buttons
@@ -117,8 +124,8 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
 
   // From now on nothing gets through of the callers for whom |excluded| is
   // true. What they are doing or waiting for ends at once with an error, and
-  // what they hold is released before anything else happens. Null lets all in
-  // again.
+  // what they hold is released before any other operation begins. One of
+  // another caller that is already running ends first. Null lets all in again.
   void Exclude(std::function<bool(const std::string& caller)> excluded);
 
   // News:

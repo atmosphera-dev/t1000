@@ -4,6 +4,8 @@
 #define T1000_TESTS_UNIT_SCRIPTED_PLUGIN_H_
 
 #include <functional>
+#include <list>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -44,9 +46,10 @@ struct ScriptedPlugin {
                         std::string_view schema =
                             R"({"type":"object","properties":{},)"
                             R"("additionalProperties":false})",
-                        int32_t audience = T1000_FOR_AGENTS) const {
+                        int32_t audience = T1000_FOR_AGENTS,
+                        int32_t page_use = T1000_PAGE_NONE) const {
     return api->register_command(host, Borrow(name), Borrow("For the test."),
-                                 Borrow(schema), audience);
+                                 Borrow(schema), audience, page_use);
   }
   t1000_status Reply(uint64_t call,
                      std::string_view json,
@@ -60,21 +63,45 @@ struct ScriptedPlugin {
                     std::function<void(const std::string&)> done,
                     const t1000_caller* caller = nullptr,
                     uint64_t* number = nullptr) const {
-    using Done = std::function<void(const std::string&)>;
-    auto* const kept = new Done(std::move(done));
+    Calls::iterator open;
+    {
+      std::lock_guard lock(calls_mutex_);
+      open = calls_.insert(calls_.end(), {this, std::move(done), {}});
+      open->self = open;
+    }
     const t1000_status status = api->call(
         host, Borrow(command), Borrow(parameters), caller,
         [](void* user_data, int32_t outcome, t1000_string json) {
-          auto* const mine = static_cast<Done*>(user_data);
-          (*mine)((outcome == T1000_RESULT ? "" : "error ") + ToString(json));
-          delete mine;
+          auto* const mine = static_cast<OpenCall*>(user_data);
+          mine->done((outcome == T1000_RESULT ? "" : "error ") +
+                     ToString(json));
+          mine->plugin->Forget(mine->self);
         },
-        kept, number);
+        &*open, number);
     if (status != T1000_OK) {
-      delete kept;
+      Forget(open);
     }
     return status;
   }
+
+ private:
+  // Those of a plugin that does not start are never completed.
+  struct OpenCall;
+  using Calls = std::list<OpenCall>;
+  struct OpenCall {
+    const ScriptedPlugin* plugin;
+    std::function<void(const std::string&)> done;
+    Calls::iterator self;
+  };
+
+  void Forget(Calls::iterator call) const {
+    Calls ended;  // Destroyed without the lock.
+    std::lock_guard lock(calls_mutex_);
+    ended.splice(ended.end(), calls_, call);
+  }
+
+  mutable std::mutex calls_mutex_;
+  mutable Calls calls_;  // Guarded by |calls_mutex_|.
 };
 
 // The entry of the plugin with the ID "one", "two" or "three", for |Number| 1,

@@ -18,7 +18,7 @@ sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
   libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
 ```
 
-The tests of the viewer also need Node.js 20 or newer (Debian: `nodejs`) and
+The tests of the viewer also need Node.js 20.11 or newer (Debian: `nodejs`) and
 Chromium or Chrome. Without them CMake says so and leaves these tests out.
 
 ## Build
@@ -48,7 +48,8 @@ Without Rust, pass `-DT1000_RUST=OFF`; that T1000 has no MCP server. The one fro
 `rust/t1000-mcp` goes to `build/dist/lib/plugins/`, where `t1000 serve` finds it.
 
 The recorder in `plugins/recorder/` uses the FFmpeg libraries of your system. Without
-them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record.
+them, pass `-DT1000_RECORDER=OFF`; that T1000 cannot record. To look at what the tests
+with guests record, set `T1000_KEEP_RECORDING` to a folder for them.
 
 ## Test
 
@@ -105,7 +106,8 @@ curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public
 
 ### After a change of the plugin interface
 
-`include/t1000/plugin.h` is what plugins are built against. Change the numbers in
+`include/t1000/plugin.h` and the headers of the additional parts beside it, like
+`pictures.h` and `sound.h`, are what plugins are built against. Change the numbers in
 `tests/unit/plugin_layout.h` and in `rust/t1000-plugin-sys/src/lib.rs` with it, and
 run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 `bindgen`).
