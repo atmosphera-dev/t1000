@@ -244,7 +244,9 @@ MadePicture MakePicture(const FeedPicture& picture,
   description["picture"] = number;
   description["format"] = PictureFormatName(options.format);
   description["size"] = bytes.size();
-  description["document"] = info.document;
+  if (options.tells_document) {
+    description["document"] = info.document;
+  }
   made.message = Pack(description, ViewOf(bytes), local);
   return made;
 }

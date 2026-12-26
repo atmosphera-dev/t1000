@@ -40,7 +40,7 @@ export function addressTitle(tab, isChanging) {
   if (isChanging) {
     return "Changing: not the address of this page";
   }
-  return tab?.asked ? "Last address the agent asked for" : "Address";
+  return tab?.asked ? "Last address asked for" : "Address";
 }
 
 // For an address that nobody can take apart, or not yet.
@@ -57,7 +57,7 @@ function makeElement(name, className, ...content) {
 
 export class AddressView {
   #element;
-  #shown = "";
+  #shown = "[]";
 
   constructor(element) {
     this.#element = element;
@@ -67,13 +67,13 @@ export class AddressView {
   // wholeAddress(). No lines hide the view. |isChanging| makes the title stand out.
   render(title, lines, isChanging) {
     this.#element.classList.toggle("changing", isChanging);
-    const shown = JSON.stringify([title, lines]);
+    this.#element.querySelector("p").textContent = title;
+    const shown = JSON.stringify(lines);
     if (shown === this.#shown) {
       return; // Or a selection in it would be lost.
     }
     this.#shown = shown;
     this.#element.hidden = lines.length === 0;
-    this.#element.querySelector("p").textContent = title;
     this.#element
       .querySelector("dl")
       .replaceChildren(

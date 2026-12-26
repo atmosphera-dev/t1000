@@ -75,10 +75,7 @@ test("shows empty parameters, and what it cannot take apart", () => {
 test("says whether an address is only asked for", () => {
   assert.equal(addressTitle({ asked: false }), "Address");
   assert.equal(addressTitle(null), "Address");
-  assert.equal(
-    addressTitle({ asked: true }, false),
-    "Last address the agent asked for",
-  );
+  assert.equal(addressTitle({ asked: true }, false), "Last address asked for");
   assert.match(addressTitle({ asked: true }, true), /^Changing/);
 });
 

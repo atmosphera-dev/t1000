@@ -123,9 +123,10 @@ TEST(ReadPictureOptionsTest, SaysWhatIsWrong) {
 }
 
 TEST(MakePictureTest, PutsPixelsIntoAFileThatNobodyCanChange) {
-  const MadePicture made =
-      MakePicture(Shown(20, 10, 2),
-                  {.tab = "t", .format = PictureFormat::kBgra}, true, 7, 3);
+  const MadePicture made = MakePicture(
+      Shown(20, 10, 2),
+      {.tab = "t", .format = PictureFormat::kBgra, .tells_document = true},
+      true, 7, 3);
   ASSERT_TRUE(made.message);
   EXPECT_EQ(made.about.size, (PictureSize{20, 10, 10, 5}));
   const Json message = *ParseJson(made.message->data);

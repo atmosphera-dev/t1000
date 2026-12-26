@@ -573,6 +573,10 @@ TEST_F(LiveInputTest, NobodyMissesTheReleaseOfTheKeyThatClosesTheTab) {
   // Or it only comes afterwards.
   Key("up", "Enter", "Enter");
   EXPECT_EQ(failures_.size(), 0u);
+  // A key that nobody can press does nothing at any time.
+  Key("up", "AltGraph", "AltRight");
+  Key("down", "Unidentified", "");
+  EXPECT_EQ(failures_.size(), 0u);
   Key("up", " ", "Space");
   EXPECT_EQ(failures_.size(), 1u);
 }

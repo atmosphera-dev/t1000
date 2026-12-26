@@ -447,7 +447,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
                    ".startsWith('The last address did not load.')")
         # Once the picture of the page about it is there.
         self.until("document.querySelector('#address > p').textContent"
-                   " === 'Last address the agent asked for'")
+                   " === 'Last address asked for'")
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -552,8 +552,10 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.browser.run("hold(data => typeof data !== 'string')")
         agent.call("tab.goto", tab=tab, url=self.server.url("/keys"))
         self.until_address("/keys", CHANGING)
+        self.browser.run("getSelection().selectAllChildren(document.querySelector('dd'))")
         self.browser.run("letGo()")
         self.until_address("/keys")
+        self.assertEqual(self.browser.run("String(getSelection())"), "http://")
         # The new address is late.
         self.browser.run("hold(data => typeof data === 'string')")
         agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
@@ -611,14 +613,15 @@ class ViewerStoryTest(ViewerStoryTestCase):
         agent, _, tab = self.visit("/keys")
         self.open_viewer()
         self.until_address("/keys")
-        for path, title in (("/slow", "Last address the agent asked for"), ("/old", "Address")):
+        # What is there after a redirect is told when it has loaded.
+        for path, title in (("/slow", "Last address asked for"), ("/old", CHANGING)):
             with self.subTest(path):
                 self.server.held.clear()
                 self.server.release.clear()
                 agent.start("tab.goto", tab=tab, url=self.server.url(path))
                 self.assertTrue(self.server.held.wait(HANG_SECONDS))
                 self.until_drawn(20, 20, GREEN)
-                self.until_address("/slow", title)
+                self.until_address(path, title)
                 self.server.release.set()
                 agent.finish()
                 self.until_address("/slow")

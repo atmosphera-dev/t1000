@@ -140,6 +140,7 @@ struct NavigationResult {
 
 struct ReadPageOptions : SnapshotOptions {
   std::string root;  // A reference, to read just that element. "" is the page.
+  uint64_t document = 0;  // The page that is expected. 0: any.
 };
 
 enum class PageError {
@@ -159,6 +160,7 @@ struct ReadPageResult {
   // Grows with every change of the tab's page. 0 while there is no page, also
   // between one page and the next.
   uint64_t page_state = 0;
+  bool is_another = false;  // Than the page that was expected.
 };
 
 struct LocateResult {
@@ -230,7 +232,8 @@ struct TabInfo {
   std::string asked_url;
   bool asked_url_is_private = false;
   // The page at |asked_url|, or else at |url|, as in PictureInfo. 0 if it is
-  // not known, or not there yet.
+  // not known, or not there yet. Not for agents: it grows with every page, also
+  // under a blindfold.
   uint64_t document = 0;
   // As the events about them say. Empty until the engine has told of one.
   std::string cursor;
@@ -310,7 +313,8 @@ struct SessionNews {
     // |text| is the URL, which may only be |asked| for, and |document| its
     // page. See TabInfo.
     kAddressChanged,
-    kTitleChanged,  // |text| is the title.
+    kDocumentFound,  // The same again, as only the |document| is new.
+    kTitleChanged,   // |text| is the title.
   };
   Kind kind = Kind::kSessionOpened;
   std::string session;

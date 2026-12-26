@@ -15,6 +15,7 @@ namespace t1000 {
 class AddressDocument {
  public:
   // The engine says where the tab is, |elsewhere| than the last time or not.
+  // Not for what it has said before: that may be about the page before.
   void Move(bool elsewhere, bool is_loading) {
     if (elsewhere) {
       document_ = 0;

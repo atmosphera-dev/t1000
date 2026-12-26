@@ -82,6 +82,7 @@ TEST_F(HelpCommandsTest, NamesTheRequestThatIsGivenBack) {
   };
   EXPECT_EQ(give_back(1), "other-request");
   EXPECT_EQ(give_back("2"), "bad-parameters");
+  EXPECT_EQ(give_back(2.5), "bad-parameters");
   EXPECT_EQ(Ask("help.status", InSession()).value()["state"], "taken");
   EXPECT_EQ(give_back(2), "");
   // All events of a request have its number, too.

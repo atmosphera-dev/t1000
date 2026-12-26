@@ -191,7 +191,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
-| `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title |
+| `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
@@ -244,13 +244,13 @@ from the start of the recording.
 
 `session` and `tab` are handles: texts without further meaning. They are the same for
 all clients, and stay valid when the client that opened them leaves. `tabs` is a list
-of `tab`, `state`, `title`, `url`, `asked` and `document`. `url` is the address of the page that is there.
+of `tab`, `state`, `title`, `url` and `asked`. `url` is the address of the page that is there.
 If `asked` is `true`, the tab is not there: somebody has asked for this address, and it is
 still loading or has failed. An address from under a blindfold is left out for agents;
-when that is over, they get the one the page has then. `document` is the number of the page
-at the address, as in the description of a live picture. It is left out while T1000 does not
-know it: after `tab.goto`, or when the tab has just gone elsewhere.
-A person also gets what the events have told before: `cursor`; and `crashed` (`true`) and
+when that is over, they get the one the page has then.
+A person also gets the `document`: the number of the page at the address, as in the
+description of a live picture. It is left out while T1000 does not know it: after `tab.goto`, or
+when the tab has just gone elsewhere. They get what the events have told before as well: `cursor`; and `crashed` (`true`) and
 `load_error` (Chromium's number) if that is how the page is now. A
 `state` is `starting`, `open` or `closing`.
 A session is `protected` if it cannot write to the files of this machine. The texts of
@@ -309,7 +309,7 @@ connection gets no events.
 | `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
 | `tab.opened` | `session`, `tab` |
-| `tab.address` | `session`, `tab`, `url`, `asked`: as in `session.list`. Comes when somebody asks for an address, when the page is there, and when a link or a script has led it elsewhere; and again when the `document` is known or has another number. Without a `document`, `asked` means that somebody has just asked |
+| `tab.address` | `session`, `tab`, `url`, `asked`: as in `session.list`. Comes when somebody asks for an address, when the page is there, and when a link or a script has led it elsewhere. For people it also has the `document` once that is known, and comes again when that is new: only without one, `asked` means that somebody has just asked |
 | `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
@@ -449,7 +449,7 @@ This also works after the subscription has ended.
 |---|---|
 | `subscription` | The number from the result of `pictures.subscribe` |
 | `picture` | The number of the picture, from 1 in each subscription |
-| `document` | The number of the page it shows. If it is not that of the tab's address in `session.list` or `tab.address`, the page may be at another one: tell the person before they type something private |
+| `document` | For people: the number of the page it shows. If it is not that of the tab's address in `session.list` or `tab.address`, the page may be at another one: tell the person before they type something private |
 | `format` | As above |
 | `size` | How many bytes the picture has |
 | `width`, `height` | Of the picture, in pixels |

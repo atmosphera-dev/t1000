@@ -425,6 +425,22 @@ class HelpTest(ViewerTestCase):
         self.assertIn("This is open", self.press(agent, tab, "Back", 1))
         self.assertNotIn("secret", str([agent.events, agent.call("session.list")]))
 
+    def test_agents_hear_of_popups_again_when_the_next_page_is_there(self):
+        agent, person, session, tab = self.serve_steps()
+        self.server.pages["/held"] = """<!doctype html><title>held</title>
+            <button onclick="window.open('/start')">Open</button>"""
+        person.call("blindfold.on", session=session)
+        person.start("tab.goto", tab=tab, url=self.server.url("/held"))
+        self.assertTrue(self.server.held.wait(60))
+        self.connect("second", "person").call("blindfold.off", session=session)
+        agent.call("page.read", tab=tab)
+        self.server.release.set()
+        person.finish()
+        text = agent.call("page.read", tab=tab)["text"]
+        agent.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", text)[0], action="press")
+        heard = agent.call("wait", tab=tab, until="event", event="popup.offered", seconds=20)
+        self.assertEqual(heard["url"], self.server.url("/start"))
+
     def test_a_page_may_arrive_at_any_moment(self):
         agent, person, session, tab = self.serve_steps()
         other = self.connect("second", "person")

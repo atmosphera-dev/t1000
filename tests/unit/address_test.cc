@@ -117,6 +117,18 @@ TEST_F(AddressTest, ARedirectIsToldWithTheAnswer) {
 }
 
 // The engine leaves out a state for a newer one, which can come late.
+// What the browser tells can be about the request before.
+TEST_F(AddressTest, KeepsWhatIsAskedForUntilItsLoadIsOver) {
+  Go("http://a/");
+  Go("http://b/");
+  Tell("http://a/", true);
+  EXPECT_EQ(Listed(), "asked http://b/");
+  ++request_;  // The first one has been replaced.
+  Load("", {}, -105);
+  Tell("http://b/");
+  EXPECT_EQ(Listed(), "asked http://b/") << "it has failed";
+}
+
 TEST_F(AddressTest, AnAnswerWaitsForTheAddress) {
   Go("http://a/");
   Arrive("http://a/");
@@ -206,7 +218,7 @@ TEST_F(AddressTest, APopupIsAskedForUntilItIsThere) {
 // The number of the page there.
 
 TEST_F(AddressTest, SaysWhichPageIsThereAsSoonAsItIs) {
-  Go("http://a/old");
+  Go("http://a/new");
   EXPECT_EQ(Document(), 0u);
   Tell("http://a/new", true);
   EXPECT_EQ(Document(), 0u);
@@ -214,17 +226,67 @@ TEST_F(AddressTest, SaysWhichPageIsThereAsSoonAsItIs) {
   Run();
   EXPECT_EQ(Document(), 1u) << "it may load for long";
   std::vector<Json> news;
-  for (const Event& event : emitted_) {
+  for (const Event& event : people_heard_) {
     if (event.name == "tab.address") {
       news.push_back(event.data.value("document", Json()));
     }
   }
-  EXPECT_EQ(news, (std::vector<Json>{nullptr, nullptr, 1}));
-  emitted_.clear();
+  EXPECT_EQ(news, (std::vector<Json>{nullptr, 1}));
+  people_heard_.clear();
   Load("Shop");
   Tell("http://a/new");
   EXPECT_EQ(Document(), 1u);
-  EXPECT_EQ(News(emitted_), Lines{});
+  EXPECT_EQ(News(people_heard_), Lines{"at http://a/new"});
+}
+
+TEST_F(AddressTest, ThePageBehindARedirectIsNotAtTheAddressAskedFor) {
+  Go("http://a/old");
+  Tell("http://a/new", true);
+  Engine().OnTitleChanged(1, 1, "Shop");
+  Run();
+  EXPECT_EQ(Listed(), "asked http://a/old");
+  EXPECT_EQ(Document(), 0u);
+  Load("Shop");
+  Tell("http://a/new");
+  EXPECT_EQ(Listed(), "at http://a/new");
+  EXPECT_EQ(Document(), 1u);
+}
+
+// The answer to the request does not wait for ever for the address.
+TEST_F(AddressTest, ALateAddressLeavesThePageUnknown) {
+  Go("http://a/");
+  Arrive("http://a/");
+  Go("http://b/");
+  Load("Bank");
+  Pass(milliseconds(300));
+  EXPECT_EQ(Document(), 1u) << "2 is not at " << Listed();
+  Tell("http://b/");
+  EXPECT_EQ(Listed(), "at http://b/");
+  EXPECT_EQ(Document(), 2u);
+  // The same with another page at the same address.
+  Go("http://b/");
+  Load("Bank");
+  Pass(milliseconds(300));
+  EXPECT_EQ(Document(), 2u);
+  Tell("http://b/");
+  EXPECT_EQ(Document(), 3u);
+}
+
+// It says how often a tab has gone somewhere, also under a blindfold.
+TEST_F(AddressTest, OnlyPeopleGetTheNumber) {
+  Go("http://a/");
+  Arrive("http://a/");
+  Wander("http://a/cart");
+  // A result that others may hear of.
+  EXPECT_EQ(Document(kPerson), 2u);
+  EXPECT_EQ(Document(kAgent), 0u);
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("\"document\""), std::string::npos)
+        << event.name << " " << event.data;
+  }
+  // Nor do the others hear of an address twice because of it.
+  EXPECT_EQ(News(emitted_),
+            (Lines{"asked http://a/", "at http://a/", "at http://a/cart"}));
 }
 
 TEST_F(AddressTest, AnAddressThatFailsHasThePageAboutIt) {
@@ -303,19 +365,20 @@ TEST_F(AddressTest, APopupBeginsWithAnEmptyPage) {
   EXPECT_EQ(document(), 2);
 }
 
-TEST_F(AddressTest, TheNumberIsAsPrivateAsTheAddress) {
+// News about its page must not count as news about the address.
+TEST_F(AddressTest, AgentsHearAPrivateAddressAlsoIfItsPageComesLate) {
   Go("http://a/");
   Arrive("http://a/");
   describes_again_ = false;
   Blindfold(true, kPerson);
   emitted_.clear();
-  Wander("http://bank/");
-  EXPECT_EQ(News(emitted_), Lines{});
+  Tell("http://bank/", true);
   Blindfold(false, kPerson);
-  EXPECT_EQ(Document(kPerson), 2u);
-  EXPECT_EQ(Document(kAgent), 0u);
+  Load("Bank");
+  Tell("http://bank/");
+  EXPECT_EQ(News(emitted_), Lines{});
   DescribeAgain();
-  EXPECT_EQ(Document(kAgent), 2u);
+  EXPECT_EQ(News(emitted_), Lines{"at http://bank/"});
 }
 
 // The blindfold.

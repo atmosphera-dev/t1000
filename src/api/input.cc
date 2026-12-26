@@ -245,9 +245,13 @@ std::variant<LiveAction, CommandError> ReadLiveInput(std::string_view method,
 }
 
 bool IsMissed(const LiveAction& action) {
-  const auto* const key = As<KeyEvent>(action);
-  const bool is_done = key && !key->down && key->name != " ";
-  return !is_done && !As<PointAt>(action);
+  if (const auto* const key = As<KeyEvent>(action)) {
+    return key->down || key->name == " ";
+  }
+  if (const auto* const alt_graph = std::get_if<AltGraph>(&action)) {
+    return alt_graph->down;
+  }
+  return !As<PointAt>(action) && !std::holds_alternative<NoInput>(action);
 }
 
 ApiMessage InputFailed(uint64_t subscription,

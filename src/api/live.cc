@@ -270,7 +270,8 @@ void LiveTabs::Subscribe(const LiveClient& client,
   if (const auto* const error = std::get_if<CommandError>(&read)) {
     return done(FailedWith(*error));
   }
-  const PictureOptions options = std::get<PictureOptions>(read);
+  PictureOptions options = std::get<PictureOptions>(read);
+  options.tells_document = client.caller.kind == CallerKind::kPerson;
   const std::string session = services_.manager->SessionOf(options.tab);
   if (const auto refusal = Refuse(client.caller, session)) {
     return done(*refusal);
