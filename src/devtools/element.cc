@@ -45,9 +45,9 @@ class Finder : public std::enable_shared_from_this<Finder> {
         [self = shared_from_this(),
          next = std::move(next)](const ToolsAnswer& answer) {
           if (answer.state != ToolsAnswer::State::kDone) {
-            return self->done_({answer.state == ToolsAnswer::State::kEnded
-                                    ? State::kEnded
-                                    : State::kGone,
+            return self->done_({answer.state == ToolsAnswer::State::kRefused
+                                    ? State::kGone
+                                    : State::kEnded,
                                 ""});
           }
           next(*self, answer.result);

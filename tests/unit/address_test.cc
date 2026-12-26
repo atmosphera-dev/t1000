@@ -255,11 +255,13 @@ TEST_F(AddressTest, WhatAPersonAskedForPrivatelyStaysSo) {
   Blindfold(false, kPerson);
   EXPECT_EQ(Listed(), "at http://a/");
   EXPECT_EQ(Listed(kPerson), "asked http://bank/slow?secret");
-  EXPECT_EQ(Heard({"codex"}), "http://a/");
+  const CallAnswer read = CallAs({"codex"}, "page.read", {{"tab", tab_}});
+  EXPECT_EQ(read.code(), "none") << "the person is not done";
   emitted_.clear();
   Arrive("http://bank/welcome");
   EXPECT_EQ(Listed(), "at http://bank/welcome");
   EXPECT_EQ(News(emitted_), Lines{"at http://bank/welcome"});
+  EXPECT_EQ(read.value()["url"], "http://bank/welcome");
 }
 
 }  // namespace

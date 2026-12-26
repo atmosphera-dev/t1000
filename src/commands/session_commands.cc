@@ -397,7 +397,7 @@ CommandDefinition StopCommand(const SessionServices& services) {
     Act(services, call, reply,
         [services, tab, read, reply](SessionActions& actions) {
           actions.StopLoading(tab, [=](const StopResult& stopped) {
-            if (!read || stopped.error) {
+            if (!read || stopped.error || !stopped.has_stopped) {
               return reply(DescribeStop(stopped));
             }
             ReadSettledPage(
@@ -494,8 +494,15 @@ CommandResult DescribeOpenedTab(const OpenTabResult& opened) {
 }
 
 CommandResult DescribeStop(const StopResult& stopped) {
-  return stopped.error ? DescribePageError(*stopped.error)
-                       : Succeeded({{"was_loading", stopped.was_loading}});
+  if (stopped.error) {
+    return DescribePageError(*stopped.error);
+  }
+  return stopped.has_stopped
+             ? Succeeded({{"was_loading", stopped.was_loading}})
+             : Failed("no-answer",
+                      "Alloy has not said that the page has stopped. It may "
+                      "still load: see the page with page.read, or call "
+                      "tab.stop again.");
 }
 
 CommandResult DescribeNavigation(const NavigationResult& navigation) {
@@ -533,10 +540,10 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
                  "The page crashed. Go to it again; if the whole session has "
                  "ended, open a new one."));
     case NavigationOutcome::kStopped:
-      return AlwaysVisible(
-          Failed("stopped",
-                 "This load was stopped with tab.stop. The tab shows what had "
-                 "come by then, or still the page before."));
+      // Under a blindfold a person may have done that, so it stays hidden.
+      return Failed("stopped",
+                    "This load was stopped with tab.stop. The tab shows what "
+                    "had come by then, or still the page before.");
     case NavigationOutcome::kNowhere:
       return Failed("no-such-page",
                     IsReload(navigation)

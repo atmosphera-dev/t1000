@@ -222,6 +222,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
                              return next(*self, answer.result);
                            case ToolsAnswer::State::kRefused:
                              return self->Finish(ReadRefusal(answer.error));
+                           case ToolsAnswer::State::kNotSent:
                            case ToolsAnswer::State::kEnded:
                              return self->Finish(WithOutcome(Outcome::kEnded));
                          }

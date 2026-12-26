@@ -55,15 +55,21 @@ ToolsCommandId ToolsChannel::Call(const std::string& method,
   const Json command{
       {"id", id}, {"method", method}, {"params", std::move(parameters)}};
   waiting_[id] = std::move(done);
-  if (ended_ || !send_(ToText(command))) {
-    core_->Post([self = shared_from_this(), id] {
-      const auto refused = self->waiting_.extract(id);
-      if (!refused.empty() && refused.mapped()) {
-        refused.mapped()({ToolsAnswer::State::kEnded, Json::object(), ""});
-      }
+  const bool was_over = ended_;
+  if (was_over || !send_(ToText(command))) {
+    core_->Post([self = shared_from_this(), id, was_over] {
+      self->GiveUp(id, was_over ? ToolsAnswer::State::kEnded
+                                : ToolsAnswer::State::kNotSent);
     });
   }
   return id;
+}
+
+void ToolsChannel::GiveUp(ToolsCommandId command, ToolsAnswer::State state) {
+  const auto found = waiting_.extract(command);
+  if (!found.empty() && found.mapped()) {
+    found.mapped()({state, Json::object(), ""});
+  }
 }
 
 void ToolsChannel::Forget(ToolsCommandId command) {
@@ -85,10 +91,14 @@ void ToolsChannel::End() {
   }
   send_ = nullptr;
   core_->Post([self = shared_from_this()] {
-    for (const auto& [id, done] : std::exchange(self->waiting_, {})) {
-      if (done) {
-        done({ToolsAnswer::State::kEnded, Json::object(), ""});
-      }
+    // One may forget another, or call again. The latter gets its own answer.
+    std::vector<ToolsCommandId> ids;
+    ids.reserve(self->waiting_.size());
+    for (const auto& [id, done] : self->waiting_) {
+      ids.push_back(id);
+    }
+    for (const ToolsCommandId id : ids) {
+      self->GiveUp(id, ToolsAnswer::State::kEnded);
     }
     self->Tell([](const ToolsListener& listener) {
       if (listener.ended) {

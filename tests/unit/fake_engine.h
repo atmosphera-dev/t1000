@@ -5,6 +5,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,13 +86,21 @@ class FakeEngineSession final : public EngineSession {
   void OpenTools(EngineViewId view,
                  std::shared_ptr<EngineToolsReceiver> receiver) override {
     tools[view].push_back(std::move(receiver));
+    if (opens_tools) {
+      open_tools.insert(view);
+    }
   }
   bool SendToTools(EngineViewId view, const std::string& message) override {
+    if (!open_tools.contains(view)) {
+      return false;
+    }
     tools_commands[view].push_back(message);
-    if (refuses_tools) {
-      const int id = Json::parse(message).at("id");
-      tools.at(view).back()->OnToolsMessage(
-          Json{{"id", id}, {"error", {{"message", "not allowed"}}}}.dump());
+    const Json command = Json::parse(message);
+    if (!AnswerAboutHistory(view, command) && refuses_tools) {
+      tools.at(view).back()->OnToolsMessage(Json{
+          {"id", command.at("id")},
+          {"error",
+           {{"message", "not allowed"}}}}.dump());
     }
     return true;
   }
@@ -107,6 +116,12 @@ class FakeEngineSession final : public EngineSession {
   }
   void StartClock(EngineViewId) override { calls.push_back("start clock"); }
   void StartSound(EngineViewId) override { calls.push_back("start sound"); }
+
+  // The latest tools of the view break, or it closes.
+  void CloseTools(EngineViewId view) {
+    open_tools.erase(view);
+    tools.at(view).back()->OnToolsClosed();
+  }
 
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
   std::shared_ptr<PageRequests> requests() const {
@@ -138,8 +153,44 @@ class FakeEngineSession final : public EngineSession {
       tools;
   std::map<EngineViewId, std::vector<std::string>> tools_commands;
   bool refuses_tools = true;  // Else the test has to answer.
+  bool opens_tools = true;
+  std::set<EngineViewId> open_tools;  // Only these take commands.
+  // What the tools say about the history of every view.
+  struct History {
+    size_t at = 0;
+    std::vector<std::string> pages = {"http://a/"};
+    bool answers = true;
+    bool can_be_reset = true;
+    int resets = 0;
+  };
+  History history;
 
  private:
+  // False if it is about something else.
+  bool AnswerAboutHistory(EngineViewId view, const Json& command) {
+    Json answer = {{"id", command["id"]}, {"result", Json::object()}};
+    if (command["method"] == "Page.resetNavigationHistory") {
+      ++history.resets;
+      if (history.can_be_reset) {
+        history.pages = {history.pages.at(history.at)};
+        history.at = 0;
+      }
+    } else if (command["method"] == "Page.getNavigationHistory") {
+      Json entries = Json::array();
+      for (const std::string& url : history.pages) {
+        entries.push_back({{"id", entries.size()}, {"url", url}});
+      }
+      answer["result"] = {{"currentIndex", history.at},
+                          {"entries", std::move(entries)}};
+    } else {
+      return false;
+    }
+    if (history.answers) {
+      tools[view].back()->OnToolsMessage(answer.dump());
+    }
+    return true;
+  }
+
   uint64_t Ask(EngineViewId view, const std::string& call) {
     calls.push_back(call);
     return accepts_urls ? ++requests_[view] : 0;

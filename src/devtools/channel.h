@@ -21,6 +21,7 @@ struct ToolsAnswer {
   enum class State {
     kDone,
     kRefused,  // |error| says why.
+    kNotSent,  // The engine did not take it: its tools are not open.
     kEnded,    // The channel ended before there was an answer.
   };
   State state = State::kDone;
@@ -64,7 +65,8 @@ class ToolsChannel final : public std::enable_shared_from_this<ToolsChannel> {
   // For the engine.
   const std::shared_ptr<ToolsInbox>& inbox() const { return inbox_; }
 
-  // A page that is busy may never answer.
+  // A page that is busy may never answer. All else gets an answer, also a
+  // command that does not even leave.
   ToolsCommandId Call(const std::string& method, Json parameters, Done done);
   // Whoever asked does not want the answer any more.
   void Forget(ToolsCommandId command);
@@ -80,6 +82,8 @@ class ToolsChannel final : public std::enable_shared_from_this<ToolsChannel> {
  private:
   ToolsChannel(std::shared_ptr<TaskQueue> core, Send send);
 
+  // Answers a command that will not get another answer.
+  void GiveUp(ToolsCommandId command, ToolsAnswer::State state);
   void Drain();
   void Hear(const Json& message);
   // Lets listeners come and go meanwhile.

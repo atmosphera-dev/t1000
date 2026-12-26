@@ -115,6 +115,7 @@ add_library(t1000_core STATIC
   src/serve/service.cc
   src/serve/stop_signals.cc
   src/session/crash_reports.cc
+  src/session/private_history.cc
   src/session/ids.cc
   src/session/journal.cc
   src/session/journal_feed.cc

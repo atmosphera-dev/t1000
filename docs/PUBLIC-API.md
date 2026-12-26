@@ -268,6 +268,13 @@ has the page described and drawn anew. Until that is there, mostly for some hund
 second, agents do not hear what the page tells, `session.list` has no `title` for them, and
 their calls that read or use the page wait.
 
+**A blindfold clears the history of a tab** that went anywhere under it. Otherwise an agent,
+or the page itself, could go back to what the tab showed then. Only the page that is there
+when the blindfold ends stays, so `tab.back` and `tab.forward` end as `no-such-page`, also
+for people. T1000 asks the browser whether that has worked. Until it has, and while a page
+loads that was asked for under the blindfold, agents can do nothing in the tab: after 5
+seconds their calls end as `private-history`. They can open another tab.
+
 If the client that has taken a request leaves, the request is open again, and the keys
 and buttons the client held are released.
 
@@ -571,7 +578,7 @@ Commands have more codes. Those of the commands above:
 
 | Command | Codes |
 |---|---|
-| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping` |
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping`, `private-history` |
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
@@ -586,6 +593,7 @@ Commands have more codes. Those of the commands above:
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `set-by-person`, `only-agents`, `only-people` |
 | `tab.goto` | `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
 | `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
+| `tab.stop` | `no-answer` |
 
 ## The end
 

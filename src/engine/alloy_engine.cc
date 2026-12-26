@@ -750,6 +750,14 @@ class AlloySession final : public EngineSession,
     EngineViewId opener;
   };
 
+  // Null if it is not ready, or gone.
+  AlloyGuestView* ReadyView(EngineViewId id) const {
+    const auto found = views_.find(id);
+    return found != views_.end() && found->second.ready
+               ? found->second.view.get()
+               : nullptr;
+  }
+
   static void StartTools(View& view) {
     const auto receiver = std::exchange(view.tools_receiver, nullptr);
     const auto commands = std::exchange(view.unsent, {});
@@ -759,16 +767,13 @@ class AlloySession final : public EngineSession,
       return receiver->OnToolsClosed();
     }
     for (const std::string& command : commands) {
-      view.tools->SendMessage(command.data(), command.size());
+      if (!view.tools->SendMessage(command.data(), command.size())) {
+        // Nobody would ever hear of it. So all of them are over.
+        view.tools->Stop();
+        view.tools = nullptr;
+        return;
+      }
     }
-  }
-
-  // Null if it is not ready, or gone.
-  AlloyGuestView* ReadyView(EngineViewId id) const {
-    const auto found = views_.find(id);
-    return found != views_.end() && found->second.ready
-               ? found->second.view.get()
-               : nullptr;
   }
 
   // Sound and clock come together. False if the view cannot give them yet.

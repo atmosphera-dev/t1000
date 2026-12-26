@@ -55,6 +55,7 @@ add_executable(t1000_core_tests
   unit/compose_test.cc
   unit/config_test.cc
   unit/crash_reports_test.cc
+  unit/private_history_test.cc
   unit/crop_test.cc
   unit/delivery_queue_test.cc
   unit/dialogs_test.cc
@@ -252,6 +253,7 @@ T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   TIMEOUT 900)
 
 add_executable(t1000_session_tests
+  integration/engine_history_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc

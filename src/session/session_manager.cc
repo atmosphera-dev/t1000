@@ -20,6 +20,7 @@
 #include "page/tree.h"
 #include "session/crash_reports.h"
 #include "session/ids.h"
+#include "session/private_history.h"
 #include "session/shown_pictures.h"
 
 namespace t1000 {
@@ -92,9 +93,16 @@ struct Request {
   bool stopped = false;
 };
 
+// Somebody waits until nothing private is left in the tab's history.
+struct HistoryWaiter {
+  std::function<void(bool in_time)> done;
+  std::optional<TaskQueue::TaskId> timer;
+};
+
 // Somebody waits until the tab does not load any more.
 struct Stopping {
   StopDone done;
+  uint64_t last_request = 0;  // Those after it may load on.
   std::optional<TaskQueue::TaskId> timer;
 };
 
@@ -157,6 +165,8 @@ struct Tab {
   // to look into each other.
   EngineViewId family = 0;
   CrashReports crashes;
+  std::shared_ptr<PrivateHistory> history = PrivateHistory::Create();
+  std::map<uint64_t, HistoryWaiter> history_waiters;
 };
 
 // Undecided.
@@ -219,6 +229,14 @@ OpenSessionError ChooseOpenError(const std::string& engine_reason,
 // without going anywhere else.
 bool IsSameAddress(const std::string& asked, const std::string& real) {
   return asked == real || asked + "/" == real;
+}
+
+// Whether the tab may have gone somewhere between these two states. If the page
+// that is there has only finished loading, it has not.
+bool IsStep(const NavigationState& before, const NavigationState& now) {
+  return now.url != before.url || now.can_go_back != before.can_go_back ||
+         now.can_go_forward != before.can_go_forward ||
+         (now.is_loading && !before.is_loading);
 }
 
 // Whether |state| says that there is no page for |move|.
@@ -437,7 +455,7 @@ class SessionManager::State final : public SessionActions,
                 PageMove move,
                 NavigationDone done,
                 MayGoAgain may_go_again) override {
-    const auto [session, tab] = FindOpenTab(handle, done);
+    const auto [session, tab] = FindOpenTab(handle, done, move);
     if (!tab) {
       return;
     }
@@ -491,12 +509,13 @@ class SessionManager::State final : public SessionActions,
     const uint64_t id = NewId();
     Stopping& stop = tab->stops[id];
     stop.done = std::move(done);
+    stop.last_request = tab->latest_request;
     stop.timer =
         StartTimer(options_.page_limit, session->handle,
                    [view = tab->view, id](State& state, Session& late) {
                      const auto found = late.tabs.find(view);
                      if (found != late.tabs.end()) {
-                       state.EndStop(found->second, id);
+                       state.EndStop(found->second, id, false);
                      }
                    });
   }
@@ -577,6 +596,46 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       session->files->EmptyPrivateClipboard();
     }
+  }
+
+  void BlindfoldBegan(const std::string& handle) {
+    if (Session* const session = FindSession(handle)) {
+      for (auto& [view, tab] : session->tabs) {
+        if (tab.state != LifeState::kClosing) {
+          tab.history->Begin(tab.tools);
+          // They will hear of the blindfold instead.
+          EndHistoryWaiters(tab);
+        }
+      }
+    }
+  }
+
+  bool HasPrivateHistory(const std::string& handle) override {
+    const auto [session, tab] = FindTab(handle);
+    return tab && tab->state != LifeState::kClosing &&
+           tab->history->is_private() &&
+           !IsBlindfolded(PeriodOf(session->handle));
+  }
+
+  void WaitForCleanHistory(const std::string& handle,
+                           std::function<void(bool in_time)> done) override {
+    const auto [session, tab] = FindTab(handle);
+    if (!HasPrivateHistory(handle)) {
+      core_->Post([done = std::move(done)] { done(true); });
+      return;
+    }
+    const uint64_t id = NewId();
+    HistoryWaiter& waiter = tab->history_waiters[id];
+    waiter.done = std::move(done);
+    waiter.timer =
+        StartTimer(options_.page_limit, session->handle,
+                   [view = tab->view, id](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found != late.tabs.end()) {
+                       state.EndHistoryWaiter(found->second, id, false);
+                     }
+                   });
+    ClearHistory(*session, *tab);
   }
 
   void BlindfoldEnded(const std::string& handle) {
@@ -1502,8 +1561,10 @@ class SessionManager::State final : public SessionActions,
   }
 
   // The tab, or nulls if it is not open, which |done| then hears.
-  std::pair<Session*, Tab*> FindOpenTab(const std::string& handle,
-                                        const NavigationDone& done) {
+  std::pair<Session*, Tab*> FindOpenTab(
+      const std::string& handle,
+      const NavigationDone& done,
+      std::optional<PageMove> move = std::nullopt) {
     const auto [session, tab] = FindTab(handle);
     if (tab && tab->state == LifeState::kOpen) {
       return {session, tab};
@@ -1514,7 +1575,7 @@ class SessionManager::State final : public SessionActions,
     } else if (tab && tab->state == LifeState::kStarting) {
       outcome = NavigationOutcome::kNotReady;
     }
-    Report(done, Unfinished(outcome));
+    Report(done, Unfinished(outcome, move));
     return {nullptr, nullptr};
   }
 
@@ -1544,6 +1605,12 @@ class SessionManager::State final : public SessionActions,
                       Tab& tab,
                       const NavigationState& navigation) {
     const bool has_gone = navigation.url != tab.url;
+    // Once the browser has caught up, this is from after the blindfold.
+    const bool may_be_private = IsBlindfolded(PeriodOf(session.handle)) ||
+                                (tab.aftermath && tab.aftermath->caught_up < 2);
+    if (may_be_private && IsStep(tab.navigation, navigation)) {
+      tab.history->Change();
+    }
     tab.navigation = navigation;
     tab.tells_navigation = true;
     tab.navigation_is_behind = false;
@@ -1567,6 +1634,7 @@ class SessionManager::State final : public SessionActions,
     tab.asked_is_over = false;
     LookAtStops(tab);
     ReportLoads(tab);
+    ClearHistory(session, tab);
   }
 
   // The answers to requests that have worked wait for the address, but not for
@@ -1604,23 +1672,31 @@ class SessionManager::State final : public SessionActions,
                  asked);
   }
 
+  // Whether the tab still loads what |stop| was meant for. A request that came
+  // later may load on.
+  static bool IsStopping(const Tab& tab, const Stopping& stop) {
+    return tab.requests.empty()
+               ? tab.navigation.is_loading
+               : tab.requests.begin()->first <= stop.last_request;
+  }
+
   void LookAtStops(Tab& tab) {
-    // A request that came later may load on.
-    const bool is_loading =
-        std::any_of(
-            tab.requests.begin(), tab.requests.end(),
-            [](const auto& request) { return request.second.stopped; }) ||
-        (tab.navigation.is_loading && tab.requests.empty());
-    while (!is_loading && !tab.stops.empty()) {
-      EndStop(tab, tab.stops.begin()->first);
+    std::vector<uint64_t> over;
+    for (const auto& [id, stop] : tab.stops) {
+      if (!IsStopping(tab, stop)) {
+        over.push_back(id);
+      }
+    }
+    for (const uint64_t id : over) {
+      EndStop(tab, id, true);
     }
   }
 
-  void EndStop(Tab& tab, uint64_t id) {
+  void EndStop(Tab& tab, uint64_t id, bool has_stopped) {
     auto stop = tab.stops.extract(id);
     if (!stop.empty()) {
       StopTimer(stop.mapped().timer);
-      Report(stop.mapped().done, StopResult{std::nullopt, true});
+      Report(stop.mapped().done, StopResult{std::nullopt, true, has_stopped});
     }
   }
 
@@ -1661,12 +1737,14 @@ class SessionManager::State final : public SessionActions,
                         uint64_t document,
                         int status) {
     tab.navigation_is_behind = true;
+    bool wakes_readers = false;
     if (status == kNavigationAborted) {
       if (document == 0 && SendAgain(session, tab, request)) {
         return;
       }
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
+      wakes_readers = document != 0;
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
     }
@@ -1685,15 +1763,10 @@ class SessionManager::State final : public SessionActions,
     const bool is_told =
         status != kNavigationAborted && tab.state == LifeState::kOpen;
     const bool crashed = status == kNavigationCrashed;
-    const bool is_recent =
-        tab.aftermath && request > tab.aftermath->last_request;
-    const uint64_t period =
-        is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
     const uint64_t load =
-        !is_told ? 0
-        : crashed
-            ? PageCrashed(session, tab, CrashReports::Source::kLoad, period)
-            : NewId();
+        !is_told  ? 0
+        : crashed ? PageCrashed(session, tab, CrashReports::Source::kLoad)
+                  : NewId();
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
@@ -1719,9 +1792,15 @@ class SessionManager::State final : public SessionActions,
       SessionEvent event = EventOf(SessionEvent::Kind::kPageLoaded, session);
       event.tab = tab.handle;
       event.status = status;
-      event.period = period;
+      const bool is_recent =
+          tab.aftermath && request > tab.aftermath->last_request;
+      event.period =
+          is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
       event.load = load;
       Post(std::move(event));
+    }
+    if (wakes_readers) {  // No more of the page comes.
+      WakeReaders(session, tab);
     }
     if (!crashed) {
       ShowPage(session, tab);
@@ -1818,6 +1897,15 @@ class SessionManager::State final : public SessionActions,
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
     StartTools(session, tab);
+    if (IsBlindfolded(popup.period) ||
+        IsBlindfolded(PeriodOf(session.handle))) {
+      tab.history->Change();
+    }
+    if (IsBlindfolded(popup.period) &&
+        !IsBlindfolded(PeriodOf(session.handle))) {
+      // Its page is from under the blindfold.
+      BeginAftermath(session, tab, true);
+    }
   }
 
   // Connects the tab with its developer tools. With only the domain "Page" they
@@ -1847,8 +1935,7 @@ class SessionManager::State final : public SessionActions,
           TellOfDialog(now, same, *dialog);
         }
         if (method == "Inspector.targetCrashed") {
-          PageCrashed(now, same, CrashReports::Source::kTools,
-                      PeriodOf(now, same));
+          PageCrashed(now, same, CrashReports::Source::kTools);
         } else if (method == "Inspector.targetReloadedAfterCrash") {
           same.crashes.Forget();
         } else if (method == "Page.frameNavigated") {
@@ -1862,7 +1949,14 @@ class SessionManager::State final : public SessionActions,
     };
     tab.tools->Listen(std::move(listener));
     session.engine->OpenTools(tab.view, tab.tools->inbox());
-    tab.tools->Call("Page.enable", Json::object(), nullptr);
+    tab.tools->Call(
+        "Page.enable", Json::object(),
+        [weak = std::weak_ptr(tab.tools)](const auto& answer) {
+          const auto tools = weak.lock();
+          if (tools && answer.state == ToolsAnswer::State::kNotSent) {
+            tools->End();  // They have not even opened.
+          }
+        });
   }
 
   // An event of the tools tells that a frame has another document.
@@ -1932,16 +2026,14 @@ class SessionManager::State final : public SessionActions,
   // Tells it once, whoever says it first. Returns the ID of the crash.
   uint64_t PageCrashed(const Session& session,
                        Tab& tab,
-                       CrashReports::Source source,
-                       uint64_t period) {
+                       CrashReports::Source source) {
     const CrashReports::Crash crash = tab.crashes.Report(source, NewId());
     if (crash.is_new && tab.state == LifeState::kOpen) {
       SessionEvent event = EventOf(SessionEvent::Kind::kTabCrashed, session);
       event.tab = tab.handle;
       event.status = kNavigationCrashed;
-      event.period = period;
       event.load = crash.id;
-      Post(std::move(event));
+      Announce(std::move(event));
     }
     return crash.id;
   }
@@ -1974,10 +2066,14 @@ class SessionManager::State final : public SessionActions,
   }
 
   // See Aftermath.
-  void BeginAftermath(Session& session, Tab& tab) {
+  void BeginAftermath(Session& session, Tab& tab, bool was_popup = false) {
     LeaveAftermath(tab);
-    const bool is_empty = LatestPage(tab) == 0 && tab.latest_request == 0 &&
-                          tab.url.empty() && tab.asked_url.empty();
+    const bool is_empty = !was_popup && LatestPage(tab) == 0 &&
+                          tab.latest_request == 0 && tab.url.empty() &&
+                          tab.asked_url.empty();
+    if (is_empty) {
+      tab.history->Forget();
+    }
     if (tab.state == LifeState::kClosing || is_empty) {
       return;
     }
@@ -2015,6 +2111,7 @@ class SessionManager::State final : public SessionActions,
     Aftermath& after = *tab.aftermath;
     session.engine->CatchUp(tab.view, after.catch_up);
     AskToolsToCatchUp(tab);
+    ClearHistory(session, tab);
     after.timer =
         StartTimer(after.patience, session.handle,
                    [view = tab.view](State& state, Session& later) {
@@ -2036,6 +2133,57 @@ class SessionManager::State final : public SessionActions,
       session.engine->CatchUp(tab.view, tab.aftermath->catch_up);
     } else if (EndAftermath(session, tab)) {
       ShowWhatIsCertain(session, tab);
+    } else {
+      ClearHistory(session, tab);
+    }
+  }
+
+  // After a blindfold. Does nothing if the history is clean.
+  void ClearHistory(const Session& session, const Tab& tab) {
+    if (!tab.aftermath || !tab.history->is_private() ||
+        tab.state != LifeState::kOpen ||
+        IsBlindfolded(PeriodOf(session.handle))) {
+      return;
+    }
+    tab.history->Clear(
+        tab.tools, StageOf(tab),
+        [weak = weak_from_this(), handle = tab.handle] {
+          const auto state = weak.lock();
+          if (!state) {
+            return;
+          }
+          const auto [found, same] = state->FindTab(handle);
+          if (same && same->aftermath && state->EndAftermath(*found, *same)) {
+            state->ShowWhatIsCertain(*found, *same);
+          }
+          if (same) {
+            state->EndHistoryWaiters(*same);
+          }
+        });
+  }
+
+  static PrivateHistory::Stage StageOf(const Tab& tab) {
+    if (tab.aftermath->caught_up < 2) {
+      return PrivateHistory::Stage::kBehind;
+    }
+    // Agents cannot ask for a page before this is over, so a person has.
+    const bool is_loading = tab.navigation.is_loading || !tab.requests.empty();
+    return is_loading ? PrivateHistory::Stage::kLoading
+                      : PrivateHistory::Stage::kOver;
+  }
+
+  void EndHistoryWaiter(Tab& tab, uint64_t id, bool in_time) {
+    auto waiter = tab.history_waiters.extract(id);
+    if (!waiter.empty()) {
+      StopTimer(waiter.mapped().timer);
+      core_->Post(
+          [done = std::move(waiter.mapped().done), in_time] { done(in_time); });
+    }
+  }
+
+  void EndHistoryWaiters(Tab& tab) {
+    while (!tab.history_waiters.empty()) {
+      EndHistoryWaiter(tab, tab.history_waiters.begin()->first, true);
     }
   }
 
@@ -2089,14 +2237,25 @@ class SessionManager::State final : public SessionActions,
   // blindfold.
   bool EndAftermath(const Session& session, Tab& tab) {
     if (!tab.aftermath->described || !tab.aftermath->drawn ||
-        tab.aftermath->caught_up < 2 || !tab.aftermath->tools_caught_up) {
+        tab.aftermath->caught_up < 2 || !tab.aftermath->tools_caught_up ||
+        tab.history->is_private()) {
       return false;
     }
     const bool has_new_title = tab.aftermath->has_new_title;
     LeaveAftermath(tab);
     // The page that agents see now is at this address, whenever it got there.
     tab.url_period = PeriodOf(session.handle);
-    if (IsBlindfolded(tab.announced_url_period) && tab.asked_url.empty()) {
+    if (IsBlindfolded(tab.asked_url_period) && tab.shows_error &&
+        tab.requests.empty()) {
+      // What is there now is what counts.
+      if (IsSameAddress(tab.asked_url, tab.url)) {
+        tab.asked_url_period = tab.url_period;
+      } else {
+        tab.asked_url.clear();
+      }
+    }
+    if (IsBlindfolded(tab.announced_url_period) &&
+        (tab.asked_url.empty() || !IsBlindfolded(tab.asked_url_period))) {
       AnnounceAddress(session, tab);
     }
     const NodePlace root = RootNow(tab);
@@ -2335,8 +2494,9 @@ class SessionManager::State final : public SessionActions,
     MakeDo(tab);
     const PageReader late = std::move(found->second);
     tab.readers.erase(found);
-    if (tab.aftermath) {
-      late.refuse(PageError::kNotReady);  // What is here may be private.
+    if (tab.aftermath) {  // What is here may be private.
+      late.refuse(tab.history->is_private() ? PageError::kPrivateHistory
+                                            : PageError::kNotReady);
     } else {
       late.read(session, tab);
     }
@@ -2467,6 +2627,7 @@ class SessionManager::State final : public SessionActions,
     }
     StopTimer(tab.silence_timer);
     LeaveAftermath(tab);
+    EndHistoryWaiters(tab);
     for (const auto& [size, done] : std::exchange(tab.resizes, {})) {
       Report(done, ResizeTabResult{ResizeTabError::kClosed});
     }
@@ -2724,7 +2885,7 @@ class SessionManager::State final : public SessionActions,
           {tab.handle, tab.state, tab.title,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
            tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
-           IsBlindfolded(tab.asked_url_period)});
+           !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -2821,6 +2982,10 @@ void SessionManager::GetFiles(const std::string& session, FilesDone done) {
   core_->Post([state = state_, session, done = std::move(done)] {
     state->GetFiles(session, done);
   });
+}
+
+void SessionManager::BlindfoldBegan(const std::string& session) {
+  state_->BlindfoldBegan(session);
 }
 
 void SessionManager::BlindfoldEnded(const std::string& session) {

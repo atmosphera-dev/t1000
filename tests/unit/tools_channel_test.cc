@@ -32,6 +32,9 @@ class ToolsChannelTest : public testing::Test {
         case ToolsAnswer::State::kRefused:
           log_.push_back(name + " refused: " + answer.error);
           break;
+        case ToolsAnswer::State::kNotSent:
+          log_.push_back(name + " not sent");
+          break;
         case ToolsAnswer::State::kEnded:
           log_.push_back(name + " ended");
           break;
@@ -159,6 +162,18 @@ TEST_F(ToolsChannelTest, TheEndIsTheLastThingEverybodyHears) {
   EXPECT_EQ(sent_.size(), 1u);
 }
 
+TEST_F(ToolsChannelTest, AtTheEndOneMayStillForgetAnother) {
+  ToolsCommandId second = 0;
+  channel_->Call("A.a", Json::object(), [&](const ToolsAnswer&) {
+    channel_->Forget(second);
+    Call("C.c");
+  });
+  second = Call("B.b");
+  channel_->End();
+  Run();
+  EXPECT_EQ(log_, (Strings{"C.c ended"}));
+}
+
 TEST_F(ToolsChannelTest, HearsNothingAfterItWasEnded) {
   Listen("one");
   SayEvent("A.a");
@@ -173,7 +188,7 @@ TEST_F(ToolsChannelTest, SaysThatACommandDidNotGetThrough) {
   Call("A.a");
   EXPECT_TRUE(log_.empty());
   Run();
-  EXPECT_EQ(log_, (Strings{"A.a ended"}));
+  EXPECT_EQ(log_, (Strings{"A.a not sent"}));
 }
 
 }  // namespace
