@@ -283,6 +283,59 @@ TEST_F(InputArrivalsTest, ThePageHasDealtWithItAfterItHasArrived) {
   EXPECT_EQ(Asked()["params"]["expression"], "0");
 }
 
+TEST_F(InputArrivalsTest, TellsWhatAClickHasHit) {
+  const auto aim = [this] {
+    return arrivals_->Aim(7, {{{1, 20}}}, [this](bool aims) {
+      log_.push_back(aims ? "aims" : "does not aim");
+    });
+  };
+  EXPECT_FALSE(aim());
+  Start();
+  ASSERT_TRUE(aim());
+  EXPECT_EQ(Asked()["params"]["expression"], "document");
+  Answer({{"result", {{"objectId", "document"}}}});
+  Answer({{"node", {{"backendNodeId", 1}}}});
+  EXPECT_EQ(Method(), "DOM.resolveNode");
+  EXPECT_EQ(Asked()["params"]["backendNodeId"], 20);
+  EXPECT_EQ(Asked()["params"]["executionContextId"], 5) << "in its own world";
+  Answer({{"object", {{"objectId", "button"}}}});
+  EXPECT_EQ(Asked()["params"]["objectId"], "button");
+  EXPECT_EQ(Asked()["params"]["arguments"][0]["value"], 7);
+  Answer({{"result", {{"value", true}}}});
+  EXPECT_EQ(Method(), "Runtime.releaseObjectGroup");
+  Answer(Json::object());
+  EXPECT_EQ(log_, Strings{"aims"});
+
+  std::optional<ClickHits> hits;
+  const auto ask = [&] {
+    arrivals_->AskForHits(
+        7, [&](std::optional<ClickHits> answer) { hits = std::move(answer); });
+  };
+  ask();
+  EXPECT_EQ(Asked()["params"]["expression"], "t1000Input.hits(7)");
+  const Json button = {{"meant", true}, {"name", "<button>"}};
+  Answer(
+      {{"result",
+        {{"value", {{"down", button}, {"clicks", Json::array({button})}}}}}});
+  ASSERT_TRUE(hits && hits->down);
+  EXPECT_TRUE(hits->down->is_meant);
+  EXPECT_EQ(hits->down->name, "<button>");
+  EXPECT_FALSE(hits->up);
+  EXPECT_EQ(hits->clicks.size(), 1u);
+  ask();
+  Refuse();  // The page is gone.
+  EXPECT_FALSE(hits);
+}
+
+TEST_F(InputArrivalsTest, DoesNotAimAtWhatIsGone) {
+  Start();
+  ASSERT_TRUE(arrivals_->Aim(7, {{{1, 20}}}, [this](bool aims) {
+    log_.push_back(aims ? "aims" : "does not aim");
+  }));
+  Refuse();
+  EXPECT_EQ(log_, Strings{"does not aim"});
+}
+
 TEST_F(InputArrivalsTest, NobodyWaitsForToolsThatAreGone) {
   Start();
   Send(1, TextInput{"a"});

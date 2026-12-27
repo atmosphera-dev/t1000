@@ -125,6 +125,7 @@ StepResult ActOn(const PageTree& tree,
       return Step(tree, place, "decrement");
     case ElementAction::kScrollIntoView:
     case ElementAction::kHover:
+    case ElementAction::kClick:
     case ElementAction::kDoubleClick:
       break;
   }
@@ -150,7 +151,7 @@ bool PreparesForKeys(const NodePlace& place, ElementAction action) {
 }
 
 bool NeedsPointer(ElementAction action) {
-  return action == ElementAction::kHover ||
+  return action == ElementAction::kHover || action == ElementAction::kClick ||
          action == ElementAction::kDoubleClick;
 }
 

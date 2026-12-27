@@ -83,6 +83,7 @@ add_library(t1000_core STATIC
   src/api/websocket_server.cc
   src/commands/acting.cc
   src/commands/base64.cc
+  src/commands/click_note.cc
   src/commands/command.cc
   src/commands/event_bus.cc
   src/commands/event_json.cc

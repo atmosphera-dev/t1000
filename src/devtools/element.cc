@@ -16,11 +16,13 @@ class Finder : public std::enable_shared_from_this<Finder> {
   Finder(std::shared_ptr<ToolsChannel> channel,
          ElementPath path,
          std::string group,
-         std::function<void(const ElementInTools&)> done)
+         std::function<void(const ElementInTools&)> done,
+         int context)
       : channel_(std::move(channel)),
         path_(std::move(path)),
         group_(std::move(group)),
-        done_(std::move(done)) {}
+        done_(std::move(done)),
+        context_(context) {}
 
   void Start() {
     if (path_.steps.empty()) {
@@ -84,7 +86,11 @@ class Finder : public std::enable_shared_from_this<Finder> {
   }
 
   void Resolve(int32_t node) {
-    Ask("DOM.resolveNode", {{"backendNodeId", node}, {"objectGroup", group_}},
+    Json which = {{"backendNodeId", node}, {"objectGroup", group_}};
+    if (context_ != 0) {
+      which["executionContextId"] = context_;
+    }
+    Ask("DOM.resolveNode", std::move(which),
         [](Finder& self, const Json& result) {
           const Json::json_pointer object("/object/objectId");
           const std::string id = result.value(object, "");
@@ -96,6 +102,7 @@ class Finder : public std::enable_shared_from_this<Finder> {
   const ElementPath path_;
   const std::string group_;
   const std::function<void(const ElementInTools&)> done_;
+  const int context_;
 };
 
 }  // namespace
@@ -103,9 +110,10 @@ class Finder : public std::enable_shared_from_this<Finder> {
 void FindElement(const std::shared_ptr<ToolsChannel>& channel,
                  ElementPath path,
                  std::string group,
-                 std::function<void(const ElementInTools&)> done) {
+                 std::function<void(const ElementInTools&)> done,
+                 int context) {
   std::make_shared<Finder>(channel, std::move(path), std::move(group),
-                           std::move(done))
+                           std::move(done), context)
       ->Start();
 }
 

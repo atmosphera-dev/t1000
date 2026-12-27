@@ -2863,8 +2863,14 @@ TEST_F(PageInputTest, ScrollsToWhereItPoints) {
   ASSERT_TRUE(answer);
   EXPECT_FALSE(answer->error);
 
+  const auto once = Act(ElementAction::kClick, "e2");
+  // It is there already, so this move looks like the end of the one before.
+  all.insert(all.end(), {"down 10,470 left x1 l", "up 10,470 left x1"});
+  EXPECT_EQ(AcceptAll(), all);
+  EXPECT_EQ(once->rests.size(), 1u);
+
   const auto twice = Act(ElementAction::kDoubleClick, "e2");
-  EXPECT_EQ(AcceptAll().size(), 8u) << "it is there already";
+  EXPECT_EQ(AcceptAll().size(), 11u);
   EXPECT_FALSE(twice->error);
   EXPECT_EQ(t1000::Describe(fake(0).inputs.back().input), "up 10,470 left x2");
 }

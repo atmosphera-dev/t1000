@@ -51,6 +51,8 @@ struct InputResult {
   std::string detail;
   // The rests of the hand, one after the other. See Rest.
   std::vector<TaskQueue::Duration> rests{};
+  // Of an agent's click at an element, if the page tells.
+  std::optional<ClickHits> hits{};
 };
 
 // What one step of an operation comes to, each time it is asked:

@@ -15,7 +15,9 @@
 
 #include "commands/json.h"
 #include "devtools/channel.h"
+#include "devtools/element.h"
 #include "engine/input.h"
+#include "input/gestures.h"
 
 namespace t1000 {
 
@@ -27,6 +29,8 @@ namespace t1000 {
 // world of their own, so the page cannot find them. They do not reach into
 // frames of another origin, and a page may keep an event from them; so whoever
 // waits must be ready to go on after a while.
+//
+// They also tell what a click has hit.
 //
 // The other way round it is simpler: a script gets there after what was done to
 // an element before.
@@ -64,6 +68,15 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   // Calls |done| once the page has dealt with all of that, and everything that
   // came of it at once has been told.
   void WhenDealtWith(std::function<void()> done);
+
+  // From now on the page notes what the mouse hits, compared with the element
+  // at |path|, under this |number|. Calls |done| when it does so, or cannot.
+  // False if nobody is listening there.
+  bool Aim(uint64_t number, ElementPath path, std::function<void(bool)> done);
+  // Calls |done| with what the page has noted, or nothing if it does not
+  // answer or is no longer there.
+  void AskForHits(uint64_t number,
+                  std::function<void(std::optional<ClickHits>)> done);
 
  private:
   enum class State { kNothing, kAsking, kWatching, kUseless };

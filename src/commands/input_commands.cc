@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "commands/acting.h"
+#include "commands/click_note.h"
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -54,6 +55,7 @@ constexpr NamedAction kActions[] = {
     {"decrement", ElementAction::kDecrement},
     {"scroll-into-view", ElementAction::kScrollIntoView},
     {"hover", ElementAction::kHover},
+    {"click", ElementAction::kClick},
     {"double-click", ElementAction::kDoubleClick},
 };
 
@@ -115,6 +117,16 @@ Json PausesOf(const InputResult& result) {
   return {{"pauses_ms", std::move(pauses)}};
 }
 
+// What there is to say about how the mouse was used.
+Json AboutMouse(const InputResult& result) {
+  Json about = PausesOf(result);
+  const auto note = result.hits ? NoteOnClick(*result.hits) : std::nullopt;
+  if (note) {
+    about["note"] = *note;
+  }
+  return about;
+}
+
 void ReplyToInput(const SessionServices& services,
                   const CommandCall& call,
                   const CommandDone& reply) {
@@ -157,7 +169,7 @@ CommandDefinition InputCommand(const char* name,
                                     {EventName(call.command),
                                      call.parameters["tab"], DetailsOf(call)});
            }
-           const CommandDone answer = WithMore(reply, PausesOf(result));
+           const CommandDone answer = WithMore(reply, AboutMouse(result));
            if (!look) {
              return ReplyToInput(services, call, answer);
            }
@@ -220,7 +232,10 @@ MouseButton ButtonFrom(const Json& parameters) {
 
 CommandDefinition ActCommand(const SessionServices& services) {
   Json action = TextProperty(
-      "\"press\" clicks a button, link or checkbox, or chooses an option. "
+      "\"press\" uses a button, link or checkbox, or chooses an option, "
+      "without the mouse: take it to get on. \"click\" goes there with the "
+      "mouse and clicks on whatever is there then: take it to test what people "
+      "meet. "
       "\"set-value\" replaces what a field holds. \"select-text\" selects all "
       "of it.");
   action["enum"] = ActionNames();

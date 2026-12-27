@@ -90,7 +90,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
-| `page_act` | Uses an element: press, set-value, select-text, expand, hover and more |
+| `page_act` | Uses an element: press, click, set-value, select-text, expand, hover and more |
 | `page_click`, `page_move`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
@@ -143,6 +143,11 @@ was open while a blindfold was on, or into the pages it has opened: load it agai
 first, with `tab_reload`. A script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
+
+`page_act` with `press` uses an element without the mouse, wherever it is: the way to get things
+done. With `click` the mouse goes there and clicks, as a person does: the way to test what people
+meet. If something else is under the mouse by then, like a tooltip that has opened on the way,
+that gets the click, and `note` in the result says so.
 
 The mouse moves to where it clicks, and the page sees its whole way. `page_move` only moves it.
 With a `path` it goes around what a straight line would touch, like the edge of a menu. A click takes a moment,

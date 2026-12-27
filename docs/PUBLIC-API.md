@@ -285,7 +285,11 @@ had.**
 `page.move` only moves it, straight to a place or along a path: for maps, charts, drawings, and
 menus that close when the mouse leaves them on its way.
 
-`page.act` with `press` does not use the mouse.
+`page.act` with `click` or `double-click` scrolls to an element, moves the mouse there and clicks. What is
+under the mouse at that moment gets it, as for a person. If that is not the element, or it moves
+away or goes before the button is up, `note` says what happened. With `press` it does not use the
+mouse, so none of that can come between: take `press` to get on, and `click` to test what people
+meet.
 
 ## Help and the blindfold
 

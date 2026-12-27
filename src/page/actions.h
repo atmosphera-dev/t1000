@@ -24,8 +24,10 @@ enum class ElementAction {
   kIncrement,
   kDecrement,
   kScrollIntoView,
-  // These need a place on the screen, so they scroll there first.
+  // With the mouse. These need a place on the screen, so they scroll there
+  // first. What is there then gets it, also if that is something else.
   kHover,
+  kClick,
   kDoubleClick,
 };
 

@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -59,6 +60,21 @@ std::optional<Input> InputIn(const Motion& motion);
 
 // Where the pointer is. No click if |count| is 0.
 Motions MakeClick(MouseButton button, int count);
+
+// What a click at an element came upon.
+struct ClickHits {
+  struct Hit {
+    bool is_meant = false;  // The element, or something in it.
+    std::string name;       // What got it, like "<div id=\"menu\">".
+  };
+  // Nothing if the page has not noticed it.
+  std::optional<Hit> down;
+  std::optional<Hit> up;
+  // What browsers call a click. If the button goes up elsewhere, there may be
+  // none, or one for something that has both places in it. One on a label is
+  // followed by one on its field.
+  std::vector<Hit> clicks;
+};
 
 Motions MakeDrag(ViewPoint from, ViewPoint to, MouseButton button);
 

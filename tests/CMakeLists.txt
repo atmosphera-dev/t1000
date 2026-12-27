@@ -54,6 +54,7 @@ add_executable(t1000_core_tests
   unit/base64_test.cc
   unit/blindfold_times_test.cc
   unit/byte_store_test.cc
+  unit/click_note_test.cc
   unit/compose_test.cc
   unit/config_test.cc
   unit/console_test.cc

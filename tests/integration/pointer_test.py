@@ -4,6 +4,7 @@
 
 For the variables see serve_test.py.
 """
+import re
 import unittest
 
 import viewer_test
@@ -65,11 +66,55 @@ paper.onmousemove = ({clientX: x, clientY: y}) => {
 const isDrawn = (x, y) => pen.getImageData(x, y, 1, 1).data[3] > 0;
 </script>"""
 
+# Buttons that do not wait for a whole click, or are not there when it comes. "said" has what
+# happened to them. The last one is in a frame, far below what the tab shows.
+BUTTONS = """<!doctype html><title>buttons</title><style>
+* { margin: 0 } button { position: absolute; left: 100px; width: 200px; height: 30px }
+#list { position: absolute; left: 100px; top: 215px; background: #ddd } .closed { display: none }
+iframe { position: absolute; top: 3000px; height: 100px }
+</style>
+<button style="top: 0" id=plain><b>Plain</b></button>
+<button style="top: 50px" id=down>Down</button><button style="top: 100px" id=up>Up</button>
+<button style="top: 150px" id=away>Away</button><button style="top: 200px" id=menu>Menu</button>
+<div id=list class=closed><button style="position: static">Red</button><br>
+<button style="position: static">Blue</button></div>
+<button style="top: 300px" id=off disabled>Off</button>
+<label style="position: absolute; top: 350px"><input type=checkbox id=box>Agree</label>
+<iframe srcdoc="<style>* { margin: 0 }</style><button>Framed</button>"></iframe>
+<script>
+let said = [];
+const on = (id, kind, act) =>
+    document.getElementById(id).addEventListener(kind, act ?? (() => said.push(id + " " + kind)));
+for (const id of ["plain", "down", "up", "away", "off", "box"]) on(id, "click");
+on("down", "mousedown", () => { said.push("down mousedown"); down.remove() });
+on("up", "mouseup");
+on("away", "mousedown", () => { away.style.left = "600px" });
+on("menu", "mousedown", () => list.classList.remove("closed"));
+list.onmouseup = event => said.push("chose " + event.target.textContent);
+document.querySelector("iframe").onload = ({target}) =>
+    target.contentDocument.querySelector("button").onclick = () => said.push("framed click");
+</script>"""
+
+# The tooltip of "Help" covers "Save", which is right below it.
+TIP = """<!doctype html><title>tip</title><style>
+* { margin: 0 } button { position: absolute; left: 500px; width: 100px; height: 30px }
+#help { top: 200px } #save { top: 230px }
+#tip { position: absolute; display: none; left: 480px; top: 215px; width: 200px; height: 80px;
+       background: #ffd; z-index: 1 }
+#help:hover + #tip, #tip:hover { display: block }
+</style><button id=help>Help</button>
+<div id=tip class=hint>Saves the file</div><button id=save>Save</button><script>
+let saved = 0;
+save.onclick = () => ++saved;
+</script>"""
+
 
 class PointerTest(viewer_test.ViewerTestCase):
     def setUp(self):
         super().setUp()
-        self.server.pages.update({"/boxes": BOXES, "/menu": MENU, "/canvas": CANVAS})
+        self.server.pages.update({"/boxes": BOXES, "/menu": MENU, "/canvas": CANVAS,
+                                  "/buttons": BUTTONS, "/tip": TIP,
+                                  "/gap": TIP.replace("230px", "400px")})
 
     def take(self, client, tab, kind):
         """What the page has logged of this kind since the last time, and forget all of it."""
@@ -161,6 +206,69 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.assertNotEqual(pauses(seed=8), (8, told))
         seed, told = pauses()
         self.assertEqual(pauses(seed=seed), (seed, told))
+        self.assert_stops(service)
+
+    def act(self, client, tab, name, action):
+        """Does it to the element with this name, and returns the whole result."""
+        text = client.call("page.read", tab=tab)["text"]
+        (line,) = [line for line in text.splitlines() if f' "{name}"' in line and "[ref" in line]
+        return client.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", line)[0],
+                           action=action)
+
+    def test_clicks_as_a_person_does(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/buttons")
+
+        def click(name):
+            result = self.act(agent, tab, name, "click")
+            self.assertEqual(len(result["pauses_ms"]), 1)
+            said = agent.call("page.run", tab=tab, script="said.splice(0)")["value"]
+            return result["note"], said
+
+        for name, happens in {"Plain": ["plain click"], "Up": ["up mouseup", "up click"],
+                              "Agree": ["box click"], "Framed": ["framed click"],
+                              "Plain ": ["plain click"]}.items():
+            with self.subTest(name):
+                note, said = click(name.strip())
+                self.assertIn("The browser has done this", note)
+                self.assertEqual(said, happens)
+        note, said = click("Down")
+        self.assertIn('went down on <button id="down"> "Down", but up on <html>, so the element '
+                      "got no click", note)
+        self.assertEqual(said, ["down mousedown"])
+        note, said = click("Away")
+        self.assertIn('went down on <button id="away"> "Away", but up on <html>', note)
+        self.assertEqual(said, [])
+        note, said = click("Off")
+        self.assertIn("may be disabled", note)
+        self.assertEqual(said, [])
+        note, said = click("Menu")
+        self.assertIn('but up on <button> "Red"', note)
+        self.assertEqual(said, ["chose Red"])
+        agent.call("page.drag", tab=tab, x=110, y=205, to_x=120, to_y=260)
+        self.assertEqual(agent.call("page.run", tab=tab, script="said")["value"], ["chose Blue"])
+        self.assert_stops(service)
+
+    def test_hits_what_has_opened_on_the_way(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/tip")
+
+        def note_and_saved(action):
+            agent.call("page.move", tab=tab, x=550, y=10)
+            note = self.act(agent, tab, "Save", action)["note"]
+            return note, agent.call("page.run", tab=tab, script="saved")["value"]
+
+        self.assertEqual(note_and_saved("press")[1], 1)
+        note, saved = note_and_saved("click")
+        self.assertEqual(saved, 1)
+        self.assertTrue(note.startswith('<div id="tip" class="hint"> "Saves the file" got the '
+                                        "click, and not the element"), note)
+        self.go(agent, tab, "/gap")
+        note, saved = note_and_saved("click")
+        self.assertEqual(saved, 1)
+        self.assertIn("The browser has done this", note)
         self.assert_stops(service)
 
     def test_goes_along_a_path_in_a_menu(self):

@@ -30,8 +30,54 @@ constexpr const char* kInstall = R"js((() => {
     ++seen[kind];
     for (const check of [...waiting]) check();
   };
+  // What the mouse hits when somebody has aimed at an element.
+  const noted = new Map();
+  let aimed = null;
+  const aim = (element, number) => {
+    aimed = {element, hits: {clicks: []}};
+    noted.set(number, aimed);
+  };
+  const hits = number => {
+    const found = noted.get(number);
+    noted.delete(number);
+    if (aimed === found) aimed = null;
+    return found?.hits;
+  };
+  const isIn = (node, outer) => {
+    while (node && node !== outer) {
+      node = node.parentNode || node.host || node.defaultView?.frameElement;
+    }
+    return !!node;
+  };
+  const cut = (text, most) =>
+      text.length > most ? text.slice(0, most - 3) + '...' : text;
+  const nameOf = element => {
+    const attributes = ['id', 'class', 'role', 'aria-label'].filter(
+        key => element.getAttribute?.(key)).map(
+        key => ` ${key}="${cut(element.getAttribute(key), 40)}"`);
+    const isPage = /^(html|body)$/.test(element.localName);
+    const text = isPage ? '' : cut((element.textContent || '').slice(0, 1000)
+        .replace(/\s+/g, ' ').trim(), 60);
+    return `<${element.localName}${attributes.join('')}>` +
+        (text && ` "${text}"`);
+  };
+  const noteHit = event => {
+    const target = event.composedPath()[0];
+    const hit = {meant: isIn(target, aimed.element), name: nameOf(target)};
+    if (event.type === 'pointerdown') {
+      aimed.hits = {down: hit, clicks: []};
+    } else if (event.type === 'pointerup') {
+      aimed.hits.up = hit;
+    } else {
+      aimed.hits.clicks.push(hit);
+    }
+  };
   const hear = event => {
     if (!event.isTrusted) return;
+    if (aimed && /^(pointerdown|pointerup|click)$/.test(event.type)) {
+      noteHit(event);
+    }
+    if (event.type === 'click') return;
     if (event.type === 'keypress') {
       typed = event.key;
     } else if (event.type === 'beforeinput') {
@@ -53,7 +99,7 @@ constexpr const char* kInstall = R"js((() => {
   const watch = page => {
     if (!page || known.has(page)) return;
     known.add(page);
-    for (const type of [...kinds, 'keypress', 'beforeinput']) {
+    for (const type of [...kinds, 'keypress', 'beforeinput', 'click']) {
       if (type) page.defaultView.addEventListener(type, hear, true);
     }
     page.addEventListener('load', event => watch(inside(event.target)), true);
@@ -91,7 +137,7 @@ constexpr const char* kInstall = R"js((() => {
     waiting.add(check);
     check();
   });
-  globalThis.t1000Input = {seen, wait};
+  globalThis.t1000Input = {seen, wait, aim, hits};
   watch(document);
   return seen;
 })())js";
@@ -120,6 +166,28 @@ std::optional<InputArrivals::Counts> ReadCounts(const Json& value) {
     counts[kind] = value[kind];
   }
   return counts;
+}
+
+std::optional<ClickHits::Hit> ReadHit(const Json& value) {
+  if (!value.is_object()) {
+    return std::nullopt;
+  }
+  return ClickHits::Hit{value.value("meant", false), value.value("name", "")};
+}
+
+std::optional<ClickHits> ReadHits(const Json& value) {
+  if (!value.is_object()) {
+    return std::nullopt;
+  }
+  ClickHits hits;
+  hits.down = ReadHit(value.value("down", Json()));
+  hits.up = ReadHit(value.value("up", Json()));
+  for (const Json& click : value.value("clicks", Json::array())) {
+    if (const auto hit = ReadHit(click)) {
+      hits.clicks.push_back(*hit);
+    }
+  }
+  return hits;
 }
 
 Json Script(const std::string& script, int context) {
@@ -348,6 +416,52 @@ bool InputArrivals::WhenThere(std::function<void()> done) {
                    }
                  });
   return true;
+}
+
+bool InputArrivals::Aim(uint64_t number,
+                        ElementPath path,
+                        std::function<void(bool)> done) {
+  if (state_ != State::kWatching) {
+    return false;
+  }
+  const std::string group = channel_->NewObjectGroup();
+  const auto finish = [channel = channel_, group,
+                       done = std::move(done)](bool aims) {
+    channel->Call("Runtime.releaseObjectGroup", {{"objectGroup", group}},
+                  nullptr);
+    done(aims);
+  };
+  FindElement(
+      channel_, std::move(path), group,
+      [channel = channel_, number, finish](const ElementInTools& found) {
+        if (found.state != ElementInTools::State::kFound) {
+          return finish(false);
+        }
+        channel->Call(
+            "Runtime.callFunctionOn",
+            {{"functionDeclaration",
+              "function(number) { t1000Input.aim(this, number); return true; "
+              "}"},
+             {"objectId", found.object},
+             {"arguments", Json::array({{{"value", number}}})},
+             {"returnByValue", true}},
+            [finish](const ToolsAnswer& answer) {
+              finish(ValueOf(answer) == true);
+            });
+      },
+      context_);
+  return true;
+}
+
+void InputArrivals::AskForHits(
+    uint64_t number,
+    std::function<void(std::optional<ClickHits>)> done) {
+  channel_->Call(
+      "Runtime.evaluate",
+      Script("t1000Input.hits(" + std::to_string(number) + ")", context_),
+      [done = std::move(done)](const ToolsAnswer& answer) {
+        done(ReadHits(ValueOf(answer)));
+      });
 }
 
 }  // namespace t1000
