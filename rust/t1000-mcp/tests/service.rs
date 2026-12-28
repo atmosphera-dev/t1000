@@ -1043,14 +1043,28 @@ async fn a_recording_has_the_sound_of_the_page() {
     let video = read_video(&file).await;
     let pause = video.pause().expect("no pause");
     assert!(pause.end - pause.start >= 1900, "{pause:?}");
+    // Sound starts again 0.2 seconds after the blindfold, which may be before the
+    // page has drawn anything. The history knows when that was.
+    let recording = json!({"recording": started["recording"]});
+    let steps = agent.result("recording_steps", recording).await;
+    let steps = steps["steps"].as_array().unwrap();
+    let at = |entry: &Value| (entry["at"].as_f64().unwrap() * 1000.0).round() as i64;
+    let resumed = steps.iter().find(|line| line["kind"] == "resumed").unwrap();
+    let step = steps.iter().find(|line| line["video"].is_object()).unwrap();
+    let start_of_video = at(step) - at(&step["video"]);
+    let quiet_until = u64::try_from(at(resumed) - start_of_video).unwrap() + 150;
+    assert!(quiet_until > pause.start + 1900, "{quiet_until} {pause:?}");
     // What came just before the pause may be for a moment after it began.
     let secret: Vec<_> = video
         .sounds
         .iter()
         .filter(|(_, loudness)| *loudness > 10)
-        .filter(|(time, _)| (pause.start + 50..pause.end + 100).contains(time))
+        .filter(|(time, _)| (pause.start + 50..quiet_until).contains(time))
         .collect();
-    assert!(secret.is_empty(), "{secret:?} in {pause:?}");
+    assert!(
+        secret.is_empty(),
+        "{secret:?} in {pause:?}, until {quiet_until}"
+    );
     let flashes = video.beeping_flashes();
     assert!(
         flashes.iter().any(|two| two.end <= pause.start),
