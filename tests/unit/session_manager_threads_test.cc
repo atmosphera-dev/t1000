@@ -86,6 +86,9 @@ class QuickSession final : public EngineSession {
                      const Input&) override {
     return 0;
   }
+  bool AnswerDialog(EngineViewId, uint64_t, bool, const std::string&) override {
+    return false;
+  }
   void AnnounceClipboardChange() override {}
   uint64_t GoBack(EngineViewId) override { return 0; }
   uint64_t GoForward(EngineViewId) override { return 0; }

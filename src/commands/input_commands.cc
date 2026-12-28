@@ -541,6 +541,10 @@ CommandResult DescribeInput(const InputResult& result) {
                     "Somebody turned a blindfold on or off before all of this "
                     "had reached the page, so the rest was not passed on. Look "
                     "at the page, and do it again.");
+    case InputError::kDialogOpen:
+      return Failed("dialog-open",
+                    "The page has opened a dialog and takes no input until "
+                    "somebody has answered it.");
     case InputError::kExcluded:
       return AlwaysVisible(Failed(
           "helping",

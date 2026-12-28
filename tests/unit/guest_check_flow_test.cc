@@ -134,6 +134,21 @@ TEST_F(GuestCheckFlowTest, TakesAPictureOnceTheLoadedPageHasSettled) {
   EXPECT_EQ(result_->picture->page->info().generation, 2u);
 }
 
+TEST_F(GuestCheckFlowTest, AnswersTheDialogsOfThePage) {
+  StartWithUrl();
+  OpenView();
+  uint64_t id = 0;
+  for (const DialogKind kind : {DialogKind::kAlert, DialogKind::kConfirm,
+                                DialogKind::kPrompt, DialogKind::kLeave}) {
+    session().events()->OnDialogOpened(1, {++id, kind, "Hi", "http://a", "x"});
+  }
+  const Calls& calls = session().calls;
+  ASSERT_GE(calls.size(), 4u);
+  EXPECT_EQ(
+      Calls(calls.end() - 4, calls.end()),
+      (Calls{"dialog 1 yes ", "dialog 2 no", "dialog 3 no", "dialog 4 yes "}));
+}
+
 TEST_F(GuestCheckFlowTest, TakesNoPictureOfAPageThatDidNotLoad) {
   StartWithScreenshot();
   OpenView();

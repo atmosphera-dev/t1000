@@ -464,8 +464,8 @@ void AnswerClipboardQuestion(PageRequests& requests,
 // Alloy calls it on a thread of the view's own.
 class IntegrationBridge final : public AlloyGuestIntegrationHandler {
  public:
-  IntegrationBridge(Link link, EngineViewId view)
-      : link_(std::move(link)), view_(view) {}
+  IntegrationBridge(Link link, EngineViewId view, AlloyDialogs dialogs)
+      : link_(std::move(link)), view_(view), dialogs_(std::move(dialogs)) {}
   IntegrationBridge(const IntegrationBridge&) = delete;
   IntegrationBridge& operator=(const IntegrationBridge&) = delete;
 
@@ -530,7 +530,12 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
     });
   }
 
+  void OnDialogRequest(CefRefPtr<AlloyGuestDialogRequest> request) override {
+    dialogs_.opened(request);
+  }
+
   void OnRequestEnded(uint64_t request, const CefString&) override {
+    dialogs_.ended(request);
     link_.Post([view = view_, request](PageRequests& requests) {
       requests.OnFilePickerGone(view, request);
     });
@@ -640,6 +645,7 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
 
   const Link link_;
   const EngineViewId view_;
+  const AlloyDialogs dialogs_;
 
   IMPLEMENT_REFCOUNTING(IntegrationBridge);
 };
@@ -649,10 +655,33 @@ class IntegrationBridge final : public AlloyGuestIntegrationHandler {
 bool StartPageRequests(AlloyGuestView& view,
                        EngineViewId id,
                        std::shared_ptr<TaskQueue> core,
-                       std::weak_ptr<PageRequests> requests) {
+                       std::weak_ptr<PageRequests> requests,
+                       AlloyDialogs dialogs) {
   const CefRefPtr<AlloyGuestIntegration> integration = view.GetIntegration();
   return integration && integration->Start(new IntegrationBridge(
-                            Link(std::move(core), std::move(requests)), id));
+                            Link(std::move(core), std::move(requests)), id,
+                            std::move(dialogs)));
+}
+
+PageDialog ReadDialog(AlloyGuestDialogRequest& request) {
+  PageDialog dialog;
+  dialog.id = request.GetId();
+  dialog.kind = request.IsLeavingPage()                    ? DialogKind::kLeave
+                : request.GetType() == JSDIALOGTYPE_PROMPT ? DialogKind::kPrompt
+                : request.GetType() == JSDIALOGTYPE_CONFIRM
+                    ? DialogKind::kConfirm
+                    : DialogKind::kAlert;
+  dialog.text = request.GetText().ToString();
+  dialog.origin = request.GetRequestingOrigin().ToString();
+  dialog.suggestion = request.GetDefaultAnswer().ToString();
+  return dialog;
+}
+
+bool AnswerAlloyDialog(AlloyGuestDialogRequest& request,
+                       bool accept,
+                       const std::string& text) {
+  return accept ? request.Accept(text, kSource, NowUs())
+                : request.Dismiss(kSource, NowUs());
 }
 
 std::optional<PickerKind> PickerKindFor(const std::string& mode) {

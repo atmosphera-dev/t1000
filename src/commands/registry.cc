@@ -202,6 +202,7 @@ class CommandRegistry::State final
       const auto state = weak.lock();
       return state && state->open_.contains(id);
     };
+    guard.Begin(Reply(call.id));
     command->handler(call, Reply(call.id));
   }
 

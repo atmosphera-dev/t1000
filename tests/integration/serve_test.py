@@ -124,6 +124,30 @@ class ServiceTestCase(unittest.TestCase):
             {"plugins": [{"path": str(PLUGINS / f"{name}.so"), "config": config}
                          for name, config in plugins]}))
 
+    def end_renderers(self, service):
+        """Ends the processes that draw pages, as KillRenderers() in processes.cc does it."""
+        children, commands = {}, {}
+        for directory in Path("/proc").iterdir():
+            if directory.name.isdigit():
+                try:
+                    stat = (directory / "stat").read_text(errors="replace")
+                    commands[int(directory.name)] = (directory / "cmdline").read_bytes()
+                except OSError:
+                    continue
+                parent = int(stat.rpartition(")")[2].split()[1])
+                children.setdefault(parent, []).append(int(directory.name))
+        below, found = [service.process.pid], []
+        while below:
+            for child in children.get(below.pop(), []):
+                below.append(child)
+                command = commands[child]
+                if (b"--type=zygote" in command and b"--no-zygote-sandbox" not in command
+                        and child not in children):
+                    found.append(child)
+        self.assertNotEqual(found, [])
+        for process in found:
+            os.kill(process, signal.SIGKILL)
+
     def assert_stops(self, service, number=signal.SIGTERM):
         self.assertEqual(service.stop(number), 0)
         self.assertEqual(self.guests(), {}, "guest processes left running")

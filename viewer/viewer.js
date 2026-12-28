@@ -19,6 +19,7 @@ import {
   tabStorage,
   takeToken,
 } from "./connection.js";
+import { DialogView } from "./dialog_view.js";
 import { PersonInput } from "./input.js";
 import { LostInput } from "./lost_input.js";
 import { PageView } from "./page_view.js";
@@ -87,6 +88,18 @@ const page = new PageView(byId("page"), {
     }
   },
 });
+const dialogView = new DialogView(byId("dialog"), {
+  onAnswer: (dialog, accept, text) =>
+    sessions.answerDialog(
+      entry.session.session,
+      entry.tab.tab,
+      dialog,
+      accept,
+      text,
+    ),
+  onMiss: () => noteLostInput({ subscription: null, code: "dialog-open" }),
+  onDone: () => page.focus(),
+});
 const input = new PersonInput({
   connection,
   surface: page.surface,
@@ -149,7 +162,12 @@ function render(state) {
   } else {
     input.detach();
   }
+  const isFromPage = page.hasKeyboard;
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
+  dialogView.render(state.isKnown ? (tab?.dialog ?? null) : null, {
+    isAnswering: state.pending.some(({ method }) => method === "dialog.answer"),
+    isFromPage,
+  });
   watch(tab?.tab ?? null, entry?.session.session);
   showAddress(state);
 }

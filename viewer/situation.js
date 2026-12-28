@@ -206,6 +206,7 @@ export function takesInput(situation, entry) {
     ["watching", "asked", "helping"].includes(kind) &&
     entry.tab !== null &&
     !entry.tab.crashed &&
+    !entry.tab.dialog &&
     !isShowing
   );
 }

@@ -141,6 +141,74 @@ body {
   color: var(--value);
 }
 
+/* A dialog of the page. The page behind it stands still. */
+#dialog {
+  position: absolute;
+  inset: 0;
+  padding: 20px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--back) 60%, transparent);
+}
+
+#dialog > div {
+  width: min(100%, 440px);
+  max-height: 100%;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#dialog h2 {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--value);
+  overflow-wrap: anywhere;
+}
+
+#dialog .text {
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+#dialog .text:empty {
+  display: none;
+}
+
+#dialog input {
+  width: 100%;
+  padding: 7px 9px;
+  font: inherit;
+  color: var(--text);
+  background: var(--back);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+#dialog .buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+#dialog .no {
+  color: var(--text);
+  background: var(--back);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+
+#dialog .no:focus-visible {
+  outline: 2px solid var(--you);
+  outline-offset: 2px;
+}
+
 .hint {
   grid-area: hint;
   align-self: start;

@@ -3,6 +3,7 @@
 #include "serve/core_commands.h"
 
 #include "commands/certificate_commands.h"
+#include "commands/dialog_commands.h"
 #include "commands/file_commands.h"
 #include "commands/help_commands.h"
 #include "commands/input_commands.h"
@@ -23,6 +24,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterPageCommands(*registry, services);
   RegisterInputCommands(*registry, services);
   RegisterCertificateCommands(*registry, services);
+  RegisterDialogCommands(*registry, services);
   RegisterFileCommands(*registry, services);
   RegisterPopupCommands(*registry, services);
   RegisterTestingCommands(*registry, services);

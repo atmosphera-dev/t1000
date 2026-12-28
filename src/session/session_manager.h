@@ -104,6 +104,15 @@ class SessionActions {
   // the tab ends or a new blindfold begins, so ask again.
   virtual void WaitForCleanHistory(const std::string& tab,
                                    std::function<void(bool in_time)> done) = 0;
+  // Answers the dialog that is open in the tab; it has to be |dialog|, unless
+  // that is "". Completes when the page has heard the answer and dealt with it,
+  // or takes long for that.
+  virtual void AnswerDialog(
+      const std::string& tab,
+      const std::string& dialog,
+      const Caller& caller,
+      const DialogAnswer& answer,
+      const std::function<void(const DialogResult&)>& done) = 0;
   // See SessionCertificates::Accept().
   virtual std::optional<AcceptCertificateError> AcceptCertificate(
       const std::string& session,
@@ -286,6 +295,8 @@ class SessionManager {
   void ExcludeInput(const std::string& session,
                     const std::function<bool(const std::string&)>& excluded);
 
+  // A tab whose page somebody has used may stay, see CloseResult::dialog.
+  //
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to
@@ -302,6 +313,11 @@ class SessionManager {
   // The address of the page in the tab, or "" if there is none that agents may
   // know now. On the core thread only.
   std::string AddressForAgents(const std::string& tab) const;
+
+  // The dialog that is open in the tab. On the core thread only.
+  std::optional<OpenDialog> DialogIn(const std::string& tab) const;
+  // |observer| is told of each one at once, and must only take note.
+  void ObserveDialogs(DialogObserver observer);
 
   // Counts as use of the session, like the calls above. |handle| is a session
   // or a tab. Does nothing if there is no such thing.

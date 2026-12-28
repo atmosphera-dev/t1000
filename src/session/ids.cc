@@ -54,6 +54,10 @@ std::string NewLoginHandle() {
   return FormatHandle("l-", RandomBytes());
 }
 
+std::string NewDialogHandle() {
+  return FormatHandle("d-", RandomBytes());
+}
+
 uint64_t NewSeed() {
   uint64_t number = 0;
   for (const uint8_t byte : RandomBytes()) {

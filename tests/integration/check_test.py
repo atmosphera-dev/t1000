@@ -20,6 +20,8 @@ TITLE = 'T1000 "check" caf\u00e9'
 PAGE = f"<!doctype html><meta charset=utf-8><title>{TITLE}</title><p>Hello"
 COLOR = (200, 30, 60)
 COLOR_PAGE = f"<!doctype html><title>color</title><style>body{{background:rgb{COLOR}}}</style>"
+ASKING_PAGE = """<!doctype html><script>alert("Hi");
+document.title = confirm("Sure?") + " " + prompt("Name?", "Ann")</script>"""
 # Only a stuck run gets this far; t1000's own timeout is 60 seconds.
 HANG_SECONDS = 150
 
@@ -79,6 +81,10 @@ class Page(BaseHTTPRequestHandler):
         if self.path == "/held":
             self.server.held.set()
             self.server.release.wait(HANG_SECONDS)
+        if self.path == "/nothing":  # The browser stays where it is.
+            self.send_response(204)
+            self.end_headers()
+            return
         if self.path in self.server.redirects:
             self.send_response(302)
             self.send_header("Location", self.server.redirects[self.path])
@@ -105,7 +111,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Page)
         self.requests = []
-        self.pages = {"/color": COLOR_PAGE}  # All others are PAGE.
+        self.pages = {"/color": COLOR_PAGE, "/asks": ASKING_PAGE}  # All others are PAGE.
         self.redirects = {}  # From one path to another.
         self.held = threading.Event()
         self.release = threading.Event()
@@ -167,6 +173,11 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(report["navigation"]["status"], 200)
         self.assertEqual(report["navigation"]["title"], TITLE)
         self.assertIn("/", self.server.requests)
+
+    def test_opens_a_page_with_dialogs(self):
+        code, report = self.check("--url", self.server.url("/asks"))
+        self.assert_worked(code, report)
+        self.assertEqual(report["navigation"]["title"], "false null")
 
     def test_reports_an_http_error(self):
         code, report = self.check("--url", self.server.url("/missing"))

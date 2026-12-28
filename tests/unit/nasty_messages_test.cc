@@ -17,7 +17,6 @@
 
 #include "devtools/arrivals.h"
 #include "devtools/console.h"
-#include "devtools/dialogs.h"
 #include "devtools/element.h"
 #include "devtools/element_reader.h"
 #include "devtools/listening.h"
@@ -188,9 +187,6 @@ std::vector<Told> Events() {
       {"Page.frameNavigated",
        {{"type", "Navigation"},
         {"frame", {{"id", "F"}, {"loaderId", "L"}, {"url", "http://a/"}}}}},
-      {"Page.javascriptDialogOpening",
-       {{"frameId", "F"}, {"type", "confirm"}, {"message", "Buy?"}}},
-      {"Page.javascriptDialogClosed", {{"frameId", "F"}, {"result", true}}},
       {"Network.requestWillBeSent", request},
       {"Network.requestWillBeSentExtraInfo",
        {{"requestId", "R"}, {"headers", {{"Cookie", "a=1"}}}}},
@@ -262,11 +258,10 @@ TEST(NastyMessagesTest, TheNetworkStandsThem) {
   });
 }
 
-TEST(NastyMessagesTest, DialogsAndLoadsStandThem) {
+TEST(NastyMessagesTest, LoadsStandThem) {
   TellNastyPages<HearEvent>([] {
-    return [dialogs = DialogReader(), loads = PageLoads()](
-               const std::string& method, const Json& parameters) mutable {
-      dialogs.Hear(method, parameters);
+    return [loads = PageLoads()](const std::string& method,
+                                 const Json& parameters) mutable {
       loads.Hear(method, parameters);
     };
   });

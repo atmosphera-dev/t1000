@@ -23,6 +23,10 @@ class GuardedCall {
   // Why a command with this use may not run now, or nothing.
   virtual std::optional<CommandResult> Refuse(PageUse use) = 0;
 
+  // The command begins, and |reply| answers the call. The guard may do so
+  // itself later, if something keeps the command from ever ending.
+  virtual void Begin(CommandDone /*reply*/) {}
+
   // Whether plugins may hear now what the call was given and what it returned.
   virtual bool MayBeTold() const = 0;
 

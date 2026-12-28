@@ -41,7 +41,8 @@ which file, and where in it, the step starts. Its `page` is there if T1000 knows
   drawn something and then not changed for 0.3 seconds, at the latest after 2 seconds. If the next step comes
   sooner, the picture is from just before it, and may not show the effect yet. One that was
   still running when the recording ended, like the call that closed the session, has no result
-  and is `unfinished`.
+  and is `unfinished`. If the page opened a dialog, it is in the result of the step that led to it,
+  and the answer is a step of its own.
 - **Events** between the steps, like a loaded page, a download or a popup.
 
 Pictures and files that are part of a call are left out of the history, as they are

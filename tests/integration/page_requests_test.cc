@@ -311,7 +311,10 @@ class Guest final : public AlloyGuestSessionHandler {
     });
     const CefRefPtr<PageView> view = new PageView(
         [id, core = core_, files = files_](AlloyGuestView& created) {
-          EXPECT_TRUE(StartPageRequests(created, id, core, files));
+          EXPECT_TRUE(StartPageRequests(
+              created, id, core, files,
+              {[](const CefRefPtr<AlloyGuestDialogRequest>&) {},
+               [](uint64_t) {}}));
         });
     EXPECT_TRUE(session_->CreateView(800, 600, view));
     views_.push_back(view);
