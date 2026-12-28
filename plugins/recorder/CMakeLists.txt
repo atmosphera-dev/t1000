@@ -12,10 +12,12 @@ add_library(t1000_recorder STATIC
   history.cc
   index.cc
   input_queue.cc
+  log_keeper.cc
   picture.cc
   png.cc
   session_recording.cc
   sound.cc
+  step_log.cc
   store.cc
   text_diff.cc
   video.cc

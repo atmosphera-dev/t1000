@@ -7,6 +7,7 @@
 // recording or waiting for its end, is done on the worker's thread.
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,7 @@
 #include "answers.h"
 #include "session_recording.h"
 #include "store.h"
+#include "t1000/page_log.hpp"
 #include "t1000/pictures.hpp"
 #include "t1000/plugin.hpp"
 #include "t1000/sound.hpp"
@@ -30,6 +32,7 @@ namespace t1000::recorder {
 namespace {
 
 using plugin::Host;
+using plugin::PageLogs;
 using plugin::Pictures;
 using plugin::Sounds;
 
@@ -85,9 +88,7 @@ Json StepProperty(const char* description) {
   return property;
 }
 
-// Viewers need these to show what there is. Steps and pictures say the same,
-// but a title counts from when T1000 hears of it: it may be from under a
-// blindfold.
+// Viewers need these to show what there is. Steps and pictures say the same.
 bool IsNewsForViewers(std::string_view event) {
   return event == "session.opened" || event == "tab.opened" ||
          event == "tab.address" || event == "tab.title";
@@ -121,6 +122,7 @@ class RecorderPlugin final : public plugin::Plugin {
       : host_(host),
         pictures_(Pictures::Of(host)),
         sounds_(Sounds::Of(host)),
+        page_logs_(PageLogs::Of(host)),
         store_(FolderFrom(config)) {}
 
   void Start() override {
@@ -139,7 +141,9 @@ class RecorderPlugin final : public plugin::Plugin {
       active.swap(active_);
     }
     for (auto& [session, recording] : active) {
-      End(std::move(recording), NowUs(), {});
+      const Stopping stopping =
+          recording.stopping.value_or(Stopping{NowUs(), {}});
+      End(std::move(recording), stopping.time_us, stopping.done);
     }
     worker_->Finish();  // Waits until all is written.
   }
@@ -153,10 +157,21 @@ class RecorderPlugin final : public plugin::Plugin {
  private:
   using Answer = std::variant<Json, Refusal>;
 
+  // Called on the worker's thread when all is written.
+  using EndDone =
+      std::function<void(const std::string& id, const Recording::Outcome&)>;
+  struct Stopping {
+    int64_t time_us = 0;
+    EndDone done;
+  };
   struct Active {
     std::unique_ptr<SessionRecording> recording;
     std::set<uint64_t> followers;
     std::set<uint64_t> listeners;
+    std::set<uint64_t> log_followers;
+    // Somebody has stopped it. It takes nothing new any more, but what the
+    // pages have said before is still on its way.
+    std::optional<Stopping> stopping;
   };
 
   // What is known of the tabs of a session, also while nobody records it.
@@ -185,9 +200,16 @@ class RecorderPlugin final : public plugin::Plugin {
                 const std::string& tab,
                 uint64_t follower,
                 const t1000_picture_notice& notice);
+  void FollowLog(const std::string& session, const std::string& tab);
+  void OnLog(const std::string& session,
+             const std::string& tab,
+             uint64_t follower,
+             std::optional<std::string_view> json);
+  // Null also if it is stopping.
   Active* Find(const std::string& session) {
     const auto found = active_.find(session);
-    return found == active_.end() ? nullptr : &found->second;
+    return found == active_.end() || found->second.stopping ? nullptr
+                                                            : &found->second;
   }
 
   // Not with |mutex_|, because they take it.
@@ -196,9 +218,6 @@ class RecorderPlugin final : public plugin::Plugin {
   void StopRecording(uint64_t call, const std::string& session);
   std::optional<int64_t> Tick();
 
-  // Ends it and calls |done| on the worker's thread when all is written.
-  using EndDone =
-      std::function<void(const std::string& id, const Recording::Outcome&)>;
   void End(Active active, int64_t time_us, EndDone done);
   // Answers from the files.
   Answer Look(std::string_view command, const Json& parameters) const;
@@ -209,6 +228,7 @@ class RecorderPlugin final : public plugin::Plugin {
   const Host host_;
   const std::optional<Pictures> pictures_;
   const std::optional<Sounds> sounds_;
+  const std::optional<PageLogs> page_logs_;
   const Store store_;
 
   std::mutex mutex_;
@@ -237,7 +257,13 @@ void RecorderPlugin::RegisterCommands() {
               {"sound", Property("boolean",
                                  "What the page plays, in the video. Without "
                                  "it: true.")},
-              {"steps", Property("boolean", "Without it: true.")}},
+              {"steps", Property("boolean", "Without it: true.")},
+              {"console", Property("boolean",
+                                   "What pages say in their console, with the "
+                                   "steps. Without it: true.")},
+              {"network", Property("boolean",
+                                   "What pages load, and what fails, with the "
+                                   "steps. Without it: true.")}},
              {"session"}),
       T1000_PAGE_NONE);
   add("recording.stop",
@@ -300,7 +326,7 @@ void RecorderPlugin::OnEvent(std::string_view name, std::string_view json) {
   if (name == "call.finished") {
     bool waiting = false;
     for (const auto& [session, active] : active_) {
-      waiting |= active.recording->HasOpenCalls();
+      waiting |= !active.stopping && active.recording->HasOpenCalls();
     }
     // Results may be large, so nobody reads one for nothing.
     if (waiting) {
@@ -350,7 +376,7 @@ void RecorderPlugin::OnFinished(const Json& data) {
     return found == data.end() ? Json() : *found;
   };
   for (auto& [session, active] : active_) {
-    if (active.recording->WaitsFor(id)) {
+    if (!active.stopping && active.recording->WaitsFor(id)) {
       active.recording->FinishCall({id, data.at("time_us"), part("result"),
                                     part("error"), data.contains("hidden")});
     }
@@ -361,8 +387,10 @@ void RecorderPlugin::OnSessionEvent(std::string_view name, Json data) {
   const int64_t time_us = data.value("time_us", NowUs());
   if (name == "events.dropped") {
     for (auto& [session, active] : active_) {
-      active.recording->AddGap(
-          time_us, ToText(data["count"]) + " events that came too fast");
+      if (!active.stopping) {
+        active.recording->AddGap(
+            time_us, ToText(data["count"]) + " events that came too fast");
+      }
     }
     return;
   }
@@ -371,6 +399,13 @@ void RecorderPlugin::OnSessionEvent(std::string_view name, Json data) {
   if (Active* const active = Find(session)) {
     if (name == "blindfold.on" || name == "blindfold.off") {
       active->recording->SetBlindfold(time_us, name == "blindfold.on");
+    } else if (name == "tab.address") {
+      // If it is asked for, the tab is not there yet.
+      active->recording->SetAddress(
+          tab, time_us,
+          FlagOf(data, "asked", false) ? "" : TextOf(data, "url"));
+    } else if (name == "tab.title") {
+      active->recording->SetTitle(tab, time_us, TextOf(data, "title"));
     } else if (!IsNewsForViewers(name)) {
       data.erase("session");
       data.erase("time_us");
@@ -390,7 +425,11 @@ void RecorderPlugin::OnSessionEvent(std::string_view name, Json data) {
       !tabs_[session].ended.contains(tab)) {
     tabs_[session].active = tab;
     if (Active* const active = Find(session)) {
-      active->recording->SetActiveTab(tab, time_us);
+      if (name == "tab.opened") {
+        active->recording->OpenTab(tab, time_us);
+      } else {
+        active->recording->SetActiveTab(tab, time_us);
+      }
     }
   }
   if (name == "session.ended") {
@@ -441,6 +480,68 @@ void RecorderPlugin::Listen(const std::string& session,
       listener.get());
   if (status == T1000_OK) {
     active_[session].listeners.insert(*listener);
+  }
+}
+
+void RecorderPlugin::FollowLog(const std::string& session,
+                               const std::string& tab) {
+  const auto follower = std::make_shared<uint64_t>(0);
+  const t1000_status status = page_logs_->Follow(
+      tab,
+      [this, session, tab, follower](std::optional<std::string_view> json) {
+        std::lock_guard lock(mutex_);
+        OnLog(session, tab, *follower, json);
+      },
+      follower.get());
+  if (status == T1000_OK) {
+    active_[session].log_followers.insert(*follower);
+  }
+}
+
+void RecorderPlugin::OnLog(const std::string& session,
+                           const std::string& tab,
+                           uint64_t follower,
+                           std::optional<std::string_view> json) {
+  const auto found = active_.find(session);
+  // As in OnNotice().
+  if (found == active_.end() ||
+      !found->second.log_followers.contains(follower)) {
+    return;
+  }
+  Active& active = found->second;
+  if (json) {
+    const Json log = Json::parse(*json);
+    const RecordingIndex index = active.recording->recording().index();
+    const int64_t end_us = active.stopping
+                               ? active.stopping->time_us
+                               : std::numeric_limits<int64_t>::max();
+    const auto each = [&](const char* part, const auto& add) {
+      for (Json entry : log.value(part, Json::array())) {
+        const int64_t time_us = entry.at("time_us");
+        entry.erase("time_us");
+        if (time_us <= end_us) {
+          add(time_us, std::move(entry));
+        }
+      }
+    };
+    if (index.has_console) {
+      each("messages", [&](int64_t time_us, Json message) {
+        active.recording->AddMessage(tab, time_us, std::move(message));
+      });
+    }
+    if (index.has_network) {
+      each("requests", [&](int64_t time_us, Json request) {
+        active.recording->AddRequest(tab, time_us, std::move(request));
+      });
+    }
+    active.recording->AddLostLog(NowUs(), log.value("lost", uint64_t{0}));
+    return;
+  }
+  active.log_followers.erase(follower);
+  if (active.stopping && active.log_followers.empty()) {
+    const Stopping stopping = *active.stopping;
+    End(std::move(active), stopping.time_us, stopping.done);
+    active_.erase(found);
   }
 }
 
@@ -516,10 +617,10 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
                    "There is no such session. Open one with session.open."};
   }
   std::lock_guard lock(mutex_);
-  if (const Active* const active = Find(session)) {
+  if (const auto active = active_.find(session); active != active_.end()) {
     return Refusal{"already-recording",
                    "This session is being recorded already, as " +
-                       active->recording->recording().id() +
+                       active->second.recording->recording().id() +
                        ". End that with recording.stop."};
   }
   RecordingOptions options;
@@ -530,6 +631,8 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
   options.steps = FlagOf(parameters, "steps", true);
   options.video = FlagOf(parameters, "video", true);
   options.sound = sounds_ && FlagOf(parameters, "sound", true);
+  options.console = page_logs_ && FlagOf(parameters, "console", true);
+  options.network = page_logs_ && FlagOf(parameters, "network", true);
   options.on_problem = [host = host_](const std::string& problem) {
     host.LogWarning(problem);
   };
@@ -541,11 +644,15 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
   Active& active = active_[session];
   active.recording = std::make_unique<SessionRecording>(
       std::move(started.recording),
-      [this, session,
-       sound = options.video && options.sound](const std::string& tab) {
+      [this, session, sound = options.video && options.sound,
+       log = options.steps &&
+             (options.console || options.network)](const std::string& tab) {
         Follow(session, tab);
         if (sound) {
           Listen(session, tab);
+        }
+        if (log) {
+          FollowLog(session, tab);
         }
       });
   if (FlagOf(info, "blindfold", false)) {
@@ -557,6 +664,11 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
     if (TextOf(tab, "state") == "open") {
       const std::string handle = TextOf(tab, "tab");
       active.recording->AddTab(handle);
+      active.recording->SetAddress(
+          handle, options.start_us,
+          FlagOf(tab, "asked", false) ? "" : TextOf(tab, "url"));
+      active.recording->SetTitle(handle, options.start_us,
+                                 TextOf(tab, "title"));
       if (chosen.empty() || chosen != known) {
         chosen = handle;
       }
@@ -568,24 +680,29 @@ RecorderPlugin::Answer RecorderPlugin::Begin(const Json& parameters,
 }
 
 void RecorderPlugin::StopRecording(uint64_t call, const std::string& session) {
-  Active active;
-  {
-    std::lock_guard lock(mutex_);
-    const auto found = active_.find(session);
-    if (found == active_.end()) {
-      return Reply(call, Refusal{"not-recording",
-                                 "This session is not being recorded. "
-                                 "recording.list shows what there is."});
-    }
-    active = std::move(found->second);
-    active_.erase(found);
+  std::lock_guard lock(mutex_);
+  Active* const active = Find(session);
+  if (!active) {
+    return Reply(call,
+                 Refusal{"not-recording",
+                         "This session is not being recorded. recording.list "
+                         "shows what there is."});
   }
   // Not from the files: what could not be written is not in them.
-  End(std::move(active), NowUs(),
-      [this, call](const std::string& id, const Recording::Outcome& outcome) {
-        Reply(call, DescribeEnded(id, store_.folder() + "/" + id, outcome.index,
-                                  outcome.steps));
-      });
+  Stopping stopping{NowUs(), [this, call](const std::string& id,
+                                          const Recording::Outcome& outcome) {
+                      Reply(call, DescribeEnded(id, store_.folder() + "/" + id,
+                                                outcome.index, outcome.steps));
+                    }};
+  if (active->log_followers.empty()) {
+    End(std::move(*active), stopping.time_us, std::move(stopping.done));
+    active_.erase(session);
+    return;
+  }
+  active->stopping = std::move(stopping);
+  for (const uint64_t follower : active->log_followers) {
+    page_logs_->Unfollow(follower);  // See OnLog() for the rest.
+  }
 }
 
 void RecorderPlugin::End(Active active, int64_t time_us, EndDone done) {
@@ -594,6 +711,9 @@ void RecorderPlugin::End(Active active, int64_t time_us, EndDone done) {
   }
   for (const uint64_t listener : active.listeners) {
     sounds_->Unlisten(listener);
+  }
+  for (const uint64_t follower : active.log_followers) {
+    page_logs_->Unfollow(follower);
   }
   worker_->Post([recording = std::shared_ptr<Recording>(
                      active.recording->Finish(time_us)),
@@ -657,16 +777,18 @@ RecorderPlugin::Answer RecorderPlugin::LookAt(const HistoryReader& history,
   if (command == "recording.compare") {
     const uint64_t first = parameters.at("first");
     const uint64_t second = parameters.at("second");
-    auto compared = history.Compare(first, second);
-    if (!compared) {
-      return NoStep(history.ReadStep(first) ? second : first);
+    const auto a = history.ReadStep(first);
+    const auto b = history.ReadStep(second);
+    if (!a || !b) {
+      return NoStep(a ? second : first);
     }
+    Json compared = CompareSteps(*a, *b);
     std::string text;
-    for (const Json& line : (*compared)["text"]) {
+    for (const Json& line : compared["text"]) {
       text += line.get<std::string>() + "\n";
     }
-    (*compared)["text"] = text.empty() ? "The results are the same." : text;
-    return *compared;
+    compared["text"] = text.empty() ? "The results are the same." : text;
+    return compared;
   }
   const uint64_t number = parameters.at("step");
   auto step = history.ReadStep(number);

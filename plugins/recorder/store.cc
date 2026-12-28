@@ -166,6 +166,11 @@ void Recording::AddEvent(int64_t time_us, const std::string& type, Json data) {
   }
 }
 
+bool Recording::AddLog(const std::string& kind, int64_t time_us, Json data) {
+  // It may come long after its time, so this says nothing about the end.
+  return !history_ || history_->AddLog(kind, time_us, std::move(data));
+}
+
 void Recording::AddGap(int64_t time_us, const std::string& what) {
   if (history_) {
     Saw(time_us);
@@ -333,6 +338,8 @@ Store::Started Store::Start(const RecordingOptions& options) const {
   index.has_steps = options.steps;
   index.has_video = options.video;
   index.has_sound = options.video && options.sound;
+  index.has_console = options.steps && options.console;
+  index.has_network = options.steps && options.network;
   OwnedFd mark = Mark(folder);
   std::optional<std::string> problem;
   if (!mark) {

@@ -31,6 +31,8 @@ struct RecordingIndex {
   bool has_steps = false;
   bool has_video = false;
   bool has_sound = false;
+  bool has_console = false;
+  bool has_network = false;
   std::vector<VideoFile> files;
   // What is missing because the machine was too slow or the disk full.
   uint64_t dropped_pictures = 0;

@@ -299,14 +299,67 @@ TEST_F(RecorderHistoryTest, ComparesSteps) {
   history_->AddStep(MakeStep(9, "page.read"));
 
   const HistoryReader read = Read();
-  EXPECT_EQ(*read.Compare(1, 2), (Json{{"text", {"-- button", "+- field"}},
-                                       {"picture_changed", false}}));
+  const auto compare = [&read](uint64_t first, uint64_t second) {
+    return CompareSteps(*read.ReadStep(first), *read.ReadStep(second));
+  };
+  EXPECT_EQ(compare(1, 2), (Json{{"text", {"-- button", "+- field"}},
+                                 {"picture_changed", false}}));
   EXPECT_EQ(
-      *read.Compare(2, 3),
+      compare(2, 3),
       (Json{{"text", {"-- link", "-- field", "-- end", "+message: Gone."}},
             {"picture_changed", true}}));
-  EXPECT_EQ((*read.Compare(1, 4))["picture_changed"], nullptr);
-  EXPECT_FALSE(read.Compare(1, 5));
+  EXPECT_EQ(compare(1, 4)["picture_changed"], nullptr);
+}
+
+TEST_F(RecorderHistoryTest, GivesEachStepWhatThePageSaidMeanwhile) {
+  const auto say = [this](int64_t time_us, const std::string& text) {
+    return history_->AddLog("console", time_us,
+                            {{"level", "error"}, {"text", text}});
+  };
+  Start();
+  EXPECT_TRUE(say(5, "before"));
+  history_->AddStep(MakeStep(10, "page.act"));
+  history_->AddStep(MakeStep(100, "page.read"));
+  // They come late, but have times of their own.
+  say(50, "after the click");
+  history_->AddLog("network", 15, {{"request", "r1"}, {"status", 500}});
+  history_->AddEvent(20, "dialog.opened",
+                     {{"dialog", "d-1"}, {"text", "Sure?"}});
+  history_->AddEvent(110, "dialog.answered",
+                     {{"dialog", "d-1"}, {"text", "Sure?"}, {"answer", "ok"}});
+  const HistoryReader read = Read();
+  EXPECT_EQ(read.StepsWithLog(), (std::vector<uint64_t>{0, 1}));
+  EXPECT_EQ(read.ReadLog(0).console.at(0)["text"], "before");
+  const StepLog log = read.ReadLog(1);
+  EXPECT_EQ(DescribeLog(log), "1 error, 1 failed request, 1 dialog");
+  EXPECT_EQ(log.console[0]["text"], "after the click");
+  EXPECT_EQ(log.console[0]["time_us"], 50);
+  EXPECT_EQ(log.requests[0]["request"], "r1");
+  EXPECT_EQ(log.dialogs[0]["answer"], "ok");
+  EXPECT_EQ(DescribeLog(read.ReadLog(2)), "");
+  EXPECT_EQ(DescribeLog(read.ReadLog(77)), "");
+  // They are no lines between the steps.
+  EXPECT_EQ(Describe(read.FindSteps({})), "1 2 event event ");
+}
+
+TEST_F(RecorderHistoryTest, LeavesOutWhatPagesSayIfTheDiskIsTooSlow) {
+  std::promise<void> open;
+  HistoryOptions options;
+  options.max_waiting_log = 2;
+  options.before_work = [opened = open.get_future().share()] { opened.wait(); };
+  Start(options);
+  const auto say = [this](int64_t time_us) {
+    return history_->AddLog("console", time_us, {{"text", "x"}});
+  };
+  EXPECT_TRUE(say(1));
+  EXPECT_TRUE(say(2));
+  EXPECT_FALSE(say(3));
+  // Steps are more important.
+  history_->AddStep(MakeStep(4, "a"));
+  open.set_value();
+  const HistoryReader read = Read();
+  EXPECT_EQ(read.ReadLog(0).console.at(0)["count"], 2);
+  EXPECT_TRUE(read.ReadStep(1));
 }
 
 TEST_F(RecorderHistoryTest, FindsThePlaceInTheVideo) {
@@ -340,6 +393,7 @@ TEST_F(RecorderHistoryTest, KeepsNothingFromAPause) {
   EXPECT_EQ(history_->AddStep(step), 0U);
   history_->AddEvent(150, "secret", {});
   history_->AddGap(150, "secret");
+  EXPECT_TRUE(history_->AddLog("console", 150, {{"text", "secret"}}));
   history_->Resume(200);
   // Late, or not over before the end of the pause.
   history_->AddEvent(199, "secret", {});
@@ -394,7 +448,9 @@ TEST_F(RecorderHistoryTest, SkipsWhatItCannotRead) {
   EXPECT_EQ(read.Summarize()["counts"]["others"], (Json{{"network", 1}}));
   EXPECT_EQ((*read.ReadStep(1))["command"], "a");
   EXPECT_FALSE(read.ReadPicture(3, When::kBefore));
-  EXPECT_TRUE(read.Compare(2, 3));
+  EXPECT_EQ(CompareSteps(*read.ReadStep(2), *read.ReadStep(3))["text"],
+            Json::array());
+  EXPECT_EQ(DescribeLog(read.ReadLog(0)), "");
 }
 
 TEST_F(RecorderHistoryTest, ReadsNoPictureOutsideItsFolder) {
@@ -468,7 +524,6 @@ TEST_F(RecorderHistoryTest, GivesNoStepForAnother) {
   std::ofstream(folder_ / "steps.jsonl") << text;
   EXPECT_FALSE(read.ReadStep(1));
   EXPECT_FALSE(read.ReadPicture(1, When::kAfter));
-  EXPECT_FALSE(read.Compare(1, 1));
   EXPECT_EQ(Describe(read.FindSteps({})), "");
 }
 

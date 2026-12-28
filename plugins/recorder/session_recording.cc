@@ -31,6 +31,10 @@ SessionRecording::SessionRecording(
     std::unique_ptr<Recording> recording,
     std::function<void(const std::string&)> follow)
     : recording_(std::move(recording)),
+      log_(recording_->index().start_us,
+           [this](const std::string& kind, int64_t time_us, Json data) {
+             return recording_->AddLog(kind, time_us, std::move(data));
+           }),
       follow_(std::move(follow)),
       last_video_us_(recording_->index().start_us) {}
 
@@ -56,6 +60,46 @@ void SessionRecording::SetActiveTab(const std::string& tab, int64_t time_us) {
   }
 }
 
+void SessionRecording::OpenTab(const std::string& tab, int64_t time_us) {
+  if (!tabs_.contains(tab)) {
+    SetActiveTab(tab, time_us);
+  }
+}
+
+void SessionRecording::SetAddress(const std::string& tab,
+                                  int64_t time_us,
+                                  const std::string& url) {
+  Tick(time_us);  // As in ShowPicture().
+  if (const auto found = tabs_.find(tab); found != tabs_.end()) {
+    found->second.url = url;
+  }
+}
+
+void SessionRecording::SetTitle(const std::string& tab,
+                                int64_t time_us,
+                                const std::string& title) {
+  Tick(time_us);
+  if (const auto found = tabs_.find(tab); found != tabs_.end()) {
+    found->second.title = title;
+  }
+}
+
+void SessionRecording::AddMessage(const std::string& tab,
+                                  int64_t time_us,
+                                  Json message) {
+  log_.AddMessage(tab, time_us, std::move(message));
+}
+
+void SessionRecording::AddRequest(const std::string& tab,
+                                  int64_t time_us,
+                                  Json request) {
+  log_.AddRequest(tab, time_us, std::move(request));
+}
+
+void SessionRecording::AddLostLog(int64_t time_us, uint64_t count) {
+  log_.AddLost(time_us, count);
+}
+
 void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
   WriteAll();
   tabs_.erase(tab);
@@ -75,6 +119,7 @@ void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
 void SessionRecording::StartCall(StartedCall call) {
   // What this one does must not get into the pictures of those before.
   WriteAll();
+  log_.NextStep();
   AddTab(call.tab);
   if (call.acts) {
     SetActiveTab(call.tab, call.time_us);
@@ -83,10 +128,6 @@ void SessionRecording::StartCall(StartedCall call) {
   if (const auto tab = tabs_.find(call.tab); tab != tabs_.end()) {
     if (call.acts) {
       open.before = tab->second.picture;
-    }
-    if (call.command == "tab.goto") {
-      ++tab->second.open_gotos;
-      tab->second.loaded_meanwhile = false;
     }
   }
   const uint64_t id = call.id;
@@ -105,16 +146,14 @@ void SessionRecording::FinishCall(FinishedCall end) {
       call.command == "tab.open" || call.command == "popup.accept"
           ? TextOf(end.result, "tab")
           : "";
-  SetActiveTab(opened, end.time_us);
+  if (!opened.empty()) {
+    OpenTab(opened, end.time_us);
+  }
   EndedStep ended;
   Step& step = ended.step;
   if (const auto tab = tabs_.find(opened.empty() ? call.tab : opened);
       tab != tabs_.end()) {
-    if (call.command == "tab.goto") {
-      NoteGoto(tab->second, call, end);
-    }
-    step.url = tab->second.url;
-    step.title = tab->second.title;
+    TakePage(step, tab->second);
     if (call.acts && !end.hidden) {
       ended.tab = tab->first;
       ended.limit_us = end.time_us + kLimitUs;
@@ -139,9 +178,6 @@ void SessionRecording::AddEvent(int64_t time_us,
                                 const std::string& name,
                                 const Json& data) {
   Tick(time_us);  // As in ShowPicture().
-  if (name == "page.loaded" || name == "page.failed") {
-    NoteLoad(TextOf(data, "tab"));
-  }
   if (name.starts_with("input.")) {
     // A person did this, so it counts like the next step.
     WriteAll();
@@ -195,13 +231,15 @@ void SessionRecording::HidePicture(const std::string& name) {
 void SessionRecording::SetBlindfold(int64_t time_us, bool on) {
   if (on) {
     WriteAll();
+    log_.NextStep();
+    log_.ForgetOpenRequests(time_us);
     recording_->Pause(time_us);
   } else {
-    // Nobody has told whether a tab has gone somewhere else meanwhile.
+    // T1000 tells again where the tabs are, once it is certain that this is not
+    // from under the blindfold.
     for (auto& [name, tab] : tabs_) {
       tab.url.clear();
       tab.title.clear();
-      tab.own_load_follows = false;
     }
     recording_->Resume(time_us);
     ShowInVideo(time_us);
@@ -226,43 +264,21 @@ std::unique_ptr<Recording> SessionRecording::Finish(int64_t time_us) {
   for (auto& [id, open] : std::exchange(open_, {})) {
     WriteUnfinished(std::move(open), time_us);
   }
+  log_.Finish();
   recording_->Finish(time_us);
   return std::move(recording_);
 }
 
-// The page's address is only known from tab.goto. When something else has
-// loaded, nobody knows it any more.
-void SessionRecording::NoteLoad(const std::string& name) {
-  const auto found = tabs_.find(name);
-  if (found == tabs_.end()) {
-    return;
-  }
-  Tab& tab = found->second;
-  if (tab.open_gotos > 0) {
-    tab.loaded_meanwhile = true;
-  } else if (!std::exchange(tab.own_load_follows, false)) {
-    tab.url.clear();
-    tab.title.clear();
-  }
-}
-
-void SessionRecording::NoteGoto(Tab& tab,
-                                const StartedCall& call,
-                                const FinishedCall& end) {
-  --tab.open_gotos;
-  const bool loaded = !end.hidden && end.error.is_null();
-  tab.url = loaded ? TextOf(call.params, "url") : "";
-  tab.title = loaded ? TextOf(end.result, "title") : "";
-  // The event of this load may come before or after the answer.
-  tab.own_load_follows = loaded && !tab.loaded_meanwhile;
+void SessionRecording::TakePage(Step& step, const Tab& tab) {
+  step.url = tab.url;
+  step.title = tab.url.empty() ? "" : tab.title;
 }
 
 void SessionRecording::Write(EndedStep ended) {
   if (const auto tab = tabs_.find(ended.tab); tab != tabs_.end()) {
     ended.step.after = tab->second.picture;
     // The page may have gone somewhere else in the meantime.
-    ended.step.url = tab->second.url;
-    ended.step.title = tab->second.title;
+    TakePage(ended.step, tab->second);
   }
   recording_->AddStep(std::move(ended.step));
 }

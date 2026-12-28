@@ -11,6 +11,7 @@
 #include <climits>
 #include <cwchar>
 #include <cwctype>
+#include <set>
 #include <utility>
 
 #include "png.h"
@@ -76,6 +77,16 @@ bool Failed(const Json& step) {
 bool IsKnownKind(const std::string& kind) {
   return kind == "step" || kind == "event" || kind == "gap" ||
          kind == "paused" || kind == "resumed";
+}
+
+bool IsLogKind(const std::string& kind) {
+  return kind == "console" || kind == "network";
+}
+
+// 0 if there is none.
+int64_t GetTime(const Json& object, const char* key) {
+  const Json& time = Get(object, key);
+  return time.is_number_integer() ? time.get<int64_t>() : 0;
 }
 
 // Looks at what people and pages wrote, not at numbers and names of files.
@@ -212,6 +223,22 @@ void HistoryWriter::AddEvent(int64_t time_us,
   }
 }
 
+bool HistoryWriter::AddLog(const std::string& kind,
+                           int64_t time_us,
+                           Json data) {
+  std::lock_guard lock(mutex_);
+  if (ending_ || IsInBreak(time_us)) {
+    return true;  // Nobody is to know.
+  }
+  if (waiting_log_ >= options_.max_waiting_log) {
+    return false;
+  }
+  ++waiting_log_;
+  AddLine({{"kind", kind}, {"time_us", time_us}, {"data", std::move(data)}});
+  entries_.back().is_log = true;
+  return true;
+}
+
 void HistoryWriter::AddGap(int64_t time_us, const std::string& what) {
   std::lock_guard lock(mutex_);
   if (!IsInBreak(time_us)) {
@@ -278,6 +305,7 @@ void HistoryWriter::Run() {
       }
       entry = std::move(entries_.front());
       entries_.pop_front();
+      waiting_log_ -= entry.is_log ? 1 : 0;
       waiting_pictures_ -=
           (entry.before.pixels ? 1 : 0) + (entry.after.pixels ? 1 : 0);
     }
@@ -443,9 +471,19 @@ bool HistoryReader::ReadLines() {
     // There is none if the recording has only video, or no steps yet.
     return errno == ENOENT;
   }
-  return recorder::ReadLines(
+  const bool is_complete = recorder::ReadLines(
       file_.get(),
       [this](int64_t start, const std::string& line) { AddLine(start, line); });
+  const int problem = errno;
+  times_.Sort();
+  for (const auto& [time_us, line] : log_lines_) {
+    logs_[times_.Find(time_us)].push_back(line);
+  }
+  for (const auto& [handle, dialog] : all_dialogs_.dialogs()) {
+    dialogs_[times_.Find(GetTime(dialog, "time_us"))].push_back(dialog);
+  }
+  errno = problem;
+  return is_complete;
 }
 
 void HistoryReader::AddLine(int64_t start, const std::string& text) {
@@ -461,6 +499,12 @@ void HistoryReader::AddLine(int64_t start, const std::string& text) {
     if (IsKnownKind(kind)) {
       lines_.push_back(line);
     }
+    if (IsLogKind(kind)) {
+      log_lines_.emplace_back(GetTime(json, "time_us"), line);
+    } else if (kind == "event") {
+      all_dialogs_.Add(GetTime(json, "time_us"), GetText(json, "type"),
+                       Get(json, "data"));
+    }
     return;
   }
   const Json& number = Get(json, "number");
@@ -470,6 +514,7 @@ void HistoryReader::AddLine(int64_t start, const std::string& text) {
   }
   line.step = last_step_ = number.get<uint64_t>();
   steps_[line.step] = lines_.size();
+  times_.Add(GetTime(json, "start_us"), line.step);
   lines_.push_back(line);
   errors_ += Failed(json) ? 1 : 0;
   ++commands_[GetText(json, "command")];
@@ -568,20 +613,56 @@ std::optional<std::string> HistoryReader::ReadPicture(uint64_t number,
   return ReadFile(folder_, "pictures/" + name.get<std::string>() + ".png");
 }
 
-std::optional<Json> HistoryReader::Compare(uint64_t first,
-                                           uint64_t second) const {
-  const auto a = ReadStep(first);
-  const auto b = ReadStep(second);
-  if (!a || !b) {
+StepLog HistoryReader::ReadLog(uint64_t number) const {
+  std::vector<LogLine> lines;
+  if (const auto found = logs_.find(number); found != logs_.end()) {
+    for (const Line& line : found->second) {
+      if (auto read = ReadLogLine(line)) {
+        lines.push_back(std::move(*read));
+      }
+    }
+  }
+  StepLog log = MergeLog(lines);
+  if (const auto found = dialogs_.find(number); found != dialogs_.end()) {
+    log.dialogs = found->second;
+    std::stable_sort(log.dialogs.begin(), log.dialogs.end(),
+                     [](const Json& a, const Json& b) {
+                       return GetTime(a, "time_us") < GetTime(b, "time_us");
+                     });
+  }
+  return log;
+}
+
+std::vector<uint64_t> HistoryReader::StepsWithLog() const {
+  std::set<uint64_t> steps;
+  for (const auto& [step, lines] : logs_) {
+    steps.insert(step);
+  }
+  for (const auto& [step, dialogs] : dialogs_) {
+    steps.insert(step);
+  }
+  return {steps.begin(), steps.end()};
+}
+
+std::optional<LogLine> HistoryReader::ReadLogLine(const Line& line) const {
+  const auto text = ReadAt(file_.get(), line.start, line.size);
+  const Json json = text ? Json::parse(*text, nullptr, false) : Json();
+  const std::string kind = GetText(json, "kind");
+  const Json& data = Get(json, "data");
+  if (!IsLogKind(kind) || !data.is_object()) {
     return std::nullopt;
   }
+  return LogLine{kind == "console", GetTime(json, "time_us"), data};
+}
+
+Json CompareSteps(const Json& first, const Json& second) {
   const auto lines = [](const Json& step) {
     return ToLines(Get(step, Failed(step) ? "error" : "result"));
   };
-  const Json& before = Get(*a, "after");
-  const Json& after = Get(*b, "after");
+  const Json& before = Get(first, "after");
+  const Json& after = Get(second, "after");
   return Json{
-      {"text", DiffLines(lines(*a), lines(*b))},
+      {"text", DiffLines(lines(first), lines(second))},
       {"picture_changed",
        before.is_null() || after.is_null() ? Json() : Json(before != after)}};
 }

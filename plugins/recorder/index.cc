@@ -53,6 +53,8 @@ Json ToJson(const RecordingIndex& index) {
                {"steps", index.has_steps},
                {"video", index.has_video},
                {"sound", index.has_sound},
+               {"console", index.has_console},
+               {"network", index.has_network},
                {"files", std::move(files)},
                {"dropped_pictures", index.dropped_pictures},
                {"dropped_sounds", index.dropped_sounds},
@@ -78,6 +80,9 @@ std::optional<RecordingIndex> ToIndex(const Json& json) {
     index.has_steps = json.at("steps");
     index.has_video = json.at("video");
     index.has_sound = json.at("sound");
+    // Older recordings do not say it.
+    index.has_console = json.value("console", false);
+    index.has_network = json.value("network", false);
     // Any other value could be gone through as well.
     if (!json.at("files").is_array()) {
       return std::nullopt;

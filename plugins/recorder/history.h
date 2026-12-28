@@ -15,19 +15,22 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "files.h"
 #include "index.h"
 #include "picture.h"
+#include "step_log.h"
 #include "video.h"
 
 namespace t1000::recorder {
 
 // The history is steps.jsonl in the folder of a recording, one JSON object on
 // each line. "kind" says what it is: "step", "event", "gap", "paused" or
-// "resumed". "console" and "network" are for later; readers skip what they do
-// not know. All times are in microseconds on the session clock.
+// "resumed", or "console" and "network" for what pages said and loaded. Readers
+// skip what they do not know. All times are in microseconds on the session
+// clock.
 
 // One command that somebody gave.
 struct Step {
@@ -65,6 +68,8 @@ struct HistoryOptions {
   // Pictures that may wait to be written. Each stays in memory until then. When
   // there are more, steps go without.
   size_t max_waiting = 16;
+  // The same for what pages say and load, see AddLog().
+  size_t max_waiting_log = 2000;
   // Called on the writer's thread on the first problem and when all is
   // finished.
   std::function<void(const HistoryStatus&)> on_change;
@@ -87,6 +92,9 @@ class HistoryWriter {
   // history, from 1 on; 0 if it was left out, see Pause().
   uint64_t AddStep(Step step);
   void AddEvent(int64_t time_us, const std::string& type, Json data);
+  // What a page has said or loaded: |kind| is "console" or "network". False if
+  // so much of it waits for the disk already that this has to be left out.
+  bool AddLog(const std::string& kind, int64_t time_us, Json data);
   // Something is missing here; |what| says what and why.
   void AddGap(int64_t time_us, const std::string& what);
 
@@ -105,6 +113,7 @@ class HistoryWriter {
   struct Entry {
     Json line;
     bool is_step = false;
+    bool is_log = false;
     Picture before;
     Picture after;
     int lost_pictures = 0;
@@ -140,6 +149,7 @@ class HistoryWriter {
   // Guarded by |mutex_|.
   std::deque<Entry> entries_;
   size_t waiting_pictures_ = 0;
+  size_t waiting_log_ = 0;
   uint64_t next_step_ = 1;
   std::vector<Break> breaks_;
   bool ending_ = false;
@@ -184,14 +194,15 @@ class HistoryReader {
   // One step with its result, or nothing if there is none with this number.
   std::optional<Json> ReadStep(uint64_t number) const;
 
+  // What pages said and loaded during a step or after it, until the next one,
+  // and which dialogs they showed. 0: before the first step.
+  StepLog ReadLog(uint64_t number) const;
+  // The numbers of all steps, and 0, with something in ReadLog().
+  std::vector<uint64_t> StepsWithLog() const;
+
   enum class When { kBefore, kAfter };
   // The PNG file, or nothing if there is none.
   std::optional<std::string> ReadPicture(uint64_t number, When when) const;
-
-  // How the second step's result and picture after it differ from the first's:
-  // "text" has the lines of DiffLines(), "picture_changed" is null if one of
-  // the pictures is missing.
-  std::optional<Json> Compare(uint64_t first, uint64_t second) const;
 
  private:
   struct Line {
@@ -210,6 +221,8 @@ class HistoryReader {
   // Nothing if something else is there now.
   std::optional<Json> ReadLine(const Line& line) const;
   std::optional<Json> ReadWithResult(const Line& line) const;
+  // The same for a line of the console or the network.
+  std::optional<LogLine> ReadLogLine(const Line& line) const;
 
   std::string folder_;
   RecordingIndex index_;
@@ -217,12 +230,23 @@ class HistoryReader {
   std::optional<std::string> problem_;
   std::vector<Line> lines_;
   std::map<uint64_t, size_t> steps_;  // To their place in |lines_|.
+  StepTimes times_;
+  // With the times at which they belong, and then by step.
+  std::vector<std::pair<int64_t, Line>> log_lines_;
+  std::map<uint64_t, std::vector<Line>> logs_;
+  DialogLog all_dialogs_;
+  std::map<uint64_t, std::vector<Json>> dialogs_;
   uint64_t last_step_ = 0;
   uint64_t errors_ = 0;
   uint64_t unreadable_ = 0;
   std::map<std::string, uint64_t> commands_;
   std::map<std::string, uint64_t> others_;  // Lines that are no steps, by kind.
 };
+
+// How the second of two steps, with their results, and the picture after it
+// differ from the first: "text" has the lines of DiffLines(), "picture_changed"
+// is null if one of the pictures is missing.
+Json CompareSteps(const Json& first, const Json& second);
 
 // UTF-8 in lower case, in every script. Bytes that are not UTF-8 stay.
 std::string ToLower(const std::string& text);

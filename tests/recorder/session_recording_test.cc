@@ -61,6 +61,10 @@ class RecorderSessionTest : public testing::Test {
   void Finish(uint64_t id, int ms, Json result = Json::object()) {
     session_->FinishCall({id, At(ms), std::move(result), Json(), false});
   }
+  void Address(int ms, const std::string& url, const std::string& title) {
+    session_->SetAddress("t-1", At(ms), url);
+    session_->SetTitle("t-1", At(ms), title);
+  }
   void Show(int ms, uint32_t color, const std::string& tab = "t-1") {
     session_->ShowPicture(tab, At(ms), Paint(color));
   }
@@ -158,14 +162,14 @@ TEST_F(RecorderSessionTest, WaitsLongerForAPageThatHasNotDrawnYet) {
 TEST_F(RecorderSessionTest, WhatComesTooLateIsNotOfTheStep) {
   session_->SetActiveTab("t-1", At(0));
   Start(1, 0, "tab.goto", true, "t-1", {{"url", "http://a/"}});
-  session_->AddEvent(At(5), "page.loaded", {{"tab", "t-1"}});
-  Finish(1, 10, {{"title", "A"}});
+  Address(5, "http://a/", "A");
+  Finish(1, 10);
   Show(20, kRed);
   Show(400, kGreen);
   Start(2, 500, "page.act");
   Show(510, kBlue);
   Finish(2, 520);
-  session_->AddEvent(At(900), "page.loaded", {{"tab", "t-1"}});
+  Address(900, "http://b/", "B");
   const HistoryReader history = End(1000);
   ExpectPicture(history, 1, When::kAfter, kRed);
   ExpectPicture(history, 2, When::kAfter, kBlue);
@@ -261,54 +265,72 @@ TEST_F(RecorderSessionTest, WhenATabEndsTheOneUsedBeforeIsNext) {
   EXPECT_LE(Difference(video.pictures[1].ColorAt(9, 9), kRed), 6);
 }
 
-TEST_F(RecorderSessionTest, KnowsThePageFromGoingThere) {
-  const auto go = [this](uint64_t id, int ms, const std::string& url) {
-    Start(id, ms, "tab.goto", true, "t-1", {{"url", url}});
-  };
-  const auto loaded = [this](int ms) {
-    session_->AddEvent(At(ms), "page.loaded", {{"tab", "t-1"}});
-  };
-  go(1, 0, "http://a/");
-  loaded(10);
-  Finish(1, 11, {{"title", "A"}});
-  Start(2, 20, "page.act");
-  Finish(2, 21);
-  // The event may also come after the answer.
-  go(3, 30, "http://b/");
-  Finish(3, 40, {{"title", "B"}});
-  loaded(41);
-  Start(4, 50, "page.act");
-  Finish(4, 51);
-  session_->Tick(At(3000));
-  // The page has gone somewhere else by itself.
-  loaded(3010);
-  Start(5, 3020, "page.act");
-  Finish(5, 3021);
-  const HistoryReader history = End(3100);
+TEST_F(RecorderSessionTest, KnowsWhereEachStepWas) {
+  Address(0, "http://nobody/", "Nobody");  // The tab is not known yet.
+  session_->AddTab("t-1");
+  Address(1, "http://a/", "A");
+  Start(1, 10, "page.act");
+  Finish(1, 11);
+  // It leads to another page. Two calls at a time change nothing about that.
+  Start(2, 20, "tab.back");
+  Start(3, 21, "page.act");
+  session_->SetAddress("t-1", At(21), "");  // On its way.
+  Finish(3, 22);
+  session_->Tick(At(5000));
+  Address(5001, "http://b/", "B");
+  Finish(2, 5010);
+  const HistoryReader history = End(5100);
   const auto page = [&](uint64_t step) {
     return (*history.ReadStep(step)).value("page", Json());
   };
   EXPECT_EQ(page(1), (Json{{"url", "http://a/"}, {"title", "A"}}));
-  EXPECT_EQ(page(2), page(1));
+  EXPECT_EQ(page(2), Json()) << "nor the title of the page before";
   EXPECT_EQ(page(3), (Json{{"url", "http://b/"}, {"title", "B"}}));
-  EXPECT_EQ(page(4), page(3));
-  EXPECT_EQ(page(5), Json());
 }
 
 TEST_F(RecorderSessionTest, KnowsThePageThatThePictureAfterShows) {
-  Start(1, 0, "tab.goto", true, "t-1", {{"url", "http://a/"}});
-  session_->AddEvent(At(5), "page.loaded", {{"tab", "t-1"}});
-  Finish(1, 10, {{"title", "A"}});
-  Start(2, 500, "page.act");
-  Finish(2, 510);
-  // The click has gone to another page, which nobody knows by its address.
-  session_->AddEvent(At(600), "page.loaded", {{"tab", "t-1"}});
+  session_->AddTab("t-1");
+  Address(1, "http://a/", "A");
+  Start(1, 500, "page.act");
+  Finish(1, 510);
+  Address(600, "http://a/next", "Next");
   Show(610, kBlue);
   session_->Tick(At(1000));
   const HistoryReader history = End(1100);
-  ExpectPicture(history, 2, When::kAfter, kBlue);
-  EXPECT_EQ((*history.ReadStep(1))["page"]["title"], "A");
-  EXPECT_FALSE((*history.ReadStep(2)).contains("page"));
+  ExpectPicture(history, 1, When::kAfter, kBlue);
+  EXPECT_EQ((*history.ReadStep(1))["page"]["title"], "Next");
+}
+
+TEST_F(RecorderSessionTest, ATabThatIsKnownIsNotOpenedAgain) {
+  session_->OpenTab("t-1", At(0));
+  session_->OpenTab("t-2", At(1));
+  Show(10, kRed);
+  Show(20, kGreen, "t-2");
+  Start(1, 1000, "page.act");
+  // The answer to the call that has opened it comes only now.
+  session_->OpenTab("t-2", At(1100));
+  End(2000);
+  const ReadVideo video = Video();
+  ASSERT_GE(video.pictures.size(), 2U);
+  EXPECT_LE(Difference(video.pictures.back().ColorAt(9, 9), kRed), 6);
+}
+
+TEST_F(RecorderSessionTest, KeepsWhatPagesSayWithTheirSteps) {
+  Start(1, 100, "page.act");
+  session_->AddMessage("t-1", At(110), {{"level", "error"}, {"text", "Oh"}});
+  session_->AddMessage("t-1", At(111), {{"level", "error"}, {"text", "Oh"}});
+  session_->AddRequest("t-1", At(112), {{"request", "r1"}, {"pending", true}});
+  Finish(1, 120);
+  Start(2, 200, "page.read", false);
+  Finish(2, 210);
+  session_->AddRequest("t-1", At(112), {{"request", "r1"}, {"status", 500}});
+  session_->AddRequest("t-1", At(220), {{"request", "r2"}, {"pending", true}});
+  session_->AddLostLog(At(230), 3);
+  const HistoryReader history = End(300);
+  EXPECT_EQ(DescribeLog(history.ReadLog(1)), "2 errors, 1 failed request");
+  const StepLog second = history.ReadLog(2);
+  EXPECT_EQ(second.requests.at(0)["pending"], true);
+  EXPECT_EQ(second.left_out_messages, 3u);
 }
 
 TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
@@ -316,6 +338,8 @@ TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
   Show(10, kRed);
   Start(1, 100, "page.act");
   Finish(1, 110);
+  session_->AddMessage("t-1", At(120), {{"text", "public"}});
+  session_->AddRequest("t-1", At(130), {{"request", "r1"}, {"pending", true}});
   Start(2, 200, "help.ask", false, "");
   // The order in which T1000 tells.
   session_->HidePicture("t-1");
@@ -323,8 +347,12 @@ TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
   session_->SetBlindfold(At(301), true);
   session_->AddEvent(At(400), "help.taken", {{"by", "Ann"}});
   Show(990, kBlue);  // After it, but the event is still on its way.
+  session_->AddMessage("t-1", At(500), {{"text", "secret"}});
   session_->SetBlindfold(At(1000), false);
   const HistoryReader history = End(2000);
+  EXPECT_EQ(history.ReadLog(1).console.at(0)["text"], "public");
+  EXPECT_TRUE(history.ReadLog(1).requests.empty()) << "it met the blindfold";
+  EXPECT_TRUE(history.ReadLog(2).console.empty());
   EXPECT_EQ(Commands(history), "page.act help.ask paused resumed ");
   ExpectPicture(history, 1, When::kAfter, kRed);
   const Json hidden = *history.ReadStep(2);
@@ -357,6 +385,7 @@ TEST_F(RecorderSessionTest, KeepsCallsThatAreStillOpenAtTheEnd) {
 
 TEST_F(RecorderSessionTest, TellsNothingOfAnOpenCallUnderABlindfold) {
   Start(1, 100, "tab.goto", true, "t-1", {{"url", "http://a/"}});
+  Address(105, "http://a/", "Shop");
   Finish(1, 110, {{"title", "Shop"}});
   Start(2, 200, "page.act");
   session_->SetBlindfold(At(210), true);

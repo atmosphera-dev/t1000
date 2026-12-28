@@ -13,6 +13,7 @@
 
 #include "history.h"
 #include "index.h"
+#include "log_keeper.h"
 #include "picture.h"
 #include "store.h"
 
@@ -53,6 +54,17 @@ class SessionRecording {
 
   void AddTab(const std::string& tab);
   void SetActiveTab(const std::string& tab, int64_t time_us);
+  // A tab that has just been opened is the active one. Does nothing if it is
+  // known: somebody may have acted in another one since.
+  void OpenTab(const std::string& tab, int64_t time_us);
+  // Where the tab is from now on, or "" if it is on its way or that is not
+  // known.
+  void SetAddress(const std::string& tab,
+                  int64_t time_us,
+                  const std::string& url);
+  void SetTitle(const std::string& tab,
+                int64_t time_us,
+                const std::string& title);
   // If it was the active one, that is now the one used last of the others.
   void EndTab(const std::string& tab, int64_t time_us);
 
@@ -68,6 +80,10 @@ class SessionRecording {
   void ShowPicture(const std::string& tab, int64_t time_us, Picture picture);
   // What a tab plays. The same goes for it.
   void PlaySound(const std::string& tab, int64_t time_us, Sound sound);
+  // What its page has said and loaded, see LogKeeper.
+  void AddMessage(const std::string& tab, int64_t time_us, Json message);
+  void AddRequest(const std::string& tab, int64_t time_us, Json request);
+  void AddLostLog(int64_t time_us, uint64_t count);
   // A blindfold is on, so what the tab showed until now is no more.
   void HidePicture(const std::string& tab);
   void SetBlindfold(int64_t time_us, bool on);
@@ -83,12 +99,9 @@ class SessionRecording {
   struct Tab {
     Picture picture;        // The newest. Without pixels if it is not known.
     uint64_t last_use = 0;  // Greater than that of those used before.
-    // Its page, as far as the calls tell.
+    // Its page. Empty if they are not known.
     std::string url;
     std::string title;
-    int open_gotos = 0;
-    bool loaded_meanwhile = false;
-    bool own_load_follows = false;
   };
   struct OpenCall {
     StartedCall call;
@@ -103,14 +116,15 @@ class SessionRecording {
     int64_t limit_us = 0;
   };
 
-  void NoteLoad(const std::string& tab);
-  void NoteGoto(Tab& tab, const StartedCall& call, const FinishedCall& end);
+  // Says on which page |step| was, in this tab.
+  static void TakePage(Step& step, const Tab& tab);
   void Write(EndedStep ended);
   void WriteUnfinished(OpenCall open, int64_t time_us);
   void WriteAll();
   void ShowInVideo(int64_t time_us);
 
   std::unique_ptr<Recording> recording_;
+  LogKeeper log_;
   const std::function<void(const std::string&)> follow_;
   std::map<std::string, Tab> tabs_;
   uint64_t uses_ = 0;
