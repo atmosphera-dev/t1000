@@ -244,6 +244,39 @@ TEST_F(ClosingTest, ATabClosesOnceItHasLeft) {
   EXPECT_EQ(closed.value(), Json({{"forced", false}}));
 }
 
+TEST_F(ClosingTest, TheEmptyPageCanBeDescribedBeforeAnythingElseTellsOfIt) {
+  Close();
+  PageUpdate update;
+  update.sequence = 100;
+  update.document = document_ + 1;
+  update.complete = true;
+  Engine().OnPageUpdate(1, update);
+  Run();
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, NobodyHearsOfTheEmptyPage) {
+  people_heard_.clear();
+  Close();
+  const NavigationState there = {"about:blank", false, false, true};
+  Engine().OnNavigationState(1, there);
+  Run();
+  EXPECT_TRUE(IsClosing());
+  // What comes late.
+  Engine().OnNavigationState(1, there);
+  Engine().OnTitleChanged(1, document_ + 1, "about:blank");
+  Engine().OnNavigationComplete(1, 2, document_ + 1, 200);
+  Run();
+  EXPECT_EQ(Asked("close view"), 1);
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  Names heard;
+  for (const Event& event : people_heard_) {
+    heard.push_back(event.name);
+  }
+  EXPECT_EQ(heard, (Names{"call.started", "tab.ended", "call.finished"}));
+}
+
 TEST_F(ClosingTest, ItStaysIfSomebodySaysSo) {
   const CallAnswer closed = Close();
   OpenDialogOf(DialogKind::kLeave, "");

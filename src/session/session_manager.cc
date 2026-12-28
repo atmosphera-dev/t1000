@@ -137,7 +137,8 @@ struct Trouble {
 // closes a view without that question, so the view goes elsewhere first.
 struct Leaving {
   uint64_t request = 0;
-  bool asked = false;  // The page has asked.
+  uint64_t document = 0;  // The page.
+  bool asked = false;     // It has asked.
   // A page that hangs does not even ask.
   std::optional<TaskQueue::TaskId> timer;
 };
@@ -1271,7 +1272,7 @@ class SessionManager::State final : public SessionActions,
     if (request == 0) {
       return false;
     }
-    tab.leaving = Leaving{request, false, {}};
+    tab.leaving = Leaving{request, CurrentDocument(tab), false, {}};
     CloseSoon(session, tab);
     return true;
   }
@@ -1297,9 +1298,13 @@ class SessionManager::State final : public SessionActions,
   }
 
   // The tab waited for its page to let it close, and has news of |document|.
-  // Returns whether that was the end of the page, and closes the tab then.
+  // Returns whether that was the end of the page, and closes the tab then. What
+  // comes later is of no page that anybody has asked for.
   bool HasLeft(Session& session, Tab& tab, uint64_t document) {
-    if (!tab.leaving || document == 0 || document == CurrentDocument(tab)) {
+    if (tab.state == LifeState::kClosing) {
+      return true;
+    }
+    if (!tab.leaving || document <= tab.leaving->document) {
       return false;
     }
     CloseNow(session, tab);
@@ -1471,6 +1476,9 @@ class SessionManager::State final : public SessionActions,
     void OnNavigationState(EngineViewId view,
                            const NavigationState& navigation) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (tab.state == LifeState::kClosing) {
+          return;
+        }
         const bool elsewhere = navigation.url != tab.url;
         if (tab.leaving && elsewhere && navigation.url == kEmptyPage) {
           return state.CloseNow(session, tab);
@@ -1529,7 +1537,9 @@ class SessionManager::State final : public SessionActions,
     }
     void OnPageUpdate(EngineViewId view, PageUpdate update) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
-        state.PageUpdated(session, tab, std::move(update));
+        if (!state.HasLeft(session, tab, update.document)) {
+          state.PageUpdated(session, tab, std::move(update));
+        }
       });
     }
     void OnViewGeometry(EngineViewId view, uint64_t geometry) override {
