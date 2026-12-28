@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/dialog_commands.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include "session_command_test.h"
+
+namespace t1000 {
+namespace {
+
+using Names = std::vector<std::string>;
+
+class DialogCommandsTest : public SessionCommandTest {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo("Shop", {Make(2, "button", "Buy")});
+    Draw(1280, 800);
+  }
+
+  void OpenDialogOf(DialogKind kind,
+                    const std::string& text,
+                    const std::string& suggestion = "") {
+    Engine().OnDialogOpened(1, {++last_, kind, text, "http://a", suggestion});
+    Run();
+  }
+  void EndDialog() {
+    Engine().OnDialogEnded(1, last_);
+    Run();
+  }
+
+  CallAnswer Answer(bool accept,
+                    const Json& more = Json::object(),
+                    const Caller& caller = kAgent) {
+    Json parameters = {{"tab", tab_}, {"accept", accept}};
+    parameters.update(more);
+    return CallAs(caller, "dialog.answer", parameters);
+  }
+  // The engine tells that the dialog is over, and the page has dealt with it.
+  void Finish() {
+    EndDialog();
+    Pass(std::chrono::seconds(1));
+  }
+  Json DialogFor(const Caller& caller) {
+    const Json tab =
+        CallAs(caller, "session.list").value()["sessions"][0]["tabs"][0];
+    return tab.value("dialog", Json());
+  }
+  Json InTab() const { return {{"tab", tab_}}; }
+  Json Click() const { return {{"tab", tab_}, {"x", 1}, {"y", 1}}; }
+
+  uint64_t last_ = 0;
+};
+
+TEST_F(DialogCommandsTest, TheCallThatLedToItAnswersAtOnce) {
+  const CallAnswer click = Ask("page.click", Click());
+  EXPECT_FALSE(click);
+  OpenDialogOf(DialogKind::kPrompt, "<b>Name?</b>", "Ann");
+  ASSERT_EQ(click.code(), "");
+  const Json dialog = click.value()["dialog"];
+  EXPECT_EQ(dialog["kind"], "prompt");
+  EXPECT_EQ(dialog["text"], "<b>Name?</b>");
+  EXPECT_EQ(dialog["origin"], "http://a");
+  EXPECT_EQ(dialog["suggestion"], "Ann");
+  EXPECT_EQ(EventsWith(click), Names()) << "the answer has it already";
+  EXPECT_EQ(DialogFor(kAgent), dialog);
+
+  const CallAnswer answer = Answer(true, {{"text", "Bob"}});
+  EXPECT_EQ(Asked("dialog 1 yes Bob"), 1);
+  EXPECT_FALSE(answer) << "the page has not heard it yet";
+  Finish();
+  EXPECT_EQ(answer.value(), Json({{"answer", "ok"}}));
+  EXPECT_EQ(DialogFor(kAgent), Json());
+}
+
+TEST_F(DialogCommandsTest, SoDoesALoad) {
+  const CallAnswer load =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_FALSE(load);
+  OpenDialogOf(DialogKind::kLeave, "");
+  EXPECT_EQ(load.value()["dialog"]["kind"], "leave");
+  const CallAnswer answer = Answer(false);
+  EXPECT_EQ(Asked("dialog 1 no"), 1);
+  Finish();
+  EXPECT_EQ(answer.value()["answer"], "stay");
+}
+
+TEST_F(DialogCommandsTest, AllElseInTheTabSaysThatItIsOpen) {
+  const CallAnswer waiting =
+      Ask("wait", {{"tab", tab_}, {"until", "element"}, {"text", "Thanks"}});
+  EXPECT_FALSE(waiting);
+  OpenDialogOf(DialogKind::kAlert, "Saved");
+  EXPECT_EQ(waiting.code(), "dialog-open");
+  for (const char* command : {"page.read", "page.screenshot", "tab.reload",
+                              "tab.stop", "console.read"}) {
+    const CallAnswer answer = Ask(command, InTab());
+    EXPECT_EQ(answer.code(), "dialog-open") << command;
+    EXPECT_EQ(answer.error().details["text"], "Saved") << command;
+  }
+  EXPECT_EQ(Ask("page.click", Click()).code(), "dialog-open");
+  EXPECT_EQ(CallAs(kPerson, "page.read", InTab()).code(), "dialog-open");
+  // These have no use for the page.
+  EXPECT_EQ(Ask("session.list").code(), "");
+  EXPECT_EQ(Ask("clipboard.read", {{"session", session_}}).code(), "");
+  const CallAnswer answered =
+      Ask("wait",
+          {{"tab", tab_}, {"until", "event"}, {"event", "dialog.answered"}});
+  EXPECT_FALSE(answered);
+  Answer(true, Json::object(), kPerson);
+  EXPECT_EQ(answered.code(), "");
+}
+
+TEST_F(DialogCommandsTest, TheNextDialogEndsTheAnswerToTheOneBefore) {
+  engine->sessions.at(0)->refuses_tools = false;  // They wait for the page.
+  OpenDialogOf(DialogKind::kAlert, "One");
+  const std::string first = DialogFor(kAgent)["dialog"];
+  const CallAnswer answer = Answer(true);
+  EndDialog();
+  EXPECT_FALSE(answer);
+  OpenDialogOf(DialogKind::kAlert, "Two");
+  EXPECT_EQ(answer.value()["dialog"]["text"], "Two");
+  EXPECT_EQ(Answer(true, {{"dialog", first}}).code(), "other-dialog");
+  EXPECT_EQ(Asked("dialog 2 yes "), 0);
+}
+
+TEST_F(DialogCommandsTest, NobodyAnswersWhatIsNotOpen) {
+  EXPECT_EQ(Answer(true).code(), "no-dialog");
+  OpenDialogOf(DialogKind::kConfirm, "Sure?");
+  EXPECT_EQ(Answer(true, {{"text", "\xFF"}}).code(), "bad-parameters");
+  Answer(true);
+  EXPECT_EQ(Answer(false).code(), "no-dialog") << "somebody was faster";
+  Finish();
+  EXPECT_EQ(Answer(true, {{"dialog", "d-1"}}).code(), "no-dialog");
+}
+
+TEST_F(DialogCommandsTest, APromptGetsItsOwnSuggestionWithoutAText) {
+  OpenDialogOf(DialogKind::kPrompt, "Name?", "Ann");
+  Answer(true);
+  EXPECT_EQ(Asked("dialog 1 yes Ann"), 1);
+}
+
+TEST_F(DialogCommandsTest, EverybodyHearsWhatBecameOfIt) {
+  OpenDialogOf(DialogKind::kConfirm, "Sure?");
+  EXPECT_EQ(EventsWith(Ask("session.protection", {{"session", session_}})),
+            Names{"dialog.opened"});
+  Answer(true, Json::object(), kPerson);
+  Finish();
+  const Json events =
+      Ask("events.read", {{"session", session_}}).value()["list"];
+  const Json& answered = events.back();
+  EXPECT_EQ(answered["event"], "dialog.answered");
+  EXPECT_EQ(answered["answer"], "ok");
+  EXPECT_EQ(answered["by"], "Ann");
+  OpenDialogOf(DialogKind::kConfirm, "Sure?");
+  EndDialog();  // The page went away.
+  EXPECT_EQ(emitted_.back().name, "dialog.ended");
+  EXPECT_EQ(Ask("page.read", InTab()).code(), "");
+}
+
+TEST_F(DialogCommandsTest, ADialogFromUnderABlindfoldIsForPeople) {
+  describes_again_ = false;
+  Blindfold(true, kPerson);
+  const CallAnswer click = Ask("page.click", Click());
+  OpenDialogOf(DialogKind::kPrompt, "PIN of Ann?");
+  ASSERT_TRUE(click);
+  EXPECT_TRUE(click.value().contains("not_told"));
+  EXPECT_EQ(DialogFor(kPerson)["text"], "PIN of Ann?");
+  EXPECT_EQ(DialogFor(kAgent), Json());
+  Blindfold(false, kPerson);
+  const CallAnswer read = Ask("page.read", InTab());
+  EXPECT_EQ(read.code(), "dialog-open");
+  EXPECT_FALSE(read.error().details.contains("text"));
+  EXPECT_EQ(Answer(true).code(), "dialog-open");
+  EXPECT_EQ(DialogFor(kAgent), Json());
+  Answer(true, {{"text", "1234"}}, kPerson);
+  EXPECT_EQ(Asked("dialog 1 yes 1234"), 1);
+  for (const Event& event : emitted_) {
+    EXPECT_FALSE(event.name.starts_with("dialog.")) << event.data;
+    EXPECT_EQ(event.data.dump().find("1234"), std::string::npos);
+  }
+}
+
+TEST_F(DialogCommandsTest, ATabClosesWithADialogOpen) {
+  OpenDialogOf(DialogKind::kAlert, "One");
+  const CallAnswer closed = Ask("tab.close", InTab());
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(closed.code(), "");
+}
+
+}  // namespace
+}  // namespace t1000

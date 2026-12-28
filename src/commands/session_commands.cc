@@ -13,6 +13,7 @@
 
 #include "commands/acting.h"
 #include "commands/certificate_commands.h"
+#include "commands/dialog_commands.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -613,6 +614,11 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
           described["url"] = tab.url;
           described["asked"] = false;
         }
+        if (tab.dialog &&
+            MayFind(caller, {tab.dialog->period, tab.dialog->period})) {
+          described["dialog"] = DialogJson(*tab.dialog);
+        }
+        has_private |= tab.dialog && IsBlindfolded(tab.dialog->period);
         has_private |= AddCertificates(tab, !described.value("asked", true),
                                        is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||

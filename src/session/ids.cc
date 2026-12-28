@@ -50,4 +50,8 @@ std::string NewPopupHandle() {
   return FormatHandle("p-", RandomBytes());
 }
 
+std::string NewDialogHandle() {
+  return FormatHandle("d-", RandomBytes());
+}
+
 }  // namespace t1000

@@ -475,6 +475,18 @@ class AlloySession final : public EngineSession,
                           input);
   }
 
+  bool AnswerDialog(EngineViewId view,
+                    uint64_t id,
+                    bool accept,
+                    const std::string& text) override {
+    const auto found = views_.find(view);
+    if (found == views_.end()) {
+      return false;
+    }
+    const auto dialog = found->second.dialogs.extract(id);
+    return !dialog.empty() && AnswerAlloyDialog(*dialog.mapped(), accept, text);
+  }
+
   void AnnounceClipboardChange() override {
     for (const auto& [id, view] : views_) {
       const auto integration =
@@ -675,6 +687,35 @@ class AlloySession final : public EngineSession,
 
   // Alloy tells of the page and of the end of the view on different threads, so
   // these may come after the end. Then nobody wants to know.
+  // A page that has opened a dialog says nothing more until it is answered. So
+  // a view that still waits for its page is as ready as it gets.
+  void DialogOpened(EngineViewId id,
+                    const CefRefPtr<AlloyGuestDialogRequest>& request) {
+    const auto found = views_.find(id);
+    const auto receiver = events();
+    if (found == views_.end() || found->second.closing || !receiver) {
+      return;
+    }
+    View& view = found->second;
+    const PageDialog dialog = ReadDialog(*request);
+    view.dialogs.emplace(dialog.id, request);
+    view.described = true;
+    view.awaited.reset();
+    ReportWhenReady(id, view);
+    receiver->OnDialogOpened(id, dialog);
+  }
+
+  void DialogEnded(EngineViewId id, uint64_t dialog) {
+    const auto found = views_.find(id);
+    if (found == views_.end()) {
+      return;
+    }
+    found->second.dialogs.erase(dialog);
+    if (const auto receiver = events()) {
+      receiver->OnDialogEnded(id, dialog);
+    }
+  }
+
   // Alloy asks for a view only once it has told that it is there.
   CertificateAnswer CertificateAsked(uint64_t alloy_view,
                                      const CertificateQuestion& question) {
@@ -752,6 +793,8 @@ class AlloySession final : public EngineSession,
     bool configured;                   // It has its size, or does not stream.
     bool described = false;            // Alloy has begun to describe its page.
     std::optional<PopupPage> awaited;  // Of a popup, until its page is there.
+    // Those not answered yet, by their ID.
+    std::map<uint64_t, CefRefPtr<AlloyGuestDialogRequest>> dialogs;
     bool ready = false;
     bool closing = false;
     bool has_media = false;  // Its sound and clock are on.
@@ -833,8 +876,20 @@ class AlloySession final : public EngineSession,
 
   // What a new view needs before its page can ask for anything.
   std::function<void(AlloyGuestView&)> Preparation(EngineViewId id) {
-    return [id, core = core_, requests = requests_](AlloyGuestView& view) {
-      StartPageRequests(view, id, core, requests);
+    const AlloyDialogs dialogs{
+        [id, bridge = Link()](CefRefPtr<AlloyGuestDialogRequest> request) {
+          bridge.Post([id, request](AlloySession& session) {
+            session.DialogOpened(id, request);
+          });
+        },
+        [id, bridge = Link()](uint64_t request) {
+          bridge.Post([id, request](AlloySession& session) {
+            session.DialogEnded(id, request);
+          });
+        }};
+    return [id, core = core_, requests = requests_,
+            dialogs](AlloyGuestView& view) {
+      StartPageRequests(view, id, core, requests, dialogs);
     };
   }
 

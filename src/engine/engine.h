@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "engine/certificates.h"
+#include "engine/dialogs.h"
 #include "engine/input.h"
 #include "engine/page_requests.h"
 #include "engine/page_update.h"
@@ -166,6 +167,12 @@ class EngineSessionEvents {
     return CertificateAnswer::kRefuseAll;
   }
 
+  // The page has opened a dialog and waits for AnswerDialog(), however long
+  // that takes. There is one at a time.
+  virtual void OnDialogOpened(EngineViewId, const PageDialog&) {}
+  // It is over: answered, or the page went away.
+  virtual void OnDialogEnded(EngineViewId, uint64_t /*id*/) {}
+
   // For those who want to know what the page consists of. The first update is
   // complete.
   virtual void OnPageUpdate(EngineViewId, PageUpdate) {}
@@ -254,6 +261,12 @@ class EngineSession {
                              uint64_t document,
                              uint64_t geometry,
                              const Input& input) = 0;
+  // Says yes or no to a dialog. A prompt gets |text| with a yes. False if it is
+  // over.
+  virtual bool AnswerDialog(EngineViewId view,
+                            uint64_t id,
+                            bool accept,
+                            const std::string& text) = 0;
   // Tells the pages of all views that the clipboard has changed.
   virtual void AnnounceClipboardChange() = 0;
 

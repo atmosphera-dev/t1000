@@ -1,0 +1,167 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Answers the dialogs of pages, with real guests. For the variables see serve_test.py."""
+import re
+import time
+import unittest
+
+from api_test import ApiTestCase
+
+# Each button writes down what it got as an answer. The page asks before it is left.
+PAGE = """<!doctype html><title>Dialogs</title>
+<button onclick="say(confirm('Delete it?'))">Delete</button>
+<button onclick="say(prompt('<b>Name?</b>', 'Ann'))">Name</button>
+<button onclick="for (const n of [1, 2, 3]) alert('Number ' + n); say('told')">Many</button>
+<button onclick="setTimeout(() => say(confirm('Still there?')), 300)">Later</button>
+<button onclick="onbeforeunload = event => event.preventDefault(); say('guarded')">Guard</button>
+<p id="said">nothing</p>
+<script>const say = text => { document.querySelector("#said").textContent = "Said: " + text }
+</script>"""
+
+
+class DialogsTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.pages["/dialogs"] = PAGE
+        self.server.pages["/next"] = "<!doctype html><title>Next</title><p>Here"
+        self.service = self.serve_api()
+        self.client = self.connect()
+        self.session, self.tab = self.open_tab(self.client)
+
+    def show(self, path="/dialogs"):
+        return self.on_tab("tab.goto", url=self.server.url(path))
+
+    def on_tab(self, command, **parameters):
+        return self.client.call(command, tab=self.tab, **parameters)
+
+    def press(self, button):
+        text = self.on_tab("page.read")["text"]
+        ref = re.search(rf'button "{button}" \[ref=(e\d+)\]', text)[1]
+        return self.on_tab("page.act", ref=ref, action="press")
+
+    def assert_said(self, answer):
+        self.on_tab("wait", until="element", text=f"Said: {answer}")
+
+    def assert_dialog(self, result, kind, text, **more):
+        dialog = result["dialog"]
+        origin = self.server.url("")
+        self.assertEqual({key: dialog[key] for key in ("kind", "text", "origin", *more)},
+                         {"kind": kind, "text": text, "origin": origin, **more})
+        return dialog
+
+    def test_the_page_gets_the_answer(self):
+        self.show()
+        for accept, said in ((True, "true"), (False, "false")):
+            dialog = self.assert_dialog(self.press("Delete"), "confirm", "Delete it?")
+            self.assert_fails("dialog-open", self.on_tab, "page.read")
+            self.assertEqual(self.on_tab("dialog.answer", accept=accept,
+                                         dialog=dialog["dialog"]),
+                             {"answer": "ok" if accept else "cancel"})
+            self.assert_said(said)
+        for answer, said in (({"accept": True, "text": "B\u00f6b"}, "B\u00f6b"),
+                             ({"accept": True}, "Ann"), ({"accept": False}, "null")):
+            self.assert_dialog(self.press("Name"), "prompt", "<b>Name?</b>", suggestion="Ann")
+            self.on_tab("dialog.answer", **answer)
+            self.assert_said(said)
+        self.assert_fails("no-dialog", self.on_tab, "dialog.answer", accept=True)
+        self.assert_stops(self.service)
+
+    def test_one_dialog_after_the_other(self):
+        self.show()
+        result = self.press("Many")
+        for number in (1, 2, 3):
+            self.assert_dialog(result, "alert", f"Number {number}")
+            result = self.on_tab("dialog.answer", accept=True)
+        self.assertEqual(result, {"answer": "ok"})
+        self.assert_said("told")
+
+    def test_a_dialog_that_nobody_has_caused(self):
+        self.show()
+        self.press("Later")
+        event = self.on_tab("wait", until="event", event="dialog.opened")
+        self.assertEqual(event["text"], "Still there?")
+        self.on_tab("dialog.answer", accept=True)
+        self.assert_said("true")
+
+    def test_a_script_and_a_load_can_lead_to_one(self):
+        self.show()
+        self.assert_dialog(self.on_tab("page.run", script="confirm('Really?')"), "confirm",
+                           "Really?")
+        self.on_tab("dialog.answer", accept=True)
+        self.assertEqual(self.on_tab("page.run", script="1 + 1")["value"], 2)
+        self.server.pages["/greets"] = ("<!doctype html><title>Greets</title><script>"
+                                        "alert('Hello')</script><p>Come in")
+        self.assert_dialog(self.show("/greets"), "alert", "Hello")
+        self.on_tab("dialog.answer", accept=True)
+        self.on_tab("wait", until="loaded")
+        self.assertIn("Come in", self.on_tab("page.read")["text"])
+
+    def test_a_page_asks_before_it_is_left(self):
+        self.show()
+        self.press("Guard")
+        self.assert_said("guarded")
+        self.assert_dialog(self.show("/next"), "leave", "")
+        self.assertEqual(self.on_tab("dialog.answer", accept=False), {"answer": "stay"})
+        self.assert_said("guarded")
+        self.assert_dialog(self.on_tab("tab.reload"), "leave", "")
+        self.on_tab("dialog.answer", accept=False)
+        self.assert_dialog(self.show("/next"), "leave", "")
+        self.assertEqual(self.on_tab("dialog.answer", accept=True), {"answer": "leave"})
+        self.on_tab("wait", until="element", text="Here")
+
+    def test_other_tabs_go_on_and_everything_closes(self):
+        self.show()
+        self.press("Delete")
+        other = self.client.call("tab.open", session=self.session)["tab"]
+        first, self.tab = self.tab, other
+        self.show()
+        self.press("Guard")
+        self.on_tab("page.click", x=600, y=500)
+        self.assert_said("guarded")
+        self.press("Name")
+        self.client.call("tab.close", tab=first)
+        closed = self.client.call("session.close", session=self.session)
+        self.assertFalse(closed["forced"])
+        self.assert_stops(self.service)
+
+    def test_an_accepted_popup_can_open_one_at_once(self):
+        self.server.pages["/opener"] = ("<!doctype html><title>Opener</title><button "
+                                        "onclick=\"window.open('/greets')\">Open</button>")
+        self.server.pages["/greets"] = "<!doctype html><script>alert('Hello')</script><p>Come in"
+        self.show("/opener")
+        self.press("Open")
+        popup = self.on_tab("wait", until="event", event="popup.offered")["popup"]
+        self.tab = self.client.call("popup.accept", popup=popup)["tab"]
+        page = self.client.call("session.list")["sessions"][0]["tabs"][1]
+        if "dialog" in page:  # The popup may have run before it was accepted.
+            self.on_tab("dialog.answer", accept=True)
+        self.on_tab("wait", until="element", text="Come in")
+
+    def test_a_blindfold_leaves_it_to_people(self):
+        self.show()
+        person = self.connect("Ann", "person")
+        person.call("blindfold.on", session=self.session)
+        person.call("page.click", tab=self.tab, x=20, y=20)  # On "Delete".
+        while "dialog" not in (tab := person.call("session.list")["sessions"][0]["tabs"][0]):
+            time.sleep(0.05)
+        self.assertEqual(tab["dialog"]["text"], "Delete it?")
+        person.call("blindfold.off", session=self.session)
+        self.assert_fails("dialog-open", self.on_tab, "page.read")
+        self.assert_fails("dialog-open", self.on_tab, "dialog.answer", accept=True)
+        self.assertNotIn("Delete it?", str(self.client.call("session.list")))
+        person.call("dialog.answer", tab=self.tab, accept=True)
+        self.assert_said("true")
+
+    def test_a_frame_of_another_site_says_so(self):
+        self.server.pages["/frame"] = ("<!doctype html><script>onload = () => setTimeout(() => "
+                                       "alert('From inside'), 200)</script>")
+        inside = self.server.url("/frame").replace("localhost", "127.0.0.1")
+        self.server.pages["/outside"] = f"<!doctype html><iframe src='{inside}'></iframe>"
+        self.show("/outside")
+        event = self.on_tab("wait", until="event", event="dialog.opened")
+        self.assertEqual(event["text"], "From inside")
+        self.assertEqual(event["origin"], inside.removesuffix("/frame"))
+
+
+if __name__ == "__main__":
+    unittest.main()

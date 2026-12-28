@@ -111,6 +111,9 @@ void InputQueue::Add(EngineViewId view,
   if (IsExcluded(operation)) {
     return Complete(operation, {InputError::kExcluded, ""});
   }
+  if (suspended_.contains(view)) {
+    return Complete(operation, {InputError::kDialogOpen, ""});
+  }
   waiting_.push_back(std::move(operation));
   StartNext();
 }
@@ -150,6 +153,40 @@ void InputQueue::Exclude(std::function<bool(const std::string&)> excluded) {
     running_->releases.clear();  // They are among those.
     Finish(InputError::kExcluded);
   } else {
+    StartNext();
+  }
+}
+
+void InputQueue::Suspend(EngineViewId view) {
+  suspended_.insert(view);
+  DropWaiting(
+      [view](const Operation& operation) {
+        return operation.done && operation.view == view;
+      },
+      InputError::kDialogOpen);
+  if (!running_ || running_->view != view) {
+    return;
+  }
+  NoteUnconfirmedHold();
+  Operation operation = *std::exchange(running_, std::nullopt);
+  StopLimit();
+  StopPause();
+  if (operation.done) {
+    PutReleasesFirst(view, operation.caller, operation.releases);
+    if (gone_.erase(operation.caller) > 0) {
+      ReleaseHolds(operation.caller);
+    }
+    Complete(operation, {});
+  } else {  // It lets go of something, and does so again.
+    operation.receipt = 0;
+    operation.outdated = false;
+    waiting_.push_front(std::move(operation));
+  }
+  StartNext();
+}
+
+void InputQueue::Resume(EngineViewId view) {
+  if (suspended_.erase(view) > 0) {
     StartNext();
   }
 }
@@ -200,6 +237,7 @@ void InputQueue::EndView(EngineViewId view) {
       InputError::kClosed);
   std::erase_if(holds_, [view](const Hold& hold) { return hold.view == view; });
   focused_.erase(view);
+  suspended_.erase(view);
   if (running_ && running_->view == view) {
     running_->releases.clear();
     Finish(InputError::kClosed);
@@ -222,9 +260,16 @@ void InputQueue::StartNext() {
     return;  // Further up. A long queue must not become a deep stack.
   }
   starting_ = true;
-  while (!running_ && !waiting_.empty()) {
-    running_ = std::move(waiting_.front());
-    waiting_.pop_front();
+  while (!running_) {
+    const auto next = std::find_if(
+        waiting_.begin(), waiting_.end(), [this](const Operation& operation) {
+          return !suspended_.contains(operation.view);
+        });
+    if (next == waiting_.end()) {
+      break;
+    }
+    running_ = std::move(*next);
+    waiting_.erase(next);
     Begin();
   }
   starting_ = false;

@@ -2549,46 +2549,34 @@ TEST_F(PageInputTest, TypesOncePressingIsDone) {
   EXPECT_FALSE(typed->error);
 }
 
-TEST_F(PageInputTest, TellsOfADialogBeforeItAnswers) {
+TEST_F(PageInputTest, ADialogEndsWhatLedToIt) {
   std::string log;
-  manager_->AddNoticeObserver([&log](const std::string&,
-                                     const PageNotice& notice) {
-    log += notice.kind + " " + notice.details.at("kind") + " " +
-           notice.details.at("text") + " " + notice.details.at("answer") + ", ";
-  });
-  const auto ask = [this](const std::string& text) {
-    const auto say = [this](const Json& message) {
-      fake(0).tools[1].back()->OnToolsMessage(message.dump());
-    };
-    say({{"method", "Page.javascriptDialogOpening"},
-         {"params", {{"type", "confirm"}, {"message", text}}}});
-    say({{"method", "Page.javascriptDialogClosed"},
-         {"params", {{"result", false}}}});
-  };
+  manager_->AddNoticeObserver(
+      [&log](const std::string&, const PageNotice& notice) {
+        log += notice.kind + " " + notice.details.at("text") + ", ";
+      });
   LoadWith({Make(2, "button", "Save")});
   Read();
-  fake(0).refuses_tools = false;
-  manager_->ActOnElement(tab_, "agent one",
-                         {"e1", ElementAction::kPress, "", {}},
-                         [&log](const InputResult&) { log += "pressed, "; });
+  manager_->ActOnElement(tab_, "person", {"e1", ElementAction::kPress, "", {}},
+                         [&log](const InputResult& result) {
+                           log += result.error ? "failed, " : "pressed, ";
+                         });
   Run();
+  EXPECT_EQ(log, "");
+  Engine(0, [](auto& events) {
+    events.OnDialogOpened(1,
+                          {5, DialogKind::kConfirm, "Sure?", "http://a", ""});
+  });
+  EXPECT_EQ(log, "pressed, dialog.opened Sure?, ");
+  EXPECT_EQ(Act(ElementAction::kPress)->error, InputError::kDialogOpen);
+  Engine(0, [](auto& events) {
+    events.OnDialogEnded(1, 4);  // Something else.
+  });
+  EXPECT_EQ(Act(ElementAction::kPress)->error, InputError::kDialogOpen);
+  Engine(0, [](auto& events) { events.OnDialogEnded(1, 5); });
+  const auto after = Act(ElementAction::kPress);
   AcceptAll();
-  EXPECT_EQ(log, "");
-  ask("Sure?");
-  FinishScript();
-  EXPECT_EQ(log, "dialog.answered confirm Sure? cancel, pressed, ");
-  log.clear();
-
-  fake(0).history.answers = false;
-  manager_->GoToUrl(tab_, "http://a/",
-                    [&log](const NavigationResult&) { log += "loaded, "; });
-  Run();
-  Complete(0, 1, 2, 2, 200);
-  Pass(milliseconds(300));  // It has not told its address.
-  EXPECT_EQ(log, "");
-  ask("Leave?");
-  AnswerTools("getNavigationHistory", Json::object());
-  EXPECT_EQ(log, "dialog.answered confirm Leave? cancel, loaded, ");
+  EXPECT_FALSE(after->error);
 }
 
 TEST_F(PageInputTest, AnswersEvenIfThePageIsTooBusyToSayAnything) {

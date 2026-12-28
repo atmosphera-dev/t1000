@@ -432,6 +432,54 @@ TEST_F(InputQueueTest, GetsThoseOutOfTheWayWhoAreExcluded) {
   ExpectOk(again);
 }
 
+TEST_F(InputQueueTest, ADialogEndsWhatRunsInItsViewAndNothingElse) {
+  const Answer running = Click();
+  const Answer waiting = Press("a");
+  const Answer other = Press("b", KeyStroke::kPress, "a", kOther);
+  Draw();
+  Reply();  // It has the focus.
+  EXPECT_EQ(Sent().back(), "move 3,4");
+  Reply();
+  Sent();
+  Reply();  // The button is down, and that has opened it.
+  input_->Suspend(kView);
+  queue_->RunDue();
+  ExpectOk(running);
+  ExpectError(waiting, InputError::kDialogOpen);
+  Sent();
+  AcceptAll();
+  ExpectOk(other);
+  for (const std::string& sent : Sent()) {
+    EXPECT_EQ(sent.find("3,4"), std::string::npos) << sent;
+  }
+  const Answer late = Press("c");
+  queue_->RunDue();
+  ExpectError(late, InputError::kDialogOpen);
+
+  input_->Resume(kView);
+  AcceptAll();
+  const Texts sent = Sent();
+  ASSERT_EQ(sent.size(), 1U) << "the button goes up";
+  EXPECT_NE(sent[0].find("3,4"), std::string::npos) << sent[0];
+  const Answer after = Press("d");
+  AcceptAll();
+  ExpectOk(after);
+}
+
+TEST_F(InputQueueTest, AReleaseThatMeetsADialogIsSentAgain) {
+  Press("Shift", KeyStroke::kDown);
+  AcceptAll();
+  input_->ReleaseCaller("a");
+  queue_->RunDue();
+  EXPECT_EQ(Sent().back(), "key up 16");
+  input_->Suspend(kView);
+  AcceptAll();
+  EXPECT_TRUE(Sent().empty());
+  input_->Resume(kView);
+  AcceptAll();
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+}
+
 TEST_F(InputQueueTest, WhatGoesUpLaterIsStillHeldInARelease) {
   Press("Control", KeyStroke::kDown);
   Press("Shift", KeyStroke::kDown);

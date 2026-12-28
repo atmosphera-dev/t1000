@@ -63,7 +63,8 @@ add_executable(t1000_core_tests
   unit/private_history_test.cc
   unit/crop_test.cc
   unit/delivery_queue_test.cc
-  unit/dialogs_test.cc
+  unit/dialog_commands_test.cc
+  unit/open_dialog_test.cc
   unit/downloads_test.cc
   unit/element_test.cc
   unit/encode_test.cc
@@ -301,6 +302,18 @@ add_test(NAME integration.certificates
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/certificates_test.py"
     -v CertificatesTest)
 set_tests_properties(integration.certificates PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
+
+add_test(NAME integration.dialogs
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/dialogs_test.py" -v DialogsTest)
+set_tests_properties(integration.dialogs PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\

@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "commands/dialog_commands.h"
 #include "commands/event_json.h"
 #include "commands/session_problems.h"
 
@@ -30,6 +31,8 @@ class SessionCall final : public GuardedCall {
       : services_(services),
         caller_(call.caller),
         for_plugin_(call.for_plugin),
+        needs_page_(NeedsPage(call)),
+        waits_for_event_(!needs_page_ && call.command == "wait"),
         tab_(TextOf(call.parameters, "tab")),
         names_tab_(!tab_.empty()),
         names_popup_(!TextOf(call.parameters, "popup").empty()),
@@ -39,11 +42,15 @@ class SessionCall final : public GuardedCall {
                                                names_tab_     ? "tab"
                                                : names_popup_ ? "popup"
                                                               : "session"))),
-        period_(PeriodNow()) {
+        period_(PeriodNow()),
+        is_about_private_dialog_(IsAboutPrivateDialog()) {
     if (!session_.empty()) {
       services_.told->Meet(caller_, session_);
     }
   }
+  SessionCall(const SessionCall&) = delete;
+  SessionCall& operator=(const SessionCall&) = delete;
+  ~SessionCall() override { services_.running->Remove(running_); }
 
   const std::string& session() const override { return session_; }
 
@@ -59,7 +66,7 @@ class SessionCall final : public GuardedCall {
                               : std::nullopt;
     }
     if (use == PageUse::kFilter) {
-      return std::nullopt;
+      return RefuseBecauseOfDialog();
     }
     if (services_.journals->HasEnded(session_)) {
       return SessionHasEnded(services_.journals->Read(session_, 0));
@@ -73,14 +80,25 @@ class SessionCall final : public GuardedCall {
     if (use == PageUse::kAct) {
       services_.told->Act(caller_, session_);
     }
-    return std::nullopt;
+    return RefuseBecauseOfDialog();
+  }
+
+  void Begin(CommandDone reply) override {
+    if (tab_.empty() || use_ == PageUse::kNone || waits_for_event_) {
+      return;
+    }
+    running_ = services_.running->Add(
+        tab_, [caller = caller_, acts = use_ == PageUse::kAct,
+               reply = std::move(reply)](const OpenDialog& dialog) {
+          reply(DescribeInterruption(dialog, caller, acts));
+        });
   }
 
   bool MayBeTold() const override {
     const bool hidden = session_.empty()
                             ? services_.sharing->AnyBlindfold()
                             : services_.sharing->HasBlindfold(session_);
-    return !hidden && PeriodNow() == period_;
+    return !hidden && PeriodNow() == period_ && !is_about_private_dialog_;
   }
 
   CommandResult Filter(CommandResult result) const override {
@@ -129,6 +147,20 @@ class SessionCall final : public GuardedCall {
   }
 
  private:
+  // What a person says to a dialog from under a blindfold is private, too.
+  bool IsAboutPrivateDialog() const {
+    const auto dialog =
+        tab_.empty() ? std::nullopt : services_.manager->DialogIn(tab_);
+    return dialog && IsBlindfolded(dialog->period);
+  }
+
+  std::optional<CommandResult> RefuseBecauseOfDialog() const {
+    const auto dialog =
+        needs_page_ ? services_.manager->DialogIn(tab_) : std::nullopt;
+    return dialog ? std::optional(DescribeDialogOpen(*dialog, caller_))
+                  : std::nullopt;
+  }
+
   // Where the tab is, if the caller does not know yet. Links, scripts, servers
   // and other callers can have led it there.
   void AddAddress(CommandResult& result) {
@@ -147,13 +179,17 @@ class SessionCall final : public GuardedCall {
   const SessionServices services_;
   const Caller caller_;
   const bool for_plugin_;
+  const bool needs_page_;  // One that does not stand still.
+  const bool waits_for_event_;
   const std::string tab_;  // Or "".
   const bool names_tab_;
   const bool names_popup_;
   const bool names_session_;
   const std::string session_;
   const uint64_t period_;
+  const bool is_about_private_dialog_;
   PageUse use_ = PageUse::kNone;
+  uint64_t running_ = 0;  // In RunningCalls, or 0.
 };
 
 }  // namespace

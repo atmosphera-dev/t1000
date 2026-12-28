@@ -199,6 +199,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
 | `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
+| `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`; or the next `dialog`. See "Dialogs" |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use |
@@ -304,6 +305,30 @@ people can accept.
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
 still says `accepted`.
 
+## Dialogs
+
+A page that opens a dialog stands still until somebody answers it, however long that takes. All
+calls that are at work in its tab end at once: those that act, like `page.click` or `tab.goto`,
+with the `dialog` in their result, all others with the error `dialog-open` and the dialog as
+`details`. So does every later call that names the tab, but not `dialog.answer`, `tab.close`, and
+`wait` for an event about dialogs or for a person. `session.list` has the `dialog` with its tab.
+
+| Field | Meaning |
+|---|---|
+| `dialog` | Its handle. Give it to `dialog.answer`, so that you do not answer another one than you have seen |
+| `kind` | `alert`, `confirm`, `prompt`, or `leave` if the page asks whether to leave it or load it again |
+| `text` | What the page says. Show it as plain text, together with the `origin`. Empty for `leave` |
+| `origin` | Of the page or frame that asks |
+| `suggestion` | What a prompt has in its field |
+
+`accept` is the yes or no. A prompt gets the `text`, or without it what the page suggests.
+`dialog.answer` returns when the page has dealt with the answer. What the call that led to the
+dialog would have returned is lost: look at the page. Clicks and keys of a person fail as
+`dialog-open`, too, so show the dialog instead of the page.
+
+A dialog that was opened under a blindfold is for people, also after it. Agents get `dialog-open`
+without details then.
+
 ## Help and the blindfold
 
 A person helps an agent that has asked: `help.take`, then the commands above, then
@@ -361,7 +386,9 @@ connection gets no events.
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
-| `dialog.answered` | `session`, `tab`, `kind` (`alert`, `confirm`, `prompt`, or `leave` for a page that asks whether to leave it), `text`, and `answer`: what the browser said, `ok` or `cancel`, or `leave` or `stay`. For now nobody else can answer. After 50 dialogs, a page's are no longer told; the last one says so in `more` |
+| `dialog.opened` | `session`, `tab`, `dialog`, `kind`, `text`, `origin`, and for a prompt `suggestion`: as under "Dialogs". Texts are cut after 2000 bytes |
+| `dialog.answered` | The same, and `answer` (as for `dialog.answer`), `by`, `by_kind`, and for a prompt that was accepted, `entered` |
+| `dialog.ended` | As `dialog.opened`. Nobody has answered: the page went away |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and for `help.` the number of the `request`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
@@ -651,7 +678,7 @@ Commands have more codes. Those of the commands above:
 
 | Command | Codes |
 |---|---|
-| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping`, `private-history` |
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping`, `private-history`, and with a `tab` `dialog-open` |
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
@@ -659,13 +686,14 @@ Commands have more codes. Those of the commands above:
 | `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
 | `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
-| `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
+| `pictures.*`, `input.*` | `only-people`, `dialog-open`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
 | `certificate.accept` | `unknown-certificate`, `cannot-accept` |
+| `dialog.answer` | `no-dialog`, `other-dialog`, `dialog-open` |
 | `tab.goto` | `certificate-refused`, `network-error` (`details.status` is Chromium's number), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
 | `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
 | `tab.stop` | `no-answer` |

@@ -80,6 +80,14 @@ class FakeEngineSession final : public EngineSession {
     inputs.push_back({source, document, geometry, input});
     return takes_input ? inputs.size() : 0;
   }
+  bool AnswerDialog(EngineViewId,
+                    uint64_t id,
+                    bool accept,
+                    const std::string& text) override {
+    calls.push_back("dialog " + std::to_string(id) +
+                    (accept ? " yes " + text : " no"));
+    return answers_dialogs;
+  }
   void AnnounceClipboardChange() override {
     calls.push_back("clipboard changed");
   }
@@ -133,6 +141,7 @@ class FakeEngineSession final : public EngineSession {
   bool creates_views = true;
   bool accepts_urls = true;
   bool takes_input = true;
+  bool answers_dialogs = true;
   struct SentInput {
     std::string source;
     uint64_t document = 0;

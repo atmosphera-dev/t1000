@@ -40,6 +40,7 @@ enum class InputError {
   kCallerGone,
   kExcluded,          // See InputQueue::Exclude().
   kBlindfoldChanged,  // It was meant for a time that is over. See Sharing.
+  kDialogOpen,        // See InputQueue::Suspend().
 };
 
 // Without an error, the browser has taken all of it. That does not mean that
@@ -127,6 +128,14 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // what they hold is released before any other operation begins. One of
   // another caller that is already running ends first. Null lets all in again.
   void Exclude(std::function<bool(const std::string& caller)> excluded);
+
+  // The page in the view has opened a dialog, and takes nothing until that is
+  // answered. What runs there ends without an error: as far as anybody can
+  // tell, it has led to the dialog. All else for this view ends as kDialogOpen
+  // until Resume(). Keys and buttons that are down go up after that. The other
+  // views go on.
+  void Suspend(EngineViewId view);
+  void Resume(EngineViewId view);
 
   // News:
   void Drawn(EngineViewId view, uint64_t document);
@@ -234,6 +243,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   std::vector<Hold> holds_;  // In the order they went down.
   std::set<std::string> gone_;
   std::function<bool(const std::string&)> excluded_;  // May be null.
+  std::set<EngineViewId> suspended_;
   std::map<EngineViewId, uint64_t> focused_;  // The page that has the focus.
 };
 
