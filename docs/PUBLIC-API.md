@@ -196,7 +196,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
 | `login.answer` | `tab`, `login`, `user`, `password`, `read`? | As `tab.goto`. For a tab whose page has ended with `login-needed`. `login` is the one named there, in `login.needed` or in `session.list`; it is over when the tab goes elsewhere. Only the server that it is about gets the answer. The user name and the password are `"..."` in events |
-| `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
+| `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too. Also ends a `login.answer` whose page does not load yet |
 | `tab.emulate` | `tab`, `color_scheme`? (`light` or `dark`), `reduced_motion`?, `touch`?, `network`? (`slow` or `offline`), `language`? | `emulates`: what the tab pretends from now on. Replaces what was there before; with only `tab` it ends. It also ends when the client leaves that has asked for it |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced`; or, if the page asks whether to leave it, `still_open`: `true` and the `dialog`. See "Dialogs" |

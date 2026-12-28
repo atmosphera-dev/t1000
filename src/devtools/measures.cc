@@ -40,6 +40,12 @@ constexpr const char* kMeasure = R"js((() => {
       performance.getEntriesByName('first-contentful-paint', 'paint')[0];
   const largest = entriesOf('largest-contentful-paint').at(-1);
   const frames = entriesOf('long-animation-frame');
+  const functions = new Map();
+  const numberOf = (...function_) => {
+    const key = JSON.stringify(function_);
+    functions.set(key, functions.get(key) ?? functions.size);
+    return functions.get(key);
+  };
   return {
     firstByte: page?.responseStart,
     ready: page?.domContentLoadedEventEnd,
@@ -64,6 +70,8 @@ constexpr const char* kMeasure = R"js((() => {
           url: cut(script.sourceURL, 500),
           name: cut(script.sourceFunctionName || script.invoker, 150),
           ms: script.duration,
+          function: numberOf(script.sourceURL,
+                             script.sourceFunctionName || script.invoker),
         })),
     elements: document.getElementsByTagName('*').length,
   };
@@ -110,8 +118,8 @@ PageMeasures ReadMeasures(const Json& page) {
   measures.shifts = WorstShifts(std::move(shifts), kMostShifts);
   std::vector<BusyScript> runs;
   for (const Json& told : ListOf(page, "scripts")) {
-    runs.push_back(
-        {TextOf(told, "url"), TextOf(told, "name"), NumberOf(told, "ms"), 1});
+    runs.push_back({TextOf(told, "url"), TextOf(told, "name"),
+                    NumberOf(told, "ms"), 1, CountOf(told, "function")});
   }
   measures.blocked_ms = NumberOf(page, "blocked");
   measures.scripts = BusiestScripts(runs, kMostScripts);
@@ -228,17 +236,16 @@ std::vector<LayoutShift> WorstShifts(std::vector<LayoutShift> shifts,
 
 std::vector<BusyScript> BusiestScripts(const std::vector<BusyScript>& runs,
                                        size_t most) {
-  std::map<std::pair<std::string, std::string>, BusyScript> functions;
+  std::map<size_t, BusyScript> functions;
   for (const BusyScript& run : runs) {
-    const auto [place, is_new] =
-        functions.try_emplace({run.url, run.name}, run);
+    const auto [place, is_new] = functions.try_emplace(run.function, run);
     if (!is_new) {
       place->second.ms += run.ms;
       place->second.times += run.times;
     }
   }
   std::vector<BusyScript> busiest;
-  for (auto& [name, script] : functions) {
+  for (auto& [number, script] : functions) {
     busiest.push_back(std::move(script));
   }
   std::stable_sort(busiest.begin(), busiest.end(),

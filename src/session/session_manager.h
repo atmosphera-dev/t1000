@@ -85,12 +85,14 @@ class SessionActions {
       const Emulation& wanted,
       const std::function<void(const EmulateResult&)>& done) = 0;
   // Loads the page again whose server wants this |login|, see WantedLogin, and
-  // gives it to nobody else.
+  // gives it to nobody else. |may_load| is asked right before that, as some
+  // time may pass until then; if it says no, nothing happens. It may be null.
   virtual void AnswerLogin(
       const std::string& tab,
       const std::string& caller,
       const std::string& login,
       const Credentials& credentials,
+      std::function<bool()> may_load,
       const std::function<void(const AnswerLoginResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.

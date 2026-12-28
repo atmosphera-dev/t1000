@@ -26,6 +26,11 @@ export class Presses {
     this.#seen = shown;
   }
 
+  // It is over, with a click or without.
+  forget() {
+    this.#seen = undefined;
+  }
+
   // |count| is the "detail" of the click. Without a press before, a program has
   // clicked, like a screen reader.
   isMeant(shown, count) {
@@ -58,9 +63,17 @@ export class Overlay {
       }
     });
     for (const press of ["pointerdown", "keydown"]) {
-      box.addEventListener(press, ({ repeat }) => {
-        if (!repeat) {
+      box.addEventListener(press, ({ repeat, target }) => {
+        if (!repeat && target.closest("button")) {
           this.#presses.press(this.#shown);
+        }
+      });
+    }
+    for (const end of ["pointerup", "pointercancel", "keyup"]) {
+      addEventListener(end, ({ type, pointerType }) => {
+        // Its click comes right after this, but that of a finger may take longer.
+        if (type !== "pointerup" || pointerType !== "touch") {
+          setTimeout(() => this.#presses.forget());
         }
       });
     }

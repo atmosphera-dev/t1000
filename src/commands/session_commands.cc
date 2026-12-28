@@ -607,14 +607,25 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
     const Json& given = call.parameters;
     const std::string tab = given["tab"];
     const Caller by = call.caller;
+    CommandCall later = call;
+    later.at_end = nullptr;  // As in Act().
+    // Somebody may have been asked for help while the tools got ready.
+    const auto refusal = std::make_shared<std::optional<CommandResult>>();
     Act(services, call, reply,
-        [loaded, reply, tab, by, period, services, session = call.session,
-         login = given["login"].get<std::string>(),
+        [loaded, reply, tab, by, period, services, later, refusal,
+         session = call.session, login = given["login"].get<std::string>(),
          credentials = Credentials{given["user"], given["password"]}](
             SessionActions& actions) {
           actions.AnswerLogin(
               tab, InputCaller(by), login, credentials,
+              [services, later, refusal, &actions] {
+                *refusal = CheckActing(services, later, actions);
+                return !*refusal && (!later.is_open || later.is_open());
+              },
               [=](const AnswerLoginResult& result) {
+                if (*refusal) {
+                  return reply(**refusal);
+                }
                 if (result.was_accepted && by.kind == CallerKind::kPerson) {
                   services.sharing->Note(session, period,
                                          {"input.login",

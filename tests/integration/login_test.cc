@@ -33,7 +33,8 @@ class LoginTest : public SessionTest {
                           const std::string& caller = kAgent) {
     Pending<AnswerLoginResult> result;
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
-      actions.AnswerLogin(tab_, caller, login, {"ann", password}, done);
+      actions.AnswerLogin(tab_, caller, login, {"ann", password}, nullptr,
+                          done);
     });
     return result.Get();
   }

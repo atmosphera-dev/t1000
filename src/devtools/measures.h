@@ -28,6 +28,9 @@ struct BusyScript {
   std::string name;  // Of the function, or of what called it.
   double ms = 0;     // All its runs together.
   int times = 1;
+  // The same for all runs of one function: what is shown of its name and
+  // address can be cut.
+  size_t function = 0;
 };
 
 struct LargestPaint {

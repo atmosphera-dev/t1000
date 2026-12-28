@@ -203,9 +203,19 @@ bool IsPartOf(const std::string& part, const std::string& shorthand) {
       {"flex-flow", {"flex-direction", "flex-wrap"}},
       {"gap", {"column-gap", "row-gap"}},
       {"inset", {"bottom", "left", "right", "top"}},
+      {"overflow", {"overflow-x", "overflow-y"}},
       {"place-content", {"align-content", "justify-content"}},
       {"place-items", {"align-items", "justify-items"}},
       {"place-self", {"align-self", "justify-self"}}};
+  // They only have such a name.
+  static const std::set<std::string> kNoParts = {
+      "background-blend-mode", "border-collapse",
+      "border-spacing",        "outline-offset",
+      "text-decoration-skip",  "text-decoration-skip-ink",
+      "text-emphasis-position"};
+  if (kNoParts.contains(part)) {
+    return false;
+  }
   if (const auto others = kOthers.find(shorthand); others != kOthers.end()) {
     return others->second.contains(part);
   }

@@ -110,6 +110,7 @@ struct Request {
   std::optional<PageMove> move;
   bool stopped = false;
   bool is_for_login = false;  // See LoginRun.
+  std::string url;            // Empty for a move: only the engine knows it.
 };
 
 // Somebody waits until nothing private is left in the tab's history.
@@ -152,6 +153,9 @@ struct LoginRun {
   std::string url;
   uint64_t request = 0;     // The navigation. 0 until the tools are ready.
   bool has_loaded = false;  // So only the tools may still have something.
+  // Asked right before the page is loaded: whoever answers may not act there
+  // any more. May be null.
+  std::function<bool()> may_load;
   std::function<void(const LoginAttempt&, const NavigationResult&)> done;
 };
 
@@ -559,6 +563,7 @@ class SessionManager::State final : public SessionActions,
     Request request;
     request.done = std::move(done);
     request.is_for_login = is_for_login;
+    request.url = url;
     if (!SendRequest(session, tab, ask, std::move(request))) {
       return false;
     }
@@ -672,15 +677,19 @@ class SessionManager::State final : public SessionActions,
     }
     session->last_use = core_->Now();
     // Right after a load the engine has yet to tell that it is over.
-    const bool was_loading =
+    const bool is_loading =
         !tab->requests.empty() ||
         (tab->navigation.is_loading && !tab->navigation_is_behind);
     for (auto& [id, request] : tab->requests) {
       request.stopped = true;
     }
     session->engine->Stop(tab->view);
-    if (!was_loading) {
-      return Report(done, StopResult{std::nullopt, false});
+    const bool was_about_to = HasWaitingLoginRun(*tab);
+    if (was_about_to) {
+      GiveUpLoginRun(*tab, NavigationOutcome::kStopped);
+    }
+    if (!is_loading) {
+      return Report(done, StopResult{std::nullopt, was_about_to});
     }
     const uint64_t id = NewId();
     Stopping& stop = tab->stops[id];
@@ -774,6 +783,7 @@ class SessionManager::State final : public SessionActions,
       const std::string& caller,
       const std::string& login,
       const Credentials& credentials,
+      std::function<bool()> may_load,
       const std::function<void(const AnswerLoginResult&)>& done) override {
     using Error = AnswerLoginResult::Error;
     AnswerLoginResult result;
@@ -797,6 +807,7 @@ class SessionManager::State final : public SessionActions,
       session->has_login_of_person = true;
     }
     tab->login_run = std::make_shared<LoginRun>();
+    tab->login_run->may_load = std::move(may_load);
     StartLoginRun(
         *tab, tab->login->url,
         LoginAttempt::Answer{tab->login->wanted.challenge, credentials},
@@ -862,8 +873,13 @@ class SessionManager::State final : public SessionActions,
       if (!same || same->state != LifeState::kOpen) {
         return loaded(Unfinished(NavigationOutcome::kClosed));
       }
-      if (same->login_run == run &&
-          Load(*session, *same, run->url, loaded, /*is_for_login=*/true)) {
+      if (same->login_run != run) {
+        return;
+      }
+      if (run->may_load && !run->may_load()) {
+        return GiveUpLoginRun(*same, NavigationOutcome::kStopped);
+      }
+      if (Load(*session, *same, run->url, loaded, /*is_for_login=*/true)) {
         run->request = same->latest_request;
       }
     });
@@ -907,13 +923,23 @@ class SessionManager::State final : public SessionActions,
   // The tab goes elsewhere.
   void LeaveLogin(Tab& tab) {
     ForgetLogin(tab);
+    GiveUpLoginRun(tab, NavigationOutcome::kSuperseded);
+  }
+
+  // The login that the tab waits for can still be answered after this.
+  static void GiveUpLoginRun(Tab& tab, NavigationOutcome outcome) {
     const std::shared_ptr<LoginRun> run = EndLoginRun(tab);
     if (!run || run->has_loaded) {
       return;  // What came of that is told as soon as it is known.
     }
     if (const auto done = std::exchange(run->done, nullptr)) {
-      done(*run->attempt, Unfinished(NavigationOutcome::kSuperseded));
+      done(*run->attempt, Unfinished(outcome));
     }
+  }
+
+  // Whether something about a login is about to load the page, but has not yet.
+  static bool HasWaitingLoginRun(const Tab& tab) {
+    return tab.login_run && tab.login_run->request == 0;
   }
 
   // |challenge| is what the page did not get an answer to, if there is one.
@@ -1213,6 +1239,9 @@ class SessionManager::State final : public SessionActions,
       session->blindfolds.End(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
         ForgetLogin(tab);  // Nobody may learn where that was.
+        if (HasWaitingLoginRun(tab)) {
+          GiveUpLoginRun(tab, NavigationOutcome::kSuperseded);
+        }
         BeginAftermath(*session, tab);
       }
     }
@@ -2658,7 +2687,6 @@ class SessionManager::State final : public SessionActions,
                    Request request) {
     session.last_use = core_->Now();
     if (!request.is_for_login) {
-      LeaveLogin(tab);
       request.done = OnceLoginIsKnown(tab, std::move(request.done));
     }
     request.done = OnceToolsHaveTold(tab, std::move(request.done));
@@ -2670,6 +2698,9 @@ class SessionManager::State final : public SessionActions,
                                      : NavigationOutcome::kRejected,
                         request.move));
       return false;
+    }
+    if (!request.is_for_login) {
+      LeaveLogin(tab);
     }
     tab.latest_request = id;
     tab.requests[id] = std::move(request);
@@ -2867,6 +2898,8 @@ class SessionManager::State final : public SessionActions,
                                                load, period)
             : std::nullopt;
     const auto found = tab.requests.find(request);
+    const std::string url =
+        found == tab.requests.end() ? "" : found->second.url;
     if (found != tab.requests.end()) {
       NavigationResult result;
       result.load = load;
@@ -2894,8 +2927,8 @@ class SessionManager::State final : public SessionActions,
       LeaveLogin(tab);
       if (status == kNavigationNeedsLogin) {
         tab.login_run = std::make_shared<LoginRun>();
-        if (request != 0 && !tab.asked_url.empty()) {
-          StartLoginRun(tab, tab.asked_url, std::nullopt, nullptr);
+        if (!url.empty()) {
+          StartLoginRun(tab, url, std::nullopt, nullptr);
         }  // Else the engine tells in a moment where the page has led to.
       }
     }

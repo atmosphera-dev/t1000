@@ -46,10 +46,10 @@ TEST(WorstShiftsTest, SortsAndCuts) {
 }
 
 TEST(BusiestScriptsTest, AddsUpTheRunsOfAFunction) {
-  const auto busiest = BusiestScripts({{"/a.js", "one", 30, 1},
-                                       {"/a.js", "two", 50, 1},
-                                       {"/a.js", "one", 40, 1},
-                                       {"/b.js", "one", 10, 1}},
+  const auto busiest = BusiestScripts({{"/a.js", "one", 30, 1, 0},
+                                       {"/a.js", "two", 50, 1, 1},
+                                       {"/a.js", "one", 40, 1, 0},
+                                       {"/b.js", "one", 10, 1, 2}},
                                       2);
   ASSERT_EQ(busiest.size(), 2u);
   EXPECT_EQ(busiest[0].name, "one");
@@ -88,7 +88,9 @@ TEST_F(MeasurePageTest, ReadsWhatThePageKnows) {
       "largest": {"at": 40, "element": "h1", "url": ""},
       "shifts": [{"at": 50, "score": 0.25, "elements": ["div#a", 3]}],
       "blocked": 70,
-      "scripts": [{"url": "/a.js", "name": "work", "ms": 120}],
+      "scripts": [{"url": "/a.js", "name": "work", "ms": 120, "function": 0},
+                  {"url": "/a.js", "name": "work", "ms": 30, "function": 1},
+                  {"url": "/a.js", "name": "work", "ms": 10, "function": 0}],
       "elements": 12})")}}}});
   EXPECT_EQ(tools_.Method(), "Performance.enable");
   tools_.Answer(Json::object());
@@ -107,8 +109,11 @@ TEST_F(MeasurePageTest, ReadsWhatThePageKnows) {
   ASSERT_EQ(measures_.shifts.size(), 1u);
   EXPECT_EQ(measures_.shifts[0].elements, std::vector<std::string>{"div#a"});
   EXPECT_EQ(measures_.blocked_ms, 70);
-  ASSERT_EQ(measures_.scripts.size(), 1u);
+  // Two whose addresses differ only in what is cut.
+  ASSERT_EQ(measures_.scripts.size(), 2u);
   EXPECT_EQ(measures_.scripts[0].name, "work");
+  EXPECT_EQ(measures_.scripts[0].ms, 130);
+  EXPECT_EQ(measures_.scripts[1].ms, 30);
   EXPECT_EQ(measures_.script_bytes, 4096);
   EXPECT_EQ(measures_.elements, 12u);
 }

@@ -746,6 +746,95 @@ TEST_F(LoginCommandTest, ANewerNavigationEndsItBeforeTheToolsAreReady) {
   EXPECT_FALSE(HasSent("hunter2"));
 }
 
+// An address that has failed before is not the one that asks now.
+TEST_F(LoginCommandTest, FindsWhoAsksBehindAMoveInTheHistory) {
+  for (const char* move : {"tab.back", "tab.forward", "tab.reload"}) {
+    Engine().OnNavigationState(1, {"http://a/x", true, true, false});
+    Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/old"}});
+    End(-105);
+    const CallAnswer moved = Ask(move, {{"tab", tab_}});
+    End(kNavigationNeedsLogin);
+    Engine().OnNavigationState(1, {"http://b/in", true, true, false});
+    SessionCommandTest::Run();
+    Listen("http://b/in");
+    Challenge("Shop", "http://b");
+    End(401);
+    EXPECT_EQ(moved.code(), "login-needed") << move;
+    EXPECT_EQ(moved.error().details["origin"], "http://b") << move;
+  }
+}
+
+// The tab is the person's by then, and the login may be theirs to give.
+TEST_F(LoginCommandTest, AnAgentsLoginDoesNotGoOnUnderAPerson) {
+  const Json login = Meet().error().details["login"];
+  const CallAnswer late = LogIn(login, kAgent);
+  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  const size_t before = page().calls.size();
+  AnswerTools();
+  EXPECT_EQ(page().calls.size(), before) << page().calls.back();
+  const CallAnswer other =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_NE(other.code(), "");
+  EXPECT_EQ(late.code(), other.code());
+  EXPECT_FALSE(HasSent("hunter2"));
+  const CallAnswer theirs = LogIn(login);
+  Listen();
+  Challenge("Shop");
+  End(200);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(theirs.code(), "") << "it still waits for an answer";
+}
+
+TEST_F(LoginCommandTest, StoppingEndsALoginThatHasNotBegun) {
+  const Json login = Meet().error().details["login"];
+  const CallAnswer late = LogIn(login);
+  const size_t before = page().calls.size();
+  const CallAnswer stopped = CallAs(kPerson, "tab.stop", {{"tab", tab_}});
+  EXPECT_EQ(stopped.value()["was_loading"], true);
+  EXPECT_EQ(late.code(), "login-interrupted");
+  AnswerTools();
+  for (size_t i = before; i < page().calls.size(); ++i) {
+    EXPECT_FALSE(page().calls[i].starts_with("go ")) << page().calls[i];
+  }
+  EXPECT_FALSE(HasSent("hunter2"));
+}
+
+TEST_F(LoginCommandTest, KeepsTheLoginIfTheBrowserTakesNoAddress) {
+  const Json login = Meet().error().details["login"];
+  page().accepts_urls = false;
+  EXPECT_NE(
+      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}}).code(),
+      "");
+  page().accepts_urls = true;
+  const CallAnswer answer = LogIn(login);
+  Listen();
+  Challenge("Shop");
+  End(200);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(answer.code(), "");
+}
+
+// Else its address would be told as if somebody had asked for it just now.
+TEST_F(LoginCommandTest, AFindingThatHasNotBegunEndsWithTheBlindfold) {
+  Blindfold(true, kPerson);
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://a/private"}});
+  End(kNavigationNeedsLogin);
+  emitted_.clear();
+  Blindfold(false, kPerson);
+  const size_t before = page().calls.size();
+  AnswerTools();
+  for (size_t i = before; i < page().calls.size(); ++i) {
+    EXPECT_NE(page().calls[i], "go http://a/private");
+  }
+  EXPECT_EQ(ToText(Ask("session.list").value()).find("a/private"),
+            std::string::npos);
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("a/private"), std::string::npos)
+        << event.name;
+  }
+}
+
 // The page that wants the next one comes before all is told of the first.
 TEST_F(LoginCommandTest, FindsTheNextOneBehindTheFirst) {
   const CallAnswer first = LogIn(Meet().error().details["login"]);

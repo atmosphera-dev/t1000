@@ -144,6 +144,9 @@ test("takes a click only for what was there at the press", () => {
   assert.equal(presses.isMeant("d-2", 0), true, "by a program");
   presses.press("d-2");
   assert.equal(presses.isMeant("d-2", 2), false, "a double-click");
+  presses.press("d-1");
+  presses.forget(); // It ended without a click.
+  assert.equal(presses.isMeant("d-2", 0), true);
 });
 
 test("says who wants a password, and whether others can read it", () => {

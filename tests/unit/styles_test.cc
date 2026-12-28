@@ -260,6 +260,16 @@ TEST_F(FindStylesTest, KnowsWhatVariablesInShorthandsSet) {
             std::string::npos);
   EXPECT_NE(winner_of({"font", "border"}, "line-height").find(": font"),
             std::string::npos);
+  EXPECT_NE(winner_of({"overflow", "gap"}, "overflow-x").find(": overflow"),
+            std::string::npos);
+  // These only have such a name.
+  for (const auto& [name, other] : {std::pair("overflow-wrap", "overflow"),
+                                    std::pair("border-spacing", "border"),
+                                    std::pair("outline-offset", "outline")}) {
+    EXPECT_NE(winner_of({name, other}, name).find(std::string(": ") + name),
+              std::string::npos)
+        << name;
+  }
   EXPECT_NE(winner_of({"inset", "gap"}, "top").find(": inset"),
             std::string::npos);
   EXPECT_NE(winner_of({"inset", "gap"}, "row-gap").find(": gap"),
