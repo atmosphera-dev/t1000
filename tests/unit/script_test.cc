@@ -123,6 +123,8 @@ TEST_F(RunScriptTest, DoesNotReleaseTheElementOfAnother) {
   EXPECT_NE(first, "");
   EXPECT_NE(group_of(tools_.Asked()), "");
   EXPECT_NE(group_of(tools_.Asked()), first);
+  tools_.channel->End();  // Nobody answers the last one.
+  tools_.queue->RunDue();
 }
 
 TEST_F(RunScriptTest, RunsWhereThePageCannotKeepTheElement) {

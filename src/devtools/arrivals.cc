@@ -274,8 +274,11 @@ bool InputArrivals::WhenActionsAreDone(std::function<void()> done) {
 }
 
 void InputArrivals::WhenDealtWith(std::function<void()> done) {
-  auto run = [self = shared_from_this(), done = std::move(done)] {
-    self->RunEmptyScript(done);
+  // It may wait in here, and must not keep this alive then.
+  auto run = [weak = weak_from_this(), done = std::move(done)] {
+    if (const auto alive = weak.lock()) {
+      alive->RunEmptyScript(done);
+    }
   };
   if (!WhenThere(run)) {
     run();

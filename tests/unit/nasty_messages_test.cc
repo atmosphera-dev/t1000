@@ -302,6 +302,8 @@ void AnswerNastily(
       for (size_t i = 0; i < answers.size() && !tools.IsIdle(); ++i) {
         tools.Answer(i == bad ? nasty : answers[i]);
       }
+      // A script that takes too long has another moment to say so.
+      tools.Pass(std::chrono::minutes(1));
       tools.Pass(std::chrono::minutes(1));
     });
   }
