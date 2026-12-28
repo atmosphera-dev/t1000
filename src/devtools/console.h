@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/json.h"
+#include "devtools/tools_event.h"
 
 namespace t1000 {
 
@@ -56,14 +57,14 @@ class PageConsole {
   static constexpr size_t kMostMessages = 1000;  // As many private ones.
   static constexpr size_t kMostText = 2000;      // Bytes.
 
-  // Whether something from this time, in milliseconds since 1970, is from under
-  // a blindfold.
-  using IsPrivate = std::function<bool(double time_ms)>;
-  explicit PageConsole(IsPrivate is_private);
+  // Whether there was a blindfold at this time, in milliseconds since 1970.
+  // What pages say has a time of its own.
+  using HadBlindfold = std::function<bool(double time_ms)>;
+  explicit PageConsole(HadBlindfold had_blindfold);
 
   // The ID of the main frame, before anything else.
   void SetMainFrame(std::string frame) { main_frame_ = std::move(frame); }
-  void Hear(const std::string& method, const Json& parameters);
+  void Hear(const ToolsEvent& event);
   // The tools have dropped events, which may have been messages.
   void Lose(uint64_t count) { lost_ += count; }
 
@@ -80,14 +81,15 @@ class PageConsole {
   };
   using Entries = std::map<Key, Entry>;
 
-  void Add(ConsoleMessage message, double time_ms);
+  // From |time_ms|, and told by |event|.
+  void Add(ConsoleMessage message, double time_ms, const ToolsEvent& event);
   void DropOldest(bool is_private);
-  void HearCall(const Json& parameters);
-  void HearError(const Json& parameters);
-  void HearEntry(const Json& parameters);
+  void HearCall(const ToolsEvent& event);
+  void HearError(const ToolsEvent& event);
+  void HearEntry(const ToolsEvent& event);
   void StartPage();
 
-  const IsPrivate is_private_;
+  const HadBlindfold had_blindfold_;
   std::string main_frame_;
   Entries entries_;
   size_t private_entries_ = 0;

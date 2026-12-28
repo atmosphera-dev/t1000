@@ -134,13 +134,20 @@ is new.
 one request. T1000 hears of requests only from the first call of one of these tools on,
 so `tab_reload` after that shows the page from its start. A request with a status that
 stays `pending` has an answer which the page's script has not read to its end. Requests that were under way
-while a blindfold was on are not shown to agents. After a blindfold agents also do not
-get the values of cookies and logins in headers: a person may have logged in under it,
-and the header of a Basic login holds the password they typed.
+while a blindfold was on are not shown to agents.
+After a blindfold agents get `...` for the values of the headers `Cookie`, `Set-Cookie`,
+`Authorization` and `Proxy-Authorization`, and for the `Referer` of a page: a person may
+have logged in under it, and the header of a Basic login holds the password they typed.
+T1000 does not know of a login that an application sends in a header of its own, such as
+`X-Auth-Token`; that one is shown.
 
-None of these tools reaches into frames from another site. Scripts do not reach into a page that
-was open while a blindfold was on, or into the pages it has opened: load it again
-first, with `tab_reload`. A script that was left in a page **before** the blindfold goes on
+An object that a page has logged before a blindfold is only called `object` if the
+console is read for the first time after it.
+
+None of these tools reaches into frames from another site. Scripts do not reach into a
+page that was open while a blindfold was on: load it again first, with `tab_reload`. If
+another tab has opened that page, or it has opened others, load all of them again. A
+script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 

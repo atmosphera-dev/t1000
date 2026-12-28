@@ -46,7 +46,8 @@ using ToolsCommandId = int;
 // a new one.
 //
 // Used on the core thread only. Functions given to it run in tasks of their
-// own there, in the order of the messages.
+// own there, in the order of the messages. If one of them throws because of a
+// message, the channel ends.
 class ToolsChannel final : public std::enable_shared_from_this<ToolsChannel> {
  public:
   using Send = std::function<bool(const std::string& message)>;

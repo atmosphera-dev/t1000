@@ -4,7 +4,9 @@
 // The console of real pages.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <string>
+#include <thread>
 
 #include "session_fixture.h"
 
@@ -95,6 +97,29 @@ missing();</script>)html");
   const std::string later =
       Lines(Read({ConsoleLevel::kDebug, result.console.last}));
   EXPECT_EQ(later.find("@/console"), std::string::npos) << later;
+}
+
+// The browser would show it as it is now.
+TEST_F(ConsoleTest, DoesNotTellWhatAnObjectGotUnderABlindfold) {
+  Open();
+  Show("one", R"html(<script>
+window.order = {card: 'none'};
+console.log('order', order);</script>)html");
+  // What is this near to a blindfold counts as from under it.
+  const auto rest = [] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  };
+  rest();
+  core_->queue()->Post([this] { manager_->BlindfoldBegan(session_); });
+  rest();
+  RunScript("order.card = '4711'; console.log('typed', order)");
+  core_->queue()->Post([this] { manager_->BlindfoldEnded(session_); });
+  rest();
+  RunScript("console.log('later', {b: 2})");
+  const std::string lines = Lines(Read());
+  EXPECT_NE(lines.find("order object"), std::string::npos) << lines;
+  EXPECT_NE(lines.find("later {b: 2}"), std::string::npos) << lines;
+  EXPECT_EQ(lines.find("4711"), std::string::npos) << lines;
 }
 
 TEST_F(ConsoleTest, BeginsAnewWithEachPageAndKeepsTheOrder) {

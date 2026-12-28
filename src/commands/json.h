@@ -3,6 +3,7 @@
 #ifndef T1000_COMMANDS_JSON_H_
 #define T1000_COMMANDS_JSON_H_
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,7 +17,11 @@ using Json = nlohmann::json;
 // Never fails: bytes that are not UTF-8 become U+FFFD.
 std::string ToText(const Json& json);
 
-// Nothing if |text| is not exactly one JSON value in UTF-8.
+// Whoever copies or writes JSON needs some of the stack for each level of it.
+inline constexpr size_t kMostJsonDepth = 500;
+
+// Nothing if |text| is not exactly one JSON value in UTF-8, or is nested deeper
+// than that.
 std::optional<Json> ParseJson(std::string_view text);
 
 }  // namespace t1000

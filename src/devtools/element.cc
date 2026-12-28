@@ -5,6 +5,8 @@
 #include <optional>
 #include <utility>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
 
@@ -31,11 +33,11 @@ class Finder : public std::enable_shared_from_this<Finder> {
     Ask("Runtime.evaluate",
         {{"expression", "document"}, {"objectGroup", group_}},
         [](Finder& self, const Json& result) {
-          const Json::json_pointer object("/result/objectId");
-          self.Describe({{"objectId", result.value(object, "")}},
-                        [](Finder& finder, const Json& document) {
-                          finder.EnterFrame(0, document);
-                        });
+          self.Describe(
+              {{"objectId", AsText(Inside(result, {"result", "objectId"}))}},
+              [](Finder& finder, const Json& document) {
+                finder.EnterFrame(0, document);
+              });
         });
   }
 
@@ -62,14 +64,14 @@ class Finder : public std::enable_shared_from_this<Finder> {
     which["depth"] = 0;
     Ask("DOM.describeNode", std::move(which),
         [next = std::move(next)](Finder& self, const Json& result) {
-          next(self, result.value("node", Json::object()));
+          next(self, ObjectOf(result, "node"));
         });
   }
 
   // |document| is what the frame number |index| shows now.
   void EnterFrame(size_t index, const Json& document) {
     const ElementPath::Step& step = path_.steps[index];
-    if (document.value("backendNodeId", 0) != step.root) {
+    if (IntOf(document, "backendNodeId") != step.root) {
       return done_({State::kGone, ""});
     }
     if (index + 1 == path_.steps.size()) {
@@ -77,11 +79,11 @@ class Finder : public std::enable_shared_from_this<Finder> {
     }
     Describe({{"backendNodeId", step.node}},
              [index](Finder& self, const Json& host) {
-               const auto inside = host.find("contentDocument");
-               if (inside == host.end()) {
+               const Json& inside = Inside(host, {"contentDocument"});
+               if (inside.is_null()) {
                  return self.done_({State::kOutOfReach, ""});
                }
-               self.EnterFrame(index + 1, *inside);
+               self.EnterFrame(index + 1, inside);
              });
   }
 
@@ -92,8 +94,7 @@ class Finder : public std::enable_shared_from_this<Finder> {
     }
     Ask("DOM.resolveNode", std::move(which),
         [](Finder& self, const Json& result) {
-          const Json::json_pointer object("/object/objectId");
-          const std::string id = result.value(object, "");
+          const std::string id = AsText(Inside(result, {"object", "objectId"}));
           self.done_({id.empty() ? State::kGone : State::kFound, id});
         });
   }

@@ -69,6 +69,7 @@ add_executable(t1000_core_tests
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
+  unit/fields_test.cc
   unit/file_commands_test.cc
   unit/forcible_engine_test.cc
   unit/gestures_test.cc
@@ -81,6 +82,7 @@ add_executable(t1000_core_tests
   unit/late_news_test.cc
   unit/list_command_test.cc
   unit/listening_test.cc
+  unit/nasty_messages_test.cc
   unit/network_test.cc
   unit/page_loads_test.cc
   unit/page_actions_test.cc
@@ -147,6 +149,13 @@ add_dependencies(t1000_core_tests
 target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
+
+# With the address sanitizer, GCC takes the empty value of a std::optional for
+# one that is used: a false alarm that its manual warns of.
+if(T1000_SANITIZE MATCHES "address" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(unit/tab_feed_test.cc PROPERTIES
+    COMPILE_OPTIONS -Wno-error=maybe-uninitialized)
+endif()
 
 if(T1000_RECORDER)
   add_subdirectory(recorder)

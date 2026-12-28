@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fake_clock.h"
@@ -221,6 +222,22 @@ TEST_F(InputArrivalsTest, ALateAnswerIsStillGood) {
   EXPECT_EQ(Expected(), "[0,0,0,0,2,0]");
 }
 
+// The one before may have been given up, and its answer still come.
+TEST_F(InputArrivalsTest, OnlyTheLatestWaitSaysWhatThereIs) {
+  Start();
+  Send(1, TextInput{"a"});
+  ASSERT_TRUE(WhenThere("one"));
+  Send(2, TextInput{"b"});
+  ASSERT_TRUE(WhenThere("two"));
+  EXPECT_EQ(Expected(), "[0,0,0,0,2,0]");
+  std::swap(sent_.front(), sent_.back());
+  AnswerCounts({0, 0, 0, 0, 1, 0});
+  EXPECT_EQ(log_, Strings{"one"});
+  Send(3, TextInput{"c"});
+  ASSERT_TRUE(WhenThere("three"));
+  EXPECT_EQ(Expected(), "[0,0,0,0,3,0]");
+}
+
 TEST_F(InputArrivalsTest, ForgetsWhatWasForAnotherPage) {
   Start();
   Send(1, TextInput{"a"});
@@ -322,6 +339,23 @@ TEST_F(InputArrivalsTest, TellsWhatAClickHasHit) {
   EXPECT_EQ(hits->down->name, "<button>");
   EXPECT_FALSE(hits->up);
   EXPECT_EQ(hits->clicks.size(), 1u);
+  // Whatever a page may have made of it.
+  const std::vector<Json> strange = {
+      {{"down", 1}, {"up", Json::array()}, {"clicks", "all"}},
+      {{"clicks", {{"meant", true}}}},
+      {{"clicks", Json::array({nullptr, "x", Json::array()})}}};
+  for (const Json& value : strange) {
+    ask();
+    Answer({{"result", {{"value", value}}}});
+    ASSERT_TRUE(hits) << value;
+    EXPECT_TRUE(!hits->down && !hits->up && hits->clicks.empty()) << value;
+  }
+  ask();
+  Answer(
+      {{"result", {{"value", {{"down", {{"meant", "yes"}, {"name", 5}}}}}}}});
+  ASSERT_TRUE(hits && hits->down);
+  EXPECT_FALSE(hits->down->is_meant);
+  EXPECT_EQ(hits->down->name, "");
   ask();
   Refuse();  // The page is gone.
   EXPECT_FALSE(hits);

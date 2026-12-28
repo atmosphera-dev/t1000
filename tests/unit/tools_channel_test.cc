@@ -89,6 +89,7 @@ TEST_F(ToolsChannelTest, StandsStrangeMessages) {
   Listen("one");
   Call("A.a");
   Say({{"id", "x"}});
+  Say({{"id", 1.5}, {"result", {{"x", 1}}}});
   Say({{"method", 5}});
   Say(Json::object());
   Say({{"id", 1}, {"error", "strange"}});

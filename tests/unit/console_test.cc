@@ -18,28 +18,28 @@ class PageConsoleTest : public testing::Test {
  protected:
   PageConsoleTest() { console_.SetMainFrame("F"); }
 
+  void Hear(const std::string& method, const Json& parameters) {
+    console_.Hear({method, parameters, told_under_blindfold_, 1000});
+  }
   void Log(const std::string& text,
            const std::string& type = "log",
            double time = 1000) {
-    console_.Hear("Runtime.consoleAPICalled",
-                  {{"type", type},
-                   {"timestamp", time},
-                   {"args", {{{"type", "string"}, {"value", text}}}},
-                   {"stackTrace",
-                    {{"callFrames",
-                      {{{"url", "http://a/app.js"},
-                        {"lineNumber", 9},
-                        {"columnNumber", 4}}}}}}});
+    Hear("Runtime.consoleAPICalled",
+         {{"type", type},
+          {"timestamp", time},
+          {"args", {{{"type", "string"}, {"value", text}}}},
+          {"stackTrace",
+           {{"callFrames",
+             {{{"url", "http://a/app.js"},
+               {"lineNumber", 9},
+               {"columnNumber", 4}}}}}}});
   }
   void MakeContext(const std::string& frame = "F", bool is_default = true) {
-    console_.Hear(
-        "Runtime.executionContextCreated",
-        {{"context",
-          {{"auxData", {{"frameId", frame}, {"isDefault", is_default}}}}}});
+    Hear("Runtime.executionContextCreated",
+         {{"context",
+           {{"auxData", {{"frameId", frame}, {"isDefault", is_default}}}}}});
   }
-  void Navigate() {
-    console_.Hear("Page.frameNavigated", {{"frame", {{"id", "F"}}}});
-  }
+  void Navigate() { Hear("Page.frameNavigated", {{"frame", {{"id", "F"}}}}); }
 
   // As "2 text x3".
   Strings Read(const ConsoleQuery& query = {}) const {
@@ -52,6 +52,7 @@ class PageConsoleTest : public testing::Test {
     return texts;
   }
 
+  bool told_under_blindfold_ = false;
   PageConsole console_{[](double time) { return time == kPrivateTime; }};
 };
 
@@ -68,24 +69,32 @@ TEST_F(PageConsoleTest, KeepsWhatThePageSays) {
   EXPECT_EQ(answer.last, 2u);
 }
 
+// The clock of a page may be wrong.
+TEST_F(PageConsoleTest, WhatIsToldUnderABlindfoldIsPrivateAtAnyTime) {
+  told_under_blindfold_ = true;
+  Log("secret");
+  told_under_blindfold_ = false;
+  Log("public");
+  EXPECT_EQ(Read(), Strings{"1 public"});
+}
+
 TEST_F(PageConsoleTest, ReadsErrorsAndTheBrowsersOwnMessages) {
-  console_.Hear(
-      "Runtime.exceptionThrown",
-      {{"timestamp", 1000},
-       {"exceptionDetails",
-        {{"text", "Uncaught (in promise)"},
-         {"url", "http://a/"},
-         {"lineNumber", 1},
-         {"columnNumber", 2},
-         {"exception",
-          {{"type", "object"},
-           {"subtype", "error"},
-           {"description", "TypeError: no\n    at http://a/:2:3"}}}}}});
-  console_.Hear("Log.entryAdded", {{"entry",
-                                    {{"level", "error"},
-                                     {"text", "Failed to load resource"},
-                                     {"url", "http://a/x.png"},
-                                     {"timestamp", 1000}}}});
+  Hear("Runtime.exceptionThrown",
+       {{"timestamp", 1000},
+        {"exceptionDetails",
+         {{"text", "Uncaught (in promise)"},
+          {"url", "http://a/"},
+          {"lineNumber", 1},
+          {"columnNumber", 2},
+          {"exception",
+           {{"type", "object"},
+            {"subtype", "error"},
+            {"description", "TypeError: no\n    at http://a/:2:3"}}}}}});
+  Hear("Log.entryAdded", {{"entry",
+                           {{"level", "error"},
+                            {"text", "Failed to load resource"},
+                            {"url", "http://a/x.png"},
+                            {"timestamp", 1000}}}});
   const ConsoleAnswer answer = console_.Read({ConsoleLevel::kError});
   ASSERT_EQ(answer.messages.size(), 2u);
   EXPECT_EQ(answer.messages[0].text, "Uncaught (in promise) TypeError: no");
@@ -181,7 +190,7 @@ TEST_F(PageConsoleTest, StandsStrangeEvents) {
        {"Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded",
         "Runtime.executionContextCreated", "Page.frameNavigated",
         "Other.thing"}) {
-    console_.Hear(method, Json::object());
+    Hear(method, Json::object());
   }
   EXPECT_LE(Read().size(), 3u);
 }

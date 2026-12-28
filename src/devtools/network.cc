@@ -6,29 +6,10 @@
 #include <cctype>
 #include <utility>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
-
-std::string TextOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_string() ? found->get<std::string>()
-                                                     : "";
-}
-
-double NumberOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_number() ? found->get<double>() : 0;
-}
-
-bool FlagOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_boolean() && found->get<bool>();
-}
-
-Json ObjectOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_object() ? *found : Json::object();
-}
 
 std::string LowerCase(std::string text) {
   for (char& character : text) {
@@ -103,28 +84,30 @@ const std::vector<std::string>& RequestKinds() {
 NetworkLog::NetworkLog(Surroundings surroundings)
     : surroundings_(std::move(surroundings)) {}
 
-void NetworkLog::Hear(const std::string& method, const Json& parameters) {
+void NetworkLog::Hear(const ToolsEvent& event) {
+  const std::string& method = event.method;
+  const Json& parameters = event.parameters;
   if (method == "Page.frameNavigated") {
     return PageLoaded(parameters);
   }
   if (method == "Network.requestWillBeSent" ||
       method == "Network.webSocketCreated") {
-    return Begin(parameters);
+    return Begin(event);
   }
   const bool is_sent = method == "Network.requestWillBeSentExtraInfo";
   if (is_sent || method == "Network.responseReceivedExtraInfo") {
-    return HearExtra(parameters, is_sent);
+    return HearExtra(event, is_sent);
   }
   Entry* const entry = Latest(parameters);
   if (!entry) {
     return;
   }
-  entry->is_private = entry->is_private || surroundings_.tells_private();
+  entry->is_private = entry->is_private || IsPrivate(event);
   if (method == "Network.responseReceived" ||
       method == "Network.webSocketHandshakeResponseReceived") {
     HearResponse(*entry, ObjectOf(parameters, "response"));
   } else if (method == "Network.webSocketWillSendHandshakeRequest") {
-    TakeStart(*entry, parameters);
+    TakeStart(*entry, event);
     entry->sent =
         ReadHeaders(ObjectOf(ObjectOf(parameters, "request"), "headers"));
     Spread(chains_[entry->request.tools_id]);
@@ -134,7 +117,7 @@ void NetworkLog::Hear(const std::string& method, const Json& parameters) {
              method == "Network.loadingFailed" ||
              method == "Network.webSocketClosed" ||
              method == "Network.webSocketFrameError") {
-    Complete(*entry, parameters);
+    Complete(*entry, event);
   }
 }
 
@@ -190,7 +173,8 @@ NetworkLog::Entry* NetworkLog::FindEntry(uint64_t order) {
   return entry == entries_.end() ? nullptr : &entry->second;
 }
 
-void NetworkLog::HearExtra(const Json& parameters, bool is_sent) {
+void NetworkLog::HearExtra(const ToolsEvent& event, bool is_sent) {
+  const Json& parameters = event.parameters;
   const std::string id = TextOf(parameters, "requestId");
   // Some never get a request.
   if (!chains_.contains(id) && chains_.size() >= 2 * kMostRequests) {
@@ -198,10 +182,10 @@ void NetworkLog::HearExtra(const Json& parameters, bool is_sent) {
   }
   Chain& chain = chains_[id];
   Chain::Extra extra{ReadHeaders(ObjectOf(parameters, "headers")),
-                     static_cast<int>(NumberOf(parameters, "statusCode"))};
+                     IntOf(parameters, "statusCode")};
   (is_sent ? chain.sent : chain.received).push_back(std::move(extra));
   if (Entry* const latest = Latest(parameters)) {
-    latest->is_private = latest->is_private || surroundings_.tells_private();
+    latest->is_private = latest->is_private || IsPrivate(event);
   }
   Spread(chain);
 }
@@ -226,6 +210,11 @@ void NetworkLog::Spread(const Chain& chain) {
   }
 }
 
+bool NetworkLog::IsPrivate(const ToolsEvent& event) const {
+  return event.is_private ||
+         surroundings_.had_blindfold(event.told_ms, event.told_ms);
+}
+
 // Also one that began before a blindfold and has not ended before it.
 bool NetworkLog::IsPrivate(const Entry& entry) const {
   return entry.is_private ||
@@ -245,19 +234,20 @@ NetworkRequest NetworkLog::Show(const Entry& entry, bool has_private) const {
   return request;
 }
 
-void NetworkLog::Begin(const Json& parameters) {
+void NetworkLog::Begin(const ToolsEvent& event) {
+  const Json& parameters = event.parameters;
   const std::string id = TextOf(parameters, "requestId");
   // Each redirect goes on with the same ID.
   if (Entry* const before = Latest(parameters);
       before && parameters.contains("redirectResponse")) {
     HearResponse(*before, ObjectOf(parameters, "redirectResponse"));
-    Complete(*before, parameters);
+    Complete(*before, event);
     before->request.is_redirect = true;
     chains_[id].hops.back().has_no_extra =
         parameters.contains("redirectHasExtraInfo") &&
         !FlagOf(parameters, "redirectHasExtraInfo");
   }
-  const Json sent = ObjectOf(parameters, "request");
+  const Json& sent = ObjectOf(parameters, "request");
   Entry entry;
   NetworkRequest& request = entry.request;
   request.tools_id = id;
@@ -270,10 +260,9 @@ void NetworkLog::Begin(const Json& parameters) {
   request.kind =
       sent.empty() ? "websocket" : KindOf(TextOf(parameters, "type"));
   entry.sent = ReadHeaders(ObjectOf(sent, "headers"));
-  TakeStart(entry, parameters);
-  entry.is_private =
-      surroundings_.tells_private() ||
-      surroundings_.had_blindfold(entry.began_ms, entry.began_ms);
+  TakeStart(entry, event);
+  entry.is_private = IsPrivate(event) || surroundings_.had_blindfold(
+                                             entry.began_ms, entry.began_ms);
   entry.order = ++last_;
   if (entry.is_private) {
     request.handle = "p" + std::to_string(++last_private_);
@@ -290,11 +279,12 @@ void NetworkLog::Begin(const Json& parameters) {
   }
 }
 
-void NetworkLog::TakeStart(Entry& entry, const Json& parameters) const {
+void NetworkLog::TakeStart(Entry& entry, const ToolsEvent& event) {
+  const Json& parameters = event.parameters;
   entry.began = NumberOf(parameters, "timestamp");
   entry.began_ms = NumberOf(parameters, "wallTime") * 1000;
   if (entry.began_ms <= 0) {
-    entry.began_ms = surroundings_.now_ms();
+    entry.began_ms = event.told_ms;
   }
 }
 
@@ -311,26 +301,26 @@ void NetworkLog::DropOldest() {
 
 void NetworkLog::HearResponse(Entry& entry, const Json& response) {
   NetworkRequest& request = entry.request;
-  entry.status = static_cast<int>(NumberOf(response, "status"));
+  entry.status = IntOf(response, "status");
   request.type = TextOf(response, "mimeType");
   request.from_cache = request.from_cache || FlagOf(response, "fromDiskCache");
   entry.received = ReadHeaders(ObjectOf(response, "headers"));
   Spread(chains_[request.tools_id]);
 }
 
-void NetworkLog::Complete(Entry& entry, const Json& parameters) {
+void NetworkLog::Complete(Entry& entry, const ToolsEvent& event) {
+  const Json& parameters = event.parameters;
   NetworkRequest& request = entry.request;
   if (!request.is_pending) {
     return;
   }
   request.is_pending = false;
-  entry.ended_ms = surroundings_.now_ms();
+  entry.ended_ms = event.told_ms;
   const double ended = NumberOf(parameters, "timestamp");
   if (ended > 0 && entry.began > 0) {
     request.milliseconds = std::max(0.0, (ended - entry.began) * 1000);
   }
-  request.bytes = static_cast<uint64_t>(
-      std::max(0.0, NumberOf(parameters, "encodedDataLength")));
+  request.bytes = CountOf(parameters, "encodedDataLength");
   const std::string blocked = TextOf(parameters, "blockedReason");
   request.error = !blocked.empty() ? "blocked: " + blocked
                   : FlagOf(parameters, "canceled")
@@ -341,7 +331,7 @@ void NetworkLog::Complete(Entry& entry, const Json& parameters) {
 
 // The request for a document has the ID of its loader.
 void NetworkLog::PageLoaded(const Json& parameters) {
-  const Json frame = ObjectOf(parameters, "frame");
+  const Json& frame = ObjectOf(parameters, "frame");
   if (frame.contains("parentId")) {
     return;
   }
