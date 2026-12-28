@@ -535,6 +535,30 @@ TEST_F(InputTest, TheWheelTurnsRightAfterEveryPage) {
   }
 }
 
+// The first click opens something over the element, so the second one hits
+// that.
+TEST_F(InputTest, TellsOfBothHalvesOfADoubleClickButOfNoLaterOne) {
+  Show(LoggingPage(R"html(<style>
+#cover{position:fixed;inset:0;background:#ccc}</style>
+<button onclick="cover.hidden=false">Save</button>
+<div id=cover hidden>Saved</div>)html"));
+  const std::string agent = InputCaller({"one", CallerKind::kAgent});
+  Pending<InputResult> acted;
+  manager_->ActOnElement(
+      tab_, agent,
+      {RefOf("button \"Save\""), ElementAction::kDoubleClick, "", {}},
+      acted.Function());
+  // This one waits behind it, and belongs to somebody else.
+  Pending<InputResult> later = StartSending(ClickAt{{10, 10}});
+  const InputResult result = acted.Get();
+  ASSERT_TRUE(result.hits);
+  ASSERT_EQ(result.hits->clicks.size(), 2u);
+  EXPECT_TRUE(result.hits->clicks[0].is_meant);
+  EXPECT_FALSE(result.hits->clicks[1].is_meant);
+  EXPECT_NE(result.hits->clicks[1].name.find("cover"), std::string::npos);
+  ExpectOk(later.Get());
+}
+
 // Alloy's own action for this stops at the edge, which is under the bar.
 TEST_F(InputTest, PointsAtAnElementThatABarWouldCover) {
   Show(LoggingPage(R"html(<style>

@@ -141,8 +141,8 @@ body {
   color: var(--value);
 }
 
-/* A dialog of the page. The page behind it stands still. */
-#dialog {
+/* What has to be answered before the page goes on. */
+.overlay {
   position: absolute;
   inset: 0;
   padding: 20px;
@@ -151,7 +151,7 @@ body {
   background: color-mix(in srgb, var(--back) 60%, transparent);
 }
 
-#dialog > div {
+.overlay > div {
   width: min(100%, 440px);
   max-height: 100%;
   padding: 18px;
@@ -163,25 +163,25 @@ body {
   border-radius: 8px;
 }
 
-#dialog h2 {
+.overlay h2 {
   font-size: 12px;
   font-weight: 400;
   color: var(--value);
   overflow-wrap: anywhere;
 }
 
-#dialog .text {
+.overlay .text {
   min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-#dialog .text:empty {
+.overlay p:empty {
   display: none;
 }
 
-#dialog input {
+.overlay input {
   width: 100%;
   padding: 7px 9px;
   font: inherit;
@@ -191,20 +191,31 @@ body {
   border-radius: 6px;
 }
 
-#dialog .buttons {
+.overlay label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.overlay .warning,
+.overlay .wrong {
+  color: var(--ask);
+}
+
+.overlay .buttons {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
 }
 
-#dialog .no {
+.overlay .no {
   color: var(--text);
   background: var(--back);
   outline: 1px solid var(--line);
   outline-offset: -1px;
 }
 
-#dialog .no:focus-visible {
+.overlay .no:focus-visible {
   outline: 2px solid var(--you);
   outline-offset: 2px;
 }
@@ -219,7 +230,7 @@ body {
   visibility: hidden;
 }
 
-.frame:focus-within + .hint {
+.frame:has(> textarea:focus) + .hint {
   visibility: visible;
 }
 

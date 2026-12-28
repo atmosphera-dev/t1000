@@ -13,6 +13,10 @@
 
 #include "certificates/session_certificates.h"
 #include "devtools/console.h"
+#include "devtools/element_reader.h"
+#include "devtools/emulation.h"
+#include "devtools/login.h"
+#include "devtools/measures.h"
 #include "devtools/network.h"
 #include "devtools/script.h"
 #include "engine/engine.h"
@@ -140,6 +144,14 @@ enum class NavigationOutcome {
 // Ways to load a page that the tab has or had.
 enum class PageMove { kBack, kForward, kReload, kReloadWithoutCache };
 
+// A user name and a password that a server wants by HTTP before it shows the
+// page of a tab. It is over as soon as the tab goes elsewhere.
+struct WantedLogin {
+  std::string login;  // Its handle.
+  LoginChallenge challenge;
+  uint64_t load = 0;  // The one that T1000 has learned this from.
+};
+
 struct NavigationResult {
   NavigationOutcome outcome = NavigationOutcome::kUnknownTab;
   std::optional<PageMove> move;  // What was asked for. Nothing: a URL.
@@ -151,6 +163,8 @@ struct NavigationResult {
   uint64_t load = 0;
   // What was refused, if that is why there is a network error and it is known.
   std::optional<RefusedCertificate> certificate{};
+  // If that is why, and it is known who wants it.
+  std::optional<WantedLogin> login{};
 };
 
 // Reading a page.
@@ -238,6 +252,17 @@ struct StopResult {
 
 // Listing sessions.
 
+// What a tab pretends, and who wants it to, see InputCaller().
+struct TabEmulation {
+  Emulation what;
+  std::string by;
+};
+
+struct EmulateResult {
+  std::optional<PageError> page_error;
+  EmulationProblem problem = EmulationProblem::kNone;
+};
+
 struct TabInfo {
   std::string tab;
   LifeState state = LifeState::kStarting;
@@ -267,6 +292,9 @@ struct TabInfo {
   // What this page did not get from other sites.
   std::vector<RefusedCertificate> refused_certificates{};
   std::optional<OpenDialog> dialog{};
+  std::optional<TabEmulation> emulation{};
+  std::optional<WantedLogin> login{};
+  bool login_is_private = false;  // It is from under a blindfold.
 };
 
 struct SessionInfo {
@@ -324,6 +352,50 @@ struct ToolsFollower {
 };
 using ToolsFollowerId = uint64_t;
 
+// Looking at an element.
+
+struct ReadElementOptions {
+  std::string ref;
+  std::vector<std::string> styles;  // See DetailsQuery.
+  size_t most_characters = 5000;
+};
+
+struct ReadElementResult {
+  enum class Error {
+    kPrivatePage,  // As for a script.
+    kNoAnswer,     // The page is too busy.
+  };
+  std::optional<PageError> page_error;
+  std::optional<Error> error;
+  ElementDetails element;  // Without an error.
+};
+
+// Measuring how a page loads.
+
+struct MeasurePageResult {
+  std::optional<PageError> page_error;
+  std::optional<ReadElementResult::Error> error;
+  PageMeasures measures;  // Without an error.
+};
+
+struct AnswerLoginResult {
+  enum class Error {
+    kNoLogin,      // The tab does not wait for one.
+    kIsBusy,       // Somebody is logging in there just now.
+    kChanged,      // It waits for another one, see |wanted|. That got nothing.
+    kWrong,        // The server does not take it. It can be tried again.
+    kInterrupted,  // The page has not loaded, so nobody knows. See |was_sent|.
+    kRefused,      // By the browser.
+  };
+  std::optional<Error> error;
+  std::optional<WantedLogin> wanted;  // What the tab waits for now.
+  std::string origin;                 // Of the login that was answered.
+  bool was_sent = false;
+  bool was_accepted = false;
+  // Of loading the page again. Without an error, or if the tab is not open.
+  NavigationResult navigation;
+};
+
 // What a page says in its console.
 
 struct ReadConsoleResult {
@@ -349,6 +421,7 @@ struct ReadRequestResult {
     kUnknown,
     kNotComplete,  // The answer is still on its way.
     kNoBody,       // It has none, or the browser has not kept it.
+    kNoAnswer,     // The browser did not say in time.
   };
   std::optional<PageError> error;
   std::optional<Problem> problem;

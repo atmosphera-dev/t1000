@@ -31,7 +31,8 @@ std::string TextOf(const Json& object, const char* key) {
 // Its result has the title of the page it led to.
 bool IsNavigation(const std::string& command) {
   return command == "tab.goto" || command == "tab.back" ||
-         command == "tab.forward" || command == "tab.reload";
+         command == "tab.forward" || command == "tab.reload" ||
+         command == "login.answer";
 }
 
 }  // namespace

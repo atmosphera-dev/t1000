@@ -68,7 +68,9 @@ add_executable(t1000_core_tests
   unit/dialog_commands_test.cc
   unit/open_dialog_test.cc
   unit/downloads_test.cc
+  unit/element_reader_test.cc
   unit/element_test.cc
+  unit/emulation_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
@@ -85,6 +87,8 @@ add_executable(t1000_core_tests
   unit/late_news_test.cc
   unit/list_command_test.cc
   unit/listening_test.cc
+  unit/login_test.cc
+  unit/measures_test.cc
   unit/nasty_messages_test.cc
   unit/network_test.cc
   unit/page_loads_test.cc
@@ -126,6 +130,7 @@ add_executable(t1000_core_tests
   unit/sharing_test.cc
   unit/shown_pictures_test.cc
   unit/stop_signals_test.cc
+  unit/styles_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/tab_pictures_test.cc
@@ -360,10 +365,14 @@ endif()
 add_executable(t1000_session_tests
   integration/engine_history_test.cc
   integration/console_test.cc
+  integration/element_test.cc
+  integration/emulation_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
   integration/input_test.cc
+  integration/login_test.cc
+  integration/measures_test.cc
   integration/navigation_test.cc
   integration/network_test.cc
   integration/page_requests_test.cc

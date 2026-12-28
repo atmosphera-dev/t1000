@@ -50,6 +50,10 @@ std::string NewPopupHandle() {
   return FormatHandle("p-", RandomBytes());
 }
 
+std::string NewLoginHandle() {
+  return FormatHandle("l-", RandomBytes());
+}
+
 std::string NewDialogHandle() {
   return FormatHandle("d-", RandomBytes());
 }

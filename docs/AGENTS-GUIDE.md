@@ -85,8 +85,10 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 |---|---|
 | `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
 | `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
+| `tab_emulate` | Lets a tab pretend a dark theme, a slow network, another language and more |
 | `tab_goto` | Goes to a URL |
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
+| `login_answer` | A user name and a password for a server that wants them |
 | `certificate_accept` | Opens a site whose certificate the browser does not trust. See below |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
@@ -95,6 +97,8 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_click`, `page_move`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
+| `page_measure` | Load times, jumping layout, busy scripts and memory of a page |
+| `element_read` | HTML, place and styles of an element, with the rules that set them |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
 | `network_list`, `network_read` | What the page has loaded, with status, headers and content |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
@@ -149,6 +153,24 @@ If a blindfold begins before a script has ended, the call ends at once and nothi
 the result is told. But the script itself cannot be stopped: one that waits for
 something goes on, and can still change the page.
 
+`element_read` tells why an element looks as it does: which rule sets its color or its
+margin, and in which line of which file.
+
+`page_measure` tells how fast a page was there and what it costs. Browsers call a page
+good if its `largest_paint` comes within 2500 ms and its layout shifts have a `score` of
+at most 0.1. `scripts` has only what ran while the page was busy for more than 50 ms.
+Times differ from load to load, so measure a change several times. For a phone in a bad
+place, take `tab_resize` and `tab_emulate` before it.
+
+`tab_emulate` lets a tab pretend something about its user: dark or light theme, no
+animations, a touch screen, a slow network or none, another language. With the language
+dates and numbers keep their form, and another time zone is not possible yet.
+`session_list` shows it as `emulates`, with the name of who wanted it. **It stays until
+somebody ends it with a call that names only the tab, or the session ends**: T1000 does
+not notice when an MCP client leaves. If `session_list` still shows it after that, the
+browser has not ended it; then close the tab. Load the page again after
+it, because many pages look only once. Frames from another site do not notice it.
+
 `console_read` lists the messages and errors of the page, also those from before the
 first call. A page that writes thousands of messages gets slower from then on. After
 you have changed the page, `tab_reload` and read again. With `after` you get only what
@@ -168,12 +190,12 @@ T1000 does not know of a login that an application sends in a header of its own,
 An object that a page has logged before a blindfold is only called `object` if the
 console is read for the first time after it.
 
-None of these tools reaches into frames from another site. Scripts do not reach into a
-page that was open while a blindfold was on: load it again first, with `tab_reload`. If
-another tab has opened that page, or it has opened others, load all of them again. A
-script that was left in a page **before** the blindfold goes on
-running and can see what a person types there. So before you ask a person for something
-private, open the page in a new tab in which no scripts were run.
+None of these tools reaches into frames from another site. `page_run`, `page_measure` and
+`element_read` do not reach into a page that was open while a blindfold was on: load it
+again first, with `tab_reload`. If another tab has opened that page, or it has opened
+others, load all of them again. A script that was left in a page **before** the
+blindfold goes on running and can see what a person types there. So before you ask a
+person for something private, open the page in a new tab in which no scripts were run.
 
 ### Test as a person would
 
@@ -192,6 +214,18 @@ done. A test of what people meet needs more:
 
 `page_move` only moves the mouse. With a `path` it goes around what a straight line would touch,
 like the edge of a menu.
+
+## Pages that want a login first
+
+Some servers want a user name and a password before they show anything, without a form.
+`tab_goto` then ends with `login-needed`, which says who wants them: `origin`, the server,
+and `realm`, what it calls the place. `login_answer` gives them to that server and loads
+the page again; it needs the `login` from the error. With `unencrypted`, others in the
+network can read the password on its way, so use such a server only if that does not
+matter. If a link led there, the event `login.needed` says the same. If the tab has gone
+elsewhere since, nothing is sent. If the login belongs to a person, ask with `help_ask`:
+the viewer has a box for it, and what they enter is not told to agents, neither in events
+nor in the headers that `network_read` shows.
 
 ## Dialogs of a page
 

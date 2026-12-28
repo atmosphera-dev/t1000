@@ -9,9 +9,13 @@ const EVENTS = [
   "tab.",
   "page.",
   "dialog.",
+  "login.",
   "help.",
   "blindfold.",
 ];
+
+// The answer was for something that is not there any more.
+const IS_BEHIND = ["no-dialog", "other-dialog", "no-login", "login-changed"];
 
 function newTab(tab) {
   return {
@@ -30,6 +34,9 @@ function newTab(tab) {
     // What the page asks: |dialog| (its handle), |kind|, |text|, |origin| and
     // |suggestion|. The page stands still until somebody answers.
     dialog: null,
+    // What the server of the page wants before it shows that: |login| (its handle),
+    // |origin|, |realm|, and whether the way there is |unencrypted|.
+    login: null,
   };
 }
 
@@ -82,6 +89,7 @@ export function readSessions({ sessions }, caller) {
       loadError: tab.load_error ?? null,
       acceptedBy: readAcceptance(tab),
       dialog: tab.dialog ? readDialog(tab.dialog) : null,
+      login: tab.login ? readLogin(tab.login) : null,
     })),
   }));
 }
@@ -90,9 +98,18 @@ function readDialog({ dialog, kind, text, origin, suggestion = "" }) {
   return { dialog, kind, text, origin, suggestion };
 }
 
+function readLogin({ login, origin, realm, unencrypted = false }) {
+  return { login, origin, realm, unencrypted };
+}
+
 // It may be about a dialog before the one that is open now.
 function withoutDialog({ dialog }, tab) {
   return tab.dialog?.dialog === dialog ? { dialog: null } : {};
+}
+
+// The same.
+function withoutLogin({ login }, tab) {
+  return tab.login?.login === login ? { login: null } : {};
 }
 
 function readAcceptance({ certificate, certificate_by: by }) {
@@ -127,6 +144,8 @@ const TAB_CHANGES = {
   "dialog.opened": (data) => ({ dialog: readDialog(data) }),
   "dialog.answered": withoutDialog,
   "dialog.ended": withoutDialog,
+  "login.needed": (data) => ({ login: readLogin(data) }),
+  "login.ended": withoutLogin,
 };
 
 const SESSION_CHANGES = {
@@ -198,8 +217,9 @@ export function applyEvent(sessions, name, data, caller) {
 //   isBehind    events were lost, and T1000 has not told yet what there is now
 //   sessions    a list of |session|, |name|, |blindfold|, |help| and |tabs|, see
 //               newSession(), newHelp() and newTab()
-//   pending     the actions that T1000 has not answered yet, as {method, session}
-//   failure     why the last action failed: {method, session, code, message}, or
+//   pending     the actions that T1000 has not answered yet, as {method, session},
+//               and |tab| if it is about one
+//   failure     why the last action failed: the same, with |code| and |message|, or
 //               null
 //
 // The actions promise whether they worked. What they change comes as a new state.
@@ -277,6 +297,12 @@ export class Sessions {
     return this.#send("dialog.answer", session, parameters);
   }
 
+  // |tab| waits for it. Nothing of this gets into the state.
+  answerLogin(session, tab, { login }, user, password) {
+    const parameters = { tab, login, user, password };
+    return this.#send("login.answer", session, parameters);
+  }
+
   #change(difference) {
     this.#state = { ...this.#state, ...difference };
     this.#onChange(this.#state);
@@ -351,7 +377,8 @@ export class Sessions {
 
   // |session| is the one that it is about.
   async #send(method, session, parameters, mayGoOn = null) {
-    const action = { method, session };
+    const { tab } = parameters;
+    const action = { method, session, ...(tab && { tab }) };
     this.#change({ pending: [...this.#state.pending, action], failure: null });
     let failure = null;
     let isDone = false;
@@ -368,7 +395,7 @@ export class Sessions {
     } catch ({ code, message }) {
       failure = { ...action, code, message };
     }
-    if (["no-dialog", "other-dialog"].includes(failure?.code)) {
+    if (IS_BEHIND.includes(failure?.code)) {
       this.#list(); // The end of the one that is shown got lost.
     }
     this.#change({

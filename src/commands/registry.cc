@@ -167,7 +167,8 @@ class CommandRegistry::State final
     if (command) {
       event.data["page_use"] = NameOf(command->page_use);
     }
-    Tell(event, guard.MayBeTold(), "parameters", call.parameters);
+    Tell(event, guard.MayBeTold(), "parameters",
+         WithoutSecrets(call.parameters, command.get()));
     if (refusing_) {
       return Finish(call.id, ShuttingDown());
     }
@@ -277,6 +278,18 @@ class CommandRegistry::State final
     hidden.data["hidden"] = true;
     hidden.readers = EventReaders::kOthers;
     events_->Emit(hidden);
+  }
+
+  static Json WithoutSecrets(Json parameters,
+                             const CommandDefinition* command) {
+    if (command && parameters.is_object()) {
+      for (const std::string& name : command->secrets) {
+        if (parameters.contains(name)) {
+          parameters[name] = "...";
+        }
+      }
+    }
+    return parameters;
   }
 
   std::shared_ptr<const CommandDefinition> Find(const std::string& name) {

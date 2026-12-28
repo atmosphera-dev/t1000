@@ -4,12 +4,19 @@
 #define T1000_COMMANDS_ACTING_H_
 
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "commands/command.h"
 #include "commands/session_services.h"
 
 namespace t1000 {
+
+// The answer if the caller may not act there any more. Otherwise it counts as
+// acting. For what waits once more after Act(), right before it happens.
+std::optional<CommandResult> CheckActing(const SessionServices& services,
+                                         const CommandCall& call,
+                                         SessionActions& actions);
 
 // Calls |act| in the task in which the action of |call| takes effect, unless
 // its caller may not act there any more: then |reply| gets the reason.

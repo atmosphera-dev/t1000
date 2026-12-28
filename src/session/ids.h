@@ -16,11 +16,12 @@ using HandleBytes = std::array<uint8_t, 16>;
 // |prefix| and the bytes in hexadecimal.
 std::string FormatHandle(std::string_view prefix, const HandleBytes& bytes);
 
-// Handles from the kernel's random numbers. The prefix ("s-", "t-", "p-"
+// Handles from the kernel's random numbers. The prefix ("s-", "t-", "p-", "l-"
 // or "d-") tells a reader what a handle is for.
 std::string NewSessionHandle();
 std::string NewTabHandle();
 std::string NewPopupHandle();
+std::string NewLoginHandle();
 std::string NewDialogHandle();
 
 // For SessionOptions. Short enough to write down, and never 0.

@@ -3,6 +3,8 @@
 //
 // Shows a dialog of the page over its picture, and has the buttons to answer it.
 
+import { Overlay } from "./overlay.js";
+
 const ANSWERS = {
   alert: { yes: "OK", no: null },
   confirm: { yes: "OK", no: "Cancel" },
@@ -26,108 +28,75 @@ export function describeDialog({ kind, text, origin }) {
 }
 
 // What to send with an answer: the text of a prompt, or null. A person who cancels
-// does not say anything with what they have typed.
-export function textOfAnswer({ kind }, accept, typed) {
-  return accept && kind === "prompt" ? typed : null;
-}
-
-// Whether a key is a part of a text or presses something, and not a way to get around
-// or a command to the browser.
-export function isTyping({ key, ctrlKey, altKey, metaKey }) {
-  return key.length === 1 && !ctrlKey && !altKey && !metaKey;
+// does not say anything with what they have typed. If they left what was |offered|,
+// T1000 has all of that, and the viewer only the start of a long one.
+export function textOfAnswer({ kind }, accept, typed, offered) {
+  return accept && kind === "prompt" && typed !== offered ? typed : null;
 }
 
 export class DialogView {
-  #element;
+  #overlay;
   #part;
   #onAnswer;
-  #onMiss;
-  #onDone;
   #dialog = null;
-  #isFromPage = false; // Whether the person was typing there when it opened.
+  #offered = ""; // What the field had at first.
 
   // |onAnswer(dialog, accept, text)| hears what the person says; see textOfAnswer().
-  // |onMiss()| hears that they go on typing for the page, which does not get it.
-  // |onDone()| hears that the dialog is gone and had the keyboard.
+  // For the others see Overlay.
   constructor(element, { onAnswer, onMiss, onDone }) {
-    this.#element = element;
     this.#onAnswer = onAnswer;
-    this.#onMiss = onMiss;
-    this.#onDone = onDone;
     this.#part = {
-      box: element.querySelector("[role=alertdialog]"),
       title: element.querySelector("h2"),
       text: element.querySelector(".text"),
       field: element.querySelector("input"),
       no: element.querySelector(".no"),
       yes: element.querySelector(".yes"),
     };
-    const { box, no, yes, field } = this.#part;
-    box.addEventListener("keydown", (event) => {
-      if (this.#isFromPage && event.target === box && isTyping(event)) {
-        this.#onMiss();
-      }
-    });
-    this.#onClick(yes, () => this.#answer(true));
-    this.#onClick(no, () => this.#answer(false));
-    field.addEventListener("keydown", (event) => {
-      // Not the one that ends the work of an input method.
-      if (event.key === "Enter" && !event.isComposing) {
-        this.#answer(true);
-      }
-    });
+    const { no, yes, field } = this.#part;
+    const box = element.querySelector("[role=alertdialog]");
+    this.#overlay = new Overlay(element, box, { onMiss, onDone });
+    this.#overlay.onClick(yes, () => this.#answer(true));
+    this.#overlay.onClick(no, () => this.#answer(false));
+    this.#overlay.onEnter(field, () => this.#answer(true));
   }
 
   // |dialog| is one of the state, or null. |isAnswering|: the person has answered,
   // and T1000 has not said yet that it is over. |isFromPage|: the page had the
   // keyboard until now.
   render(dialog, { isAnswering, isFromPage }) {
-    const part = this.#part;
-    const hadKeyboard = this.#element.contains(document.activeElement);
-    this.#element.hidden = dialog === null;
-    for (const button of [part.yes, part.no]) {
+    for (const button of [this.#part.yes, this.#part.no]) {
       button.setAttribute("aria-disabled", isAnswering);
     }
-    if (dialog?.dialog === this.#dialog?.dialog) {
-      return; // Or what the person has typed would be lost.
-    }
     this.#dialog = dialog;
-    if (dialog === null) {
-      if (hadKeyboard) {
-        this.#onDone();
-      }
-      return;
-    }
+    this.#overlay.show(dialog?.dialog ?? null, {
+      isFromPage,
+      fill: () => this.#fill(dialog),
+    });
+  }
+
+  #fill(dialog) {
+    const part = this.#part;
     const { title, text, hasField, yes, no } = describeDialog(dialog);
     part.title.textContent = title;
     part.text.textContent = text; // Never markup.
     part.field.hidden = !hasField;
     part.field.value = dialog.suggestion;
+    this.#offered = part.field.value; // Without line breaks.
     part.yes.textContent = yes;
     part.no.textContent = no ?? "";
     part.no.hidden = no === null;
-    if (hadKeyboard || isFromPage || document.activeElement === document.body) {
-      // Not a button or the field: whoever is typing for the page would press the
-      // one, or write a password into the other.
-      part.box.focus();
-      this.#isFromPage = isFromPage;
-    }
   }
 
   #answer(accept) {
     const { yes, field } = this.#part;
     if (yes.getAttribute("aria-disabled") !== "true") {
-      const text = textOfAnswer(this.#dialog, accept, field.value);
+      const text = textOfAnswer(
+        this.#dialog,
+        accept,
+        field.value,
+        this.#offered,
+      );
       this.#onAnswer(this.#dialog, accept, text);
     }
-  }
-
-  #onClick(button, act) {
-    button.addEventListener("click", (event) => {
-      // The second half of a double-click in the page is no answer.
-      if (event.detail <= 1) {
-        act();
-      }
-    });
   }
 }

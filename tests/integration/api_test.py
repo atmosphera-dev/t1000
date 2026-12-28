@@ -36,14 +36,20 @@ def can_be_root():
 
 
 def sockets_of(pid):
-    """What /proc calls the sockets this process has open."""
-    links = set()
-    for link in Path(f"/proc/{pid}/fd").iterdir():
+    """The sockets that this process has open, or None if it has gone."""
+    try:
+        links = list(Path(f"/proc/{pid}/fd").iterdir())
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    sockets = set()
+    for link in links:
         try:
-            links.add(os.readlink(link))
-        except FileNotFoundError:
-            pass
-    return {link for link in links if link.startswith("socket:")}
+            target = os.readlink(link)
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # It has been closed meanwhile.
+        if target.startswith("socket:"):
+            sockets.add(target)
+    return sockets
 
 
 class ApiTestCase(serve_test.ServiceTestCase):
@@ -315,6 +321,12 @@ class ApiTest(ApiTestCase):
             self.assertGreaterEqual(int(following[2:]), before, f"{told} was over already")
         self.assert_stops(service)
 
+    def test_a_process_that_has_gone_has_no_sockets(self):
+        process = subprocess.Popen(["true"])
+        process.wait(HANG_SECONDS)
+        self.assertIsNone(sockets_of(process.pid))
+        self.assertIsNotNone(sockets_of(os.getpid()))
+
     def test_guests_do_not_get_the_connections(self):
         service = self.serve_api()
         client = self.connect()
@@ -327,8 +339,11 @@ class ApiTest(ApiTestCase):
                      if line.endswith(str(self.api_socket()))}
         # The one that listens, and this client's.
         self.assertEqual(len(listening & own), 2)
-        for pid in guests:
-            self.assertFalse(listening & sockets_of(pid), guests[pid])
+        # One that has ended meanwhile holds nothing.
+        found = {pid: sockets for pid in guests if (sockets := sockets_of(pid)) is not None}
+        self.assertTrue(found, "no guest was there to look at")
+        for pid, sockets in found.items():
+            self.assertFalse(listening & sockets, guests[pid])
         self.assert_stops(service)
 
     @unittest.skipIf(os.geteuid() == 0, "NOT TESTED: root runs the tests, and is no other user")

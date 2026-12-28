@@ -4,6 +4,7 @@
 // The console of real pages.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -179,15 +180,21 @@ TEST_F(ConsoleTest, AFollowerHearsPagesFromTheirStart) {
   };
   const ToolsFollowerId first = follow(tab_);
   Show("one", "<script>console.log('from the start')</script>");
-  std::string lines = take();
-  // The browser may say a moment later that a request has ended.
-  while (lines.find("/console done 200\n") == std::string::npos) {
-    lines += take();
-  }
+  const std::string lines = take();
   for (const char* const line :
        {"/console pending 0\n", "/console pending 200\n", "from the start\n",
         "on\n"}) {
     EXPECT_NE(lines.find(line), std::string::npos) << line << lines;
+  }
+  // If the first page was there before the browser listened, it never says that
+  // the request for it has ended. With the next one it does, maybe a moment
+  // later.
+  Show("next", "");
+  std::string next = take();
+  while (next.find("/console done 200\n",
+                   std::min(next.find("/console pending 0\n"), next.size())) ==
+         std::string::npos) {
+    next += take();
   }
   manager_->StopFollowingTools(tab_, first);
   RunScript("console.log('nobody hears it')");

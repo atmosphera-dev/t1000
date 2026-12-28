@@ -196,9 +196,29 @@ export function isAddressChanging({ isBehind }, tab, picture) {
   return isBehind || (picture !== null && picture.document !== tab.document);
 }
 
-// Whether what the person does goes to the page. Not while they let the agent see
+// The login to ask the person for, or null. |cancelled| is one that they do not want
+// to answer: then they see what the browser shows without it. Nor is it for somebody
+// who only watches while another person helps.
+export function shownLogin({ kind }, tab, cancelled) {
+  const login = tab?.login ?? null;
+  const isTheirs = kind !== "other" && login?.login !== cancelled;
+  return isTheirs ? login : null;
+}
+
+// Whether the person has sent something for |tab| that is not answered yet.
+export function isAnswering({ pending }, method, tab) {
+  return pending.some((one) => one.method === method && one.tab === tab?.tab);
+}
+
+// Whether the server did not take what the person has sent for |tab|. The box for
+// that says so, and nobody else has to.
+export function wasLoginWrong({ failure }, tab) {
+  return failure?.code === "wrong-login" && failure.tab === tab?.tab;
+}
+
+// Whether what the person does goes to the page. |login| is from shownLogin(). Not while they let the agent see
 // it again: what they type then is not for the agent.
-export function takesInput(situation, entry) {
+export function takesInput(situation, entry, login = null) {
   const { kind, action, blindfold, isActing, isTurning } = situation;
   const isShowing =
     (action === "give-back" && isActing) || (blindfold === true && isTurning);
@@ -207,6 +227,7 @@ export function takesInput(situation, entry) {
     entry.tab !== null &&
     !entry.tab.crashed &&
     !entry.tab.dialog &&
+    login === null &&
     !isShowing
   );
 }

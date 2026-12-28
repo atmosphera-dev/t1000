@@ -42,6 +42,10 @@ struct NetworkRequest {
 // With an error, or a status from 400 on.
 bool HasFailed(const NetworkRequest& request);
 
+// The parameters of "Network.enable": how much the browser keeps for later. One
+// message may have 64 MiB, and a text can get longer in JSON.
+Json NetworkBuffers();
+
 // The names for NetworkRequest::kind.
 const std::vector<std::string>& RequestKinds();
 
@@ -76,6 +80,9 @@ class NetworkLog {
     // milliseconds since 1970. 0 for the first: at any time at all.
     std::function<bool(double from_ms, double to_ms)> had_blindfold;
     std::function<double()> now_ms;
+    // Whether a person has logged in by HTTP. Then the header has what they
+    // typed.
+    std::function<bool()> has_login_of_person = [] { return false; };
   };
   explicit NetworkLog(Surroundings surroundings);
 
