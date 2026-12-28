@@ -43,6 +43,7 @@ const std::vector<CommandCase> kCommands = {
      {{"session", "SESSION"},
       {"host", "a"},
       {"port", 443},
+      {"address", "10.0.0.1"},
       {"fingerprint", "x"}},
      "unknown-certificate"},
     {"clipboard.read", PageUse::kSee, {{"session", "SESSION"}}},

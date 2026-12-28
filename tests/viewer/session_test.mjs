@@ -196,9 +196,11 @@ test("knows who has accepted the certificate of a page", () => {
   assert.deepEqual(readSessions(listing, ME)[0].tabs[0].acceptedBy, by);
   const go = (more) => ["tab.address", { tab: "t", asked: false, ...more }];
   const opened = ["tab.opened", { tab: "t" }];
-  const there = go({ url, certificate_by: by });
+  const there = go({ url, certificate: "accepted", certificate_by: by });
   const tab = (...events) => after([opened, ...events])[0].tabs[0];
   assert.deepEqual(tab(there).acceptedBy, by);
+  const unsure = go({ url, certificate: "accepted" });
+  assert.deepEqual(tab(unsure).acceptedBy, {});
   assert.equal(tab(there, go({ url: "https://a/" })).acceptedBy, null);
 });
 

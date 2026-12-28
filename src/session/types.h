@@ -140,7 +140,7 @@ struct NavigationResult {
   // The same as in the event that tells of this load, and in no other. 0 if
   // there is no such event.
   uint64_t load = 0;
-  // Why there is a network error, if it is about the site's certificate.
+  // What was refused, if that is why there is a network error and it is known.
   std::optional<RefusedCertificate> certificate{};
 };
 
@@ -250,8 +250,8 @@ struct TabInfo {
   bool crashed = false;
   int load_error = 0;               // As in NavigationResult, or 0.
   bool trouble_is_private = false;  // That was under a blindfold.
-  // Why the certificate of the page at |url| counts, if it is not trusted.
-  std::optional<AcceptedSite> certificate{};
+  // Of the page at |url|, if it is not trusted.
+  std::optional<PageCertificate> certificate{};
   // What this page did not get from other sites.
   std::vector<RefusedCertificate> refused_certificates{};
 };
@@ -392,7 +392,7 @@ struct SessionNews {
   bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
   uint64_t document = 0;
-  std::optional<AcceptedSite> certificate{};  // Unless |asked|. See TabInfo.
+  std::optional<PageCertificate> certificate{};  // Unless |asked|. See TabInfo.
 };
 
 using ObserverId = uint64_t;

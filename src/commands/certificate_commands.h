@@ -17,13 +17,18 @@ namespace t1000 {
 void RegisterCertificateCommands(CommandRegistry& registry,
                                  const SessionServices& services);
 
-// Why a page did not load: what is wrong with its certificate, where the name
-// led, and what the caller can do if they know that all is well.
-CommandResult DescribeRefusedCertificate(const RefusedCertificate& refused);
+// Why a page did not load, with the browser's error |status|: what is wrong
+// with its certificate, where the name led, and what the caller can do if they
+// know that all is well. |refused| is nothing if that is not known.
+CommandResult DescribeRefusedCertificate(
+    int status,
+    const std::optional<RefusedCertificate>& refused);
 
-// Adds "certificate" and "certificate_by" for a page whose certificate was
-// accepted.
-void AddAcceptedSite(const std::optional<AcceptedSite>& site, Json& described);
+// Adds "certificate" and, if it is known, "certificate_by" for a page whose
+// certificate was accepted. Agents do not hear of what is private.
+void AddPageCertificate(const std::optional<PageCertificate>& certificate,
+                        bool is_person,
+                        Json& described);
 
 // Adds what session.list says about the certificates of |tab|, whose address
 // |described| may have already: |shows_page_url| if it is that of the page. An

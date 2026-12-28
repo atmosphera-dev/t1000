@@ -96,6 +96,10 @@ test("says who has accepted the certificate of the page on the screen", () => {
     note({ by: "viewer #2", by_kind: "person" }),
     "Certificate not trusted, accepted by a person, viewer #2",
   );
+  assert.equal(
+    note({}),
+    "Certificate not trusted, accepted earlier in this session",
+  );
   assert.equal(note(null), "");
   assert.equal(note(rule, true), "");
   assert.equal(note(rule, false, true), "");

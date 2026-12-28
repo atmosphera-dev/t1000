@@ -44,15 +44,19 @@ std::optional<std::string> NormalFingerprint(std::string_view fingerprint);
 // Both in their normal form.
 bool MatchesName(const std::string& rule_name, const std::string& host);
 
-// Somebody has accepted this for the rest of a session.
-struct AcceptedCertificate {
-  std::string host;
+// One certificate at one place. Whatever is accepted, refused or told is about
+// exactly this.
+struct CertificateKey {
+  std::string scheme;
+  std::string host;  // As NormalHost() has it.
   int port = 0;
   std::string address;
   std::string fingerprint;
 
-  bool operator==(const AcceptedCertificate&) const = default;
+  bool operator==(const CertificateKey&) const = default;
 };
+
+CertificateKey KeyOf(const CertificateQuestion& question);
 
 enum class CertificateRefusal {
   kNobodyMay,         // The browser lets nobody accept it.
@@ -75,7 +79,7 @@ struct CertificateDecision {
 CertificateDecision DecideAboutCertificate(
     const CertificateQuestion& question,
     const std::vector<CertificateRule>& rules,
-    const std::vector<AcceptedCertificate>& accepted);
+    const std::vector<CertificateKey>& accepted);
 
 // A name that anybody can register leads to this machine or the local network.
 // That is a warning sign: somebody may want a page to reach something there.

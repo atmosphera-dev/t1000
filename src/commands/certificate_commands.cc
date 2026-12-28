@@ -54,16 +54,35 @@ Json ProblemsJson(const CertificateQuestion& question) {
   return names;
 }
 
+Json KeyJson(const CertificateKey& key) {
+  return {{"scheme", key.scheme},
+          {"host", key.host},
+          {"port", key.port},
+          {"address", key.address},
+          {"fingerprint", key.fingerprint}};
+}
+
 Json RefusedJson(const RefusedCertificate& refused) {
-  const CertificateQuestion& question = refused.question;
-  return {
-      {"host", question.host},
-      {"port", question.port},
-      {"address", question.address},
-      {"fingerprint", question.fingerprint},
-      {"problems", ProblemsJson(question)},
-      {"can_accept", CanStillAccept(refused)},
-      {"public_name_at_local_address", IsPublicNameAtLocalAddress(question)}};
+  Json described = KeyJson(KeyOf(refused.question));
+  described["problems"] = ProblemsJson(refused.question);
+  described["can_accept"] = CanStillAccept(refused);
+  described["public_name_at_local_address"] =
+      IsPublicNameAtLocalAddress(refused.question);
+  return described;
+}
+
+// The one that |parameters| name, or nothing if there can be no such thing.
+std::optional<CertificateKey> ReadKey(const Json& parameters) {
+  const uint64_t port = parameters["port"];
+  const auto fingerprint =
+      NormalFingerprint(parameters["fingerprint"].get<std::string>());
+  if (port > UINT16_MAX || !fingerprint) {
+    return std::nullopt;
+  }
+  return CertificateKey{parameters.value("scheme", "https"),
+                        NormalHost(parameters["host"].get<std::string>()),
+                        static_cast<int>(port), parameters["address"],
+                        *fingerprint};
 }
 
 const char* WhyRefused(CertificateRefusal refusal) {
@@ -91,9 +110,9 @@ CommandResult DescribeAcceptError(AcceptCertificateError error) {
       return SessionNotOpen();
     case AcceptCertificateError::kUnknown:
       return Failed("unknown-certificate",
-                    "No such certificate was refused in this session. Go to "
-                    "the site first; the error then has its host, port and "
-                    "fingerprint.");
+                    "No such certificate was refused at this place in this "
+                    "session. Go to the site first; the error then has its "
+                    "host, port, address and fingerprint.");
     case AcceptCertificateError::kNobodyMay:
       return Failed("cannot-accept",
                     std::string("The site stays closed.") +
@@ -114,31 +133,36 @@ CommandDefinition AcceptCertificateCommand(const SessionServices& services) {
       "the session, after a page or a part of it was refused for that reason. "
       "Do it only if you know why the site has such a certificate, for example "
       "because it is a device in your own network, and never to get past a "
-      "warning on a public site. It counts for this certificate at the address "
-      "where it was seen. Then load the page again with tab.goto or "
-      "tab.reload.";
+      "warning on a public site. It counts for exactly this certificate at "
+      "this "
+      "address, and the answer says so. Then load the page again with tab.goto "
+      "or tab.reload.";
+  Json scheme = TextProperty(
+      "The scheme, from the same place. Without it: https. wss is for what a "
+      "page wanted over a WebSocket.");
+  scheme["enum"] = {"https", "wss"};
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
+       {"scheme", std::move(scheme)},
        {"host", TextProperty("The host, from the error or the event.")},
        {"port", NumberProperty("The port, from the same place.")},
+       {"address",
+        TextProperty("The address that it led to, from the same place.")},
        {"fingerprint",
         TextProperty("The certificate's fingerprint, from the same place.")}},
-      {"session", "host", "port", "fingerprint"});
+      {"session", "host", "port", "address", "fingerprint"});
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,
                                const CommandDone& reply) {
     Act(services, call, reply,
         [caller = call.caller, session = call.session,
          parameters = call.parameters, reply](SessionActions& actions) {
-          const uint64_t port = parameters["port"];
+          const auto key = ReadKey(parameters);
           const auto error =
-              port > UINT16_MAX
-                  ? std::optional(AcceptCertificateError::kUnknown)
-                  : actions.AcceptCertificate(
-                        session, caller, parameters["host"],
-                        static_cast<int>(port), parameters["fingerprint"]);
+              key ? actions.AcceptCertificate(session, caller, *key)
+                  : std::optional(AcceptCertificateError::kUnknown);
           reply(error ? DescribeAcceptError(*error)
-                      : Succeeded({{"accepted", true}}));
+                      : Succeeded({{"accepted", KeyJson(*key)}}));
         });
   };
   return command;
@@ -146,7 +170,18 @@ CommandDefinition AcceptCertificateCommand(const SessionServices& services) {
 
 }  // namespace
 
-CommandResult DescribeRefusedCertificate(const RefusedCertificate& refused) {
+CommandResult DescribeRefusedCertificate(
+    int status,
+    const std::optional<RefusedCertificate>& known) {
+  if (!known) {
+    return Failed("certificate-refused",
+                  "The page did not load, because the browser does not trust "
+                  "the certificate of the site. More is not known, because "
+                  "another tab was on its way there as well. Go there again to "
+                  "get the details.",
+                  {{"status", status}});
+  }
+  const RefusedCertificate& refused = *known;
   const CertificateQuestion& question = refused.question;
   const bool warns = IsPublicNameAtLocalAddress(question);
   std::string text =
@@ -165,24 +200,30 @@ CommandResult DescribeRefusedCertificate(const RefusedCertificate& refused) {
   if (CanStillAccept(refused)) {
     text +=
         " If you know that this is the right site, call certificate.accept "
-        "with the host, port and fingerprint in the details, then load the "
-        "page again.";
+        "with the host, port, address and fingerprint in the details, then "
+        "load the page again.";
   }
   Json details = RefusedJson(refused);
-  details["status"] = question.error;
+  details["status"] = status;
   return Failed("certificate-refused", std::move(text), std::move(details));
 }
 
-void AddAcceptedSite(const std::optional<AcceptedSite>& site, Json& described) {
-  if (!site) {
+void AddPageCertificate(const std::optional<PageCertificate>& certificate,
+                        bool is_person,
+                        Json& described) {
+  if (!certificate || (certificate->is_private && !is_person)) {
     return;
   }
   described["certificate"] = "accepted";
+  if (!certificate->acceptance) {
+    return;
+  }
+  const Acceptance& acceptance = *certificate->acceptance;
   described["certificate_by"] =
-      !site->rule.empty()
-          ? Json{{"rule", site->rule}}
-          : Json{{"by", site->caller.label},
-                 {"by_kind", site->caller.kind == CallerKind::kPerson
+      !acceptance.rule.empty()
+          ? Json{{"rule", acceptance.rule}}
+          : Json{{"by", acceptance.caller.label},
+                 {"by_kind", acceptance.caller.kind == CallerKind::kPerson
                                  ? "person"
                                  : "agent"}};
 }
@@ -192,9 +233,9 @@ bool AddCertificates(const TabInfo& tab,
                      bool is_person,
                      Json& described) {
   if (shows_page_url) {
-    AddAcceptedSite(tab.certificate, described);
+    AddPageCertificate(tab.certificate, is_person, described);
   }
-  bool has_private = false;
+  bool has_private = tab.certificate && tab.certificate->is_private;
   Json refused = Json::array();
   for (const RefusedCertificate& each : tab.refused_certificates) {
     const bool is_private = IsBlindfolded(each.period);

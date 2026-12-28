@@ -50,6 +50,9 @@ export function certificateNote(tab, isChanging) {
   if (!acceptedBy) {
     return "";
   }
+  if (acceptedBy.rule === undefined && acceptedBy.by === undefined) {
+    return "Certificate not trusted, accepted earlier in this session";
+  }
   const who =
     acceptedBy.rule !== undefined
       ? `the rule ${acceptedBy.rule}`

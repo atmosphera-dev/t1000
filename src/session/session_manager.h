@@ -92,9 +92,7 @@ class SessionActions {
   virtual std::optional<AcceptCertificateError> AcceptCertificate(
       const std::string& session,
       const Caller& caller,
-      const std::string& host,
-      int port,
-      const std::string& fingerprint) = 0;
+      const CertificateKey& key) = 0;
   // See SessionManager::GetFiles().
   virtual std::shared_ptr<SessionFiles> FilesOf(const std::string& session) = 0;
 };

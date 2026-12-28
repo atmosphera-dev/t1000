@@ -26,9 +26,11 @@ LOCAL = [ipaddress.ip_network(text) for text in ("10.0.0.0/8", "172.16.0.0/12",
 
 
 def local_address(name):
-    """Where |name| leads, if that is in the local network."""
+    """Where |name| leads, if that is this machine by its address in the local network."""
     try:
         address = socket.gethostbyname(name)
+        with socket.socket() as probe:
+            probe.bind((address, 0))  # Only possible with an address of its own.
     except OSError:
         return None
     return address if any(ipaddress.ip_address(address) in one for one in LOCAL) else None
@@ -152,13 +154,28 @@ class CertificatesTest(ApiTestCase):
         self.assertEqual(raised.exception.code, "certificate-refused", raised.exception)
         return raised.exception
 
+    def accept(self, refused):
+        """Accepts what |refused| tells of, and nothing else."""
+        site = {key: refused.details[key]
+                for key in ("scheme", "host", "port", "address", "fingerprint")}
+        answer = self.client.call("certificate.accept", session=self.session, **site)
+        self.assertEqual(answer["accepted"], site)
+
+    def accepted_at(self, host):
+        """The next event about an accept at |host|. A name can have two addresses."""
+        while True:
+            event = self.client.next_event()
+            self.assertEqual(event["name"], "certificate.accepted")
+            if event["data"]["host"] == host:
+                return event
+
     def tab_now(self):
         return self.client.call("session.list")["sessions"][0]["tabs"][0]
 
     def needs(self, name):
         address = local_address(name)
         if address is None:
-            message = f"{name} does not lead to an address in the local network"
+            message = f"{name} does not lead to this machine in the local network"
             if os.environ.get("CI"):
                 self.fail(message)
             self.skipTest(message)
@@ -173,9 +190,7 @@ class CertificatesTest(ApiTestCase):
                 answer = self.go(server.url(host))
                 self.assertEqual((answer["status"], answer["title"]), (200, "Secret site"))
                 self.assertEqual(self.tab_now()["certificate"], "accepted")
-                event = self.client.next_event()
-                self.assertEqual(event["name"], "certificate.accepted")
-                self.assertEqual(event["data"]["host"], host)
+                event = self.accepted_at(host)
                 self.assertEqual(event["data"]["fingerprint"], fingerprint)
                 self.assertIn(event["data"]["address"], ("127.0.0.1", "::1"))
         self.assertEqual(self.go(self.server.url("/"))["status"], 200)
@@ -198,14 +213,13 @@ class CertificatesTest(ApiTestCase):
         self.start()
         refused = self.refusal(server.url(PUBLIC))
         self.assertEqual(refused.details, {
-            "host": PUBLIC, "port": server.server_port, "address": address,
+            "scheme": "https", "host": PUBLIC, "port": server.server_port, "address": address,
             "fingerprint": fingerprint, "problems": ["unknown-issuer"], "can_accept": True,
             "public_name_at_local_address": True, "status": -202})
         self.assertIn("Take care", str(refused))
         self.assertNotIn("Inside", self.client.call("page.read", tab=self.tab)["text"])
 
-        site = {key: refused.details[key] for key in ("host", "port", "fingerprint")}
-        self.client.call("certificate.accept", session=self.session, **site)
+        self.accept(refused)
         self.assertEqual(self.client.call("tab.reload", tab=self.tab)["title"], "Secret site")
         self.assertEqual(self.go(server.url(PUBLIC, "/more"))["title"], "Secret site")
         self.assertEqual(self.tab_now()["certificate_by"]["by_kind"], "agent")
@@ -221,9 +235,13 @@ class CertificatesTest(ApiTestCase):
         self.start(certificates={"defaults": False})
         refused = self.refusal(server.url("localhost"))
         self.assertFalse(refused.details["public_name_at_local_address"])
-        self.client.call("certificate.accept", session=self.session, host="localhost",
-                         port=server.server_port, fingerprint=fingerprint)
-        self.assertEqual(self.go(server.url("localhost"))["title"], "Secret site")
+        self.accept(refused)
+        try:
+            answer = self.go(server.url("localhost"))
+        except T1000Error as at_its_other_address:  # It has two.
+            self.accept(at_its_other_address)
+            answer = self.go(server.url("localhost"))
+        self.assertEqual(answer["title"], "Secret site")
         other_file, other = self.certificate("localhost")
         server.show(other_file)
         # Each answer of this server ends its connection, so the next one is new.
@@ -232,7 +250,7 @@ class CertificatesTest(ApiTestCase):
         self.assertIn("Another certificate", str(refused))
         self.assert_fails("unknown-certificate", self.client.call, "certificate.accept",
                           session=self.session, host="localhost", port=1,
-                          fingerprint=other)
+                          address="127.0.0.1", fingerprint=other)
 
     def test_a_rule_can_name_the_certificate(self):
         file, fingerprint = self.certificate("localhost")
@@ -255,7 +273,7 @@ class CertificatesTest(ApiTestCase):
         self.assertEqual(details["problems"], ["unknown-issuer", "other-name"])
 
     def test_nobody_accepts_what_the_browser_forbids(self):
-        self.needs(PINNED)
+        address = self.needs(PINNED)
         file, fingerprint = self.certificate(PINNED)
         server = self.secure_server(file)
         self.start(certificates={"accept": [{"name": PINNED, "addresses": "any"}]})
@@ -263,7 +281,7 @@ class CertificatesTest(ApiTestCase):
         self.assertFalse(refused.details["can_accept"])
         self.assert_fails("cannot-accept", self.client.call, "certificate.accept",
                           session=self.session, host=PINNED, port=server.server_port,
-                          fingerprint=fingerprint)
+                          address=address, fingerprint=fingerprint)
 
     def test_a_page_loads_without_what_was_refused(self):
         file, fingerprint = self.certificate("localhost")

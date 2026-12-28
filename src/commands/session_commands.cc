@@ -91,21 +91,11 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-// Fits only the event of this load, also if others come close to it, and the
-// one about the certificate that has ended it.
-std::function<bool(const JournalEntry&)> TellsOfLoad(
-    const NavigationResult& navigation,
-    const std::string& tab) {
-  const std::string refused = navigation.certificate
-                                  ? navigation.certificate->question.fingerprint
-                                  : "";
-  return [load = navigation.load, tab, refused](const JournalEntry& entry) {
-    const auto& details = entry.event.details;
-    const auto fingerprint = details.find("fingerprint");
-    return (load != 0 && entry.event.load == load) ||
-           (entry.event.kind == "certificate.refused" &&
-            entry.event.tab == tab && !refused.empty() &&
-            fingerprint != details.end() && fingerprint->second == refused);
+// Fits only the events of this load, also if others come close to them: its end
+// and the certificate that was refused for it.
+std::function<bool(const JournalEntry&)> TellsOfLoad(uint64_t load) {
+  return [load](const JournalEntry& entry) {
+    return load != 0 && entry.event.load == load;
   };
 }
 
@@ -290,23 +280,23 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
     const SessionServices& services,
     const CommandCall& call,
     const CommandDone& reply) {
-  return [services, tab = call.parameters["tab"].get<std::string>(),
+  return [services, tab = call.parameters["tab"],
           read = call.parameters.value("read", false),
           reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
-      result.tells = TellsOfLoad(navigation, tab);
+      result.tells = TellsOfLoad(navigation.load);
       return reply(result);
     }
     ReadSettledPage(
         services, tab,
-        [navigation, tab, reply](const ReadPageResult& page) {
+        [navigation, reply](const ReadPageResult& page) {
           CommandResult result = DescribePage(page);
           // An error says nothing about the load, and the text of another page
           // has another status. The text starts with the title.
           if (!result.error && !page.is_another) {
             result.value["status"] = navigation.status;
-            result.tells = TellsOfLoad(navigation, tab);
+            result.tells = TellsOfLoad(navigation.load);
           }
           reply(result);
         },
@@ -525,8 +515,9 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
       return Succeeded(
           {{"status", navigation.status}, {"title", navigation.title}});
     case NavigationOutcome::kNetworkError:
-      if (navigation.certificate) {
-        return DescribeRefusedCertificate(*navigation.certificate);
+      if (IsCertificateError(navigation.status)) {
+        return DescribeRefusedCertificate(navigation.status,
+                                          navigation.certificate);
       }
       return Failed("network-error",
                     "The page did not load (Chromium network error " +
@@ -739,7 +730,6 @@ void ForwardNews(SessionManager& manager,
             event.name = "tab.address";
             event.data["url"] = news.text;
             event.data["asked"] = news.asked;
-            AddAcceptedSite(news.certificate, event.data);
             break;
           case SessionNews::Kind::kTitleChanged:
             event.name = "tab.title";
@@ -751,11 +741,15 @@ void ForwardNews(SessionManager& manager,
             sharing->Period(news.session) != news.period) {
           event.readers = EventReaders::kPeople;
         }
-        if (news.document == 0) {
+        Event for_people = event;
+        AddPageCertificate(news.certificate, true, for_people.data);
+        AddPageCertificate(news.certificate, false, event.data);
+        if (news.document != 0) {
+          for_people.data["document"] = news.document;
+        }
+        if (for_people.data == event.data) {
           return events->Emit(event);
         }
-        Event for_people = event;
-        for_people.data["document"] = news.document;
         for_people.readers = EventReaders::kPeople;
         events->Emit(for_people);
         if (event.readers == EventReaders::kAll &&

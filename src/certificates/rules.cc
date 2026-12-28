@@ -142,10 +142,15 @@ bool MatchesName(const std::string& rule_name, const std::string& host) {
   return address ? address == ParseIpAddress(host) : rule_name == host;
 }
 
+CertificateKey KeyOf(const CertificateQuestion& question) {
+  return {question.scheme, NormalHost(question.host), question.port,
+          question.address, question.fingerprint};
+}
+
 CertificateDecision DecideAboutCertificate(
     const CertificateQuestion& question,
     const std::vector<CertificateRule>& rules,
-    const std::vector<AcceptedCertificate>& accepted) {
+    const std::vector<CertificateKey>& accepted) {
   // Without a certificate there is nothing to accept either.
   if (!question.can_accept || question.fingerprint.empty()) {
     return Refuse(CertificateRefusal::kNobodyMay);
@@ -154,16 +159,16 @@ CertificateDecision DecideAboutCertificate(
   if (place == AddressPlace::kUnknown) {
     return Refuse(CertificateRefusal::kUnknownAddress);
   }
-  const std::string host = NormalHost(question.host);
-  const AcceptedCertificate asked{host, question.port, question.address,
-                                  question.fingerprint};
+  const CertificateKey asked = KeyOf(question);
   if (std::find(accepted.begin(), accepted.end(), asked) != accepted.end()) {
     return {};
   }
-  const CertificateDecision decision = AskRules(question, host, place, rules);
+  const CertificateDecision decision =
+      AskRules(question, asked.host, place, rules);
   if (decision.refusal == CertificateRefusal::kNoRule) {
-    for (const AcceptedCertificate& known : accepted) {
-      if (known.host == host && known.port == question.port) {
+    for (const CertificateKey& known : accepted) {
+      if (known.scheme == asked.scheme && known.host == asked.host &&
+          known.port == asked.port) {
         return Refuse(known.fingerprint == question.fingerprint
                           ? CertificateRefusal::kOtherAddress
                           : CertificateRefusal::kOtherFingerprint);

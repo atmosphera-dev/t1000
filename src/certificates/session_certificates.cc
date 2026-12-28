@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <iterator>
 #include <string_view>
 
 #include "session/periods.h"
@@ -11,10 +12,17 @@
 namespace t1000 {
 namespace {
 
-bool IsSameCertificate(const CertificateQuestion& a,
-                       const CertificateQuestion& b) {
-  return a.host == b.host && a.port == b.port && a.address == b.address &&
-         a.fingerprint == b.fingerprint;
+bool IsAbout(const RefusedCertificate& refused, const CertificateKey& key) {
+  return KeyOf(refused.question) == key;
+}
+
+// Without the oldest one if there are too many.
+template <typename Item>
+void PushBack(std::vector<Item>& items, Item item) {
+  if (items.size() >= SessionCertificates::kMostAccepted) {
+    items.erase(items.begin());
+  }
+  items.push_back(std::move(item));
 }
 
 std::string NamesOf(const std::set<CertificateProblem>& problems) {
@@ -27,7 +35,8 @@ std::string NamesOf(const std::set<CertificateProblem>& problems) {
 
 std::map<std::string, std::string> DescribeSite(
     const CertificateQuestion& question) {
-  return {{"host", question.host},
+  return {{"scheme", question.scheme},
+          {"host", question.host},
           {"port", std::to_string(question.port)},
           {"address", question.address},
           {"fingerprint", question.fingerprint},
@@ -94,152 +103,194 @@ SessionCertificates::SessionCertificates(std::vector<CertificateRule> rules,
                                          std::function<void(PageNotice)> tell)
     : rules_(std::move(rules)), tell_(std::move(tell)) {}
 
-CertificateAnswer SessionCertificates::Decide(EngineViewId view,
+Acceptance SessionCertificates::AcceptanceOf(
+    const CertificateDecision& decision,
+    const CertificateKey& key) const {
+  if (!decision.rule.empty()) {
+    return {decision.rule, {}, 0};
+  }
+  return std::find_if(accepted_.begin(), accepted_.end(),
+                      [&](const Granted& each) { return each.key == key; })
+      ->acceptance;
+}
+
+SessionCertificates::View& SessionCertificates::LoadOf(EngineViewId id,
+                                                       uint64_t document) {
+  View& view = views_[id];
+  if (view.load != document) {
+    view.load = document;
+    view.used.clear();
+    view.refused.reset();
+  }
+  return view;
+}
+
+CertificateAnswer SessionCertificates::Decide(EngineViewId id,
                                               const std::string& tab,
                                               const CertificateQuestion& asked,
                                               uint64_t period) {
   CertificateQuestion question = asked;
   question.host = NormalHost(question.host);
-  std::vector<AcceptedCertificate> accepted;
-  for (const auto& [certificate, caller] : accepted_) {
-    accepted.push_back(certificate);
+  const CertificateKey key = KeyOf(question);
+  std::vector<CertificateKey> accepted;
+  for (const Granted& each : accepted_) {
+    accepted.push_back(each.key);
   }
   const CertificateDecision decision =
       DecideAboutCertificate(question, rules_, accepted);
   if (!decision.refusal) {
-    AcceptedSite site{decision.rule, {}};
-    if (site.rule.empty()) {
-      const AcceptedCertificate same{question.host, question.port,
-                                     question.address, question.fingerprint};
-      site.caller =
-          std::find_if(accepted_.begin(), accepted_.end(),
-                       [&](const auto& each) { return each.first == same; })
-              ->second;
+    const Granted granted{key, AcceptanceOf(decision, key)};
+    std::erase_if(granted_,
+                  [&](const Granted& each) { return each.key == key; });
+    PushBack(granted_, granted);
+    if (question.is_page) {
+      LoadOf(id, question.document).used.push_back(granted);
     }
-    TellAccepted(tab, question, site, period);
+    TellAccepted(tab, question, granted.acceptance, period);
     return CertificateAnswer::kAccept;
   }
   const RefusedCertificate refused{question, *decision.refusal, period};
   Remember(refused);
   if (question.is_page) {
+    LoadOf(id, question.document).refused = refused;
     return CertificateAnswer::kRefuseAll;
   }
-  Resources& resources = resources_[view];
-  if (resources.document != question.document) {
-    resources = {question.document, {}};
+  View& view = views_[id];
+  if (view.page != question.document) {
+    view.page = question.document;
+    view.resources.clear();
   }
-  const bool is_known =
-      std::any_of(resources.refused.begin(), resources.refused.end(),
-                  [&](const RefusedCertificate& other) {
-                    return IsSameCertificate(other.question, question);
-                  });
-  if (!is_known) {
-    resources.refused.push_back(refused);
-    TellRefused(tab, refused, period);
+  if (std::none_of(view.resources.begin(), view.resources.end(),
+                   [&](const auto& other) { return IsAbout(other, key); })) {
+    view.resources.push_back(refused);
+    TellRefused(tab, refused, 0, period);
   }
-  return resources.refused.size() < kMostForDocument
+  return view.resources.size() < kMostForDocument
              ? CertificateAnswer::kRefuse
              : CertificateAnswer::kRefuseAll;
 }
 
 std::optional<RefusedCertificate> SessionCertificates::LoadFailed(
-    EngineViewId,
+    EngineViewId id,
     const std::string& tab,
     uint64_t document,
-    const std::string& url,
+    uint64_t load,
     uint64_t period) {
-  // Two tabs on their way to the same site share one question, which names only
-  // one of them. So the site counts if no question names this document.
-  const auto newest = [this](const auto& is_it) {
-    return std::find_if(refused_.rbegin(), refused_.rend(), is_it);
-  };
-  auto found = newest([&](const RefusedCertificate& each) {
-    return document != 0 && each.question.is_page &&
-           each.question.document == document;
-  });
-  if (found == refused_.rend()) {
-    const auto site = SiteWithCertificate(url);
-    found = newest([&](const RefusedCertificate& each) {
-      return site && Site(each.question.host, each.question.port) == *site;
-    });
-  }
-  if (found == refused_.rend()) {
+  const auto view = views_.find(id);
+  if (document == 0 || view == views_.end() || view->second.load != document ||
+      !view->second.refused) {
     return std::nullopt;
   }
-  TellRefused(tab, *found, period);
-  return *found;
+  const RefusedCertificate& refused = *view->second.refused;
+  TellRefused(tab, refused, load,
+              PeriodToTell({refused.period, refused.period}, period));
+  return refused;
 }
 
 std::optional<AcceptCertificateError> SessionCertificates::Accept(
     const Caller& caller,
-    const std::string& host,
-    int port,
-    const std::string& fingerprint,
+    const CertificateKey& wanted,
     uint64_t period) {
-  const auto wanted = NormalFingerprint(fingerprint);
-  std::vector<RefusedCertificate> found;
-  for (const RefusedCertificate& refused : refused_) {
-    const CertificateQuestion& question = refused.question;
-    if (wanted && question.host == NormalHost(host) && question.port == port &&
-        question.fingerprint == *wanted &&
-        MayFind(caller, {refused.period, refused.period})) {
-      found.push_back(refused);
-    }
-  }
-  if (found.empty()) {
+  CertificateKey key = wanted;
+  key.host = NormalHost(wanted.host);
+  key.fingerprint = NormalFingerprint(wanted.fingerprint).value_or("");
+  const auto found = std::find_if(
+      refused_.begin(), refused_.end(), [&](const RefusedCertificate& each) {
+        return IsAbout(each, key) &&
+               MayFind(caller, {each.period, each.period});
+      });
+  if (found == refused_.end()) {
     return AcceptCertificateError::kUnknown;
   }
-  std::erase_if(found, [](const auto& each) { return !CanStillAccept(each); });
-  if (found.empty()) {
-    // The newest one says why.
-    const auto last = std::find_if(
-        refused_.rbegin(), refused_.rend(), [&](const auto& refused) {
-          return refused.question.host == NormalHost(host) &&
-                 refused.question.port == port &&
-                 refused.question.fingerprint == *wanted;
-        });
-    return last->refusal == CertificateRefusal::kUnknownAddress
+  if (!CanStillAccept(*found)) {
+    return found->refusal == CertificateRefusal::kUnknownAddress
                ? AcceptCertificateError::kUnknownAddress
                : AcceptCertificateError::kNobodyMay;
   }
-  for (const RefusedCertificate& refused : found) {
-    const CertificateQuestion& question = refused.question;
-    accepted_.emplace_back(
-        AcceptedCertificate{question.host, question.port, question.address,
-                            question.fingerprint},
-        caller);
-    std::erase_if(refused_, [&](const RefusedCertificate& other) {
-      return IsSameCertificate(other.question, question);
-    });
-  }
+  const RefusedCertificate refused = *found;
+  refused_.erase(found);
   // What was from under a blindfold stays private.
-  TellAccepted(
-      "", found.back().question, {"", caller},
-      PeriodToTell({found.back().period, found.back().period}, period));
+  const Acceptance acceptance{
+      "", caller, PeriodToTell({refused.period, refused.period}, period)};
+  accepted_.push_back({key, acceptance});
+  TellAccepted("", refused.question, acceptance, period);
   return std::nullopt;
 }
 
-std::optional<AcceptedSite> SessionCertificates::AcceptedAt(
+std::optional<PageCertificate> SessionCertificates::UsedBy(
+    EngineViewId id,
+    uint64_t document,
     const std::string& url) const {
   const auto site = SiteWithCertificate(url);
-  const auto found = site ? sites_.find(*site) : sites_.end();
-  return found == sites_.end() ? std::nullopt
-                               : std::optional(found->second.site);
+  if (!site) {
+    return std::nullopt;
+  }
+  // The engine does not look at the scheme once something is accepted.
+  const auto is_there = [&](const Granted& each) {
+    return each.key.host == site->first && each.key.port == site->second;
+  };
+  const auto describe = [](const Acceptance& acceptance) {
+    return PageCertificate{acceptance, IsBlindfolded(acceptance.period)};
+  };
+  const auto view = views_.find(id);
+  if (view != views_.end() &&
+      (document == 0 || view->second.load == document)) {
+    const std::vector<Granted>& used = view->second.used;
+    const auto own = std::find_if(used.rbegin(), used.rend(), is_there);
+    if (own != used.rend()) {
+      return describe(own->acceptance);
+    }
+    if (view->second.refused) {
+      return std::nullopt;
+    }
+  }
+  std::optional<PageCertificate> found;
+  for (const Granted& each : granted_) {
+    if (!is_there(each)) {
+      continue;
+    }
+    const PageCertificate one = describe(each.acceptance);
+    if (!found) {
+      found = one;
+    } else if (*found != one) {
+      found =
+          PageCertificate{std::nullopt, found->is_private || one.is_private};
+    }
+  }
+  return found;
 }
 
 std::vector<RefusedCertificate> SessionCertificates::RefusedIn(
-    EngineViewId view,
+    EngineViewId id,
     uint64_t document) const {
-  const auto found = resources_.find(view);
-  return found != resources_.end() && document != 0 &&
-                 found->second.document == document
-             ? found->second.refused
+  const auto view = views_.find(id);
+  return view != views_.end() && document != 0 && view->second.page == document
+             ? view->second.resources
              : std::vector<RefusedCertificate>();
+}
+
+void CertificateOfPage::PageIs(const SessionCertificates& certificates,
+                               EngineViewId view,
+                               uint64_t document,
+                               const std::string& url) {
+  const auto site = SiteWithCertificate(url);
+  if (site == site_ && (document == document_ || document == 0)) {
+    return;
+  }
+  site_ = site;
+  document_ = document;
+  certificate_ = certificates.UsedBy(view, document, url);
+}
+
+void CertificateOfPage::GoOnAs(uint64_t document) {
+  if (document != 0 && document_ != 0) {
+    document_ = document;
+  }
 }
 
 void SessionCertificates::Remember(RefusedCertificate refused) {
   std::erase_if(refused_, [&](const RefusedCertificate& other) {
-    if (!IsSameCertificate(other.question, refused.question)) {
+    if (!IsAbout(other, KeyOf(refused.question))) {
       return false;
     }
     if (!IsBlindfolded(other.period)) {
@@ -259,29 +310,37 @@ void SessionCertificates::Remember(RefusedCertificate refused) {
 
 void SessionCertificates::TellAccepted(const std::string& tab,
                                        const CertificateQuestion& question,
-                                       const AcceptedSite& site,
-                                       uint64_t period) {
-  Accepted& known = sites_[{question.host, question.port}];
-  const bool is_new = known.site != site;
-  known.site = site;
+                                       const Acceptance& acceptance,
+                                       uint64_t now) {
+  const uint64_t period =
+      IsBlindfolded(acceptance.period) ? acceptance.period : now;
+  const CertificateKey key = KeyOf(question);
+  auto known = std::find_if(told_.begin(), told_.end(), [&](const Told& each) {
+    return each.key == key && each.acceptance == acceptance;
+  });
   // Agents hear of it when they may, if it was hidden from them before.
-  if (!is_new && (known.told_agents || IsBlindfolded(period))) {
+  if (known != told_.end() && (known->agents || IsBlindfolded(period))) {
     return;
   }
-  known.told_agents = !IsBlindfolded(period);
+  if (known == told_.end()) {
+    PushBack(told_, {key, acceptance, false});
+    known = std::prev(told_.end());
+  }
+  known->agents = !IsBlindfolded(period);
   std::map<std::string, std::string> details = DescribeSite(question);
-  if (site.rule.empty()) {
-    details["by"] = site.caller.label;
+  if (acceptance.rule.empty()) {
+    details["by"] = acceptance.caller.label;
     details["by_kind"] =
-        site.caller.kind == CallerKind::kPerson ? "person" : "agent";
+        acceptance.caller.kind == CallerKind::kPerson ? "person" : "agent";
   } else {
-    details["rule"] = site.rule;
+    details["rule"] = acceptance.rule;
   }
   tell_({"certificate.accepted", tab, std::move(details), period});
 }
 
 void SessionCertificates::TellRefused(const std::string& tab,
                                       const RefusedCertificate& refused,
+                                      uint64_t load,
                                       uint64_t period) {
   std::map<std::string, std::string> details = DescribeSite(refused.question);
   details["for"] = refused.question.is_page ? "page" : "resource";
@@ -289,7 +348,7 @@ void SessionCertificates::TellRefused(const std::string& tab,
   if (IsPublicNameAtLocalAddress(refused.question)) {
     details["warning"] = "public name at a local address";
   }
-  tell_({"certificate.refused", tab, std::move(details), period});
+  tell_({"certificate.refused", tab, std::move(details), period, load});
 }
 
 }  // namespace t1000

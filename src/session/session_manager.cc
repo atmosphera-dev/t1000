@@ -159,6 +159,7 @@ struct Tab {
   // moment where the tab is now.
   bool asked_is_over = false;
   AddressDocument address_document;
+  CertificateOfPage certificate;
   uint64_t announced_url_period = 0;  // Of the address told last.
   uint64_t announced_document = 0;
   std::vector<std::pair<NavigationDone, NavigationResult>> loads;  // For then.
@@ -715,16 +716,13 @@ class SessionManager::State final : public SessionActions,
   std::optional<AcceptCertificateError> AcceptCertificate(
       const std::string& handle,
       const Caller& caller,
-      const std::string& host,
-      int port,
-      const std::string& fingerprint) override {
+      const CertificateKey& key) override {
     Session* const session = FindSession(handle);
     if (!session || session->state != LifeState::kOpen) {
       return AcceptCertificateError::kNoSession;
     }
     session->last_use = core_->Now();
-    return session->certificates->Accept(caller, host, port, fingerprint,
-                                         PeriodOf(handle));
+    return session->certificates->Accept(caller, key, PeriodOf(handle));
   }
 
   std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
@@ -2028,8 +2026,15 @@ class SessionManager::State final : public SessionActions,
                : 0;
   }
 
+  // There may be another page now.
+  static void LookAtCertificate(const Session& session, Tab& tab) {
+    tab.certificate.PageIs(*session.certificates, tab.view,
+                           tab.address_document.Current(), tab.url);
+  }
+
   // If it is known now, and nobody has been told.
   void AnnounceDocument(const Session& session, Tab& tab) {
+    LookAtCertificate(session, tab);
     const uint64_t document = DocumentOf(tab);
     if (tab.state == LifeState::kOpen && document != 0 &&
         document != tab.announced_document) {
@@ -2039,6 +2044,7 @@ class SessionManager::State final : public SessionActions,
 
   // The one that a person would see now.
   void AnnounceAddress(const Session& session, Tab& tab) {
+    LookAtCertificate(session, tab);
     const bool asked = !tab.asked_url.empty();
     if (tab.state != LifeState::kOpen || (!asked && tab.url.empty())) {
       return;
@@ -2055,7 +2061,7 @@ class SessionManager::State final : public SessionActions,
         PeriodToTell({tab.announced_url_period, tab.announced_url_period},
                      PeriodOf(session.handle)),
         asked, tab.announced_document,
-        asked ? std::nullopt : session.certificates->AcceptedAt(tab.url));
+        asked ? std::nullopt : tab.certificate.Get());
   }
 
   // Whether the tab still loads what |stop| was meant for. A request that came
@@ -2095,6 +2101,7 @@ class SessionManager::State final : public SessionActions,
     bool wakes_readers = false;
     if (status == kNavigationAborted) {
       tab.address_document.GoOnAs(document);
+      tab.certificate.GoOnAs(tab.address_document.Current());
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
       wakes_readers = document != 0;
@@ -2122,12 +2129,6 @@ class SessionManager::State final : public SessionActions,
     const uint64_t period =
         is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
     NoteTrouble(tab, status, period);
-    const auto certificate =
-        IsCertificateError(status)
-            ? session.certificates->LoadFailed(
-                  tab.view, tab.handle, document,
-                  tab.asked_url.empty() ? tab.url : tab.asked_url, period)
-            : std::nullopt;
     const bool is_told =
         status != kNavigationAborted && tab.state == LifeState::kOpen;
     const bool crashed = status == kNavigationCrashed;
@@ -2136,6 +2137,11 @@ class SessionManager::State final : public SessionActions,
         : crashed
             ? PageCrashed(session, tab, CrashReports::Source::kLoad, period)
             : NewId();
+    const auto certificate =
+        IsCertificateError(status)
+            ? session.certificates->LoadFailed(tab.view, tab.handle, document,
+                                               load, period)
+            : std::nullopt;
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
@@ -3301,7 +3307,7 @@ class SessionManager::State final : public SessionActions,
                     uint64_t period,
                     bool asked = false,
                     uint64_t document = 0,
-                    std::optional<AcceptedSite> certificate = std::nullopt) {
+                    std::optional<PageCertificate> certificate = std::nullopt) {
     SessionNews news{kind,  session.handle, tab,      text,
                      asked, period,         document, std::move(certificate)};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
@@ -3374,7 +3380,7 @@ class SessionManager::State final : public SessionActions,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
            DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
            tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
-           session.certificates->AcceptedAt(tab.url),
+           tab.certificate.Get(),
            session.certificates->RefusedIn(view, LatestPage(tab))});
     }
     if (session.watchers.empty()) {

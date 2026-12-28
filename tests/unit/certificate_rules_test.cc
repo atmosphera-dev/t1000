@@ -145,18 +145,19 @@ TEST(CertificateRulesTest, ARuleWithAFingerprintCountsMoreThanOneWithout) {
 TEST(CertificateRulesTest, NobodyAcceptsWhatTheBrowserForbids) {
   CertificateQuestion question = Question("nas.home", "10.0.0.1");
   question.can_accept = false;
-  EXPECT_EQ(DecideAboutCertificate(question, DefaultCertificateRules(),
-                                   {{"nas.home", 443, "10.0.0.1", kOne}})
-                .refusal,
-            Refusal::kNobodyMay);
+  EXPECT_EQ(
+      DecideAboutCertificate(question, DefaultCertificateRules(),
+                             {{"https", "nas.home", 443, "10.0.0.1", kOne}})
+          .refusal,
+      Refusal::kNobodyMay);
   EXPECT_EQ(
       Decide(Question("nas.home", "10.0.0.1", ""), DefaultCertificateRules()),
       Refused(Refusal::kNobodyMay));
 }
 
 TEST(CertificateRulesTest, ACallCountsForThatSiteCertificateAndAddress) {
-  const std::vector<AcceptedCertificate> accepted = {
-      {"boa.com", 443, "10.0.0.1", kOne}};
+  const std::vector<CertificateKey> accepted = {
+      {"https", "boa.com", 443, "10.0.0.1", kOne}};
   const auto refusal = [&](const CertificateQuestion& question) {
     return DecideAboutCertificate(question, {}, accepted).refusal;
   };
@@ -168,6 +169,9 @@ TEST(CertificateRulesTest, ACallCountsForThatSiteCertificateAndAddress) {
   CertificateQuestion other_port = Question("boa.com", "10.0.0.1");
   other_port.port = 8443;
   EXPECT_EQ(refusal(other_port), Refusal::kNoRule);
+  CertificateQuestion other_scheme = Question("boa.com", "10.0.0.1");
+  other_scheme.scheme = "wss";
+  EXPECT_EQ(refusal(other_scheme), Refusal::kNoRule);
 }
 
 TEST(CertificateRulesTest, WarnsOfAPublicNameAtALocalAddress) {

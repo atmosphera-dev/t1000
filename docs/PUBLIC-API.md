@@ -198,7 +198,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
-| `certificate.accept` | `session`, `host`, `port`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: `true`. Then load the page again |
+| `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use |
@@ -258,10 +258,11 @@ description of a live picture. It is left out while T1000 does not know it: afte
 when the tab has just gone elsewhere. They get what the events have told before as well: `cursor`; and `crashed` (`true`) and
 `load_error` (Chromium's number) if that is how the page is now. A
 `state` is `starting`, `open` or `closing`.
-If the certificate of the page at `url` is not trusted but was accepted, the tab has
-`certificate`: `accepted`, and `certificate_by`: the `rule` that accepts it, or `by` and
-`by_kind` of who did. `refused_certificates` is a list of what the page wanted from other
-sites and did not get: `host`, `port`, `address`, `fingerprint`, `problems`, `can_accept` and
+If the page at `url` was loaded with a certificate that is not trusted but accepted, the tab
+has `certificate`: `accepted`, and `certificate_by`: the `rule` that accepts it, or `by` and
+`by_kind` of who did. That stays so as long as the page is there. `certificate_by` is left
+out if it is not certain. What somebody has accepted under a blindfold, only people see. `refused_certificates` is a list of what the page wanted from other
+sites and did not get: `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `can_accept` and
 `public_name_at_local_address`, as described under "Certificates".
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
@@ -282,7 +283,7 @@ with these `details`:
 
 | Field | Meaning |
 |---|---|
-| `host`, `port` | The site |
+| `scheme`, `host`, `port` | The site. The scheme is `https`, or `wss` for a WebSocket |
 | `address` | The IP address its name led to. Empty if that is not known, as behind a proxy |
 | `fingerprint` | The SHA-256 of its certificate, in hexadecimal digits |
 | `problems` | A list of `unknown-issuer`, `other-name`, `out-of-date`, `revoked`, `weak`, `invalid`, `intercepted`, `not-pinned` and `other`. The browser does not look at the dates of one whose issuer it does not know |
@@ -290,9 +291,14 @@ with these `details`:
 | `public_name_at_local_address` | `true` is a warning sign: somebody may have pointed a public name at this machine or the local network |
 | `status` | Chromium's number for the error |
 
+If two tabs were on their way to the same site, one of them may get only the `status`. Go
+there again to get the rest.
+
 `certificate.accept` accepts one that was refused in this session, for agents and people
-alike. It counts for this certificate at this host, port and address, for all tabs, until the
-session ends. Nothing is remembered after that. What was refused under a blindfold, only
+alike. It counts for exactly this certificate at this scheme, host, port and address, for all
+tabs, until the session ends. A name that leads to two addresses, like `localhost`, may have
+to be accepted twice. Once a page has used it, the browser no longer asks, also not for the
+other scheme at the same place. Nothing is remembered after that. What was refused under a blindfold, only
 people can accept.
 
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
@@ -350,8 +356,8 @@ connection gets no events.
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
 | `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
-| `certificate.accepted` | `session`, `tab` (not for a call), `host`, `port`, `address`, `fingerprint`, `problems` (as one text), and the `rule` that accepts it, or `by` and `by_kind`. Once for each site in a session |
-| `certificate.refused` | `session`, `tab`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes` or `no`), and `warning` for a public name at a local address |
+| `certificate.accepted` | `session`, `tab` (not for a call), `scheme`, `host`, `port`, `address`, `fingerprint`, `problems` (as one text), and the `rule` that accepts it, or `by` and `by_kind`. Once in a session for each of them |
+| `certificate.refused` | `session`, `tab`, `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes` or `no`), and `warning` for a public name at a local address |
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |

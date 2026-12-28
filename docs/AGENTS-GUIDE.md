@@ -131,8 +131,8 @@ agent should do:
    about often has such a certificate, a public site does not. A public name that leads to
    an address in the local network is a warning sign, and so is another certificate than
    the one accepted before.
-2. If all is well, call `certificate_accept` with the `host`, `port` and `fingerprint` from
-   the details, then `tab_goto` again. It counts for this certificate at this address, until
+2. If all is well, call `certificate_accept` with the `host`, `port`, `address` and
+   `fingerprint` from the details, then `tab_goto` again. It counts for this certificate at this address, until
    the session ends.
 3. If in doubt, ask the user, or a person with `help_ask`. They can accept it as well.
 
