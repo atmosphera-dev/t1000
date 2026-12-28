@@ -14,6 +14,7 @@
 #include "engine/alloy_page_update.h"
 #include "engine/cursor_name.h"
 #include "engine/landlock.h"
+#include "engine/popup_page.h"
 #include "engine/session_clock.h"
 #include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_devtools.h"
@@ -421,7 +422,8 @@ class AlloySession final : public EngineSession,
             new ViewBridge(Link(), view, Preparation(view), stream, clock_))) {
       return false;
     }
-    views_.emplace(view, View(size, std::move(stream)));
+    views_.emplace(view, View(size, std::move(stream)))
+        .first->second.awaited.emplace();
     return true;
   }
 
@@ -607,6 +609,18 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  // |take| tells a popup's page what has happened, and returns whether it is
+  // there now. Nobody gets to use the view before that.
+  void LookForPopupPage(EngineViewId id,
+                        const std::function<bool(PopupPage&)>& take) {
+    const auto found = views_.find(id);
+    if (found != views_.end() && found->second.awaited &&
+        take(*found->second.awaited)) {
+      found->second.awaited.reset();
+      ReportWhenReady(id, found->second);
+    }
+  }
+
   void ViewConfigured(EngineViewId id,
                       uint64_t generation,
                       const ViewSize& size) {
@@ -735,8 +749,9 @@ class AlloySession final : public EngineSession,
     CefRefPtr<AlloyGuestDevTools> tools;  // Null until they have started.
     std::shared_ptr<EngineToolsReceiver> tools_receiver;  // Until then.
     std::vector<std::string> unsent;                      // Likewise.
-    bool configured;         // It has its size, or does not stream.
-    bool described = false;  // Alloy has begun to describe its page.
+    bool configured;                   // It has its size, or does not stream.
+    bool described = false;            // Alloy has begun to describe its page.
+    std::optional<PopupPage> awaited;  // Of a popup, until its page is there.
     bool ready = false;
     bool closing = false;
     bool has_media = false;  // Its sound and clock are on.
@@ -797,7 +812,8 @@ class AlloySession final : public EngineSession,
   }
 
   void ReportWhenReady(EngineViewId id, View& view) {
-    if (view.ready || view.closing || !view.described || !view.configured) {
+    if (view.ready || view.closing || !view.described || !view.configured ||
+        view.awaited) {
       return;
     }
     view.ready = true;
@@ -946,12 +962,14 @@ void ViewBridge::Follow(AlloyGuestView& view) {
 void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView>,
                                 uint64_t document,
                                 const CefString& title) {
-  bridge_.Post(
-      [id = id_, document, text = title.ToString()](AlloySession& session) {
-        if (const auto events = session.events()) {
-          events->OnTitleChanged(id, document, text);
-        }
-      });
+  bridge_.Post([id = id_, document,
+                text = title.ToString()](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnTitleChanged(id, document, text);
+    }
+    session.LookForPopupPage(
+        id, [&](PopupPage& page) { return page.TitleChanged(document, text); });
+  });
 }
 
 void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView>,
@@ -962,6 +980,8 @@ void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView>,
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
     }
+    session.LookForPopupPage(
+        id, [&](PopupPage& page) { return page.Loaded(document, status); });
   });
 }
 

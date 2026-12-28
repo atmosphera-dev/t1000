@@ -121,6 +121,7 @@ add_library(t1000_core STATIC
   src/devtools/page_loads.cc
   src/devtools/remote_value.cc
   src/devtools/script.cc
+  src/engine/popup_page.cc
   src/engine/session_clock.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
