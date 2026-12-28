@@ -95,7 +95,13 @@ class FakeEngineSession final : public EngineSession {
       return false;
     }
     tools_commands[view].push_back(message);
-    AnswerAboutHistory(view, Json::parse(message));
+    const Json command = Json::parse(message);
+    if (!AnswerAboutHistory(view, command) && refuses_tools) {
+      tools.at(view).back()->OnToolsMessage(Json{
+          {"id", command.at("id")},
+          {"error",
+           {{"message", "not allowed"}}}}.dump());
+    }
     return true;
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
@@ -146,6 +152,7 @@ class FakeEngineSession final : public EngineSession {
   std::map<EngineViewId, std::vector<std::shared_ptr<EngineToolsReceiver>>>
       tools;
   std::map<EngineViewId, std::vector<std::string>> tools_commands;
+  bool refuses_tools = true;  // Else the test has to answer.
   bool opens_tools = true;
   std::set<EngineViewId> open_tools;  // Only these take commands.
   // What the tools say about the history of every view.
@@ -159,7 +166,8 @@ class FakeEngineSession final : public EngineSession {
   History history;
 
  private:
-  void AnswerAboutHistory(EngineViewId view, const Json& command) {
+  // False if it is about something else.
+  bool AnswerAboutHistory(EngineViewId view, const Json& command) {
     Json answer = {{"id", command["id"]}, {"result", Json::object()}};
     if (command["method"] == "Page.resetNavigationHistory") {
       ++history.resets;
@@ -175,11 +183,12 @@ class FakeEngineSession final : public EngineSession {
       answer["result"] = {{"currentIndex", history.at},
                           {"entries", std::move(entries)}};
     } else {
-      return;
+      return false;
     }
     if (history.answers) {
       tools[view].back()->OnToolsMessage(answer.dump());
     }
+    return true;
   }
 
   uint64_t Ask(EngineViewId view, const std::string& call) {

@@ -50,20 +50,26 @@ add_executable(t1000_core_tests
   unit/api_server_test.cc
   unit/api_unix_server_test.cc
   unit/api_websocket_test.cc
+  unit/arrivals_test.cc
   unit/base64_test.cc
+  unit/blindfold_times_test.cc
   unit/byte_store_test.cc
   unit/certificate_commands_test.cc
   unit/certificate_rules_test.cc
   unit/compose_test.cc
   unit/config_test.cc
+  unit/console_test.cc
   unit/crash_reports_test.cc
   unit/private_history_test.cc
   unit/crop_test.cc
   unit/delivery_queue_test.cc
+  unit/dialogs_test.cc
   unit/downloads_test.cc
+  unit/element_test.cc
   unit/encode_test.cc
   unit/event_bus_test.cc
   unit/event_json_test.cc
+  unit/fields_test.cc
   unit/file_commands_test.cc
   unit/forcible_engine_test.cc
   unit/gestures_test.cc
@@ -75,6 +81,10 @@ add_executable(t1000_core_tests
   unit/keys_test.cc
   unit/late_news_test.cc
   unit/list_command_test.cc
+  unit/listening_test.cc
+  unit/nasty_messages_test.cc
+  unit/network_test.cc
+  unit/page_loads_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
   unit/page_commands_test.cc
@@ -97,7 +107,9 @@ add_executable(t1000_core_tests
   unit/print_types_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc
+  unit/remote_value_test.cc
   unit/schema_test.cc
+  unit/script_test.cc
   unit/service_test.cc
   unit/session_clock_test.cc
   unit/session_commands_test.cc
@@ -116,6 +128,7 @@ add_executable(t1000_core_tests
   unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
+  unit/testing_commands_test.cc
   unit/tools_channel_test.cc
   unit/tools_inbox_test.cc
   unit/utf8_test.cc
@@ -135,6 +148,13 @@ add_dependencies(t1000_core_tests
 target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
+
+# With the address sanitizer, GCC takes the empty value of a std::optional for
+# one that is used: a false alarm that its manual warns of.
+if(T1000_SANITIZE MATCHES "address" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(unit/tab_feed_test.cc PROPERTIES
+    COMPILE_OPTIONS -Wno-error=maybe-uninitialized)
+endif()
 
 if(T1000_RECORDER)
   add_subdirectory(recorder)
@@ -320,16 +340,19 @@ endif()
 
 add_executable(t1000_session_tests
   integration/engine_history_test.cc
+  integration/console_test.cc
   integration/engine_order_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
   integration/input_test.cc
   integration/navigation_test.cc
+  integration/network_test.cc
   integration/page_requests_test.cc
   integration/page_server.cc
   integration/page_test.cc
   integration/popup_test.cc
   integration/processes.cc
+  integration/script_test.cc
   integration/session_test.cc
   integration/tab_pictures_test.cc
   integration/waiting_test.cc

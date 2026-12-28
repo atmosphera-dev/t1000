@@ -20,6 +20,7 @@ namespace t1000 {
 namespace {
 
 const Caller kPerson{"Ann", CallerKind::kPerson};
+const std::string kAgent = InputCaller({"one", CallerKind::kAgent});
 
 // A page whose title is what |body| logs, with "|" between.
 std::string LoggingPage(const std::string& body) {
@@ -203,6 +204,118 @@ note.oninput=()=>log(JSON.stringify(note.value));</script>)html"));
   ExpectOk(Send(PressKeys{"Delete"}));
   ExpectLog(text + "\"|Enter|" + text + "\\n\"|Shift shift|" + text +
             "\\nB\"|Control ctrl|Delete|\"\"");
+}
+
+// A page whose keys and buttons take their time, so that anything which goes
+// another way overtakes them.
+std::string SlowPage(const std::string& body) {
+  return LoggingPage(R"html(<body><script>
+function slow(){const end=performance.now()+40;while(performance.now()<end);}
+addEventListener('keydown',slow);addEventListener('pointerdown',slow);
+</script>)html" + body);
+}
+
+TEST_F(InputTest, AnAgentPressesOnceThePageHasWhatItSentBefore) {
+  Show(SlowPage(R"html(<input aria-label=Name>
+<div style="position:absolute;top:300px;width:200px;height:200px"></div>
+<button style="position:absolute;top:100px">Send</button>
+<script>const box=document.querySelector('input');let clicks=0;
+document.querySelector('div').onclick=()=>++clicks;
+document.querySelector('button').onclick=()=>{
+log(box.value+clicks);box.value='';clicks=0;box.focus()};</script>)html"));
+  ExpectOk(Act(RefOf("textbox \"Name\""), ElementAction::kFocus));
+  const std::string button = RefOf("button \"Send\"");
+  std::string log;
+  const auto press_and_expect = [&](const std::string& entry) {
+    ExpectOk(Act(button, ElementAction::kPress));
+    log += (log.empty() ? "" : "|") + entry;
+    ExpectLog(log);
+  };
+  for (int round = 0; round < 3; ++round) {
+    for (const char* key : {"a", "b", "c"}) {
+      ExpectOk(StartSending(PressKeys{key}, kAgent).Get());
+    }
+    press_and_expect("abc0");
+    ExpectOk(StartSending(PressKeys{"a"}, kAgent).Get());
+    ExpectOk(StartSending(TypeText{"a \u00e4"}, kAgent).Get());
+    press_and_expect("aa \u00e40");
+    ExpectOk(StartSending(ClickAt{{100, 400}}, kAgent).Get());
+    ExpectOk(StartSending(ClickAt{{100, 400}}, kAgent).Get());
+    press_and_expect("2");
+    ASSERT_FALSE(HasFailure());
+  }
+}
+
+// Without the wait a few of a hundred rounds go wrong, so it takes many.
+TEST_F(InputTest, AnAgentPressesOnceThePageHasTheText) {
+  Show(LoggingPage(R"html(<input aria-label=Name><button>Send</button>
+<script>const box=document.querySelector('input');let rounds=0,wrong=0;
+document.querySelector('button').onclick=()=>{++rounds;
+if(box.value!='abc')++wrong;box.value='';box.focus();
+document.title=rounds+' rounds, '+wrong+' wrong'};</script>)html"));
+  ExpectOk(Act(RefOf("textbox \"Name\""), ElementAction::kFocus));
+  const std::string button = RefOf("button \"Send\"");
+  for (int round = 1; round <= 200; ++round) {
+    ExpectOk(StartSending(TypeText{"abc"}, kAgent).Get());
+    ExpectOk(Act(button, ElementAction::kPress));
+    ExpectLog(std::to_string(round) + " rounds, 0 wrong");
+    ASSERT_FALSE(HasFailure());
+  }
+}
+
+// The other way round.
+TEST_F(InputTest, AnAgentTypesOnceThePageHasBeenPressedAndFocused) {
+  Show(LoggingPage(R"html(<input aria-label=Name><button>Send</button>
+<button>Next</button>
+<script>const box=document.querySelector('input');let rounds=0;
+const [send,next]=document.querySelectorAll('button');
+send.onclick=()=>{document.title=++rounds+box.value;box.value=''};
+next.onclick=()=>box.focus();</script>)html"));
+  const std::string name = RefOf("textbox \"Name\"");
+  const std::string send = RefOf("button \"Send\"");
+  const std::string next = RefOf("button \"Next\"");
+  for (int round = 1; round <= 60; ++round) {
+    // Where the focus is by itself, or where the page puts it.
+    ExpectOk(round % 2 == 0 ? Act(next, ElementAction::kPress)
+                            : Act(name, ElementAction::kFocus));
+    ExpectOk(StartSending(PressKeys{"a"}, kAgent).Get());
+    ExpectOk(StartSending(TypeText{"bc"}, kAgent).Get());
+    ExpectOk(Act(send, ElementAction::kPress));
+    ExpectLog(std::to_string(round) + "abc");
+    ASSERT_FALSE(HasFailure());
+  }
+}
+
+TEST_F(InputTest, AnAgentPressesOnceAFrameHasWhatItSentBefore) {
+  Show(SlowPage(R"html(<iframe srcdoc="<input aria-label=Name>
+<script>onkeydown=()=>parent.slow()</script>"></iframe><button>Send</button>
+<script>document.querySelector('button').onclick=()=>
+log(frames[0].document.querySelector('input').value)</script>)html"));
+  ExpectOk(Act(RefOf("textbox \"Name\""), ElementAction::kFocus));
+  const std::string button = RefOf("button \"Send\"");
+  for (const char* key : {"a", "b", "c"}) {
+    ExpectOk(StartSending(PressKeys{key}, kAgent).Get());
+  }
+  ExpectOk(Act(button, ElementAction::kPress));
+  ExpectLog("abc");
+}
+
+// Nobody can look into such a frame, so there the order is not certain. But
+// everything arrives.
+TEST_F(InputTest, AnAgentPressesAfterItTypedInAFrameOfAnotherSite) {
+  server_.SetPage("/inner",
+                  "<input aria-label=Name oninput=\"parent.postMessage("
+                  "value,'*')\">");
+  Show(SlowPage("<iframe src=" + server_.UrlOfOtherSite("/inner") +
+                "></iframe><button onclick=\"log('pressed')\">Send</button>"
+                "<script>onmessage=event=>log(event.data)</script>"));
+  ExpectOk(Act(RefOf("textbox \"Name\""), ElementAction::kFocus));
+  const std::string button = RefOf("button \"Send\"");
+  ExpectOk(StartSending(TypeText{"a"}, kAgent).Get());
+  ExpectOk(Act(button, ElementAction::kPress));
+  EXPECT_TRUE(WaitUntil([&] {
+    return Title() == "a|pressed" || Title() == "pressed|a";
+  })) << Title();
 }
 
 TEST_F(InputTest, HoldsKeysAsAPersonDoes) {
@@ -451,6 +564,51 @@ TEST_F(InputTest, APressOpensAFilePicker) {
   });
   EXPECT_TRUE(answered.Get());
   ExpectLog("a.txt");
+}
+
+// The answer to an agent comes after all that its action has led to at once.
+TEST_F(InputTest, TellsOfDialogsBeforeItAnswersAnAgent) {
+  const auto notices = std::make_shared<Notices>();
+  manager_->AddNoticeObserver(
+      [notices](const std::string&, const PageNotice& notice) {
+        notices->Add(notice);
+      });
+  Show(LoggingPage(R"html(<style>button{position:absolute;left:0;height:50px}
+</style><button style="top:0" onclick="log(confirm('Delete it?'))">Delete
+</button><button style="top:60px" onclick="log(''+prompt('Name?','Ann'))">Name
+</button><input aria-label=Note style="position:absolute;top:120px"
+oninput="alert(value)"><script>onbeforeunload=event=>event.preventDefault()
+</script>)html"));
+  const auto expect_dialog = [&](size_t count, const std::string& kind,
+                                 const std::string& text,
+                                 const std::string& answer) {
+    ASSERT_EQ(notices->Count("dialog.answered"), count);
+    PageNotice notice = notices->Wait("dialog.answered", count);
+    EXPECT_EQ(notice.tab, tab_);
+    EXPECT_EQ(notice.details["kind"], kind);
+    EXPECT_EQ(notice.details["text"], text);
+    EXPECT_EQ(notice.details["answer"], answer);
+  };
+  Pending<InputResult> pressed;
+  manager_->ActOnElement(
+      tab_, kAgent, {RefOf("button \"Delete\""), ElementAction::kPress, "", {}},
+      pressed.Function());
+  ExpectOk(pressed.Get());
+  expect_dialog(1, "confirm", "Delete it?", "cancel");
+  ExpectOk(StartSending(ClickAt{{10, 80}}, kAgent).Get());
+  expect_dialog(2, "prompt", "Name?", "cancel");
+  ExpectLog("false|null");
+  ExpectOk(Act(RefOf("textbox \"Note\""), ElementAction::kFocus));
+  ExpectOk(StartSending(TypeText{"a"}, kAgent).Get());
+  expect_dialog(3, "alert", "a", "ok");
+  server_.SetPage("/next",
+                  "<title>next</title><script>alert('Hello')</script>");
+  ExpectLoads(tab_, "/next", "next");
+  ASSERT_EQ(notices->Count("dialog.answered"), 5u);
+  PageNotice leaving = notices->Wait("dialog.answered", 4);
+  EXPECT_EQ(leaving.details["kind"], "leave");
+  EXPECT_EQ(leaving.details["answer"], "leave");
+  expect_dialog(5, "alert", "Hello", "ok");
 }
 
 TEST_F(InputTest, ReleasesTheKeysOfACallerThatIsGone) {

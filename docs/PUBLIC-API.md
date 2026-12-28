@@ -194,7 +194,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
-| `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto` |
+| `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
@@ -209,6 +209,10 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
+| `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements with `return`. `value`: what it returned, as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |
+| `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
+| `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `bytes`, `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
+| `network.read` | `tab`, `request`, `part`? (`headers`, `sent` or `received`), `characters`? | For `headers` the request as above, with the headers `sent` and `received`. For the others `text` or `base64`, and for a long text `cut` and `characters` (of all of it) |
 | `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
@@ -351,6 +355,7 @@ connection gets no events.
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
+| `dialog.answered` | `session`, `tab`, `kind` (`alert`, `confirm`, `prompt`, or `leave` for a page that asks whether to leave it), `text`, and `answer`: what the browser said, `ok` or `cancel`, or `leave` or `stay`. For now nobody else can answer. After 50 dialogs, a page's are no longer told; the last one says so in `more` |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and for `help.` the number of the `request`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
@@ -645,6 +650,8 @@ Commands have more codes. Those of the commands above:
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
 | `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
+| `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
+| `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
 | `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |

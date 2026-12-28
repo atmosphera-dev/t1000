@@ -232,6 +232,8 @@ class ViewBridge final : public AlloyGuestViewHandler {
                                 bool can_go_back,
                                 bool can_go_forward,
                                 bool is_loading) override;
+  void OnRendererGone(CefRefPtr<AlloyGuestView> view,
+                      uint64_t document) override;
 
  private:
   // Starts the stream and the description of the page.
@@ -973,6 +975,14 @@ void ViewBridge::OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
                    AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnNavigationState(id, state);
+    }
+  });
+}
+
+void ViewBridge::OnRendererGone(CefRefPtr<AlloyGuestView>, uint64_t) {
+  bridge_.Post([id = id_](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnPageCrashed(id);
     }
   });
 }

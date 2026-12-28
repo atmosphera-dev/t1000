@@ -10,6 +10,7 @@
 #include "commands/page_commands.h"
 #include "commands/popup_commands.h"
 #include "commands/session_commands.h"
+#include "commands/testing_commands.h"
 #include "commands/wait_commands.h"
 
 namespace t1000 {
@@ -24,6 +25,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterCertificateCommands(*registry, services);
   RegisterFileCommands(*registry, services);
   RegisterPopupCommands(*registry, services);
+  RegisterTestingCommands(*registry, services);
   RegisterWaitCommands(*registry, services);
   RegisterHelpCommands(*registry, services);
   ForwardJournals(services, events);

@@ -201,11 +201,14 @@ TEST_F(CertificateCommandsTest, ListsWhatAPageDidNotGet) {
 
 TEST_F(CertificateCommandsTest, APageCannotGoOnAskingForEver) {
   GoTo("Page");
-  size_t asked = 1;
-  while (AskForResource(Question("h" + std::to_string(asked) + ".com",
-                                 "8.8.8.8")) == CertificateAnswer::kRefuse) {
-    ASSERT_LT(++asked, 1000u);
+  size_t asked = 0;
+  CertificateAnswer answer = CertificateAnswer::kRefuse;
+  while (answer == CertificateAnswer::kRefuse) {
+    ASSERT_LT(asked, 1000u);
+    answer = AskForResource(
+        Question("h" + std::to_string(++asked) + ".com", "8.8.8.8"));
   }
+  EXPECT_EQ(answer, CertificateAnswer::kRefuseAll);
   EXPECT_EQ(asked, SessionCertificates::kMostForDocument);
 }
 

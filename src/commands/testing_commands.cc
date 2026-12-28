@@ -1,0 +1,510 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/testing_commands.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "commands/acting.h"
+#include "commands/schema.h"
+#include "commands/schema_parts.h"
+#include "commands/session_problems.h"
+#include "core/utf8.h"
+
+namespace t1000 {
+namespace {
+
+constexpr int kMostSeconds = 300;
+constexpr int kMostCharacters = 1000000;
+
+CommandResult DescribeThrown(const ScriptResult& result) {
+  Json details = Json::object();
+  std::string place;
+  if (result.line > 0) {
+    details = {{"line", result.line}, {"column", result.column}};
+    place = " (line " + std::to_string(result.line) + ", column " +
+            std::to_string(result.column) + " of the script)";
+  }
+  if (!result.stack.empty()) {
+    details["stack"] = result.stack;
+  }
+  return Failed("script-failed", result.error + place,
+                details.empty() ? Json() : std::move(details));
+}
+
+CommandResult DescribeValue(const ScriptResult& result) {
+  if (!result.cut.empty()) {
+    return Succeeded(
+        {{"text", result.cut},
+         {"cut", true},
+         {"characters", result.characters},
+         {"note",
+          "This is only the start of the result as JSON. Return less, or ask "
+          "for more \"characters\"."}});
+  }
+  if (!result.value) {
+    return Succeeded({{"value", nullptr},
+                      {"note",
+                       "The script returned nothing. Statements have to "
+                       "return something themselves, like: return x"}});
+  }
+  return Succeeded({{"value", *result.value}});
+}
+
+CommandResult DescribeScript(const ScriptResult& result) {
+  switch (result.outcome) {
+    case ScriptResult::Outcome::kDone:
+      return DescribeValue(result);
+    case ScriptResult::Outcome::kThrew:
+      return DescribeThrown(result);
+    case ScriptResult::Outcome::kNotJson:
+      return Failed(
+          "not-json",
+          "The script has run, but what it returned cannot be told as "
+          "JSON: " +
+              result.error + ". Return only the parts you need.");
+    case ScriptResult::Outcome::kTooLong:
+      return Failed(
+          "timeout",
+          "The script did not end in time. If it was busy, it was "
+          "stopped; if it waits for something, it still does. Give it "
+          "more \"seconds\", or use wait for something on the page.");
+    case ScriptResult::Outcome::kStuck:
+      return Failed("page-stuck",
+                    "The script did not end in time and keeps the page busy, "
+                    "and nothing can stop it. Close the tab with tab.close, "
+                    "and go on in a new one.");
+    case ScriptResult::Outcome::kPageGone:
+      return Failed(
+          "page-changed",
+          "The tab went to another page before the script had ended.");
+    case ScriptResult::Outcome::kRefused:
+      return Failed("refused",
+                    "The browser did not run the script: " + result.error);
+    case ScriptResult::Outcome::kNoElement:
+      return DescribePageError(PageError::kStaleReference);
+    case ScriptResult::Outcome::kOutOfReach:
+      return Failed("out-of-reach",
+                    "This element is in a frame from another site, and scripts "
+                    "do not reach into it. page.read and page.act do. To test "
+                    "the frame's page, open its address in a tab of its own.");
+    case ScriptResult::Outcome::kEnded:
+      return Failed("closed",
+                    "The tab was closed before the script had ended.");
+  }
+  std::abort();
+}
+
+Json CharactersProperty(size_t standard) {
+  Json characters =
+      NumberProperty("Cut the result after about this many. Without it: " +
+                     std::to_string(standard) + ".");
+  characters["minimum"] = 1;
+  characters["maximum"] = kMostCharacters;
+  return characters;
+}
+
+CommandDefinition RunCommand(const SessionServices& services) {
+  const RunScriptOptions standard;
+  CommandDefinition command;
+  command.name = "page.run";
+  command.description =
+      "Runs JavaScript in the page and returns the result as JSON. For looking "
+      "at what page.read does not show, and for testing the page's own code. "
+      "To use a page as a person would, take page.act.";
+  Json seconds = NumberProperty("How long it may take. Without it: 30.");
+  seconds["minimum"] = 1;
+  seconds["maximum"] = kMostSeconds;
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"script",
+        TextProperty("An expression, like \"document.title\", or statements "
+                     "that return something themselves. Both can await "
+                     "promises.")},
+       {"ref", TextProperty("An element that page.read has shown, like "
+                            "\"e12\". The script has it as \"element\".")},
+       {"seconds", std::move(seconds)},
+       {"characters", CharactersProperty(standard.most_characters)}},
+      {"tab", "script"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services, standard](const CommandCall& call,
+                                         const CommandDone& reply) {
+    const Json& given = call.parameters;
+    RunScriptOptions options;
+    options.script = given["script"];
+    options.ref = given.value("ref", "");
+    options.most_characters =
+        given.value("characters", standard.most_characters);
+    if (given.contains("seconds")) {
+      options.limit = std::chrono::seconds(given["seconds"].get<int>());
+    }
+    Act(services, call, reply,
+        [sharing = services.sharing, session = call.session, tab = given["tab"],
+         by = call.caller, options, reply,
+         period =
+             services.sharing->Period(call.session)](SessionActions& actions) {
+          // It does not only act, it looks, too. And what it leaves in the page
+          // could look on.
+          if (const auto problem =
+                  sharing->Check(by, session, SessionUse::kSee)) {
+            return reply(AlwaysVisible(DescribeSharingError(*problem)));
+          }
+          if (by.kind == CallerKind::kAgent &&
+              sharing->Period(session) != period) {
+            return reply(BlindfoldChanged());
+          }
+          actions.RunScript(tab, InputCaller(by), options,
+                            [reply](const RunScriptResult& result) {
+                              reply(DescribeRun(result));
+                            });
+        });
+  };
+  return command;
+}
+
+const char* NameOf(ConsoleLevel level) {
+  switch (level) {
+    case ConsoleLevel::kDebug:
+      return "debug";
+    case ConsoleLevel::kInfo:
+      return "info";
+    case ConsoleLevel::kWarning:
+      return "warning";
+    case ConsoleLevel::kError:
+      return "error";
+  }
+  std::abort();
+}
+
+ConsoleLevel LevelOf(const std::string& name) {
+  return name == "error"     ? ConsoleLevel::kError
+         : name == "warning" ? ConsoleLevel::kWarning
+                             : ConsoleLevel::kDebug;
+}
+
+// "http://a/app.js:10:5", as browsers write it.
+std::string PlaceOf(const ConsoleMessage& message) {
+  std::string place = message.url;
+  if (message.line > 0) {
+    place += ":" + std::to_string(message.line);
+    if (message.column > 0) {
+      place += ":" + std::to_string(message.column);
+    }
+  }
+  return place;
+}
+
+CommandDefinition ConsoleCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "console.read";
+  command.description =
+      "Lists what the page has said in its console: messages, errors that "
+      "nobody caught, and what the browser says about the page. Equal ones "
+      "come once, with a count. After you have changed a page, load it again "
+      "with tab.reload and read this.";
+  Json level = TextProperty(
+      "\"error\": only errors. \"warning\": warnings, too. Without it: all.");
+  level["enum"] = {"error", "warning"};
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"level", std::move(level)},
+       {"after",
+        NumberProperty("Only what came after this number, also from pages "
+                       "before this one: the \"last\" of an earlier answer. "
+                       "Without it: all of the page that is there now.")}},
+      {"tab"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 const CommandDone& reply) {
+    ConsoleQuery query;
+    query.level = LevelOf(call.parameters.value("level", ""));
+    query.after = call.parameters.value("after", uint64_t{0});
+    query.has_private = call.caller.kind == CallerKind::kPerson;
+    manager->ReadConsole(call.parameters["tab"], query,
+                         [reply](const ReadConsoleResult& result) {
+                           reply(DescribeConsole(result));
+                         });
+  };
+  return command;
+}
+
+// The "note" for tools that have stopped listening.
+constexpr const char* kStoppedNote =
+    "The page said something too long to listen on. Load it again with "
+    "tab.reload to hear more.";
+
+// Without what is not known.
+Json RequestJson(const NetworkRequest& request) {
+  Json told = {{"request", request.handle},
+               {"method", request.method},
+               {"url", request.url},
+               {"kind", request.kind}};
+  if (request.is_pending) {
+    told["pending"] = true;
+  }
+  if (request.status != 0) {
+    told["status"] = request.status;
+  }
+  if (!request.error.empty()) {
+    told["error"] = request.error;
+  }
+  if (!request.type.empty()) {
+    told["type"] = request.type;
+  }
+  if (request.bytes > 0) {
+    told["bytes"] = request.bytes;
+  }
+  if (request.milliseconds) {
+    told["ms"] = std::lround(*request.milliseconds);
+  }
+  if (request.from_cache) {
+    told["from_cache"] = true;
+  }
+  return told;
+}
+
+std::string StartOf(const std::string& text, size_t most) {
+  if (text.size() <= most) {
+    return text;
+  }
+  const std::string_view start = std::string_view(text).substr(0, most);
+  return std::string(start.substr(0, ValidUtf8Size(start)));
+}
+
+CommandDefinition ListRequestsCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "network.list";
+  command.description =
+      "Lists what the page has loaded: the page itself, scripts, pictures, and "
+      "the requests of its scripts, with status or error. T1000 listens from "
+      "the first call on, so load the page again with tab.reload to see it "
+      "from the start.";
+  Json kind = TextProperty(
+      "Only these. \"fetch\" are the requests of scripts, also with "
+      "XMLHttpRequest.");
+  kind["enum"] = RequestKinds();
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"failed", FlagProperty("Only those with an error, or with a status "
+                               "from 400 on.")},
+       {"kind", std::move(kind)},
+       {"text", TextProperty("Only those with this in their address.")},
+       {"after",
+        NumberProperty("Only what came after this number, also from pages "
+                       "before this one: the \"last\" of an earlier answer. "
+                       "Without it: all of the page that is there now.")}},
+      {"tab"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 const CommandDone& reply) {
+    const Json& given = call.parameters;
+    NetworkQuery query;
+    query.only_failed = given.value("failed", false);
+    query.kind = given.value("kind", "");
+    query.text = given.value("text", "");
+    query.after = given.value("after", uint64_t{0});
+    query.has_private = call.caller.kind == CallerKind::kPerson;
+    manager->ListRequests(given["tab"], query,
+                          [reply](const ListRequestsResult& result) {
+                            reply(DescribeRequests(result));
+                          });
+  };
+  return command;
+}
+
+RequestPart PartOf(const std::string& name) {
+  return name == "sent"       ? RequestPart::kSentBody
+         : name == "received" ? RequestPart::kReceivedBody
+                              : RequestPart::kHeaders;
+}
+
+CommandDefinition ReadRequestCommand(const SessionServices& services) {
+  const RunScriptOptions standard;
+  CommandDefinition command;
+  command.name = "network.read";
+  command.description =
+      "Returns one request that network.list has shown: its headers, or what "
+      "was sent or received with it.";
+  Json parts = TextProperty(
+      "\"headers\": those of the request and of the answer. \"sent\": what "
+      "the page sent, like a form. \"received\": the answer itself. Without "
+      "it: headers.");
+  parts["enum"] = {"headers", "sent", "received"};
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"request", TextProperty("As network.list has named it.")},
+       {"part", std::move(parts)},
+       {"characters", CharactersProperty(standard.most_characters)}},
+      {"tab", "request"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager, standard](
+                        const CommandCall& call, const CommandDone& reply) {
+    const Json& given = call.parameters;
+    const RequestPart part = PartOf(given.value("part", ""));
+    const size_t characters =
+        given.value("characters", standard.most_characters);
+    manager->ReadRequest(
+        given["tab"], given["request"], part,
+        call.caller.kind == CallerKind::kPerson,
+        [reply, part, characters](const ReadRequestResult& result) {
+          reply(DescribeRequest(result, part, characters));
+        });
+  };
+  return command;
+}
+
+}  // namespace
+
+CommandResult DescribeRequests(const ListRequestsResult& result) {
+  constexpr size_t kMostUrl = 500;
+  if (result.error) {
+    return DescribePageError(*result.error);
+  }
+  Json requests = Json::array();
+  for (NetworkRequest request : result.network.requests) {
+    if (request.url.size() > kMostUrl) {
+      request.url = StartOf(request.url, kMostUrl) + "...";
+    }
+    requests.push_back(RequestJson(request));
+  }
+  Json value = {{"requests", std::move(requests)},
+                {"last", result.network.last}};
+  if (result.network.left_out > 0) {
+    value["left_out"] = result.network.left_out;
+  }
+  if (result.network.lost > 0) {
+    value["lost"] = result.network.lost;
+  }
+  if (result.has_stopped) {
+    value["note"] = kStoppedNote;
+  } else if (!result.network.is_complete) {
+    value["note"] =
+        "T1000 began to listen only after this page had begun to load. To see "
+        "all of it, load it again with tab.reload.";
+  }
+  return Succeeded(std::move(value));
+}
+
+CommandResult DescribeRequest(const ReadRequestResult& result,
+                              RequestPart part,
+                              size_t characters) {
+  using Problem = ReadRequestResult::Problem;
+  if (result.error) {
+    return DescribePageError(*result.error);
+  }
+  if (result.problem == Problem::kUnknown) {
+    return Failed("unknown-request",
+                  "There is no such request, or it is so old that T1000 no "
+                  "longer has it. See those there are with network.list.");
+  }
+  if (result.problem == Problem::kNotComplete) {
+    return Failed("not-complete",
+                  "The answer is not complete. It is still on its way, or the "
+                  "page's script has not read it to its end; then it stays "
+                  "like this.");
+  }
+  if (result.problem == Problem::kNoBody) {
+    return Failed("no-body",
+                  "Nothing is there: the request had no such part, or the "
+                  "browser has not kept it. It keeps no answers above 8 MB, "
+                  "and none of a page that is gone.");
+  }
+  if (part == RequestPart::kHeaders) {
+    Json value = RequestJson(result.request);
+    value["sent"] = result.request.sent;
+    value["received"] = result.request.received;
+    return Succeeded(std::move(value));
+  }
+  const bool is_cut = result.body.size() > characters;
+  if (result.is_base64) {
+    if (is_cut) {
+      return Failed("too-large",
+                    "This is no text, and longer than \"characters\" allows: " +
+                        std::to_string(result.body.size()) + " in base64.");
+    }
+    return Succeeded({{"base64", result.body}});
+  }
+  Json value = {{"text", StartOf(result.body, characters)}};
+  if (is_cut) {
+    value["cut"] = true;
+    value["characters"] = result.body.size();
+  }
+  return Succeeded(std::move(value));
+}
+
+CommandResult DescribeConsole(const ReadConsoleResult& result) {
+  if (result.error) {
+    return DescribePageError(*result.error);
+  }
+  Json messages = Json::array();
+  for (const ConsoleMessage& message : result.console.messages) {
+    Json told = {{"number", message.number},
+                 {"level", NameOf(message.level)},
+                 {"text", message.text}};
+    if (const std::string place = PlaceOf(message); !place.empty()) {
+      told["at"] = place;
+    }
+    if (message.count > 1) {
+      told["count"] = message.count;
+    }
+    messages.push_back(std::move(told));
+  }
+  Json value = {{"messages", std::move(messages)},
+                {"last", result.console.last}};
+  if (result.console.left_out > 0) {
+    value["left_out"] = result.console.left_out;
+  }
+  if (result.console.lost > 0) {
+    value["lost"] = result.console.lost;
+  }
+  if (result.has_stopped) {
+    value["note"] = kStoppedNote;
+  }
+  return Succeeded(std::move(value));
+}
+
+CommandResult DescribeRun(const RunScriptResult& result) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  if (!result.error) {
+    return DescribeScript(result.script);
+  }
+  switch (*result.error) {
+    case RunScriptResult::Error::kNoPage:
+      return Failed("no-page",
+                    "The tab has no page yet. Go to one with tab.goto.");
+    case RunScriptResult::Error::kPrivatePage:
+      return Failed("private-page",
+                    "This page, or one that it belongs to, was open while a "
+                    "blindfold was on, so agents may not look into it with "
+                    "scripts. Load it again with tab.reload; if another tab "
+                    "opened this one, or this one another, load that again, "
+                    "too.");
+    case RunScriptResult::Error::kBlindfold:
+      return AlwaysVisible(Failed(
+          "blindfolded",
+          result.has_begun
+              ? "A blindfold was turned on before the script had ended, so "
+                "nothing of its result is told. It may still be running: "
+                "nothing can stop a script that waits for something."
+              : "A blindfold was turned on before the script could begin, so "
+                "it was not run."));
+  }
+  std::abort();
+}
+
+void RegisterTestingCommands(CommandRegistry& registry,
+                             const SessionServices& services) {
+  if (registry.Register(RunCommand(services)) ||
+      registry.Register(ConsoleCommand(services)) ||
+      registry.Register(ListRequestsCommand(services)) ||
+      registry.Register(ReadRequestCommand(services))) {
+    std::abort();  // A mistake in a definition above.
+  }
+}
+
+}  // namespace t1000

@@ -18,9 +18,11 @@
 
 namespace t1000 {
 
-// Reads one message of the DevTools protocol. A page's text may contain halves
-// of characters, which JSON does not allow; they become U+FFFD. Nothing if it
-// is no JSON object.
+// Reads JSON from a page. Its text may contain halves of characters, which JSON
+// does not allow; they become U+FFFD.
+std::optional<Json> ReadToolsJson(std::string_view text);
+
+// Reads one message of the DevTools protocol, which is a JSON object.
 std::optional<Json> ReadToolsMessage(std::string_view text);
 
 // Keeps what a view's developer tools say until the core thread takes it. A

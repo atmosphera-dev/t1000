@@ -46,7 +46,8 @@ using ToolsCommandId = int;
 // a new one.
 //
 // Used on the core thread only. Functions given to it run in tasks of their
-// own there, in the order of the messages.
+// own there, in the order of the messages. If one of them throws because of a
+// message, the channel ends.
 class ToolsChannel final : public std::enable_shared_from_this<ToolsChannel> {
  public:
   using Send = std::function<bool(const std::string& message)>;
@@ -70,6 +71,12 @@ class ToolsChannel final : public std::enable_shared_from_this<ToolsChannel> {
   ToolsCommandId Call(const std::string& method, Json parameters, Done done);
   // Whoever asked does not want the answer any more.
   void Forget(ToolsCommandId command);
+
+  // A name for the objects that one caller gets from the page and releases when
+  // it is done.
+  std::string NewObjectGroup() {
+    return "t1000-" + std::to_string(++last_group_);
+  }
 
   ToolsListenerId Listen(ToolsListener listener);
   void StopListening(ToolsListenerId listener);
@@ -95,6 +102,7 @@ class ToolsChannel final : public std::enable_shared_from_this<ToolsChannel> {
   bool ended_ = false;
   bool heard_ = false;
   ToolsCommandId last_command_ = 0;
+  uint64_t last_group_ = 0;
   std::map<ToolsCommandId, Done> waiting_;
   ToolsListenerId last_listener_ = 0;
   std::map<ToolsListenerId, ToolsListener> listeners_;

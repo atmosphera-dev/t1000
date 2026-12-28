@@ -285,6 +285,30 @@ class CertificatesTest(ApiTestCase):
         self.assertEqual([(one["host"], one["fingerprint"]) for one in refused],
                          [("127.0.0.2", fingerprint)])
 
+    def test_the_tools_for_testing_never_wait_for_a_certificate(self):
+        file, _ = self.certificate("localhost")
+        server = self.secure_server(file)
+        server.pages["/mixed"] = ("<!doctype html><title>Mixed</title>"
+                                  f"<img src='{server.url('127.0.0.2')}'>")
+        self.start()
+
+        def use_tools():
+            script = self.client.call("page.run", tab=self.tab, script="document.title")
+            self.client.call("console.read", tab=self.tab)
+            requests = self.client.call("network.list", tab=self.tab)
+            return script["value"], requests
+
+        self.go(self.server.url("/"))
+        use_tools()
+        self.go(server.url("localhost", "/mixed"))
+        title, requests = use_tools()
+        self.assertEqual(title, "Mixed")
+        self.assertIn("127.0.0.2", str(requests))
+        self.refusal(server.url("127.0.0.2"))
+        use_tools()
+        self.assertEqual(self.go(server.url("localhost"))["title"], "Secret site")
+        self.assertEqual(use_tools()[0], "Secret site")
+
 
 if __name__ == "__main__":
     unittest.main()

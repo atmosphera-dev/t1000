@@ -25,19 +25,19 @@ class CrashReportsTest : public testing::Test {
 
 TEST_F(CrashReportsTest, TwoReportsOfOneCrashAreOne) {
   EXPECT_EQ(Report(Source::kLoad, 1), std::pair(uint64_t{1}, true));
-  EXPECT_EQ(Report(Source::kTools, 2), std::pair(uint64_t{1}, false));
-  EXPECT_EQ(Report(Source::kTools, 3), std::pair(uint64_t{3}, true));
+  EXPECT_EQ(Report(Source::kPage, 2), std::pair(uint64_t{1}, false));
+  EXPECT_EQ(Report(Source::kPage, 3), std::pair(uint64_t{3}, true));
   EXPECT_EQ(Report(Source::kLoad, 4), std::pair(uint64_t{3}, false));
 }
 
 TEST_F(CrashReportsTest, TheSameSourceTellsOfAnotherCrash) {
-  EXPECT_EQ(Report(Source::kTools, 1), std::pair(uint64_t{1}, true));
-  EXPECT_EQ(Report(Source::kTools, 2), std::pair(uint64_t{2}, true));
+  EXPECT_EQ(Report(Source::kPage, 1), std::pair(uint64_t{1}, true));
+  EXPECT_EQ(Report(Source::kPage, 2), std::pair(uint64_t{2}, true));
   EXPECT_EQ(Report(Source::kLoad, 3), std::pair(uint64_t{2}, false));
 }
 
 TEST_F(CrashReportsTest, APageThatIsBackHasNotCrashed) {
-  EXPECT_TRUE(Report(Source::kTools, 1).second);
+  EXPECT_TRUE(Report(Source::kPage, 1).second);
   reports_.Forget();
   EXPECT_EQ(Report(Source::kLoad, 2), std::pair(uint64_t{2}, true));
 }

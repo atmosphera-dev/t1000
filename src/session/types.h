@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "certificates/session_certificates.h"
+#include "devtools/console.h"
+#include "devtools/network.h"
+#include "devtools/script.h"
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
@@ -265,6 +268,64 @@ struct SessionInfo {
   std::chrono::steady_clock::duration unused{};
 };
 
+// Running a script in a page.
+
+struct RunScriptOptions {
+  std::string script;  // See ScriptOrder.
+  std::string ref;     // Of the element it gets. May be empty.
+  size_t most_characters = 20000;
+  std::chrono::steady_clock::duration limit = std::chrono::seconds(30);
+};
+
+struct RunScriptResult {
+  enum class Error {
+    kNoPage,  // The tab has not been anywhere yet.
+    // The page was there while a blindfold was on, or one that belongs to it
+    // was. A script could read what a person typed then.
+    kPrivatePage,
+    // A blindfold has begun since an agent asked for this. What a script finds
+    // meanwhile, and what comes of it, is never told.
+    kBlindfold,
+  };
+  std::optional<PageError> page_error;
+  std::optional<Error> error;
+  bool has_begun = false;  // For kBlindfold: the script may still be running.
+  ScriptResult script;     // Without an error.
+};
+
+// What a page says in its console.
+
+struct ReadConsoleResult {
+  std::optional<PageError> error;
+  ConsoleAnswer console;
+  // A message was too long for the developer tools. They hear nothing more of
+  // this page, only of the next one.
+  bool has_stopped = false;
+};
+
+// What a page loads.
+
+struct ListRequestsResult {
+  std::optional<PageError> error;
+  NetworkAnswer network;
+  bool has_stopped = false;  // As above.
+};
+
+enum class RequestPart { kHeaders, kSentBody, kReceivedBody };
+
+struct ReadRequestResult {
+  enum class Problem {
+    kUnknown,
+    kNotComplete,  // The answer is still on its way.
+    kNoBody,       // It has none, or the browser has not kept it.
+  };
+  std::optional<PageError> error;
+  std::optional<Problem> problem;
+  NetworkRequest request;
+  std::string body;  // Of the part that was asked for.
+  bool is_base64 = false;
+};
+
 // Watching a session.
 
 using WatcherId = uint64_t;
@@ -280,8 +341,7 @@ enum class EndReason {
 
 struct SessionEvent {
   enum class Kind {
-    // The page's process is gone; the tab can go to a new URL. Alloy tells of
-    // this only while a request is running.
+    // The page's process is gone; the tab can go to a new URL.
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
