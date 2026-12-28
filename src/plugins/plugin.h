@@ -19,8 +19,10 @@
 #include "commands/event_bus.h"
 #include "commands/registry.h"
 #include "plugins/delivery_queue.h"
+#include "plugins/tab_log.h"
 #include "plugins/tab_pictures.h"
 #include "plugins/tab_sound.h"
+#include "t1000/page_log.h"
 #include "t1000/pictures.h"
 #include "t1000/plugin.h"
 #include "t1000/sound.h"
@@ -122,6 +124,11 @@ class Plugin {
                       void* user_data,
                       uint64_t* listener);
   void Unlisten(uint64_t listener);
+  t1000_status FollowLog(std::string_view tab,
+                         t1000_on_page_log on_log,
+                         void* user_data,
+                         uint64_t* follower);
+  void UnfollowLog(uint64_t follower);
 
  private:
   enum class State { kStarting, kRunning, kStopping, kStopped };
@@ -149,6 +156,10 @@ class Plugin {
                     void* user_data,
                     const std::shared_ptr<std::atomic<size_t>>& waiting,
                     const TimedSound& sound);
+  void DeliverLog(uint64_t follower,
+                  t1000_on_page_log on_log,
+                  void* user_data,
+                  const std::optional<Json>& log);
 
   const t1000_entry& entry_;
   const std::string id_;
@@ -174,6 +185,7 @@ class Plugin {
   // Until their end has been told.
   std::map<uint64_t, std::shared_ptr<PictureFollower>> followers_;
   std::map<uint64_t, std::shared_ptr<SoundListener>> listeners_;
+  std::map<uint64_t, std::shared_ptr<LogFollower>> log_followers_;
 };
 
 }  // namespace t1000

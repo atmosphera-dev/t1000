@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "commands/json.h"
@@ -70,6 +71,11 @@ class PageConsole {
 
   ConsoleAnswer Read(const ConsoleQuery& query) const;
 
+  // |observer| is told at once of each message that is not private, also of
+  // equal ones, with its time in milliseconds since 1970.
+  using Observer = std::function<void(const ConsoleMessage&, double time_ms)>;
+  void Observe(Observer observer) { observer_ = std::move(observer); }
+
  private:
   // What makes two messages the same. A page's own ones are kept apart.
   using Key = std::
@@ -90,6 +96,7 @@ class PageConsole {
   void StartPage();
 
   const HadBlindfold had_blindfold_;
+  Observer observer_;
   std::string main_frame_;
   Entries entries_;
   size_t private_entries_ = 0;

@@ -28,7 +28,10 @@ struct RecordingOptions {
   bool steps = true;
   bool video = false;
   bool sound = false;  // Goes into the video, so not without that.
-  int max_rate = 30;   // Pictures per second.
+  // What pages say and load. Goes to the steps, so not without them.
+  bool console = false;
+  bool network = false;
+  int max_rate = 30;  // Pictures per second.
   // These are called on one of the recording's threads, so they must not
   // destroy it. A problem means that something is missing; the rest goes on.
   std::function<void(const std::string&)> on_problem;
@@ -54,10 +57,16 @@ class Recording {
   void AddSound(int64_t time_us, Sound sound);
   uint64_t AddStep(Step step);
   void AddEvent(int64_t time_us, const std::string& type, Json data);
+  // See HistoryWriter::AddLog().
+  bool AddLog(const std::string& kind, int64_t time_us, Json data);
+  void AddListening(int64_t time_us, Json entry);
   void AddGap(int64_t time_us, const std::string& what);
   void Pause(int64_t time_us);
   void Resume(int64_t time_us);
   void Finish(int64_t time_us);
+
+  // Something is missing. Tells about it, unless it is known.
+  void AddProblem(const std::string& problem);
 
   // What the index says now.
   RecordingIndex index() const;
@@ -82,8 +91,6 @@ class Recording {
   void Saw(int64_t time_us);
   void OnVideo(const VideoStatus& status);
   void OnHistory(const HistoryStatus& status);
-  // Tells about it, unless it is known.
-  void AddProblem(const std::string& problem);
   // When one of the writers has finished.
   void OnWriterDone();
   void SaveIndex();

@@ -14,5 +14,5 @@ bindgen ../../include/t1000/pictures.h \
   --raw-line '// SPDX-FileCopyrightText: 2026 Alex Indigo' \
   --raw-line '// SPDX-License-Identifier: AGPL-3.0-or-later' \
   --output src/bindings.rs -- -std=c11 -I../../include \
-  -include t1000/sound.h
+  -include t1000/sound.h -include t1000/page_log.h
 rustfmt --edition 2024 src/bindings.rs

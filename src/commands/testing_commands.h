@@ -14,6 +14,11 @@ namespace t1000 {
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services);
 
+// {level, text, at, count}, without what is not known or is usual.
+Json MessageJson(const ConsoleMessage& message);
+// What "network.list" tells of one. The start of an address that is long.
+Json RequestJson(const NetworkRequest& request);
+
 // What these say.
 CommandResult DescribeRun(const RunScriptResult& result);
 CommandResult DescribeEmulation(const EmulateResult& result,

@@ -115,7 +115,7 @@ curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public
 ### After a change of the plugin interface
 
 `include/t1000/plugin.h` and the headers of the additional parts beside it, like
-`pictures.h` and `sound.h`, are what plugins are built against. Change the numbers in
+`pictures.h`, `sound.h` and `page_log.h`, are what plugins are built against. Change the numbers in
 `tests/unit/plugin_layout.h` and in `rust/t1000-plugin-sys/src/lib.rs` with it, and
 run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 `bindgen`).

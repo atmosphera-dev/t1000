@@ -23,6 +23,8 @@ RecordingIndex MakeIndex() {
   index.has_steps = true;
   index.has_video = true;
   index.has_sound = true;
+  index.has_console = true;
+  index.has_network = true;
   index.files = {{"video-1.webm", 1280, 800, 5'000'000, 6'000'000},
                  {"video-2.webm", 800, 600, 6'000'000, {}}};
   index.dropped_pictures = 3;
@@ -43,6 +45,7 @@ TEST(RecorderIndexTest, ReadsBackWhatItWrote) {
   EXPECT_EQ(read->start_us, 5'000'000);
   EXPECT_EQ(read->end_us, 9'000'000);
   EXPECT_TRUE(read->has_steps && read->has_video && read->has_sound);
+  EXPECT_TRUE(read->has_console && read->has_network);
   ASSERT_EQ(read->files.size(), 2U);
   EXPECT_EQ(read->files[0].name, "video-1.webm");
   EXPECT_EQ(read->files[0].width, 1280);
@@ -53,6 +56,15 @@ TEST(RecorderIndexTest, ReadsBackWhatItWrote) {
   EXPECT_EQ(read->dropped_pictures, 3U);
   EXPECT_EQ(read->dropped_sounds, 4U);
   EXPECT_EQ(read->problems, std::vector<std::string>{"The disk is full."});
+}
+
+TEST(RecorderIndexTest, ReadsThoseFromBeforeTheConsole) {
+  Json json = ToJson(MakeIndex());
+  json.erase("console");
+  json.erase("network");
+  const auto read = ToIndex(json);
+  ASSERT_TRUE(read);
+  EXPECT_FALSE(read->has_console || read->has_network);
 }
 
 TEST(RecorderIndexTest, ReplacesTheOldOne) {

@@ -74,6 +74,10 @@ Headers WithoutSecrets(Headers headers, bool is_page) {
 
 }  // namespace
 
+bool HasFailed(const NetworkRequest& request) {
+  return !request.error.empty() || request.status >= 400;
+}
+
 Json NetworkBuffers() {
   return {{"maxTotalBufferSize", 50 << 20}, {"maxResourceBufferSize", 8 << 20}};
 }
@@ -110,6 +114,7 @@ void NetworkLog::Hear(const ToolsEvent& event) {
   if (method == "Network.responseReceived" ||
       method == "Network.webSocketHandshakeResponseReceived") {
     HearResponse(*entry, ObjectOf(parameters, "response"));
+    TellObserver(*entry);
   } else if (method == "Network.webSocketWillSendHandshakeRequest") {
     TakeStart(*entry, event);
     entry->sent =
@@ -121,7 +126,11 @@ void NetworkLog::Hear(const ToolsEvent& event) {
              method == "Network.loadingFailed" ||
              method == "Network.webSocketClosed" ||
              method == "Network.webSocketFrameError") {
+    const bool was_pending = entry->request.is_pending;
     Complete(*entry, event);
+    if (was_pending) {
+      TellObserver(*entry);
+    }
   }
 }
 
@@ -137,8 +146,7 @@ NetworkAnswer NetworkLog::List(const NetworkQuery& query) const {
     NetworkRequest request = Show(entry, query.has_private);
     const bool is_asked_for =
         query.after == 0 ? order >= page_start_ : request.number > query.after;
-    const bool has_failed = !request.error.empty() || request.status >= 400;
-    if (is_asked_for && (!query.only_failed || has_failed) &&
+    if (is_asked_for && (!query.only_failed || HasFailed(request)) &&
         (query.kind.empty() || request.kind == query.kind) &&
         request.url.find(query.text) != std::string::npos) {
       answer.requests.push_back(std::move(request));
@@ -239,6 +247,12 @@ NetworkRequest NetworkLog::Show(const Entry& entry, bool has_private) const {
   return request;
 }
 
+void NetworkLog::TellObserver(const Entry& entry) const {
+  if (observer_ && !IsPrivate(entry)) {
+    observer_(Show(entry, false), entry.began_ms);
+  }
+}
+
 void NetworkLog::Begin(const ToolsEvent& event) {
   const Json& parameters = event.parameters;
   const std::string id = TextOf(parameters, "requestId");
@@ -248,6 +262,7 @@ void NetworkLog::Begin(const ToolsEvent& event) {
     HearResponse(*before, ObjectOf(parameters, "redirectResponse"));
     Complete(*before, event);
     before->request.is_redirect = true;
+    TellObserver(*before);
     chains_[id].hops.back().has_no_extra =
         parameters.contains("redirectHasExtraInfo") &&
         !FlagOf(parameters, "redirectHasExtraInfo");
@@ -277,8 +292,10 @@ void NetworkLog::Begin(const ToolsEvent& event) {
   }
   Chain& chain = chains_[id];
   chain.hops.push_back({entry.order});
-  entries_[entry.order] = std::move(entry);
+  Entry& kept = entries_[entry.order];
+  kept = std::move(entry);
   Spread(chain);
+  TellObserver(kept);
   if (entries_.size() > kMostRequests) {
     DropOldest();
   }

@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "commands/json.h"
@@ -37,6 +38,9 @@ struct NetworkRequest {
   Headers received;
   std::string tools_id;  // For the developer tools.
 };
+
+// With an error, or a status from 400 on.
+bool HasFailed(const NetworkRequest& request);
 
 // The parameters of "Network.enable": how much the browser keeps for later. One
 // message may have 64 MiB, and a text can get longer in JSON.
@@ -86,6 +90,12 @@ class NetworkLog {
   void Lose(uint64_t count) { lost_ += count; }
 
   NetworkAnswer List(const NetworkQuery& query) const;
+  // |observer| is told of each request that is not private, as agents may see
+  // it: when it begins, when its answer begins, and when it is complete.
+  // |began_ms| is since 1970. If a blindfold comes in between, nothing follows.
+  using Observer = std::function<void(const NetworkRequest&, double began_ms)>;
+  void Observe(Observer observer) { observer_ = std::move(observer); }
+
   // Nothing if there is none, or it is private and |has_private| is false.
   std::optional<NetworkRequest> Find(const std::string& handle,
                                      bool has_private) const;
@@ -133,6 +143,8 @@ class NetworkLog {
   // As somebody may see it.
   NetworkRequest Show(const Entry& entry, bool has_private) const;
 
+  void TellObserver(const Entry& entry) const;
+
   void Begin(const ToolsEvent& event);
   static void TakeStart(Entry& entry, const ToolsEvent& event);
   void HearResponse(Entry& entry, const Json& response);
@@ -140,6 +152,7 @@ class NetworkLog {
   void PageLoaded(const Json& parameters);
 
   const Surroundings surroundings_;
+  Observer observer_;
   std::map<uint64_t, Entry> entries_;  // By order.
   // By the ID of the tools. One without hops waits for its request.
   std::map<std::string, Chain> chains_;

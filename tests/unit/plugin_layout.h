@@ -80,6 +80,11 @@
   OFFSET(t1000_sound_api, struct_size, 0);      \
   OFFSET(t1000_sound_api, reserved, 4);         \
   OFFSET(t1000_sound_api, listen, 8);           \
-  OFFSET(t1000_sound_api, unlisten, 16);
+  OFFSET(t1000_sound_api, unlisten, 16);        \
+  SIZE(t1000_page_log_api, 24);                 \
+  OFFSET(t1000_page_log_api, struct_size, 0);   \
+  OFFSET(t1000_page_log_api, reserved, 4);      \
+  OFFSET(t1000_page_log_api, follow, 8);        \
+  OFFSET(t1000_page_log_api, unfollow, 16);
 
 #endif /* T1000_TESTS_UNIT_PLUGIN_LAYOUT_H_ */

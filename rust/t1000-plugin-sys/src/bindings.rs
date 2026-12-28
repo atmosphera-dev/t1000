@@ -24,6 +24,7 @@ pub const T1000_PAGE_ACT: i32 = 2;
 pub const T1000_RESULT: i32 = 0;
 pub const T1000_ERROR: i32 = 1;
 pub const T1000_SOUND: &[u8; 14] = b"t1000.sound/0\0";
+pub const T1000_PAGE_LOG: &[u8; 17] = b"t1000.page-log/0\0";
 pub const T1000_PICTURES: &[u8; 17] = b"t1000.pictures/0\0";
 pub const T1000_PICTURE_NEW: i32 = 1;
 pub const T1000_PICTURE_RESIZED: i32 = 2;
@@ -287,6 +288,39 @@ const _: () = {
         [::core::mem::offset_of!(t1000_sound_api, listen) - 8usize];
     ["Offset of field: t1000_sound_api::unlisten"]
         [::core::mem::offset_of!(t1000_sound_api, unlisten) - 16usize];
+};
+pub type t1000_on_page_log = ::core::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, json: t1000_string),
+>;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct t1000_page_log_api {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub follow: ::core::option::Option<
+        unsafe extern "C" fn(
+            host: *mut t1000_host,
+            tab: t1000_string,
+            on_log: t1000_on_page_log,
+            user_data: *mut ::core::ffi::c_void,
+            follower: *mut u64,
+        ) -> t1000_status,
+    >,
+    pub unfollow:
+        ::core::option::Option<unsafe extern "C" fn(host: *mut t1000_host, follower: u64)>,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of t1000_page_log_api"][::core::mem::size_of::<t1000_page_log_api>() - 24usize];
+    ["Alignment of t1000_page_log_api"][::core::mem::align_of::<t1000_page_log_api>() - 8usize];
+    ["Offset of field: t1000_page_log_api::struct_size"]
+        [::core::mem::offset_of!(t1000_page_log_api, struct_size) - 0usize];
+    ["Offset of field: t1000_page_log_api::reserved"]
+        [::core::mem::offset_of!(t1000_page_log_api, reserved) - 4usize];
+    ["Offset of field: t1000_page_log_api::follow"]
+        [::core::mem::offset_of!(t1000_page_log_api, follow) - 8usize];
+    ["Offset of field: t1000_page_log_api::unfollow"]
+        [::core::mem::offset_of!(t1000_page_log_api, unfollow) - 16usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

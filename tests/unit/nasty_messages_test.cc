@@ -273,7 +273,8 @@ TEST(NastyMessagesTest, WhatListensStandsThem) {
     auto listening =
         std::make_shared<PageListening>(PageListening::Surroundings{
             [](const std::string&) {}, [](const ToolsEvent&) {},
-            [](uint64_t) {}, [](double time) { return time > 1e200; }});
+            [](uint64_t) {}, [](double time) { return time > 1e200; },
+            [](bool, double) {}});
     listening->Start(tools->channel, [] {});
     return
         [tools, listening](const std::string& method, const Json& parameters) {

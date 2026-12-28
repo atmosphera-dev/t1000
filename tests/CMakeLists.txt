@@ -134,6 +134,7 @@ add_executable(t1000_core_tests
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/tab_pictures_test.cc
+  unit/tab_log_test.cc
   unit/tab_sound_test.cc
   unit/task_queue_test.cc
   unit/told_events_test.cc
@@ -329,7 +330,7 @@ T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
-foreach(name viewer pointer)
+foreach(name viewer pointer recording)
   add_test(NAME integration.${name}
     COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/integration/${name}_test.py" -v)

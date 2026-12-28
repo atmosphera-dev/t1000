@@ -22,6 +22,7 @@
 #include "fake_engine.h"
 #include "files.h"
 #include "journal.h"
+#include "page_builder.h"
 #include "plugins/host.h"
 #include "plugins/tab_pictures.h"
 #include "plugins/tab_sound.h"
@@ -29,6 +30,8 @@
 #include "read_video.h"
 #include "samples.h"
 #include "serve/core_commands.h"
+#include "step_log.h"
+#include "store.h"
 #include "worker.h"
 
 namespace t1000 {
@@ -133,10 +136,59 @@ class RecorderPluginTest : public testing::Test {
     OnCore([&] {
       ++document_;
       Engine().OnTitleChanged(1, document_, title);
+      Engine().OnNavigationState(1, {url, false, false, false});
       Engine().OnNavigationComplete(1, ++request_, document_, 200);
     });
     Show(color);
     return Get(going);
+  }
+
+  FakeEngineSession& Page() { return *engine_->sessions.back(); }
+  // The developer tools of the first tab.
+  void Say(const std::string& method, const Json& parameters) {
+    Page().tools.at(1).back()->OnToolsMessage(
+        ToText({{"method", method}, {"params", parameters}}));
+    OnCore([] {});
+  }
+  static double SystemMs() {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  }
+  void SayError(const std::string& text) {
+    Say("Runtime.consoleAPICalled",
+        {{"type", "error"},
+         {"timestamp", SystemMs()},
+         {"args", {{{"type", "string"}, {"value", text}}}}});
+  }
+  void Request(const std::string& id, const std::string& url) {
+    Say("Network.requestWillBeSent",
+        {{"requestId", id},
+         {"type", "XHR"},
+         {"wallTime", SystemMs() / 1000},
+         {"request",
+          {{"url", url},
+           {"method", "POST"},
+           {"headers", {{"Authorization", "Basic abc"}}}}}});
+  }
+  // The tools have done all that they were asked for.
+  void AnswerTools(EngineViewId view = 1) {
+    const std::vector<std::string> asked = Page().tools_commands[view];
+    for (const std::string& command : asked) {
+      Page().tools.at(view).back()->OnToolsMessage(ToText(
+          {{"id", Json::parse(command)["id"]}, {"result", Json::object()}}));
+    }
+    OnCore([] {});
+  }
+  // What the files have of the pages' log, for all steps.
+  std::string Log(const std::string& recording) {
+    std::string text;
+    const auto history = recorder::Store(folder_.path()).Read(recording);
+    for (const uint64_t step : history->StepsWithLog()) {
+      text += std::to_string(step) + ": " +
+              recorder::DescribeLog(history->ReadLog(step)) + "\n";
+    }
+    return text;
   }
 
   // The page closes its tab, like a window for signing in when it is done.
@@ -199,6 +251,21 @@ class RecorderPluginTest : public testing::Test {
   }
 
   // The browser has nothing more to tell from under the blindfold.
+  // After a blindfold: the page describes itself, which stands still. Then what
+  // it says is public again.
+  void DescribePage() {
+    Element root = Make(1, "rootWebArea", "", {});
+    root.node.bounds = PageRect{0, 0, 64, 48};
+    PageUpdate update = WholePage(++page_updates_, {MakeFrame("main", root)});
+    update.document = document_;
+    update.geometry = ++geometry_;
+    update.clock = clock_;
+    update.capture_time_us = static_cast<uint64_t>(NowUs());
+    OnCore([&] {
+      Engine().OnViewGeometry(1, geometry_);
+      Engine().OnPageUpdate(1, update);
+    });
+  }
   void CatchUp() {
     for (int i = 0; i < 2; ++i) {
       OnCore([this] {
@@ -314,11 +381,14 @@ class RecorderPluginTest : public testing::Test {
   uint64_t document_ = 0;
   uint64_t request_ = 0;
   uint64_t sequence_ = 0;
+  uint64_t page_updates_ = 0;
+  uint64_t geometry_ = 1;
 };
 
 TEST_F(RecorderPluginTest, RecordsWhatAnAgentDoes) {
   GoTo("http://a/", "Before", kRed);
-  const std::string recording = StartRecording({{"name", "Shopping"}});
+  const std::string recording = StartRecording(
+      {{"name", "Shopping"}, {"console", false}, {"network", false}});
   GoTo("http://b/", "Shop", kGreen);
   EXPECT_EQ(CodeOf("tab.goto", {{"tab", "t-none"}, {"url", "x"}}),
             "unknown-tab");
@@ -387,7 +457,8 @@ TEST_F(RecorderPluginTest, RecordsWhatAnAgentDoes) {
 // The one rule that has no exception.
 TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
   GoTo("http://a/", "Shop", kRed);
-  const std::string recording = StartRecording();
+  const std::string recording =
+      StartRecording({{"console", false}, {"network", false}});
   // Ends under the blindfold.
   const Pending early =
       Begin("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
@@ -437,6 +508,139 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
                                       "tab.goto"}));
   const auto blue = EncodePng(recorder::Paint(kBlue));
   EXPECT_FALSE(IsAnywhere(recorder::Hash(*blue)));
+}
+
+TEST_F(RecorderPluginTest, RecordsWhatPagesSayAndLoad) {
+  Page().refuses_tools = false;
+  const std::string recording = StartRecording();
+  AnswerTools();
+  GoTo("http://a/", "Shop", kRed);
+  SayError("Out of tea");
+  Request("1", "http://a/buy");
+  Say("Network.responseReceived",
+      {{"requestId", "1"}, {"response", {{"status", 500}}}});
+  CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
+  Blindfold(true);
+  SayError(kSecret);
+  Request("2", std::string("http://a/") + kSecret);
+  LetTimePass();
+  Blindfold(false);
+  AnswerTools();
+  Show(kGreen);
+  DescribePage();
+  CatchUp();
+  AnswerTools();
+  LetTimePass();
+  // Right before the end.
+  SayError("The last words");
+  Call("recording.stop", {{"session", session_}});
+  EXPECT_FALSE(IsAnywhere(kSecret));
+  EXPECT_FALSE(IsAnywhere("Basic abc"));
+  EXPECT_FALSE(IsAnywhere("listening")) << "it was heard all the time";
+  const Json steps = Call("recording.steps", {{"recording", recording}});
+  // Behind the event that the page has loaded.
+  EXPECT_EQ(steps["steps"][1]["notes"], "1 error, 1 failed request") << steps;
+  const Json step =
+      Call("recording.step", {{"recording", recording}, {"step", 1}});
+  EXPECT_EQ(step["console"][0]["text"], "Out of tea");
+  EXPECT_EQ(step["requests"][0]["url"], "http://a/buy");
+  const Json found = Call("recording.search", {{"recording", recording},
+                                               {"what", "console"},
+                                               {"text", "last"},
+                                               {"failed", true},
+                                               {"first", 2}})["found"];
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0]["step"], 3);
+  // The second has failed, and the third is the blindfold.
+  EXPECT_EQ(Log(recording), "1: 1 error, 1 failed request\n3: 1 error\n");
+
+  // Without them, the browser is not even asked.
+  Page().tools_commands.clear();
+  OpenTab();
+  const std::string without =
+      StartRecording({{"console", false}, {"network", false}});
+  SayError("Out of tea");
+  StopRecording();
+  EXPECT_EQ(Log(without), "");
+  const std::string only_console = StartRecording({{"network", false}});
+  AnswerTools(Page().views.back());
+  SayError("Out of tea");
+  Request("3", "http://a/x");
+  StopRecording();
+  EXPECT_EQ(Log(only_console), "0: 1 error\n");
+  const auto history = recorder::Store(folder_.path()).Read(only_console);
+  EXPECT_TRUE(history->ReadLog(0).requests.empty());
+  EXPECT_FALSE(IsAnywhere("http://a/x"));
+
+  const auto compare = [&](Json parameters) {
+    parameters["recording"] = without;
+    return Call("recording.compare", parameters);
+  };
+  const Json runs = compare({{"with", recording}});
+  EXPECT_FALSE(runs["new"].contains("console"));
+  EXPECT_EQ(runs["cannot_tell"]["console"].size(), 2u);
+  EXPECT_EQ(runs["missing"][0], "First: It was recorded without the console.");
+  for (const Json& bad : {Json::object(), Json{{"first", 1}},
+                          Json{{"with", recording}, {"second", 1}}}) {
+    EXPECT_EQ(compare(bad)["error"]["code"], "bad-parameters") << bad;
+  }
+  EXPECT_EQ(compare({{"with", "none"}})["error"]["code"], "unknown-recording");
+  EXPECT_EQ(
+      compare(
+          {{"with", recording}, {"first", 1}, {"second", 9}})["error"]["code"],
+      "unknown-step");
+}
+
+// A silent page is not the same as one that nobody hears.
+TEST_F(RecorderPluginTest, SaysWhenItCouldNotHearAPage) {
+  GoTo("http://a/", "Shop", kRed);
+  const std::string refused = StartRecording();
+  LetTimePass();
+  LetTimePass();
+  const Json ended = StopRecording();
+  ASSERT_EQ(ended["problems"].size(), 1u) << ended;
+  const std::string problem = ended["problems"][0];
+  EXPECT_TRUE(problem.starts_with("T1000 did not hear tab " + tab_ + " from "))
+      << problem;
+  EXPECT_EQ(Call("recording.steps", {{"recording", refused}})["before"],
+            "not listened to");
+
+  // It listens, until a message is too long for the tools.
+  Page().refuses_tools = false;
+  const std::string recording = StartRecording();
+  Say("Page.frameNavigated", {{"frame", {{"id", "F"}, {"loaderId", "L"}}}});
+  AnswerTools();
+  LetTimePass();
+  LetTimePass();
+  CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
+  // The last thing that it hears: from there on, something may be missing.
+  SayError("Out of tea");
+  Page().tools.at(1).back()->OnToolsClosed();
+  OnCore([] {});
+  LetTimePass();
+  LetTimePass();
+  CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
+  LetTimePass();
+  EXPECT_EQ(StopRecording()["problems"].size(), 1u);
+  const Json steps = Call("recording.steps", {{"recording", recording}});
+  EXPECT_FALSE(steps.contains("before")) << steps;
+  EXPECT_EQ(steps["steps"][0]["notes"], "1 error, not listened to") << steps;
+  EXPECT_EQ(steps["steps"][1]["notes"], "not listened to") << steps;
+}
+
+TEST_F(RecorderPluginTest, HearsPagesUntilTheSessionCloses) {
+  Page().refuses_tools = false;
+  const std::string recording = StartRecording();
+  AnswerTools();
+  LetTimePass();
+  SayError("The last words");
+  OnCore([this] {
+    Page().tools.at(1).back()->OnToolsClosed();
+    Engine().OnClosed("closed");
+  });
+  WaitUntilFinished();
+  EXPECT_TRUE(IsAnywhere("The last words"));
+  EXPECT_EQ(Log(recording), "0: 1 error\n");
 }
 
 TEST_F(RecorderPluginTest, RecordsTheSoundOfTheActiveTab) {
@@ -602,6 +806,7 @@ TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
       Begin("tab.goto", {{"tab", tab_}, {"url", secret_url}}, kAnn);
   OnCore([&] {
     Engine().OnTitleChanged(1, ++document_, kSecret);
+    Engine().OnNavigationState(1, {secret_url, false, false, false});
     Engine().OnNavigationComplete(1, ++request_, document_, 200);
     Engine().OnPopupOffered(1, 7, secret_url);
   });
@@ -716,7 +921,8 @@ TEST_F(RecorderPluginTest, KeepsTheCallThatClosesTheSession) {
 
 TEST_F(RecorderPluginTest, StopSaysThatTheEndCouldNotBeWritten) {
   GoTo("http://a/", "Shop", kRed);
-  const std::string recording = StartRecording();
+  const std::string recording =
+      StartRecording({{"console", false}, {"network", false}});
   GoTo("http://b/", "Shop", kGreen);
   LetTimePass();
   const std::string index = folder_ / (recording + "/recording.json");

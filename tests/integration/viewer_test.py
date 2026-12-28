@@ -581,9 +581,10 @@ class RecordingTest(ViewerTestCase):
         self.assertEqual([line for line in told if not line.startswith("page.loaded")],
                          ["tab.goto", "input.click", "paused", "blindfold.on", "resumed", "page.read",
                           "input.click", "page.press"])
-        # Nobody has told where the tab is after that.
-        self.assertEqual(["page" in line for line in lines if "step" in line],
-                         [True, False, False, False])
+        # The page that is there after the blindfold is for all.
+        color = self.server.url("/color")
+        self.assertEqual([line.get("page", {}).get("url") for line in lines if "step" in line],
+                         [color, None, color, color])
         self.assert_stops(service)
 
 

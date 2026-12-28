@@ -130,6 +130,22 @@ const t1000_sound_api kSoundFunctions = {
     },
 };
 
+const t1000_page_log_api kPageLogFunctions = {
+    sizeof(t1000_page_log_api),
+    0,
+    [](t1000_host* host,
+       t1000_string tab,
+       t1000_on_page_log on_log,
+       void* user_data,
+       uint64_t* follower) noexcept {
+      return FromHandle(host).FollowLog(ToView(tab), on_log, user_data,
+                                        follower);
+    },
+    [](t1000_host* host, uint64_t follower) noexcept {
+      FromHandle(host).UnfollowLog(follower);
+    },
+};
+
 // About a second of sound.
 constexpr size_t kMaxWaitingSounds = 100;
 
@@ -324,16 +340,21 @@ void Plugin::DeliverEvent(const Event& event) {
 void Plugin::BeginStop() {
   std::map<uint64_t, std::shared_ptr<PictureFollower>> followers;
   std::map<uint64_t, std::shared_ptr<SoundListener>> listeners;
+  std::map<uint64_t, std::shared_ptr<LogFollower>> log_followers;
   {
     std::lock_guard lock(mutex_);
     followers = followers_;
     listeners = listeners_;
+    log_followers = log_followers_;
   }
   for (const auto& [id, follower] : followers) {
     follower->End();
   }
   for (const auto& [id, listener] : listeners) {
     listener->End();
+  }
+  for (const auto& [id, follower] : log_followers) {
+    follower->End();
   }
   queue_.PostTask([this] { StopPlugin(); });
   queue_.Close();
@@ -488,6 +509,9 @@ const void* Plugin::GetApi(std::string_view id) const {
   if (has_pictures_ && id == T1000_PICTURES) {
     return &kPictureFunctions;
   }
+  if (has_pictures_ && id == T1000_PAGE_LOG) {
+    return &kPageLogFunctions;
+  }
   return has_pictures_ && id == T1000_SOUND ? &kSoundFunctions : nullptr;
 }
 
@@ -616,6 +640,58 @@ void Plugin::DeliverSound(uint64_t listener,
   }
 }
 
+t1000_status Plugin::FollowLog(std::string_view tab,
+                               t1000_on_page_log on_log,
+                               void* user_data,
+                               uint64_t* follower) {
+  if (!on_log || !follower) {
+    return Refuse("follow()", "on_log or follower is NULL");
+  }
+  std::lock_guard lock(mutex_);
+  if (state_ != State::kRunning) {
+    return T1000_E_NOT_RUNNING;
+  }
+  const uint64_t id = ++last_follower_;
+  const auto added = std::make_shared<LogFollower>(
+      pictures_->services(), std::string(tab),
+      [this, id, on_log, user_data](const std::optional<Json>& log) {
+        DeliverLog(id, on_log, user_data, log);
+      });
+  log_followers_[id] = added;
+  *follower = id;
+  // As in Follow().
+  pictures_->core().Post([added] { added->Start(); });
+  return T1000_OK;
+}
+
+void Plugin::UnfollowLog(uint64_t follower) {
+  std::lock_guard lock(mutex_);
+  const auto found = log_followers_.find(follower);
+  if (found != log_followers_.end()) {
+    pictures_->core().Post([ending = found->second] { ending->End(); });
+  }
+}
+
+void Plugin::DeliverLog(uint64_t follower,
+                        t1000_on_page_log on_log,
+                        void* user_data,
+                        const std::optional<Json>& log) {
+  queue_.PostTask([this, follower, on_log, user_data, is_last = !log,
+                   text = log ? ToText(*log) : ""] {
+    on_log(user_data, is_last ? t1000_string{nullptr, 0} : Borrow(text));
+    std::lock_guard lock(mutex_);
+    const auto found = log_followers_.find(follower);
+    if (found == log_followers_.end()) {
+      return;
+    }
+    if (is_last) {
+      log_followers_.erase(found);
+    } else {
+      pictures_->core().Post([taker = found->second] { taker->Taken(); });
+    }
+  });
+}
+
 std::optional<std::string> Plugin::CreateAndStart() {
   const t1000_plugin_api* functions = nullptr;
   t1000_status status =
@@ -689,6 +765,7 @@ void Plugin::SetState(State state) {
   std::shared_ptr<PictureSource> pictures;
   std::map<uint64_t, std::shared_ptr<PictureFollower>> followers;
   std::map<uint64_t, std::shared_ptr<SoundListener>> listeners;
+  std::map<uint64_t, std::shared_ptr<LogFollower>> log_followers;
   std::lock_guard lock(mutex_);
   state_ = state;
   if (state == State::kStopped) {
@@ -697,6 +774,7 @@ void Plugin::SetState(State state) {
     pictures.swap(pictures_);
     followers.swap(followers_);
     listeners.swap(listeners_);
+    log_followers.swap(log_followers_);
     // There are some left if start() has failed. After their own start, which
     // is waiting there or done.
     for (const auto& [id, follower] : followers) {
@@ -704,6 +782,9 @@ void Plugin::SetState(State state) {
     }
     for (const auto& [id, listener] : listeners) {
       pictures->core().Post([ending = listener] { ending->End(); });
+    }
+    for (const auto& [id, follower] : log_followers) {
+      pictures->core().Post([ending = follower] { ending->End(); });
     }
   }
 }

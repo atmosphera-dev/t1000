@@ -25,6 +25,7 @@
 #include "plugins/host.h"
 #include "plugins/tab_pictures.h"
 #include "scripted_plugin.h"
+#include "t1000/page_log.hpp"
 #include "t1000/pictures.hpp"
 #include "t1000/sound.hpp"
 
@@ -246,6 +247,78 @@ TEST_F(PluginPicturesTest, GivesSound) {
   EXPECT_EQ(sounds->Listen(
                 tab_, [](const t1000_sound*) {}, &second),
             T1000_E_NOT_RUNNING);
+}
+
+TEST_F(PluginPicturesTest, GivesThePageLog) {
+  const auto logs = plugin::PageLogs::Of({plugin_.host, plugin_.api});
+  ASSERT_TRUE(logs);
+  FakeEngineSession& tab = *engine_->sessions[0];
+  tab.refuses_tools = false;
+  const auto say = [&](const std::string& text) {
+    tab.tools.at(1).back()->OnToolsMessage(
+        ToText({{"method", "Runtime.consoleAPICalled"},
+                {"params",
+                 {{"type", "error"},
+                  {"timestamp", 1000},
+                  {"args", {{{"type", "string"}, {"value", text}}}}}}}));
+  };
+  std::promise<void> go_on;
+  const std::shared_future<void> wait = go_on.get_future().share();
+  uint64_t follower = 0;
+  ASSERT_EQ(logs->Follow(
+                tab_,
+                [&](std::optional<std::string_view> json) {
+                  std::string line = "end";
+                  if (json) {
+                    line.clear();
+                    const Json log = Json::parse(*json);
+                    for (const Json& each : log.at("messages")) {
+                      line += each["text"].get<std::string>() + " ";
+                      EXPECT_EQ(each["level"], "error");
+                      EXPECT_TRUE(each["time_us"].is_number_integer());
+                    }
+                  }
+                  journal_.Add(line);
+                  wait.wait();
+                },
+                &follower),
+            T1000_OK);
+  OnCore([] {});  // Until the tools have been asked.
+  OnCore([&] {
+    for (const std::string& asked : std::vector(tab.tools_commands.at(1))) {
+      tab.tools.at(1).back()->OnToolsMessage(ToText(
+          {{"id", Json::parse(asked)["id"]}, {"result", Json::object()}}));
+    }
+  });
+  say("one");
+  EXPECT_TRUE(journal_.WaitFor("one "));
+  // The plugin is busy now, so all of this waits.
+  say("two");
+  std::this_thread::sleep_for(2 * LogFollower::kGather);
+  say("three");
+  go_on.set_value();
+  EXPECT_TRUE(journal_.WaitFor("two three "));
+  logs->Unfollow(follower);
+  EXPECT_TRUE(journal_.WaitFor("end"));
+  logs->Unfollow(follower);
+  uint64_t second = 0;
+  EXPECT_EQ(logs->Follow(
+                "t-none", [&](const auto&) { journal_.Add("none"); }, &second),
+            T1000_OK);
+  EXPECT_TRUE(journal_.WaitFor("none"));
+  EXPECT_NE(second, follower);
+  const auto* const api = static_cast<const t1000_page_log_api*>(
+      plugin_.api->get_api(plugin_.host, Borrow(T1000_PAGE_LOG)));
+  EXPECT_EQ(api->follow(plugin_.host, Borrow(tab_), nullptr, nullptr, &second),
+            T1000_E_INVALID);
+  EXPECT_EQ(logs->Follow(
+                tab_, [&](const auto&) { journal_.Add("last"); }, &second),
+            T1000_OK);
+  host_.Stop();
+  EXPECT_EQ(journal_.Lines().back(), "stop");
+  EXPECT_TRUE(journal_.WaitFor("last"));
+  EXPECT_EQ(
+      logs->Follow(tab_, [](const auto&) {}, &second), T1000_E_NOT_RUNNING);
 }
 
 TEST_F(PluginPicturesTest, SaysWhereTheListIs) {

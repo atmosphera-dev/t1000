@@ -4,8 +4,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fake_tools.h"
@@ -14,6 +16,12 @@ namespace t1000 {
 namespace {
 
 using Strings = std::vector<std::string>;
+
+double SystemMs() {
+  return std::chrono::duration<double, std::milli>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
 
 class PageListeningTest : public testing::Test {
  protected:
@@ -62,10 +70,16 @@ class PageListeningTest : public testing::Test {
               [this](uint64_t count) {
                 log_.push_back("lost " + std::to_string(count));
               },
-              [this](double) { return had_blindfold_since_; }},
+              [this](double) { return had_blindfold_since_; },
+              [this](bool is_on, double since_ms) {
+                changes_ += is_on ? "on " : "off ";
+                since_ms_ = since_ms;
+              }},
           50'000);
   bool tells_private_ = false;
   bool had_blindfold_since_ = false;
+  std::string changes_;
+  double since_ms_ = 0;
 };
 
 TEST_F(PageListeningTest, HearsNothingBeforeItStarts) {
@@ -183,10 +197,12 @@ TEST_F(PageListeningTest, TriesAgainIfTheBrowserRefuses) {
   }
   EXPECT_EQ(log_, (Strings{"in ", "ready"}));
   EXPECT_FALSE(listening_->has_stopped());
+  EXPECT_EQ(changes_, "off ");
   log_.clear();
   Start();
   TurnOn();
   EXPECT_EQ(log_, (Strings{"in F", "ready"}));
+  EXPECT_EQ(changes_, "off on ");
 }
 
 TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
@@ -194,8 +210,15 @@ TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
   EXPECT_FALSE(listening_->has_stopped());
   Start();
   TurnOn();
+  const double on_ms = since_ms_;
+  Say("Log.entryAdded");
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  const double before_end_ms = SystemMs();
   listening_->OnToolsEnded();
   EXPECT_TRUE(listening_->has_stopped());
+  // What it heard last is where the gap begins.
+  EXPECT_GE(since_ms_, on_ms);
+  EXPECT_LT(since_ms_, before_end_ms);
   log_.clear();
   Start("no use");
   EXPECT_TRUE(tools_.IsIdle());
@@ -208,6 +231,7 @@ TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
   Start();
   TurnOn();
   EXPECT_EQ(log_, (Strings{"no use", "Page.frameNavigated", "in F", "ready"}));
+  EXPECT_EQ(changes_, "on off on ");
 }
 
 TEST_F(PageListeningTest, ABreakWhileItStartsLosesNothing) {

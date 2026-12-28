@@ -108,8 +108,8 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `clipboard_read`, `clipboard_write` | The session's clipboard |
 | `help_ask`, `help_status`, `help_withdraw` | A person's help |
 | `blindfold_on`, `blindfold_off` | Hides the session from agents |
-| `recording_start`, `recording_stop` | A video of a session, and all steps with pictures. See [RECORDING.md](RECORDING.md) |
-| `recording_list`, `recording_steps`, `recording_step`, `recording_picture`, `recording_compare`, `recording_delete` | What was recorded |
+| `recording_start`, `recording_stop` | A video of a session, and all steps with pictures, errors, requests and dialogs. See [RECORDING.md](RECORDING.md) |
+| `recording_list`, `recording_steps`, `recording_step`, `recording_search`, `recording_picture`, `recording_compare`, `recording_delete` | What was recorded |
 
 Results have the `url` of the tab when it is not the one this agent knows: after a
 redirect or a link, or when somebody else has used the tab.
@@ -209,6 +209,8 @@ done. A test of what people meet needs more:
    gets the click. If that is something else, like a tooltip that has opened on the way, `note` in the
    result says so. That is a fault people meet, too.
 3. Look at the dialogs of the page, see below, and read the console at the end.
+4. Record a longer test with `recording_start`. If it fails, `recording_steps` names the step in
+   which the page had an error, and `recording_compare` shows what is new since a run that worked.
 
 `page_move` only moves the mouse. With a `path` it goes around what a straight line would touch,
 like the edge of a menu.
