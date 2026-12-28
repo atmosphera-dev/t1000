@@ -4,7 +4,14 @@
 // What there is to watch, and who works on it: the state that a view shows, and
 // what a person can do about it.
 
-const EVENTS = ["session.", "tab.", "page.", "help.", "blindfold."];
+const EVENTS = [
+  "session.",
+  "tab.",
+  "page.",
+  "dialog.",
+  "help.",
+  "blindfold.",
+];
 
 function newTab(tab) {
   return {
@@ -20,6 +27,9 @@ function newTab(tab) {
     // Why the certificate of the page at |url| counts although it is not trusted, as
     // {rule} or {by, by_kind}, or {} if that is not certain. null if it is trusted.
     acceptedBy: null,
+    // What the page asks: |dialog| (its handle), |kind|, |text|, |origin| and
+    // |suggestion|. The page stands still until somebody answers.
+    dialog: null,
   };
 }
 
@@ -71,8 +81,18 @@ export function readSessions({ sessions }, caller) {
       crashed: tab.crashed ?? false,
       loadError: tab.load_error ?? null,
       acceptedBy: readAcceptance(tab),
+      dialog: tab.dialog ? readDialog(tab.dialog) : null,
     })),
   }));
+}
+
+function readDialog({ dialog, kind, text, origin, suggestion = "" }) {
+  return { dialog, kind, text, origin, suggestion };
+}
+
+// It may be about a dialog before the one that is open now.
+function withoutDialog({ dialog }, tab) {
+  return tab.dialog?.dialog === dialog ? { dialog: null } : {};
 }
 
 function readAcceptance({ certificate, certificate_by: by }) {
@@ -104,6 +124,9 @@ const TAB_CHANGES = {
   "tab.crashed": () => ({ crashed: true }),
   "page.loaded": () => ({ crashed: false, loadError: null }),
   "page.failed": ({ error }) => ({ loadError: error }),
+  "dialog.opened": (data) => ({ dialog: readDialog(data) }),
+  "dialog.answered": withoutDialog,
+  "dialog.ended": withoutDialog,
 };
 
 const SESSION_CHANGES = {
@@ -137,7 +160,7 @@ function changeTabs(tabs, name, data) {
   const change = TAB_CHANGES[name];
   return change
     ? tabs.map((tab) =>
-        tab.tab === data.tab ? { ...tab, ...change(data) } : tab,
+        tab.tab === data.tab ? { ...tab, ...change(data, tab) } : tab,
       )
     : tabs;
 }
@@ -248,6 +271,12 @@ export class Sessions {
     return this.#act("blindfold.off", session, mayGoOn);
   }
 
+  // |text| is for a prompt, or null.
+  answerDialog(session, tab, { dialog }, accept, text) {
+    const parameters = { tab, dialog, accept, ...(text !== null && { text }) };
+    return this.#send("dialog.answer", session, parameters);
+  }
+
   #change(difference) {
     this.#state = { ...this.#state, ...difference };
     this.#onChange(this.#state);
@@ -316,7 +345,12 @@ export class Sessions {
     }
   }
 
-  async #act(method, session, mayGoOn = null, more = {}) {
+  #act(method, session, mayGoOn = null, more = {}) {
+    return this.#send(method, session, { session, ...more }, mayGoOn);
+  }
+
+  // |session| is the one that it is about.
+  async #send(method, session, parameters, mayGoOn = null) {
     const action = { method, session };
     this.#change({ pending: [...this.#state.pending, action], failure: null });
     let failure = null;
@@ -328,7 +362,7 @@ export class Sessions {
         await this.#connection.call("help.status", { session });
       }
       if (!mayGoOn || mayGoOn()) {
-        await this.#connection.call(method, { session, ...more });
+        await this.#connection.call(method, parameters);
         isDone = true;
       }
     } catch ({ code, message }) {

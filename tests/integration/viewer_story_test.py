@@ -684,6 +684,47 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_stops(service)
 
 
+class DialogStoryTest(ViewerStoryTestCase):
+    def test_a_person_answers_what_the_page_asks(self):
+        self.server.pages["/asks"] = """<!doctype html><title>asks</title>
+<button style="position: absolute; inset: 0; width: 100%; height: 100%;
+background: blue; border: 0" onclick="const name = prompt(
+'<img src=x onerror=alert(1)>\\nYour name?', 'Ann');
+document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; this.remove()">Ask"""
+        self.serve_viewer()
+        agent, _, tab = self.visit("/asks", "shop")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.assertFalse(self.seen("#dialog"))
+        self.until_drawn(100, 100, (0, 0, 255))
+        self.click_in_page(640, 400)
+        self.until("isSeen('#dialog')")
+        self.assertEqual(self.text("#dialog h2"), f"{self.server.url('')} says")
+        self.assertEqual(self.text("#dialog .text"),
+                         "<img src=x onerror=alert(1)>\nYour name?")
+        self.assertEqual(self.browser.run("document.querySelectorAll('#dialog img').length"), 0)
+        self.assertEqual(self.browser.run("document.querySelector('#dialog input').value"),
+                         "Ann")
+        self.assert_fails("dialog-open", agent.call, "page.read", tab=tab)
+        self.click_on("#dialog input")
+        self.browser.key("End", "End")
+        self.type(" B")
+        self.click_on("#dialog .yes")
+        self.until("!isSeen('#dialog')")
+        self.until_drawn(640, 400, (0, 255, 0))
+        self.assert_no_errors()
+
+        # A viewer that comes later sees it, too. Here the agent answers.
+        asked = agent.call("page.run", tab=tab, script="confirm('Sure?')")
+        self.assertEqual(asked["dialog"]["text"], "Sure?")
+        self.open_viewer()
+        self.until("isSeen('#dialog .no')")
+        self.assertFalse(self.seen("#dialog input"))
+        agent.call("dialog.answer", tab=tab, accept=False)
+        self.until("!isSeen('#dialog')")
+        self.assert_no_errors()
+
+
 class CertificateStoryTest(ViewerStoryTestCase):
     def test_a_person_sees_that_a_certificate_is_not_trusted(self):
         file, _ = make_certificate(self.home / "certificate", "localhost")
@@ -691,19 +732,20 @@ class CertificateStoryTest(ViewerStoryTestCase):
         threading.Thread(target=secure.serve_forever, daemon=True).start()
         self.addCleanup(secure.server_close)
         self.addCleanup(secure.shutdown)
+        # For a moment the picture can still be that of the page before, and then there is none.
         note = "Certificate not trusted, accepted by the rule localhost"
+        shows_note = ("isSeen('#address .certificate') && document.querySelector("
+                      f"'#address .certificate').textContent === {json.dumps(note)}")
         self.serve_viewer()
         agent, _, tab = self.visit("/review", "shop")
         self.open_viewer()
         self.until("isSeen('#address')")
         self.assertFalse(self.seen("#address .certificate"))
         agent.call("tab.goto", tab=tab, url=secure.url("localhost"))
-        self.until("isSeen('#address .certificate')")
-        self.assertEqual(self.text("#address .certificate"), note)
+        self.until(shows_note)
         self.assert_no_errors()
         self.open_viewer()  # Another one, which has missed that.
-        self.until("isSeen('#address .certificate')")
-        self.assertEqual(self.text("#address .certificate"), note)
+        self.until(shows_note)
         agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
         self.until("!isSeen('#address .certificate')")
         self.assert_no_errors()

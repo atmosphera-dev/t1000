@@ -17,6 +17,7 @@ const TAB = {
   crashed: false,
   loadError: null,
   acceptedBy: null,
+  dialog: null,
 };
 const SESSION = {
   session: "s",
@@ -187,6 +188,40 @@ test("follows tabs", () => {
   ]);
 });
 
+test("knows what a page asks until somebody has answered", () => {
+  const asks = { dialog: "d-1", kind: "confirm", text: "Sure?", origin: "o" };
+  const known = { ...asks, suggestion: "" };
+  const listing = listed({ tabs: [{ tab: "t", dialog: asks }] });
+  assert.deepEqual(readSessions(listing, ME)[0].tabs[0].dialog, known);
+  const say = (name, more) => [`dialog.${name}`, { tab: "t", ...asks, ...more }];
+  const tab = (...events) =>
+    after([["tab.opened", { tab: "t" }], ...events])[0].tabs[0];
+  assert.deepEqual(tab(say("opened")).dialog, known);
+  assert.equal(tab(say("opened"), say("answered")).dialog, null);
+  assert.equal(tab(say("opened"), say("ended")).dialog, null);
+  const late = [say("opened", { dialog: "d-2" }), say("answered")];
+  assert.equal(tab(say("opened"), ...late).dialog.dialog, "d-2");
+});
+
+test("answers the dialog that the person saw", async () => {
+  const { connection, sessions } = await followed();
+  const dialog = { dialog: "d-1" };
+  const answering = sessions.answerDialog("s", "t", dialog, true, "Bob");
+  assert.deepEqual(connection.sent.at(-1), [
+    "dialog.answer",
+    { tab: "t", dialog: "d-1", accept: true, text: "Bob" },
+  ]);
+  await connection.refuse("dialog.answer", "other-dialog");
+  assert.equal(await answering, false);
+  assert.equal(sessions.state.failure.session, "s");
+  sessions.answerDialog("s", "t", dialog, false, null);
+  assert.deepEqual(connection.sent.at(-1)[1], {
+    tab: "t",
+    dialog: "d-1",
+    accept: false,
+  });
+});
+
 test("knows who has accepted the certificate of a page", () => {
   const by = { rule: "*.home" };
   const url = "https://nas.home/";
@@ -320,7 +355,16 @@ test("asks for everything, and applies what came meanwhile again", async () => {
   assert.deepEqual(connection.takeSent(), [
     [
       "events.subscribe",
-      { prefixes: ["session.", "tab.", "page.", "help.", "blindfold."] },
+      {
+        prefixes: [
+          "session.",
+          "tab.",
+          "page.",
+          "dialog.",
+          "help.",
+          "blindfold.",
+        ],
+      },
     ],
     ["session.list", undefined],
   ]);

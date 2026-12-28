@@ -16,6 +16,7 @@ import {
   paced,
   watchDensity,
 } from "../../viewer/page_view.js";
+import { describeDialog } from "../../viewer/dialog_view.js";
 import { readSuffixes } from "../../viewer/suffixes.js";
 import { LIST } from "./suffix_list.mjs";
 
@@ -104,6 +105,23 @@ test("says who has accepted the certificate of the page on the screen", () => {
   assert.equal(note(rule, true), "");
   assert.equal(note(rule, false, true), "");
   assert.equal(certificateNote(null, false), "");
+});
+
+test("says whose words are in a dialog, and what one can answer", () => {
+  const origin = "https://shop.example";
+  const show = (kind) => describeDialog({ kind, text: "<b>Hi</b>", origin });
+  assert.deepEqual(show("alert"), {
+    title: "https://shop.example says",
+    text: "<b>Hi</b>",
+    hasField: false,
+    yes: "OK",
+    no: null,
+  });
+  assert.equal(show("confirm").no, "Cancel");
+  assert.equal(show("prompt").hasField, true);
+  assert.equal(show("leave").title, "https://shop.example asks");
+  assert.match(show("leave").text, /^Leave this page\?/);
+  assert.equal(show("leave").no, "Stay");
 });
 
 test("shows a user name that fakes a host", () => {

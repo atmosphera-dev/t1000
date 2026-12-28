@@ -6,6 +6,7 @@ import time
 import unittest
 
 from api_test import ApiTestCase
+from serve_test import WITH_RECORDER
 
 # Each button writes down what it got as an answer. The page asks before it is left.
 PAGE = """<!doctype html><title>Dialogs</title>
@@ -54,9 +55,8 @@ class DialogsTest(ApiTestCase):
         for accept, said in ((True, "true"), (False, "false")):
             dialog = self.assert_dialog(self.press("Delete"), "confirm", "Delete it?")
             self.assert_fails("dialog-open", self.on_tab, "page.read")
-            self.assertEqual(self.on_tab("dialog.answer", accept=accept,
-                                         dialog=dialog["dialog"]),
-                             {"answer": "ok" if accept else "cancel"})
+            result = self.on_tab("dialog.answer", accept=accept, dialog=dialog["dialog"])
+            self.assertEqual(result["answer"], "ok" if accept else "cancel")
             self.assert_said(said)
         for answer, said in (({"accept": True, "text": "B\u00f6b"}, "B\u00f6b"),
                              ({"accept": True}, "Ann"), ({"accept": False}, "null")):
@@ -72,7 +72,7 @@ class DialogsTest(ApiTestCase):
         for number in (1, 2, 3):
             self.assert_dialog(result, "alert", f"Number {number}")
             result = self.on_tab("dialog.answer", accept=True)
-        self.assertEqual(result, {"answer": "ok"})
+        self.assertEqual(result["answer"], "ok")
         self.assert_said("told")
 
     def test_a_dialog_that_nobody_has_caused(self):
@@ -101,12 +101,12 @@ class DialogsTest(ApiTestCase):
         self.press("Guard")
         self.assert_said("guarded")
         self.assert_dialog(self.show("/next"), "leave", "")
-        self.assertEqual(self.on_tab("dialog.answer", accept=False), {"answer": "stay"})
+        self.assertEqual(self.on_tab("dialog.answer", accept=False)["answer"], "stay")
         self.assert_said("guarded")
         self.assert_dialog(self.on_tab("tab.reload"), "leave", "")
         self.on_tab("dialog.answer", accept=False)
         self.assert_dialog(self.show("/next"), "leave", "")
-        self.assertEqual(self.on_tab("dialog.answer", accept=True), {"answer": "leave"})
+        self.assertEqual(self.on_tab("dialog.answer", accept=True)["answer"], "leave")
         self.on_tab("wait", until="element", text="Here")
 
     def test_closing_a_tab_asks_as_well(self):
@@ -191,6 +191,21 @@ class DialogsTest(ApiTestCase):
         self.assertNotIn("Delete it?", str(self.client.call("session.list")))
         person.call("dialog.answer", tab=self.tab, accept=True)
         self.assert_said("true")
+
+    @unittest.skipUnless(WITH_RECORDER, "without the recorder")
+    def test_a_dialog_is_part_of_the_step_that_led_to_it(self):
+        self.show()
+        recording = self.client.call("recording.start", session=self.session,
+                                     video=False)["recording"]
+        self.press("Delete")
+        self.on_tab("dialog.answer", accept=True)
+        self.assert_said("true")
+        self.client.call("recording.stop", session=self.session)
+        steps = [self.client.call("recording.step", recording=recording, step=number)
+                 for number in (2, 3)]  # After page.read.
+        self.assertEqual([step["command"] for step in steps], ["page.act", "dialog.answer"])
+        self.assertEqual(steps[0]["result"]["dialog"]["text"], "Delete it?")
+        self.assertEqual(steps[1]["result"]["answer"], "ok")
 
     def test_a_frame_of_another_site_says_so(self):
         self.server.pages["/frame"] = ("<!doctype html><script>onload = () => setTimeout(() => "

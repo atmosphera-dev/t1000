@@ -41,6 +41,7 @@ set(viewer_files
   address.js
   address_view.js
   connection.js
+  dialog_view.js
   input.js
   lost_input.js
   page_view.js
