@@ -136,6 +136,19 @@ TEST_F(FindStylesTest, LayersCountTheOtherWayRoundIfItIsImportant) {
   EXPECT_EQ(Find(matched, {"color"}), Strings{"color: own <- style"});
 }
 
+TEST_F(FindStylesTest, EachLayerWithoutANameIsOneOfItsOwn) {
+  const auto in_layer = [](const std::string& selector, int line) {
+    Json made = Rule(selector, {Property("color", selector, line, true)});
+    made["rule"]["layers"] = List({{{"text", ""},
+                                    {"styleSheetId", "S"},
+                                    {"range", {{"startLine", line}}}}});
+    return made;
+  };
+  EXPECT_EQ(
+      Find({{"matchedCSSRules", {in_layer("one", 1), in_layer("two", 2)}}}),
+      Strings{"color: one <- one @http://a/x.css:12"});
+}
+
 TEST_F(FindStylesTest, AttributesBeatOnlyTheBrowser) {
   Json width = Property("width", "100px");
   width.erase("text");  // The browser gives them none.
@@ -199,6 +212,117 @@ TEST_F(FindStylesTest, AShorthandWithAVariableSetsItsPartsToo) {
   EXPECT_EQ(Find(matched, {}, computed),
             (Strings{"color: red <- .over @http://a/x.css:15",
                      "margin: var(--m) <- .over @http://a/x.css:13"}));
+}
+
+// The browser does not say which shorthand with a variable set which part.
+TEST_F(FindStylesTest, OfTwoShorthandsTheStrongerSetsTheParts) {
+  const auto margin = [](int line, bool is_important) {
+    return Property("margin", "var(--m)", line, is_important);
+  };
+  const Json part = {{"name", "margin-left"}, {"value", ""}};
+  const auto with = [](std::vector<Json> properties) {
+    return Json{{"matchedCSSRules", List({Rule("p", properties)})}};
+  };
+  EXPECT_EQ(
+      Find(with({margin(1, true), margin(2, false), part}), {"margin-left"}),
+      Strings{"margin-left: var(--m) <- p @http://a/x.css:12"});
+  EXPECT_EQ(
+      Find(with({margin(1, false), margin(2, false), part}), {"margin-left"}),
+      Strings{"margin-left: var(--m) <- p @http://a/x.css:13"});
+  // Written out before it or after it.
+  EXPECT_EQ(
+      Find(with({Property("margin-left", "1px", 1), margin(2, false), part}),
+           {"margin-left"}),
+      Strings{"margin-left: var(--m) <- p @http://a/x.css:13"});
+  EXPECT_EQ(
+      Find(with({margin(1, false), Property("margin-left", "1px", 2), part}),
+           {"margin-left"}),
+      Strings{"margin-left: 1px <- p @http://a/x.css:13"});
+}
+
+TEST_F(FindStylesTest, KnowsWhatVariablesInShorthandsSet) {
+  const auto winner_of = [this](const std::vector<std::string>& shorthands,
+                                const std::string& part) {
+    std::vector<Json> properties;
+    int line = 0;
+    for (const std::string& name : shorthands) {
+      properties.push_back(Property(name, name, ++line));
+    }
+    properties.push_back({{"name", part}, {"value", ""}});
+    return Find({{"matchedCSSRules", List({Rule("p", properties)})}}, {part})
+        .at(0);
+  };
+  EXPECT_NE(winner_of({"border-radius", "border"}, "border-top-left-radius")
+                .find(": border-radius"),
+            std::string::npos);
+  EXPECT_NE(winner_of({"border-color", "font"}, "border-top-color")
+                .find(": border-color"),
+            std::string::npos);
+  EXPECT_NE(winner_of({"font", "border"}, "line-height").find(": font"),
+            std::string::npos);
+  EXPECT_NE(winner_of({"inset", "gap"}, "top").find(": inset"),
+            std::string::npos);
+  EXPECT_NE(winner_of({"inset", "gap"}, "row-gap").find(": gap"),
+            std::string::npos);
+}
+
+TEST_F(FindStylesTest, LogicalNamesSetTheSameAsPhysicalOnes) {
+  const auto left = [this](const std::string& logical, const Json& computed) {
+    const Json matched = {
+        {"matchedCSSRules",
+         {Rule(".physical", {Property("margin-left", "10px", 1)}),
+          Rule(".logical", {Property(logical, "20px", 2)})}}};
+    const std::string found = Find(matched, {"margin-left"}, computed).at(0);
+    return found.find(".logical") != std::string::npos;
+  };
+  const auto directions = [](const char* mode, const char* direction) {
+    return Json{{{"name", "writing-mode"}, {"value", mode}},
+                {{"name", "direction"}, {"value", direction}}};
+  };
+  const Json ltr = directions("horizontal-tb", "ltr");
+  const Json rtl = directions("horizontal-tb", "rtl");
+  EXPECT_TRUE(left("margin-inline-start", ltr));
+  EXPECT_FALSE(left("margin-inline-end", ltr));
+  EXPECT_FALSE(left("margin-inline-start", rtl));
+  EXPECT_TRUE(left("margin-inline-end", rtl));
+  EXPECT_TRUE(left("margin-block-end", directions("vertical-rl", "ltr")));
+  EXPECT_TRUE(left("margin-block-start", directions("vertical-lr", "ltr")));
+  EXPECT_FALSE(left("margin-inline-start", directions("vertical-lr", "ltr")));
+
+  // They keep their names in the list.
+  const Json size = {
+      {"matchedCSSRules",
+       List({Rule(
+           "p", {Property("width", "1px", 1), Property("inline-size", "2px", 2),
+                 Property("inset-inline-start", "3px", 3),
+                 Property("border-start-end-radius", "4px", 4)})})}};
+  EXPECT_EQ(Find(size, {}, ltr),
+            (Strings{"border-start-end-radius: 4px <- p @http://a/x.css:15",
+                     "inset-inline-start: 3px <- p @http://a/x.css:14",
+                     "inline-size: 2px <- p @http://a/x.css:13"}));
+  EXPECT_EQ(Find(size, {"left", "border-top-right-radius"}, ltr),
+            (Strings{"left: 3px <- p @http://a/x.css:14",
+                     "border-top-right-radius: 4px <- p @http://a/x.css:15"}));
+}
+
+TEST_F(FindStylesTest, AVariableMayBeRegisteredAsNotInherited) {
+  const Json around = {
+      {"matchedCSSRules",
+       List({Rule("body", {Property("--gap", "1px"), Property("--edge", "2px"),
+                           Property("--free", "3px")})})}};
+  const Json matched = {
+      {"inherited", List({around})},
+      {"cssPropertyRegistrations",
+       List({{{"propertyName", "--gap"}, {"inherits", false}},
+             {{"propertyName", "--free"}, {"inherits", true}}})},
+      {"cssPropertyRules",
+       List({{{"propertyName", {{"text", "--edge"}}},
+              {"style",
+               {{"cssProperties",
+                 List({{{"name", "inherits"}, {"value", "false"}}})}}}}})}};
+  EXPECT_EQ(Find(matched, {"--gap", "--edge", "--free"}),
+            (Strings{"--gap: ", "--edge: ",
+                     "--free: 3px <- body @http://a/x.css:11 inherited"}));
 }
 
 TEST_F(FindStylesTest, InheritsAShorthandWithItsParts) {

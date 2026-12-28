@@ -4,7 +4,10 @@
 // Pages whose server wants a user name and a password by HTTP.
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <optional>
 #include <string>
+#include <thread>
 
 #include "session_fixture.h"
 
@@ -25,13 +28,26 @@ class LoginTest : public SessionTest {
     tab_ = OpenTab(session_);
   }
 
-  AnswerLoginResult LogIn(const std::string& password,
+  AnswerLoginResult LogIn(const std::string& login,
+                          const std::string& password,
                           const std::string& caller = kAgent) {
     Pending<AnswerLoginResult> result;
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
-      actions.AnswerLogin(tab_, caller, {"ann", password}, done);
+      actions.AnswerLogin(tab_, caller, login, {"ann", password}, done);
     });
     return result.Get();
+  }
+  // Goes there, where a login is wanted.
+  WantedLogin Meet(const std::string& path) {
+    return MeetAt(server_.Url(path));
+  }
+  WantedLogin MeetAt(const std::string& url) {
+    Pending<NavigationResult> result;
+    manager_->GoToUrl(tab_, url, result.Function());
+    const NavigationResult met = result.Get();
+    EXPECT_EQ(met.status, kNavigationNeedsLogin);
+    EXPECT_TRUE(met.login);
+    return met.login.value_or(WantedLogin());
   }
   // Of the latest request for |path|, for an agent.
   std::string Authorization(const std::string& path) {
@@ -52,42 +68,88 @@ class LoginTest : public SessionTest {
 };
 
 TEST_F(LoginTest, AnswersAServerAndIsRemembered) {
-  EXPECT_EQ(LogIn("hunter2").error, Error::kNoLogin);
-  EXPECT_EQ(GoTo(tab_, "/login/a").status, kNavigationNeedsLogin);
-  const AnswerLoginResult wrong = LogIn("wrong");
+  EXPECT_EQ(LogIn("l-1", "hunter2").error, Error::kNoLogin);
+  const WantedLogin wanted = Meet("/login/a");
+  EXPECT_TRUE(wanted.login.starts_with("l-"));
+  EXPECT_EQ(wanted.challenge, (LoginChallenge{server_.Url(""), "Shop"}));
+  const TabInfo tab = List().at(0).tabs.at(0);
+  ASSERT_TRUE(tab.login);
+  EXPECT_EQ(tab.login->login, wanted.login);
+  const AnswerLoginResult wrong = LogIn(wanted.login, "wrong");
   EXPECT_EQ(wrong.error, Error::kWrong);
-  EXPECT_EQ(wrong.origin, server_.Url(""));
-  const AnswerLoginResult right = LogIn("hunter2");
+  EXPECT_FALSE(wrong.was_accepted);
+  ASSERT_TRUE(wrong.wanted);
+  EXPECT_EQ(wrong.wanted->login, wanted.login) << "it can be tried again";
+  const AnswerLoginResult right = LogIn(wanted.login, "hunter2");
   EXPECT_FALSE(right.error);
+  EXPECT_TRUE(right.was_accepted);
+  EXPECT_EQ(right.origin, server_.Url(""));
   EXPECT_EQ(right.navigation.outcome, NavigationOutcome::kLoaded);
   EXPECT_EQ(right.navigation.title, "welcome");
-  EXPECT_EQ(LogIn("hunter2").error, Error::kNoLogin);
+  EXPECT_EQ(LogIn(wanted.login, "hunter2").error, Error::kNoLogin);
   ExpectLoads(tab_, "/login/b", "welcome");
   // Nothing stops requests any more.
   ExpectLoads(tab_, "/page/c", "c");
 }
 
-TEST_F(LoginTest, TellsNoOtherServer) {
-  Pending<NavigationResult> away;
-  manager_->GoToUrl(tab_, server_.UrlOfOtherSite("/to-login"), away.Function());
-  EXPECT_EQ(away.Get().status, kNavigationNeedsLogin);
-  const AnswerLoginResult result = LogIn("hunter2");
-  EXPECT_EQ(result.error, Error::kElsewhere);
-  EXPECT_EQ(result.origin, server_.Url(""));
+// The address is not the one that asks.
+TEST_F(LoginTest, KnowsWhoAsksBehindARedirect) {
+  const WantedLogin wanted = MeetAt(server_.UrlOfOtherSite("/to-login"));
+  EXPECT_EQ(wanted.challenge.origin, server_.Url(""));
+  EXPECT_FALSE(LogIn(wanted.login, "hunter2").error);
+}
+
+TEST_F(LoginTest, GivesNothingToAnotherOne) {
+  const WantedLogin first = Meet("/login-elsewhere/a");
+  EXPECT_EQ(first.challenge.realm, "Gate");
+  const WantedLogin second = Meet("/login/a");
+  const AnswerLoginResult late = LogIn(first.login, "hunter2");
+  EXPECT_EQ(late.error, Error::kChanged);
+  EXPECT_FALSE(late.was_sent);
+  ASSERT_TRUE(late.wanted);
+  EXPECT_EQ(late.wanted->login, second.login);
+  EXPECT_EQ(late.wanted->challenge.realm, "Shop");
+  // Also if the same address asks for something else by now.
+  const WantedLogin again = Meet("/login-elsewhere/a");
+  const AnswerLoginResult through = LogIn(again.login, "hunter2");
+  EXPECT_EQ(through.error, Error::kChanged);
+  EXPECT_TRUE(through.was_sent && through.was_accepted);
+  ASSERT_TRUE(through.wanted);
+  EXPECT_EQ(through.wanted->challenge.realm, "Shop");
+  EXPECT_FALSE(LogIn(through.wanted->login, "hunter2").error);
+  // It is over when the tab goes elsewhere.
+  const WantedLogin last = MeetAt(server_.UrlOfOtherSite("/login/a"));
+  ExpectLoads(tab_, "/page/away", "away");
+  EXPECT_EQ(LogIn(last.login, "hunter2").error, Error::kNoLogin);
+  EXPECT_FALSE(List().at(0).tabs.at(0).login);
+}
+
+// Nobody has asked for this page, so there is no answer to put it in.
+TEST_F(LoginTest, KnowsWhoAsksBehindALink) {
+  server_.SetPage("/start",
+                  "<title>start</title><script>"
+                  "setTimeout(()=>location.href='/login/a',200)"
+                  "</script>");
+  ExpectLoads(tab_, "/start", "start");
+  std::optional<WantedLogin> wanted;
+  for (int i = 0; i < 100 && !wanted; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    wanted = List().at(0).tabs.at(0).login;
+  }
+  ASSERT_TRUE(wanted);
+  EXPECT_FALSE(LogIn(wanted->login, "hunter2").error);
 }
 
 TEST_F(LoginTest, AgentsDoNotGetThePasswordOfAPerson) {
   Authorization("");  // From now on it listens.
-  EXPECT_EQ(GoTo(tab_, "/login/a").status, kNavigationNeedsLogin);
-  EXPECT_FALSE(LogIn("hunter2", kPerson).error);
+  EXPECT_FALSE(LogIn(Meet("/login/a").login, "hunter2", kPerson).error);
   ExpectLoads(tab_, "/login/b", "welcome");
   EXPECT_EQ(Authorization("/login/b"), "...");
 }
 
 TEST_F(LoginTest, AnAgentMaySeeItsOwn) {
   Authorization("");
-  EXPECT_EQ(GoTo(tab_, "/login/a").status, kNavigationNeedsLogin);
-  EXPECT_FALSE(LogIn("hunter2").error);
+  EXPECT_FALSE(LogIn(Meet("/login/a").login, "hunter2").error);
   ExpectLoads(tab_, "/login/b", "welcome");
   EXPECT_EQ(Authorization("/login/b"), "Basic YW5uOmh1bnRlcjI=");
 }

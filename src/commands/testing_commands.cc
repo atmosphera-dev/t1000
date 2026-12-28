@@ -183,7 +183,7 @@ CommandDefinition RunCommand(const SessionServices& services) {
 
 // The names in a text like "color, margin-top".
 std::vector<std::string> NamesIn(const std::string& text) {
-  constexpr const char* kBetween = ", \t\n;";
+  constexpr const char* kBetween = ", \t\n\r\f;";
   std::vector<std::string> names;
   size_t start = text.find_first_not_of(kBetween);
   while (start != std::string::npos) {

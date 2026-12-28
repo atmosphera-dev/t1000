@@ -301,7 +301,13 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
           reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
-      result.tells = TellsOfLoad(navigation.load);
+      // If a login is wanted, there was a second load, to learn from whom.
+      result.tells =
+          [first = TellsOfLoad(navigation.load),
+           second = TellsOfLoad(navigation.login ? navigation.login->load : 0)](
+              const JournalEntry& entry) {
+            return first(entry) || second(entry);
+          };
       return reply(result);
     }
     ReadSettledPage(
@@ -496,27 +502,61 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
   std::abort();
 }
 
+Json LoginJson(const WantedLogin& wanted) {
+  return {{"login", wanted.login},
+          {"origin", wanted.challenge.origin},
+          {"realm", wanted.challenge.realm}};
+}
+
+// As "http://a, which calls it \"Shop\"".
+std::string NameOf(const LoginChallenge& challenge) {
+  return challenge.origin +
+         (challenge.realm.empty()
+              ? ""
+              : ", which calls it \"" + challenge.realm + "\"");
+}
+
 CommandResult DescribeLoginProblem(const AnswerLoginResult& result) {
+  using Error = AnswerLoginResult::Error;
+  const Json wanted =
+      result.wanted ? LoginJson(*result.wanted) : Json::object();
+  const std::string who =
+      result.wanted ? NameOf(result.wanted->challenge) : "nobody";
   switch (*result.error) {
-    case AnswerLoginResult::Error::kNoLogin:
+    case Error::kNoLogin:
       return Failed("no-login",
-                    "This tab does not wait for a login. That is only so right "
-                    "after a page has ended with login-needed. A form on a "
-                    "page is filled in with page.act.");
-    case AnswerLoginResult::Error::kWrong:
+                    "This tab does not wait for a login any more, or never "
+                    "did. The names in login-needed and in login.needed are "
+                    "good until the tab goes elsewhere. A form on a page is "
+                    "filled in with page.act.");
+    case Error::kIsBusy:
+      return Failed("login-running",
+                    "Somebody is logging in there just now. Wait until the "
+                    "page has loaded, then look at it.");
+    case Error::kChanged:
+      return Failed(
+          "login-changed",
+          (result.was_sent ? "That login was taken, but the page now leads to "
+                             "another one: "
+                           : "This login is over, and nobody got anything. The "
+                             "tab now waits for another one: ") +
+              who + ". If that is right, answer it.",
+          wanted);
+    case Error::kWrong:
       return Failed("wrong-login",
-                    result.origin +
-                        " does not take this user name and password. Check "
-                        "them and try again.",
-                    {{"origin", result.origin}});
-    case AnswerLoginResult::Error::kElsewhere:
-      return Failed("login-elsewhere",
-                    "The login is not for this address but for " +
-                        result.origin +
-                        ", where it leads. That server got nothing. If it is "
-                        "the right one, go there first with tab.goto.",
-                    {{"origin", result.origin}});
-    case AnswerLoginResult::Error::kRefused:
+                    "This user name and password are not right for " + who +
+                        ". Check them and try again.",
+                    wanted);
+    case Error::kInterrupted:
+      return Failed("login-interrupted",
+                    result.was_sent
+                        ? "The server got the login, but the page did not load "
+                          "to its end, so it is not known whether it is right. "
+                          "Load the page again with tab.goto."
+                        : "The page was not loaded to its end, and nobody got "
+                          "the login. Load the page again with tab.goto.",
+                    {{"sent", result.was_sent}});
+    case Error::kRefused:
       return Failed("refused",
                     "The browser could not log in. Load the page again with "
                     "tab.goto.");
@@ -530,14 +570,17 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
   command.description =
       "Gives a server the user name and the password that it wants before it "
       "shows a page, and loads the page again. For a tab whose page has ended "
-      "with login-needed. The browser remembers them until the session ends.";
+      "with login-needed. Only the server named there gets them, and the "
+      "browser remembers them until the session ends.";
   command.schema =
       ObjectSchema({{"tab", TabProperty()},
+                    {"login", TextProperty("Which one, as login-needed or the "
+                                           "event login.needed has named it.")},
                     {"user", TextProperty("The user name.")},
                     {"password", TextProperty("The password. It is not shown "
                                               "to anybody and not recorded.")},
                     {"read", ReadProperty()}},
-                   {"tab", "user", "password"});
+                   {"tab", "login", "user", "password"});
   command.page_use = PageUse::kAct;
   command.secrets = {"password"};
   command.handler = [services](const CommandCall& call,
@@ -549,24 +592,25 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
     const Caller by = call.caller;
     Act(services, call, reply,
         [loaded, reply, tab, by, period, services, session = call.session,
+         login = given["login"].get<std::string>(),
          credentials = Credentials{given["user"], given["password"]}](
             SessionActions& actions) {
-          actions.AnswerLogin(tab, InputCaller(by), credentials,
-                              [=](const AnswerLoginResult& result) {
-                                if (result.error) {
-                                  return reply(DescribeLoginProblem(result));
-                                }
-                                if (by.kind == CallerKind::kPerson) {
-                                  services.sharing->Note(
-                                      session, period,
-                                      {"input.login",
-                                       tab,
-                                       {{"by", by.label},
-                                        {"by_kind", "person"},
-                                        {"origin", result.origin}}});
-                                }
-                                loaded(result.navigation);
-                              });
+          actions.AnswerLogin(
+              tab, InputCaller(by), login, credentials,
+              [=](const AnswerLoginResult& result) {
+                if (result.was_accepted && by.kind == CallerKind::kPerson) {
+                  services.sharing->Note(session, period,
+                                         {"input.login",
+                                          tab,
+                                          {{"by", by.label},
+                                           {"by_kind", "person"},
+                                           {"origin", result.origin}}});
+                }
+                if (result.error) {
+                  return reply(DescribeLoginProblem(result));
+                }
+                loaded(result.navigation);
+              });
         });
   };
   return command;
@@ -602,6 +646,26 @@ CommandResult DescribeStop(const StopResult& stopped) {
                       "tab.stop again.");
 }
 
+CommandResult DescribeNeededLogin(const NavigationResult& navigation) {
+  Json details =
+      navigation.login ? LoginJson(*navigation.login) : Json::object();
+  details["status"] = navigation.status;
+  if (!navigation.login) {
+    return Failed("login-needed",
+                  "A server wants a user name and a password before it shows "
+                  "the page, but the tab has gone on or the server did not say "
+                  "so again. Load the page again with tab.goto.",
+                  std::move(details));
+  }
+  return Failed("login-needed",
+                "A user name and a password are needed before this page is "
+                "shown, for " +
+                    NameOf(navigation.login->challenge) +
+                    ". Give them with login.answer. If they belong to a "
+                    "person, let that person do it: ask with help.ask.",
+                std::move(details));
+}
+
 CommandResult DescribeNavigation(const NavigationResult& navigation) {
   switch (navigation.outcome) {
     case NavigationOutcome::kLoaded:
@@ -613,12 +677,7 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
                                           navigation.certificate);
       }
       if (navigation.status == kNavigationNeedsLogin) {
-        return Failed("login-needed",
-                      "This server wants a user name and a password before it "
-                      "shows the page. Give them with login.answer. If they "
-                      "belong to a person, let that person do it: ask with "
-                      "help.ask.",
-                      {{"status", navigation.status}});
+        return DescribeNeededLogin(navigation);
       }
       return Failed("network-error",
                     "The page did not load (Chromium network error " +
@@ -717,7 +776,10 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         has_private |= AddCertificates(tab, !described.value("asked", true),
                                        is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||
-                       tab.asked_url_is_private;
+                       tab.asked_url_is_private || tab.login_is_private;
+        if (tab.login && (is_person || !tab.login_is_private)) {
+          described["login"] = LoginJson(*tab.login);
+        }
         if (is_person) {
           AddForViewers(tab, described);
           has_private |= tab.cursor_is_private || tab.trouble_is_private ||

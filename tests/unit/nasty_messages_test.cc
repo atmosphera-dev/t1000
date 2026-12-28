@@ -314,13 +314,18 @@ void AnswerNastily(
   }
 }
 
+// Has to be true before nobody has it any more.
+std::shared_ptr<bool> HasToBeTold() {
+  return {new bool(false), [](const bool* was_told) {
+            EXPECT_TRUE(*was_told);
+            delete was_told;
+          }};
+}
+
 // What starts a script. It has to end, whatever the tools answer.
 std::shared_ptr<void> StartScript(FakeTools& tools,
                                   std::optional<ElementPath> element) {
-  const std::shared_ptr<bool> told(new bool(false), [](const bool* was_told) {
-    EXPECT_TRUE(*was_told);
-    delete was_told;
-  });
+  const std::shared_ptr<bool> told = HasToBeTold();
   ScriptOrder order;
   order.script = "go()\n";
   order.element = std::move(element);
@@ -407,29 +412,31 @@ TEST(NastyMessagesTest, LookingAtAnElementStandsThem) {
                       {"padding", {0, 0, 9, 0, 9, 9, 0, 9}},
                       {"content", {0, 0, 9, 0, 9, 9, 0, 9}}}}};
   const Json html = {{"html", "<p>"}, {"length", 3}};
-  AnswerNastily({{{"result", {{"objectId", "D"}}}},
-                 {{"node", {{"backendNodeId", 1}}}},
-                 {{"object", {{"objectId", "E"}}}},
-                 {{"result", {{"value", html}}}},
-                 box,
-                 Json::object(),
-                 Json::object(),
-                 Json::object(),
-                 {{"nodeId", 3}},
-                 styles,
-                 {{"computedStyle", {{{"name", "top"}, {"value", "1px"}}}}}},
-                [](FakeTools& tools) {
-                  auto reader = std::make_shared<ElementReader>(tools.channel);
-                  reader->OnEvent("CSS.styleSheetAdded",
-                                  {{"header",
-                                    {{"styleSheetId", "S"},
-                                     {"sourceURL", "http://a/"},
-                                     {"startLine", 2147483647}}}});
-                  DetailsQuery query;
-                  query.path = {{{1, 2}}};
-                  reader->Read(query, [](const ElementDetails&) {});
-                  return reader;
-                });
+  AnswerNastily(
+      {{{"result", {{"objectId", "D"}}}},
+       {{"node", {{"backendNodeId", 1}}}},
+       {{"object", {{"objectId", "E"}}}},
+       {{"result", {{"value", html}}}},
+       box,
+       Json::object(),
+       Json::object(),
+       Json::object(),
+       {{"nodeId", 3}},
+       styles,
+       {{"computedStyle", {{{"name", "top"}, {"value", "1px"}}}}}},
+      [](FakeTools& tools) {
+        auto reader = std::make_shared<ElementReader>(tools.channel);
+        reader->OnEvent("CSS.styleSheetAdded", {{"header",
+                                                 {{"styleSheetId", "S"},
+                                                  {"sourceURL", "http://a/"},
+                                                  {"startLine", 2147483647}}}});
+        DetailsQuery query;
+        query.path = {{{1, 2}}};
+        reader->Read(query, [told = HasToBeTold()](const ElementDetails&) {
+          *told = true;
+        });
+        return reader;
+      });
 }
 
 TEST(NastyMessagesTest, MeasuringStandsThem) {
@@ -444,27 +451,50 @@ TEST(NastyMessagesTest, MeasuringStandsThem) {
                  {{"metrics", {{{"name", "JSHeapUsedSize"}, {"value", 1}}}}}},
                 [](FakeTools& tools) -> std::shared_ptr<void> {
                   MeasurePage(tools.channel,
-                              [](ToolsAnswer::State, const PageMeasures&) {});
+                              [told = HasToBeTold()](ToolsAnswer::State,
+                                                     const PageMeasures&) {
+                                *told = true;
+                              });
                   return nullptr;
                 });
 }
 
 TEST(NastyMessagesTest, LoggingInStandsThem) {
-  FakeTools tools;
-  const auto attempt = std::make_shared<LoginAttempt>(tools.channel, "http://a",
-                                                      Credentials{"ann", "x"});
-  const Json asked = {
-      {"requestId", "R"},
-      {"resourceType", "Document"},
-      {"authChallenge", {{"origin", "http://a"}, {"source", "Server"}}}};
+  const LoginChallenge challenge{"http://a", "Shop"};
+  const Json asked = {{"requestId", "R"},
+                      {"resourceType", "Document"},
+                      {"frameId", "F"},
+                      {"authChallenge",
+                       {{"origin", challenge.origin},
+                        {"realm", challenge.realm},
+                        {"source", "Server"}}}};
+  const Json frame = {{"frameTree", {{"frame", {{"id", "F"}}}}}};
   for (const char* method : {"Fetch.authRequired", "Fetch.requestPaused"}) {
     ForEachNasty(asked, [&](const Json& nasty) {
+      FakeTools tools;
+      const auto attempt = std::make_shared<LoginAttempt>(
+          tools.channel,
+          LoginAttempt::Answer{challenge, Credentials{"ann", "x"}});
+      attempt->Start([](bool) {});
+      tools.Answer(frame);
+      tools.Answer(Json::object());
       attempt->OnEvent(method, nasty);
+      attempt->OnEvent(method, asked);
+      attempt->Finish();
       while (!tools.IsIdle()) {
         tools.Answer(Json::object());
       }
     });
   }
+  ForEachNasty(frame, [&](const Json& nasty) {
+    FakeTools tools;
+    const auto attempt =
+        std::make_shared<LoginAttempt>(tools.channel, std::nullopt);
+    attempt->Start([](bool) {});
+    tools.Answer(nasty);
+    tools.Answer(Json::object());
+    attempt->OnEvent("Fetch.authRequired", asked);
+  });
 }
 
 TEST(NastyMessagesTest, WhatAClickHasHitStandsThem) {

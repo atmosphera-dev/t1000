@@ -69,27 +69,30 @@ std::vector<Command> CommandsFor(const Emulation& wanted) {
 }  // namespace
 
 bool IsLanguage(const std::string& text) {
-  constexpr int kMostParts = 4;
+  constexpr size_t kMost = 100;
+  constexpr size_t kLongestPart = 8;
   const auto is_letter = [](char one) {
     return (one >= 'a' && one <= 'z') || (one >= 'A' && one <= 'Z');
   };
-  int parts = 0;
   size_t start = 0;
+  size_t length = 0;  // Of the latest part.
   while (start <= text.size()) {
     const size_t end = std::min(text.find('-', start), text.size());
     const std::string_view part =
         std::string_view(text).substr(start, end - start);
-    const bool is_first = parts == 0;
+    const bool is_first = start == 0;
     const bool is_well = std::all_of(part.begin(), part.end(), [&](char one) {
       return is_letter(one) || (!is_first && one >= '0' && one <= '9');
     });
-    if (!is_well || part.size() < 2 || part.size() > (is_first ? 3 : 8) ||
-        ++parts > kMostParts) {
+    length = part.size();
+    if (!is_well || length < (is_first ? 2 : 1) ||
+        length > (is_first ? 3 : kLongestPart)) {
       return false;
     }
     start = end + 1;
   }
-  return true;
+  // A single letter only begins something, like the "u" in "de-u-ca-buddhist".
+  return length > 1 && text.size() <= kMost;
 }
 
 void Emulate(const std::shared_ptr<ToolsChannel>& channel,

@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -379,11 +380,11 @@ class EmulateCommandTest : public TestingCommandsTest {
     answered_ = page().tools_commands.at(1).size();
   }
   // Answers what has been asked since, and refuses |refused|.
-  void AnswerAll(const std::string& refused = "") {
+  void AnswerAll(const std::string& refused = "", int times = 1000) {
     for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
       const Json asked = Json::parse(page().tools_commands.at(1)[answered_]);
       Json answer = {{"id", asked["id"]}};
-      if (asked["method"] == refused) {
+      if (asked["method"] == refused && times-- > 0) {
         answer["error"] = {{"message", "no"}};
       } else {
         answer["result"] = Json::object();
@@ -428,9 +429,14 @@ TEST_F(EmulateCommandTest, KeepsWhatThereWasIfSomethingIsWrong) {
   const CallAnswer wrong =
       Emulate({{"color_scheme", "dark"}}, "Emulation.setEmulatedMedia");
   EXPECT_EQ(wrong.code(), "refused");
-  EXPECT_NE(ToText(LatestCommand()["params"]).find("offline"),
-            std::string::npos)
-      << "it has put the old one back";
+  std::string touch;
+  for (const std::string& command : page().tools_commands.at(1)) {
+    if (command.find("setTouchEmulationEnabled") != std::string::npos) {
+      touch = command;
+    }
+  }
+  EXPECT_NE(touch.find("\"enabled\":true"), std::string::npos)
+      << "it has put the old one back: " << touch;
   EXPECT_EQ(Emulate({{"language", "german"}}).code(), "bad-parameters");
   EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
 }
@@ -443,7 +449,7 @@ TEST_F(EmulateCommandTest, TwoThatFailLeaveNothing) {
   };
   const CallAnswer one = wish({{"touch", true}});
   const CallAnswer two = wish({{"color_scheme", "dark"}});
-  AnswerAll("Emulation.setEmulatedMedia");
+  AnswerAll("Emulation.setEmulatedMedia", 2);
   EXPECT_EQ(one.code(), "refused");
   EXPECT_EQ(two.code(), "refused");
   EXPECT_TRUE(Listed().is_null());
@@ -463,8 +469,22 @@ TEST_F(EmulateCommandTest, NothingComesBackOfAnAgentThatHasLeft) {
              {{"tab", tab_}, {"color_scheme", "dark"}});
   LetGoOf(services, kAgent);
   EXPECT_FALSE(Listed().is_null());
-  AnswerAll("Emulation.setEmulatedMedia");
+  AnswerAll("Emulation.setEmulatedMedia", 1);
   EXPECT_EQ(other.code(), "refused");
+  EXPECT_TRUE(Listed().is_null());
+}
+
+// Somebody has to see that the tab still pretends something.
+TEST_F(EmulateCommandTest, ShowsWhatTheBrowserDoesNotEnd) {
+  Emulate({{"network", "offline"}});
+  EXPECT_EQ(Emulate(Json::object(), "Network.emulateNetworkConditions").code(),
+            "refused");
+  AnswerAll();
+  EXPECT_EQ(Listed()["network"], "offline");
+  LetGoOf(services, kAgent);
+  AnswerAll("Network.emulateNetworkConditions");
+  EXPECT_EQ(Listed()["network"], "offline");
+  Emulate(Json::object());
   EXPECT_TRUE(Listed().is_null());
 }
 
@@ -505,19 +525,97 @@ TEST_F(EmulateCommandTest, EndsWithItsAgentAndSurvivesNewTools) {
   EXPECT_TRUE(Listed().is_null());
 }
 
-// It would be in events for everybody, and in recordings.
-TEST_F(TestingCommandsTest, TellsNobodyAPassword) {
-  Engine().OnNavigationComplete(1, 0, ++document_, kNavigationNeedsLogin);
-  SessionCommandTest::Run();
+class LoginCommandTest : public TestingCommandsTest {
+ protected:
+  // The server of the page asks, and T1000 finds out who that is.
+  CallAnswer Meet(const std::string& realm = "Shop") {
+    const CallAnswer answer =
+        Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/in"}});
+    End(kNavigationNeedsLogin);
+    Listen();
+    Challenge(realm);
+    End(401);
+    return answer;
+  }
+  // The latest load has ended.
+  void End(int status) {
+    Engine().OnNavigationComplete(1, ++request_, ++document_, status);
+    SessionCommandTest::Run();
+    Pass(std::chrono::milliseconds(300));
+  }
+  void Listen() {
+    const auto& asked = page().tools_commands.at(1);
+    const Json tree = Json::parse(asked.at(asked.size() - 2));
+    ASSERT_EQ(tree["method"], "Page.getFrameTree");
+    ASSERT_EQ(LatestMethod(), "Fetch.enable");
+    const Json enable = LatestCommand();
+    Say({{"id", tree["id"]},
+         {"result", {{"frameTree", {{"frame", {{"id", "F"}}}}}}}});
+    Say({{"id", enable["id"]}, {"result", Json::object()}});
+    EXPECT_EQ(page().calls.back(), "go http://a/in");
+  }
+  void Challenge(const std::string& realm) {
+    Say({{"method", "Fetch.authRequired"},
+         {"params",
+          {{"requestId", "R" + std::to_string(++challenges_)},
+           {"resourceType", "Document"},
+           {"frameId", "F"},
+           {"authChallenge",
+            {{"origin", "http://a"},
+             {"realm", realm},
+             {"source", "Server"}}}}}});
+  }
+  CallAnswer LogIn(const Json& login, const Caller& caller = kPerson) {
+    return CallAs(caller, "login.answer",
+                  {{"tab", tab_},
+                   {"login", login},
+                   {"user", "ann"},
+                   {"password", "hunter2"}});
+  }
+  bool HasSent(const std::string& text) {
+    const auto& asked = page().tools_commands.at(1);
+    return std::any_of(asked.begin(), asked.end(), [&](const auto& command) {
+      return command.find(text) != std::string::npos;
+    });
+  }
+  std::string Journal() {
+    return ToText(
+        Ask("events.read", {{"session", session_}, {"after", 0}}).value());
+  }
+
+  int challenges_ = 0;
+};
+
+TEST_F(LoginCommandTest, SaysWhoWantsALogin) {
+  const CallAnswer met = Meet();
+  EXPECT_EQ(met.code(), "login-needed");
+  const Json details = met.error().details;
+  EXPECT_EQ(details["origin"], "http://a");
+  EXPECT_EQ(details["realm"], "Shop");
+  EXPECT_FALSE(met.value().contains("events")) << "the error says it all";
+  const Json shown =
+      Ask("session.list").value()["sessions"][0]["tabs"][0]["login"];
+  EXPECT_EQ(shown, Json({{"login", details["login"]},
+                         {"origin", "http://a"},
+                         {"realm", "Shop"}}));
+  EXPECT_NE(Journal().find("login.needed"), std::string::npos);
+  // A blindfold may have changed what there is.
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  EXPECT_EQ(LogIn(details["login"]).code(), "no-login");
+}
+
+// They would be in events for everybody, and in recordings.
+TEST_F(LoginCommandTest, TellsNobodyAPassword) {
+  const Json login = Meet().error().details["login"];
   emitted_.clear();
   people_heard_.clear();
-  const CallAnswer answer =
-      CallAs(kPerson, "login.answer",
-             {{"tab", tab_}, {"user", "ann"}, {"password", "hunter2"}});
-  EXPECT_EQ(LatestMethod(), "Fetch.enable");
-  Answer(Json::object());
-  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
-  SessionCommandTest::Run();
+  const CallAnswer answer = LogIn(login);
+  Listen();
+  EXPECT_EQ(LogIn(login).code(), "login-running");
+  Challenge("Shop");
+  EXPECT_TRUE(HasSent("hunter2"));
+  End(200);
   Pass(std::chrono::seconds(2));
   EXPECT_EQ(answer.code(), "");
   bool heard = false;
@@ -529,10 +627,49 @@ TEST_F(TestingCommandsTest, TellsNobodyAPassword) {
     }
   }
   EXPECT_TRUE(heard);
-  const Json journal =
-      Ask("events.read", {{"session", session_}, {"after", 0}}).value();
-  EXPECT_NE(ToText(journal).find("input.login"), std::string::npos) << journal;
-  EXPECT_EQ(ToText(journal).find("hunter2"), std::string::npos) << journal;
+  EXPECT_NE(Journal().find("input.login"), std::string::npos);
+  EXPECT_EQ(Journal().find("hunter2"), std::string::npos);
+}
+
+TEST_F(LoginCommandTest, GivesItOnlyToWhomTheCallerHasSeen) {
+  const Json first = Meet().error().details["login"];
+  const Json second = Meet("Office").error().details["login"];
+  EXPECT_NE(first, second);
+  const CallAnswer late = LogIn(first);
+  EXPECT_EQ(late.code(), "login-changed");
+  EXPECT_EQ(late.error().details["login"], second);
+  EXPECT_EQ(late.error().details["realm"], "Office");
+  // The server asks for something else when it is about to get it.
+  const CallAnswer other = LogIn(second);
+  Listen();
+  Challenge("Cellar");
+  End(401);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(other.code(), "login-changed");
+  EXPECT_EQ(other.error().details["realm"], "Cellar");
+  EXPECT_FALSE(HasSent("hunter2"));
+  EXPECT_EQ(Journal().find("input.login"), std::string::npos);
+}
+
+TEST_F(LoginCommandTest, SaysIfItIsNotKnownWhetherItWasRight) {
+  const CallAnswer unsent = LogIn(Meet().error().details["login"]);
+  Listen();
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+  SessionCommandTest::Run();
+  EXPECT_EQ(unsent.code(), "login-interrupted");
+  EXPECT_EQ(unsent.error().details["sent"], false);
+  End(200);
+  EXPECT_EQ(Journal().find("input.login"), std::string::npos);
+
+  const CallAnswer sent = LogIn(Meet().error().details["login"]);
+  Listen();
+  Challenge("Shop");
+  Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+  SessionCommandTest::Run();
+  EXPECT_EQ(sent.code(), "login-interrupted");
+  EXPECT_EQ(sent.error().details["sent"], true);
+  EXPECT_EQ(Journal().find("input.login"), std::string::npos);
 }
 
 TEST_F(TestingCommandsTest, WhoeverLooksIntoAPageHearsThatItCloses) {

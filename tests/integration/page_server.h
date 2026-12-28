@@ -39,6 +39,8 @@ namespace t1000 {
 //                for Release()
 //   /login/PATH  a page titled "welcome", for the user ann with the password
 //                hunter2. Others get status 401
+//   /login-elsewhere/a  wants any login for "Gate", and then sends the browser
+//                on to /login/a
 //   /to-login   sends the browser on to /login/a at Url(), also from the other
 //               site
 //   /moved/PATH  sends the browser on to /PATH

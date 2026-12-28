@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 #include <utility>
 
+#include "core/utf8.h"
 #include "devtools/fields.h"
 
 namespace t1000 {
@@ -52,22 +54,28 @@ std::string OriginOf(const std::string& url) {
 }
 
 LoginAttempt::LoginAttempt(std::shared_ptr<ToolsChannel> channel,
-                           std::string origin,
-                           Credentials credentials)
-    : channel_(std::move(channel)),
-      origin_(std::move(origin)),
-      credentials_(std::move(credentials)) {}
+                           std::optional<Answer> answer)
+    : channel_(std::move(channel)), answer_(std::move(answer)) {}
 
 void LoginAttempt::Start(std::function<void(bool works)> load) {
-  // Also other servers, to which this one may send the page on.
-  channel_->Call("Fetch.enable",
-                 {{"handleAuthRequests", true},
-                  {"patterns",
-                   {{{"urlPattern", EscapePattern(origin_) + "/*"}},
-                    {{"urlPattern", "*"}, {"resourceType", "Document"}}}}},
-                 [load = std::move(load)](const ToolsAnswer& answer) {
-                   load(answer.state == ToolsAnswer::State::kDone);
+  channel_->Call("Page.getFrameTree", Json::object(),
+                 [self = shared_from_this()](const ToolsAnswer& answer) {
+                   self->main_frame_ = AsText(
+                       Inside(answer.result, {"frameTree", "frame", "id"}));
                  });
+  // The page may be sent on to any server.
+  Json patterns = Json::array();
+  patterns.push_back({{"urlPattern", "*"}, {"resourceType", "Document"}});
+  if (answer_) {
+    patterns.push_back(
+        {{"urlPattern", EscapePattern(answer_->to.origin) + "/*"}});
+  }
+  channel_->Call(
+      "Fetch.enable",
+      {{"handleAuthRequests", true}, {"patterns", std::move(patterns)}},
+      [load = std::move(load)](const ToolsAnswer& answer) {
+        load(answer.state == ToolsAnswer::State::kDone);
+      });
 }
 
 void LoginAttempt::OnEvent(const std::string& method, const Json& parameters) {
@@ -80,32 +88,35 @@ void LoginAttempt::OnEvent(const std::string& method, const Json& parameters) {
 }
 
 void LoginAttempt::Finish() {
-  credentials_ = {};
+  if (answer_) {
+    answer_->credentials = {};
+  }
   channel_->Call("Fetch.disable", Json::object(), nullptr);
 }
 
 void LoginAttempt::AnswerServer(const Json& parameters) {
-  const Json& challenge = ObjectOf(parameters, "authChallenge");
-  const std::string asking = OriginOf(TextOf(challenge, "origin"));
+  const Json& told = ObjectOf(parameters, "authChallenge");
+  const std::string realm = TextOf(told, "realm");
+  const std::string_view start = std::string_view(realm).substr(0, kMostRealm);
+  const LoginChallenge challenge{
+      OriginOf(TextOf(told, "origin")),
+      std::string(start.substr(0, ValidUtf8Size(start)))};
   const std::string request = TextOf(parameters, "requestId");
-  const bool is_page = TextOf(parameters, "resourceType") == "Document";
+  const bool is_proxy = TextOf(told, "source") == "Proxy";
+  const bool is_meant = answer_ && !is_proxy && challenge == answer_->to;
+  // A frame in the page is no reason to say that the page wants a login.
+  const bool is_page = !main_frame_.empty() &&
+                       TextOf(parameters, "resourceType") == "Document" &&
+                       TextOf(parameters, "frameId") == main_frame_;
   Json response = {{"response", "CancelAuth"}};
-  if (asking != origin_ || TextOf(challenge, "source") == "Proxy") {
-    // Something in the page may come from anywhere.
-    if (is_page && state_ == State::kNotAsked) {
-      state_ = State::kElsewhere;
-      elsewhere_ = asking;
-    }
-  } else if (answered_.insert(request).second) {
-    // Several requests may ask before the browser remembers the answer.
-    if (state_ != State::kWrong) {
-      state_ = State::kAnswered;
-    }
+  // Several requests may ask before the browser remembers the answer.
+  if (is_meant && answered_.insert(request).second) {
     response = {{"response", "ProvideCredentials"},
-                {"username", credentials_.user},
-                {"password", credentials_.password}};
-  } else if (is_page) {
-    state_ = State::kWrong;
+                {"username", answer_->credentials.user},
+                {"password", answer_->credentials.password}};
+  } else if (is_page && !is_proxy && !challenge.origin.empty()) {
+    was_wrong_ = is_meant;
+    open_ = challenge;
   }
   channel_->Call(
       "Fetch.continueWithAuth",

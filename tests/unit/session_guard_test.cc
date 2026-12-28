@@ -78,7 +78,7 @@ const std::vector<CommandCase> kCommands = {
      "no-help-request"},
     {"login.answer",
      PageUse::kAct,
-     {{"tab", "TAB"}, {"user", "ann"}, {"password", "x"}},
+     {{"tab", "TAB"}, {"login", "l-1"}, {"user", "ann"}, {"password", "x"}},
      "no-login"},
     {"network.list", PageUse::kSee, {{"tab", "TAB"}}},
     {"network.read",

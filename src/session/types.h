@@ -143,6 +143,14 @@ enum class NavigationOutcome {
 // Ways to load a page that the tab has or had.
 enum class PageMove { kBack, kForward, kReload, kReloadWithoutCache };
 
+// A user name and a password that a server wants by HTTP before it shows the
+// page of a tab. It is over as soon as the tab goes elsewhere.
+struct WantedLogin {
+  std::string login;  // Its handle.
+  LoginChallenge challenge;
+  uint64_t load = 0;  // The one that T1000 has learned this from.
+};
+
 struct NavigationResult {
   NavigationOutcome outcome = NavigationOutcome::kUnknownTab;
   std::optional<PageMove> move;  // What was asked for. Nothing: a URL.
@@ -154,6 +162,8 @@ struct NavigationResult {
   uint64_t load = 0;
   // What was refused, if that is why there is a network error and it is known.
   std::optional<RefusedCertificate> certificate{};
+  // If that is why, and it is known who wants it.
+  std::optional<WantedLogin> login{};
 };
 
 // Reading a page.
@@ -278,6 +288,8 @@ struct TabInfo {
   // What this page did not get from other sites.
   std::vector<RefusedCertificate> refused_certificates{};
   std::optional<TabEmulation> emulation{};
+  std::optional<WantedLogin> login{};
+  bool login_is_private = false;  // It is from under a blindfold.
 };
 
 struct SessionInfo {
@@ -343,17 +355,20 @@ struct MeasurePageResult {
   PageMeasures measures;  // Without an error.
 };
 
-// A server that asks for a user name and a password by HTTP.
-
 struct AnswerLoginResult {
   enum class Error {
-    kNoLogin,    // The tab's last load has not ended because of one.
-    kWrong,      // The server does not take it.
-    kElsewhere,  // Another server asks, see |origin|. It got nothing.
-    kRefused,    // By the browser.
+    kNoLogin,      // The tab does not wait for one.
+    kIsBusy,       // Somebody is logging in there just now.
+    kChanged,      // It waits for another one, see |wanted|. That got nothing.
+    kWrong,        // The server does not take it. It can be tried again.
+    kInterrupted,  // The page has not loaded, so nobody knows. See |was_sent|.
+    kRefused,      // By the browser.
   };
   std::optional<Error> error;
-  std::string origin;
+  std::optional<WantedLogin> wanted;  // What the tab waits for now.
+  std::string origin;                 // Of the login that was answered.
+  bool was_sent = false;
+  bool was_accepted = false;
   // Of loading the page again. Without an error, or if the tab is not open.
   NavigationResult navigation;
 };

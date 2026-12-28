@@ -260,9 +260,18 @@ std::string PageServer::Response(const std::string& path,
   } else if (path == "/to-login") {
     status = "302 Found";
     headers = "Location: " + Url("/login/a") + "\r\n";
+  } else if (path == "/login-elsewhere/a") {
+    // Takes that login, and leads to a page that wants another one.
+    status = "401 Unauthorized";
+    headers = "WWW-Authenticate: Basic realm=\"Gate\"\r\n";
+    body = Page("gate");
+    if (!HeaderOf(request, "Authorization").empty()) {
+      status = "302 Found";
+      headers = "Location: /login/a\r\n";
+    }
   } else if (path.starts_with("/login/")) {
     // "ann:hunter2" in base64.
-    if (request.find("Basic YW5uOmh1bnRlcjI=") != std::string::npos) {
+    if (HeaderOf(request, "Authorization") == "Basic YW5uOmh1bnRlcjI=") {
       body = Page("welcome");
     } else {
       status = "401 Unauthorized";

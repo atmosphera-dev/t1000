@@ -89,12 +89,14 @@ TEST_F(EmulateTest, SaysWhatWasWrong) {
 }
 
 TEST(IsLanguageTest, KnowsTheForm) {
-  for (const char* language : {"de", "de-DE", "zh-Hant-TW", "fil", "EN-us"}) {
+  for (const char* language :
+       {"de", "de-DE", "zh-Hant-TW", "fil", "EN-us", "en-x-test",
+        "en-US-u-ca-gregory", "sl-rozaj-biske-1994"}) {
     EXPECT_TRUE(IsLanguage(language)) << language;
   }
   for (const char* other :
        {"", "d", "german", "de_DE", "de-", "-de", "d1", "de--DE", "de, en",
-        "de-D", "de-123456789", "de-aa-bb-cc-dd", "de\r\nX: 1"}) {
+        "de-D", "de-123456789", "en-x", "de\r\nX: 1"}) {
     EXPECT_FALSE(IsLanguage(other)) << other;
   }
 }

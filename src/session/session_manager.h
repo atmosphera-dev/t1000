@@ -84,11 +84,12 @@ class SessionActions {
       const std::string& caller,
       const Emulation& wanted,
       const std::function<void(const EmulateResult&)>& done) = 0;
-  // Loads the page again that has failed because its server wants a login, and
-  // answers with this one.
+  // Loads the page again whose server wants this |login|, see WantedLogin, and
+  // gives it to nobody else.
   virtual void AnswerLogin(
       const std::string& tab,
       const std::string& caller,
+      const std::string& login,
       const Credentials& credentials,
       const std::function<void(const AnswerLoginResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading

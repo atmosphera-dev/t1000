@@ -3,8 +3,10 @@
 #ifndef T1000_DEVTOOLS_LOGIN_H_
 #define T1000_DEVTOOLS_LOGIN_H_
 
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -18,28 +20,36 @@ struct Credentials {
   std::string password;
 };
 
+// Who wants a user name and a password by HTTP, and for what.
+struct LoginChallenge {
+  std::string origin;  // See OriginOf().
+  std::string realm;   // Whatever the server calls it. The start of a long one.
+
+  bool operator==(const LoginChallenge&) const = default;
+};
+
 // "https://a.b:8443" of "https://a.b:8443/c?d". Empty if there is none.
 std::string OriginOf(const std::string& url);
 
-// Answers one server that asks for a user name and a password by HTTP, while a
-// page is loaded again. A guest has no other way to do so: without this the
-// load fails. The browser remembers the answer until its session ends.
+// Listens while a page is loaded whose server wants a login, and may give it. A
+// guest has no other way to do so, or to learn who asks: without this the load
+// just fails. The browser remembers a login until its session ends.
 //
-// Each request to that server stops meanwhile until this lets it go on, so it
-// is there only for one load. Used on the core thread only.
+// All requests for documents, and those to a server that gets an answer, stop
+// meanwhile until this lets them go on. So it is there only for one load. Used
+// on the core thread only.
 class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
  public:
-  // What has come of it so far.
-  enum class State {
-    kNotAsked,   // Nobody has asked for a login.
-    kAnswered,   // And has not asked again for the same request.
-    kWrong,      // The server has asked again.
-    kElsewhere,  // Another server has asked. It got nothing, see |elsewhere|.
+  static constexpr size_t kMostRealm = 200;  // Bytes.
+
+  struct Answer {
+    LoginChallenge to;  // Nobody else gets it.
+    Credentials credentials;
   };
 
+  // Without an |answer|, this only finds out who asks.
   LoginAttempt(std::shared_ptr<ToolsChannel> channel,
-               std::string origin,
-               Credentials credentials);
+               std::optional<Answer> answer);
   LoginAttempt(const LoginAttempt&) = delete;
   LoginAttempt& operator=(const LoginAttempt&) = delete;
 
@@ -50,18 +60,23 @@ class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
   // The page has loaded, or not.
   void Finish();
 
-  State state() const { return state_; }
-  const std::string& elsewhere() const { return elsewhere_; }
+  bool has_answer() const { return answer_.has_value(); }
+  // Whether anybody got it.
+  bool has_sent() const { return !answered_.empty(); }
+  // Whether the server did not take it.
+  bool was_wrong() const { return was_wrong_; }
+  // What the page itself did not get an answer to, at last.
+  const std::optional<LoginChallenge>& open() const { return open_; }
 
  private:
   void AnswerServer(const Json& parameters);
 
   const std::shared_ptr<ToolsChannel> channel_;
-  const std::string origin_;
-  Credentials credentials_;         // Empty after the end.
-  std::set<std::string> answered_;  // Requests that got them.
-  State state_ = State::kNotAsked;
-  std::string elsewhere_;
+  std::optional<Answer> answer_;
+  std::string main_frame_;
+  std::set<std::string> answered_;  // Requests that got the answer.
+  bool was_wrong_ = false;
+  std::optional<LoginChallenge> open_;
 };
 
 }  // namespace t1000

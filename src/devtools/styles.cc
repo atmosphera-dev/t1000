@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <memory>
 #include <set>
+#include <string>
+#include <tuple>
 #include <utility>
 
 #include "devtools/fields.h"
@@ -191,19 +193,36 @@ std::string PlaceOf(const Source& source, const Json& property) {
          std::to_string(int64_t{source.sheet->start_line} + AsInt(line) + 1);
 }
 
-// Gives |part|, whose value is only known when the page is drawn, to the
-// shorthand with a "var()" that it is from.
-void AddToShorthand(const std::string& part,
-                    const std::vector<Declaration*>& shorthands) {
-  Declaration* owner = shorthands.size() == 1 ? shorthands[0] : nullptr;
-  for (Declaration* const shorthand : shorthands) {
-    if (part.starts_with(shorthand->name + "-")) {
-      owner = shorthand;
+// Whether |shorthand| sets |part|. For those with a "var()", of which the
+// browser does not say it.
+bool IsPartOf(const std::string& part, const std::string& shorthand) {
+  static const std::map<std::string, std::set<std::string>> kOthers = {
+      {"columns", {"column-count", "column-width"}},
+      {"container", {"container-name", "container-type"}},
+      {"flex", {"flex-basis", "flex-grow", "flex-shrink"}},
+      {"flex-flow", {"flex-direction", "flex-wrap"}},
+      {"gap", {"column-gap", "row-gap"}},
+      {"inset", {"bottom", "left", "right", "top"}},
+      {"place-content", {"align-content", "justify-content"}},
+      {"place-items", {"align-items", "justify-items"}},
+      {"place-self", {"align-self", "justify-self"}}};
+  if (const auto others = kOthers.find(shorthand); others != kOthers.end()) {
+    return others->second.contains(part);
+  }
+  const bool is_radius =
+      part.starts_with("border-") && part.ends_with("-radius");
+  if (shorthand == "border-radius" || is_radius) {
+    return shorthand == "border-radius" && is_radius;
+  }
+  // "border-top-color" belongs to "border-top" and to "border-color".
+  for (const char* kind : {"color", "style", "width"}) {
+    if (shorthand == std::string("border-") + kind) {
+      return part.starts_with("border-") &&
+             part.ends_with(std::string("-") + kind);
     }
   }
-  if (owner) {
-    owner->parts.push_back(part);
-  }
+  return part.starts_with(shorthand + "-") ||
+         (shorthand == "font" && part == "line-height");
 }
 
 // What |style| declares. After what the page has written, the browser lists all
@@ -250,17 +269,104 @@ std::vector<std::shared_ptr<Declaration>> ReadDeclarations(
     }
   }
   for (const std::string& result : results) {
-    if (!known.contains(result)) {
-      AddToShorthand(result, shorthands);
+    bool has_owner = known.contains(result);
+    for (Declaration* const shorthand : shorthands) {
+      // There may be several. Which one counts, the cascade finds out.
+      if (IsPartOf(result, shorthand->name)) {
+        shorthand->parts.push_back(result);
+        has_owner = true;
+      }
+    }
+    if (!has_owner && shorthands.size() == 1) {
+      shorthands[0]->parts.push_back(result);
     }
   }
   return declarations;
 }
 
+// Where the text of an element begins and its lines go, which says what
+// "margin-inline-start" is.
+class Directions {
+ public:
+  // From the values that the element has now.
+  explicit Directions(const std::map<std::string, std::string>& values) {
+    const auto value = [&values](const char* name) {
+      const auto found = values.find(name);
+      return found == values.end() ? "" : found->second;
+    };
+    const std::string mode = value("writing-mode");
+    is_vertical_ = mode.starts_with("vertical") || mode.starts_with("sideways");
+    block_ = !is_vertical_           ? std::pair("top", "bottom")
+             : mode.ends_with("-rl") ? std::pair("right", "left")
+                                     : std::pair("left", "right");
+    inline_ =
+        is_vertical_ ? std::pair("top", "bottom") : std::pair("left", "right");
+    if ((value("direction") == "rtl") != (mode == "sideways-lr")) {
+      std::swap(inline_.first, inline_.second);
+    }
+  }
+
+  // "margin-left" for "margin-inline-start" and the like, and other names as
+  // they are. Both set the same, so both have to be in one place.
+  std::string Physical(const std::string& name) const {
+    if (name == "inline-size" || name.ends_with("-inline-size")) {
+      return Ending(name, "inline-size", is_vertical_ ? "height" : "width");
+    }
+    if (name == "block-size" || name.ends_with("-block-size")) {
+      return Ending(name, "block-size", is_vertical_ ? "width" : "height");
+    }
+    if (name.starts_with("overflow-") ||
+        name.starts_with("overscroll-behavior-")) {
+      const std::string one =
+          Ending(name, "-inline", is_vertical_ ? "-y" : "-x");
+      return Ending(one, "-block", is_vertical_ ? "-x" : "-y");
+    }
+    for (const auto& [corner, block, line] :
+         {std::tuple("start-start", block_.first, inline_.first),
+          std::tuple("start-end", block_.first, inline_.second),
+          std::tuple("end-start", block_.second, inline_.first),
+          std::tuple("end-end", block_.second, inline_.second)}) {
+      if (name == std::string("border-") + corner + "-radius") {
+        return is_vertical_
+                   ? std::string("border-") + line + "-" + block + "-radius"
+                   : std::string("border-") + block + "-" + line + "-radius";
+      }
+    }
+    for (const auto& [side, physical] :
+         {std::pair("inline-start", inline_.first),
+          std::pair("inline-end", inline_.second),
+          std::pair("block-start", block_.first),
+          std::pair("block-end", block_.second)}) {
+      const size_t place = name.find(side);
+      if (place != std::string::npos) {
+        // "inset-left" is just "left".
+        return (name.starts_with("inset-") ? "" : name.substr(0, place)) +
+               physical + name.substr(place + std::string(side).size());
+      }
+    }
+    return name;
+  }
+
+ private:
+  static std::string Ending(const std::string& name,
+                            const std::string& before,
+                            const std::string& after) {
+    return name.ends_with(before)
+               ? name.substr(0, name.size() - before.size()) + after
+               : name;
+  }
+
+  bool is_vertical_ = false;
+  std::pair<const char*, const char*> block_;  // Where it starts and ends.
+  std::pair<const char*, const char*> inline_;
+};
+
 // For each property the declaration that counts. That of a shorthand is there
 // under the names of its parts as well.
 class Cascade {
  public:
+  explicit Cascade(const Directions& directions) : directions_(directions) {}
+
   void Add(const Json& style, const Source& source) {
     for (const auto& declaration : ReadDeclarations(style, source)) {
       const Strength strength =
@@ -272,17 +378,19 @@ class Cascade {
     }
   }
 
-  // Takes from |around| what nobody has set here.
-  void Inherit(const Cascade& around) {
+  // Takes from |around| what nobody has set here, but not |private_names|.
+  void Inherit(const Cascade& around,
+               const std::set<std::string>& private_names) {
     for (const auto& [name, winner] : around.winners_) {
-      if (IsInheritable(name) && winners_.try_emplace(name, winner).second) {
+      if (IsInheritable(name) && !private_names.contains(name) &&
+          winners_.try_emplace(name, winner).second) {
         winner.declaration->is_inherited = !winner.declaration->is_browser;
       }
     }
   }
 
   const Declaration* Find(const std::string& name) const {
-    const auto found = winners_.find(name);
+    const auto found = winners_.find(directions_.Physical(name));
     return found == winners_.end() ? nullptr : found->second.declaration.get();
   }
 
@@ -298,9 +406,9 @@ class Cascade {
                         return Find(part) == &declaration;
                       });
       // Variables show in the values of the others.
-      if (declaration.name == name && counts && !declaration.is_browser &&
-          !name.starts_with("--")) {
-        names.push_back(name);
+      if (directions_.Physical(declaration.name) == name && counts &&
+          !declaration.is_browser && !name.starts_with("--")) {
+        names.push_back(declaration.name);
       }
     }
     return names;
@@ -315,28 +423,36 @@ class Cascade {
   void Put(const std::string& name,
            const std::shared_ptr<Declaration>& declaration,
            const Strength& strength) {
-    Winner& winner = winners_[name];
+    Winner& winner = winners_[directions_.Physical(name)];
     if (!winner.declaration || winner.strength < strength) {
       winner = {declaration, strength};
     }
   }
 
-  std::map<std::string, Winner> winners_;
+  const Directions directions_;
+  std::map<std::string, Winner> winners_;  // By physical names.
   size_t order_ = 0;
 };
 
 std::string LayerOf(const Json& rule) {
   std::string name;
   for (const Json& layer : ListOf(rule, "layers")) {
-    name += TextOf(layer, "text") + "\n";
+    const std::string text = TextOf(layer, "text");
+    // Each one without a name is a layer of its own.
+    name += (text.empty() ? "in " + TextOf(layer, "styleSheetId") + " at " +
+                                ToText(Inside(layer, {"range"}))
+                          : "called " + text) +
+            "\n";
   }
   return name;
 }
 
 // What is said about one element. |styles| has its "matchedCSSRules": the
 // weakest layer first, and in each layer the weakest rule.
-Cascade ReadCascade(const Json& styles, const StyleSheets& sheets) {
-  Cascade cascade;
+Cascade ReadCascade(const Json& styles,
+                    const StyleSheets& sheets,
+                    const Directions& directions) {
+  Cascade cascade(directions);
   cascade.Add(ObjectOf(styles, "attributesStyle"),
               {Origin::kAttributes, "attributes"});
   int layer = 0;
@@ -362,6 +478,27 @@ Cascade ReadCascade(const Json& styles, const StyleSheets& sheets) {
   return cascade;
 }
 
+// The variables that the page has registered as not inherited, by a script or
+// with "@property".
+std::set<std::string> FindPrivateNames(const Json& matched) {
+  std::set<std::string> names;
+  for (const Json& one : ListOf(matched, "cssPropertyRegistrations")) {
+    if (Inside(one, {"inherits"}).is_boolean() && !FlagOf(one, "inherits")) {
+      names.insert(TextOf(one, "propertyName"));
+    }
+  }
+  for (const Json& rule : ListOf(matched, "cssPropertyRules")) {
+    for (const Json& property :
+         AsList(Inside(rule, {"style", "cssProperties"}))) {
+      if (TextOf(property, "name") == "inherits" &&
+          TextOf(property, "value") == "false") {
+        names.insert(AsText(Inside(rule, {"propertyName", "text"})));
+      }
+    }
+  }
+  return names;
+}
+
 std::map<std::string, std::string> ReadComputed(const Json& computed) {
   std::map<std::string, std::string> values;
   for (const Json& property : ListOf(computed, "computedStyle")) {
@@ -378,12 +515,14 @@ std::vector<ElementStyle> FindStyles(const Json& matched,
                                      const Json& computed,
                                      const StyleSheets& sheets,
                                      const std::vector<std::string>& wanted) {
-  Cascade cascade = ReadCascade(matched, sheets);
+  const auto values = ReadComputed(computed);
+  const Directions directions(values);
+  const std::set<std::string> private_names = FindPrivateNames(matched);
+  Cascade cascade = ReadCascade(matched, sheets, directions);
   // The nearest one first.
   for (const Json& around : ListOf(matched, "inherited")) {
-    cascade.Inherit(ReadCascade(around, sheets));
+    cascade.Inherit(ReadCascade(around, sheets, directions), private_names);
   }
-  const auto values = ReadComputed(computed);
   std::vector<ElementStyle> styles;
   for (const std::string& name : wanted.empty() ? cascade.Names() : wanted) {
     ElementStyle style;

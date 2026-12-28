@@ -106,6 +106,7 @@ struct Request {
   NavigationDone done;
   std::optional<PageMove> move;
   bool stopped = false;
+  bool is_for_login = false;  // See LoadForLogin().
 };
 
 // Somebody waits until nothing private is left in the tab's history.
@@ -132,6 +133,12 @@ struct Trouble {
   uint64_t crash_period = 0;
   int load_error = 0;
   uint64_t error_period = 0;
+};
+
+struct LoginOfTab {
+  WantedLogin wanted;
+  std::string url;      // Of the page.
+  uint64_t period = 0;  // In which it was asked for.
 };
 
 struct EmulationWish {
@@ -203,8 +210,13 @@ struct Tab {
   // What it pretends, and then the wishes for which there is no answer yet. If
   // one fails, the last one before it counts again.
   std::vector<std::shared_ptr<EmulationWish>> emulations;
-  std::string login_url;  // Of a page that wants a login. Else "".
-  std::shared_ptr<LoginAttempt> login;  // While one is tried.
+  // What should have ended, but the browser did not do it.
+  std::optional<TabEmulation> stuck_emulation;
+  std::optional<LoginOfTab> login;              // That its page waits for.
+  std::shared_ptr<LoginAttempt> login_attempt;  // While its page loads.
+  // A page has failed for that reason, but its address is not known yet.
+  bool looks_for_login = false;
+  std::vector<std::function<void()>> login_waiters;  // For its end.
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
@@ -496,23 +508,31 @@ class SessionManager::State final : public SessionActions,
                const std::string& url,
                NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done);
-    if (!tab) {
-      return;
+    if (tab) {
+      Load(*session, *tab, url, std::move(done), /*is_for_login=*/false);
     }
+  }
+
+  void Load(Session& session,
+            Tab& tab,
+            const std::string& url,
+            NavigationDone done,
+            bool is_for_login) {
     const AskForPage ask = [url](EngineSession& engine, EngineViewId view) {
       return engine.Navigate(view, url);
     };
     Request request;
     request.done = std::move(done);
-    if (!SendRequest(*session, *tab, ask, std::move(request))) {
+    request.is_for_login = is_for_login;
+    if (!SendRequest(session, tab, ask, std::move(request))) {
       return;
     }
-    tab->asked_url = url;
-    tab->asked_url_period = PeriodOf(session->handle);
-    tab->asked_is_over = false;
-    tab->address_document.Ask();
-    tab->trouble = Trouble();
-    AnnounceAddress(*session, *tab);
+    tab.asked_url = url;
+    tab.asked_url_period = PeriodOf(session.handle);
+    tab.asked_is_over = false;
+    tab.address_document.Ask();
+    tab.trouble = Trouble();
+    AnnounceAddress(session, tab);
   }
 
   void MovePage(const std::string& handle,
@@ -716,6 +736,7 @@ class SessionManager::State final : public SessionActions,
   void AnswerLogin(
       const std::string& handle,
       const std::string& caller,
+      const std::string& login,
       const Credentials& credentials,
       const std::function<void(const AnswerLoginResult&)>& done) override {
     using Error = AnswerLoginResult::Error;
@@ -729,55 +750,137 @@ class SessionManager::State final : public SessionActions,
     if (!tab) {
       return;
     }
-    if (tab->login_url.empty() || tab->login) {
-      result.error = Error::kNoLogin;
+    if (tab->login_attempt || !tab->login ||
+        tab->login->wanted.login != login) {
+      result.wanted = ShownLogin(*tab);
+      result.error = tab->login_attempt ? Error::kIsBusy
+                     : tab->login       ? Error::kChanged
+                                        : Error::kNoLogin;
       return Report(done, result);
     }
-    const std::string url = tab->login_url;
-    result.origin = OriginOf(url);
     if (IsInputOfPerson(caller)) {
       session->has_login_of_person = true;
     }
-    const auto attempt = tab->login =
-        std::make_shared<LoginAttempt>(tab->tools, result.origin, credentials);
-    const NavigationDone loaded = [this, self = shared_from_this(), handle,
-                                   attempt, done,
-                                   result](const NavigationResult& navigation) {
-      attempt->Finish();
-      if (Tab* const same = FindTab(handle).second;
-          same && same->login == attempt) {
-        same->login = nullptr;
-      }
-      Report(done, DescribeAttempt(*attempt, navigation, result));
-    };
-    attempt->Start(
-        [this, self = shared_from_this(), handle, url, loaded](bool) {
-          // If this does not work, the load fails like the one before.
-          GoToUrl(handle, url, loaded);
+    LoadForLogin(
+        *tab, tab->login->url,
+        LoginAttempt::Answer{tab->login->wanted.challenge, credentials},
+        [this, self = shared_from_this(), handle, done,
+         origin = tab->login->wanted.challenge.origin](
+            const LoginAttempt& attempt, const NavigationResult& navigation) {
+          const Tab* const same = FindTab(handle).second;
+          AnswerLoginResult answer = DescribeAttempt(
+              attempt, navigation, same ? ShownLogin(*same) : std::nullopt);
+          answer.origin = origin;
+          Report(done, answer);
         });
+  }
+
+  static std::optional<WantedLogin> ShownLogin(const Tab& tab) {
+    return tab.login ? std::optional(tab.login->wanted) : std::nullopt;
   }
 
   static AnswerLoginResult DescribeAttempt(const LoginAttempt& attempt,
                                            const NavigationResult& navigation,
-                                           AnswerLoginResult result) {
+                                           std::optional<WantedLogin> wanted) {
     using Error = AnswerLoginResult::Error;
+    AnswerLoginResult result;
     result.navigation = navigation;
-    switch (attempt.state()) {
-      case LoginAttempt::State::kWrong:
-        result.error = Error::kWrong;
-        break;
-      case LoginAttempt::State::kElsewhere:
-        result.error = Error::kElsewhere;
-        result.origin = attempt.elsewhere();
-        break;
-      case LoginAttempt::State::kNotAsked:
-      case LoginAttempt::State::kAnswered:
-        if (navigation.status == kNavigationNeedsLogin) {
-          result.error = Error::kRefused;
-        }
-        break;
+    result.wanted = std::move(wanted);
+    result.was_sent = attempt.has_sent();
+    const bool has_loaded = navigation.outcome == NavigationOutcome::kLoaded;
+    result.was_accepted = attempt.has_sent() && !attempt.was_wrong() &&
+                          (has_loaded || attempt.open());
+    if (attempt.was_wrong()) {
+      result.error = Error::kWrong;
+    } else if (attempt.open()) {
+      result.error = Error::kChanged;
+    } else if (navigation.status == kNavigationNeedsLogin) {
+      result.error = Error::kRefused;
+    } else if (!has_loaded &&
+               navigation.outcome != NavigationOutcome::kClosed) {
+      result.error = Error::kInterrupted;
     }
     return result;
+  }
+
+  // Loads the page of |tab| at |url| again while a LoginAttempt listens. After
+  // that the tab waits for whatever login is still open.
+  void LoadForLogin(
+      Tab& tab,
+      const std::string& url,
+      std::optional<LoginAttempt::Answer> answer,
+      std::function<void(const LoginAttempt&, const NavigationResult&)> done) {
+    const auto attempt = tab.login_attempt =
+        std::make_shared<LoginAttempt>(tab.tools, std::move(answer));
+    const NavigationDone loaded = [this, self = shared_from_this(),
+                                   handle = tab.handle, url, attempt,
+                                   done = std::move(done)](
+                                      const NavigationResult& navigation) {
+      attempt->Finish();
+      const auto [session, same] = FindTab(handle);
+      if (same && same->login_attempt == attempt) {
+        same->login_attempt = nullptr;
+        WaitForLogin(*session, *same, attempt->open(), url, navigation.load);
+      }
+      done(*attempt, navigation);
+      if (same) {
+        TellLoginWaiters(*same);
+      }
+    };
+    attempt->Start([this, self = shared_from_this(), handle = tab.handle, url,
+                    attempt, loaded, latest = tab.latest_request](bool) {
+      // If it does not work, the load fails like the one before.
+      const auto [session, same] = FindTab(handle);
+      if (!same || same->state != LifeState::kOpen) {
+        return loaded(Unfinished(NavigationOutcome::kClosed));
+      }
+      // Whoever only wants to know who asks must not stop what others load.
+      if (!attempt->has_answer() && same->latest_request != latest) {
+        return loaded(Unfinished(NavigationOutcome::kSuperseded));
+      }
+      Load(*session, *same, url, loaded, /*is_for_login=*/true);
+    });
+  }
+
+  // It is known who wants a login, or nobody will find out any more.
+  static void TellLoginWaiters(Tab& tab) {
+    for (const auto& call : std::exchange(tab.login_waiters, {})) {
+      call();
+    }
+  }
+
+  // Finds out who wants a login for the page at |url|, if somebody does.
+  void LookForLogin(Tab& tab, const std::string& url) {
+    if (std::exchange(tab.looks_for_login, false)) {
+      LoadForLogin(tab, url, std::nullopt,
+                   [](const LoginAttempt&, const NavigationResult&) {});
+    }
+  }
+
+  // |challenge| is what the page did not get an answer to, if there is one.
+  void WaitForLogin(const Session& session,
+                    Tab& tab,
+                    const std::optional<LoginChallenge>& challenge,
+                    const std::string& url,
+                    uint64_t load) {
+    if (!challenge) {
+      tab.login.reset();
+      return;
+    }
+    const uint64_t period = PeriodOf(session, tab);
+    if (tab.login && tab.login->wanted.challenge == *challenge) {
+      tab.login->wanted.load = load;
+      tab.login->period = period;
+      return;
+    }
+    tab.login = LoginOfTab{{NewLoginHandle(), *challenge, load}, url, period};
+    AnnounceNotice(session.handle, {"login.needed",
+                                    tab.handle,
+                                    {{"login", tab.login->wanted.login},
+                                     {"origin", challenge->origin},
+                                     {"realm", challenge->realm}},
+                                    period,
+                                    load});
   }
 
   void Emulate(const std::string& handle,
@@ -805,37 +908,60 @@ class SessionManager::State final : public SessionActions,
           if (!same) {
             return Report(done, EmulateResult{PageError::kClosed, problem});
           }
-          const bool is_latest = same->emulations.back() == wish;
-          if (problem == EmulationProblem::kNone) {
+          auto& wishes = same->emulations;
+          const auto place = std::find(wishes.begin(), wishes.end(), wish);
+          if (problem == EmulationProblem::kNone && place != wishes.end()) {
             // Those before it are over, whatever becomes of later ones.
-            auto& wishes = same->emulations;
-            wishes.erase(wishes.begin(),
-                         std::find(wishes.begin(), wishes.end(), wish));
+            wishes.erase(wishes.begin(), place);
+            same->stuck_emulation.reset();
+          }
+          const bool is_latest = !wishes.empty() && wishes.back() == wish;
+          if (problem == EmulationProblem::kNone || !is_latest) {
+            std::erase_if(wishes, [&](const auto& one) {
+              return problem != EmulationProblem::kNone && one == wish;
+            });
             return Report(done, EmulateResult{std::nullopt, problem});
           }
-          std::erase(same->emulations, wish);
-          if (!is_latest) {
-            return Report(done, EmulateResult{std::nullopt, problem});
-          }
+          wishes.pop_back();
           // A part of it is in force.
-          t1000::Emulate(same->tools, EmulationOf(*same),
-                         [this, self, done, problem](EmulationProblem) {
-                           Report(done, EmulateResult{std::nullopt, problem});
-                         });
+          EmulateAgain(*same, wish->emulation, [this, self, done, problem] {
+            Report(done, EmulateResult{std::nullopt, problem});
+          });
         });
+  }
+
+  // Makes |tab| pretend what counts now, after |before| was in force, if only
+  // in part. If the browser refuses that, |before| may still be there.
+  void EmulateAgain(Tab& tab,
+                    const TabEmulation& before,
+                    std::function<void()> done) {
+    t1000::Emulate(tab.tools, EmulationOf(tab),
+                   [this, weak = weak_from_this(), handle = tab.handle, before,
+                    done = std::move(done)](EmulationProblem problem) {
+                     const auto state = weak.lock();
+                     Tab* const same = state ? FindTab(handle).second : nullptr;
+                     if (same) {
+                       // New tools pretend nothing.
+                       same->stuck_emulation =
+                           problem == EmulationProblem::kRefused
+                               ? std::optional(before)
+                               : std::nullopt;
+                     }
+                     done();
+                   });
   }
 
   void EndEmulations(const std::string& caller) {
     for (auto& [handle, session] : sessions_) {
       for (auto& [view, tab] : session.tabs) {
-        const Emulation before = EmulationOf(tab);
+        const std::optional<TabEmulation> before = ShownEmulation(tab);
         for (const auto& wish : tab.emulations) {
           if (wish->emulation.by == caller) {
             wish->emulation.what = Emulation();
           }
         }
-        if (EmulationOf(tab) != before) {
-          t1000::Emulate(tab.tools, EmulationOf(tab), [](EmulationProblem) {});
+        if (before && EmulationOf(tab) != before->what) {
+          EmulateAgain(tab, *before, [] {});
         }
       }
     }
@@ -848,7 +974,7 @@ class SessionManager::State final : public SessionActions,
   }
   static std::optional<TabEmulation> ShownEmulation(const Tab& tab) {
     return EmulationOf(tab) == Emulation()
-               ? std::nullopt
+               ? tab.stuck_emulation
                : std::optional(tab.emulations.back()->emulation);
   }
 
@@ -960,7 +1086,7 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       session->blindfolds.End(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
-        tab.login_url.clear();  // Nobody may learn where that was.
+        tab.login.reset();  // Nobody may learn where that was.
         BeginAftermath(*session, tab);
       }
     }
@@ -1923,6 +2049,30 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
+  // If a server wants a login, |done| hears from whom that is.
+  NavigationDone OnceLoginIsKnown(const Tab& tab, NavigationDone done) {
+    return [this, weak = weak_from_this(), handle = tab.handle,
+            done = std::move(done)](const NavigationResult& result) {
+      const auto state = weak.lock();
+      Tab* const same = state ? FindTab(handle).second : nullptr;
+      if (result.status != kNavigationNeedsLogin || !same) {
+        return done(result);
+      }
+      const auto told =
+          Within(std::chrono::seconds(10), [this, handle, result, done] {
+            NavigationResult with_login = result;
+            const Tab* const later = FindTab(handle).second;
+            with_login.login = later ? ShownLogin(*later) : std::nullopt;
+            done(with_login);
+          });
+      if (same->login_attempt || same->looks_for_login) {
+        same->login_waiters.push_back(told);
+      } else {
+        told();
+      }
+    };
+  }
+
   // The answer to a request comes on another way than what the page's dialogs
   // tell. This one comes behind them, however busy the page is.
   NavigationDone OnceToolsHaveTold(const Tab& tab, NavigationDone done) {
@@ -2270,6 +2420,13 @@ class SessionManager::State final : public SessionActions,
                    const AskForPage& ask,
                    Request request) {
     session.last_use = core_->Now();
+    if (!request.is_for_login) {
+      tab.login.reset();  // It goes elsewhere.
+      if (std::exchange(tab.looks_for_login, false)) {
+        TellLoginWaiters(tab);
+      }
+      request.done = OnceLoginIsKnown(tab, std::move(request.done));
+    }
     request.done = OnceToolsHaveTold(tab, std::move(request.done));
     const uint64_t id = ask(*session.engine, tab.view);
     if (id == 0) {
@@ -2316,6 +2473,7 @@ class SessionManager::State final : public SessionActions,
     tab.asked_is_over = false;
     LookAtStops(tab);
     ReportLoads(tab);
+    LookForLogin(tab, tab.url);
     if (!tab.clears_history) {
       ClearPrivateHistory(session, tab);  // It may work now.
     }
@@ -2437,10 +2595,6 @@ class SessionManager::State final : public SessionActions,
       wakes_readers = document != 0;
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
-      const bool needs_login = status == kNavigationNeedsLogin;
-      tab.login_url = !needs_login            ? ""
-                      : tab.asked_url.empty() ? tab.url
-                                              : tab.asked_url;
     }
     if (status != kNavigationAborted && status != kNavigationCrashed) {
       tab.address_document.Found(document);
@@ -2496,6 +2650,13 @@ class SessionManager::State final : public SessionActions,
         Report(found->second.done, std::move(result));
       }
       tab.requests.erase(found);
+    }
+    if (!tab.login_attempt && is_told) {
+      tab.login.reset();
+      tab.looks_for_login = status == kNavigationNeedsLogin;
+      if (!tab.asked_url.empty()) {
+        LookForLogin(tab, tab.asked_url);
+      }  // Else the engine tells in a moment where the tab is now.
     }
     LookAtStops(tab);
     if (is_told && !crashed) {
@@ -2669,8 +2830,8 @@ class SessionManager::State final : public SessionActions,
           TellOfDialog(now, same, *dialog);
         }
         same.elements->OnEvent(method, parameters);
-        if (same.login) {
-          same.login->OnEvent(method, parameters);
+        if (same.login_attempt) {
+          same.login_attempt->OnEvent(method, parameters);
         }
         if (same.listening) {
           same.listening->OnEvent({method, parameters,
@@ -3743,7 +3904,8 @@ class SessionManager::State final : public SessionActions,
            tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
            tab.certificate.Get(),
            session.certificates->RefusedIn(view, LatestPage(tab)),
-           ShownEmulation(tab)});
+           ShownEmulation(tab), ShownLogin(tab),
+           tab.login && IsBlindfolded(tab.login->period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

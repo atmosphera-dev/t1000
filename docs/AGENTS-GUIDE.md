@@ -165,8 +165,10 @@ place, take `tab_resize` and `tab_emulate` before it.
 `tab_emulate` lets a tab pretend something about its user: dark or light theme, no
 animations, a touch screen, a slow network or none, another language. With the language
 dates and numbers keep their form, and another time zone is not possible yet.
-`session_list` shows it as `emulates`, with the name of who wanted it. It ends with a
-call that names only the tab, and when that agent has gone. Load the page again after
+`session_list` shows it as `emulates`, with the name of who wanted it. **It stays until
+somebody ends it with a call that names only the tab, or the session ends**: T1000 does
+not notice when an MCP client leaves. If `session_list` still shows it after that, the
+browser has not ended it; then close the tab. Load the page again after
 it, because many pages look only once. Frames from another site do not notice it.
 
 `console_read` lists the messages and errors of the page, also those from before the
@@ -214,9 +216,12 @@ like the edge of a menu.
 ## Pages that want a login first
 
 Some servers want a user name and a password before they show anything, without a form.
-`tab_goto` then ends with `login-needed`. `login_answer` gives them and loads the page
-again. If they belong to a person, ask with `help_ask`: the person's password is not
-told to agents, neither in events nor in the headers that `network_read` shows.
+`tab_goto` then ends with `login-needed`, which says who wants them: `origin`, the server,
+and `realm`, what it calls the place. `login_answer` gives them to that server and nobody
+else, and loads the page again; it needs the `login` from the error. If a link led there,
+the event `login.needed` says the same. If the tab has gone elsewhere since, nothing is
+sent. If the login belongs to a person, ask with `help_ask`: their password is not told to
+agents, neither in events nor in the headers that `network_read` shows.
 
 ## Dialogs of a page
 
