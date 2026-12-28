@@ -59,6 +59,20 @@ TEST(PageLogBatchTest, PutsEqualMessagesTogether) {
   EXPECT_TRUE(batch.empty());
   batch.Add(Message("one"), 40);
   EXPECT_EQ(batch.Take()["messages"][0]["time_us"], 40);
+  // What led to them may be something else if there is time in between.
+  batch.Add(Message("one"), PageLogBatch::kTogetherUs - 1);
+  batch.Add(Message("one"), PageLogBatch::kTogetherUs);
+  EXPECT_EQ(batch.Take()["messages"].size(), 2u);
+}
+
+TEST(PageLogBatchTest, TellsWhetherTheTabIsHeard) {
+  PageLogBatch batch;
+  batch.Listen(false, 10);
+  EXPECT_FALSE(batch.empty());
+  batch.Listen(true, 20);
+  EXPECT_EQ(batch.Take(), (Json{{"listening",
+                                 {{{"on", false}, {"time_us", 10}},
+                                  {{"on", true}, {"time_us", 20}}}}}));
 }
 
 TEST(PageLogBatchTest, TellsTheLatestOfEachRequest) {
@@ -87,12 +101,22 @@ TEST(PageLogBatchTest, HasRoomForErrorsAlsoInAFlood) {
   for (size_t i = 0; i < PageLogBatch::kMostRequests + 2; ++i) {
     batch.Add(Request("r" + std::to_string(i)), 1);
   }
-  batch.Lose(100);
+  batch.Add(Request("failed", 500), 1);
+  for (int i = 0; i < 3 + static_cast<int>(PageLogBatch::kMostMessages); ++i) {
+    batch.Add(Message("e" + std::to_string(i), ConsoleLevel::kError), 3);
+  }
+  batch.Lose(100, 4);
   const Json log = batch.Take();
-  EXPECT_EQ(log["messages"].size(), PageLogBatch::kMostMessages + 1);
-  EXPECT_EQ(log["messages"].back()["text"], "wrong");
+  EXPECT_EQ(log["messages"].size(), 2 * PageLogBatch::kMostMessages);
+  EXPECT_EQ(log["messages"][PageLogBatch::kMostMessages]["text"], "wrong");
   EXPECT_EQ(log["requests"].size(), PageLogBatch::kMostRequests);
-  EXPECT_EQ(log["lost"], 109);
+  // Two of the requests have not ended, so they come again.
+  EXPECT_EQ(log["lost"], (Json{{"messages", 11},
+                               {"errors", 4},
+                               {"requests", 1},
+                               {"failed", 1},
+                               {"unknown", 100},
+                               {"time_us", 1}}));
 }
 
 class LogFollowerTest : public SessionCommandTest {
@@ -115,6 +139,9 @@ class LogFollowerTest : public SessionCommandTest {
               told_ += each.value("text", each.value("url", "")) + " ";
               times_.push_back(each["time_us"]);
             }
+          }
+          for (const Json& each : log->value("listening", Json::array())) {
+            heard_ += each["on"] == true ? "on " : "off ";
           }
           if (log->contains("lost")) {
             told_ += "lost " + ToText((*log)["lost"]) + " ";
@@ -165,6 +192,7 @@ class LogFollowerTest : public SessionCommandTest {
   }
 
   std::string told_;
+  std::string heard_;
   std::vector<int64_t> times_;
   size_t answered_ = 0;
 };
@@ -181,6 +209,7 @@ TEST_F(LogFollowerTest, TellsWhatThePageSaysAndLoads) {
         {"request", {{"url", "http://a/x"}, {"method", "GET"}}}});
   EXPECT_EQ(Told(), "") << "it gathers";
   Pass(LogFollower::kGather);
+  EXPECT_EQ(heard_, "on ");
   EXPECT_EQ(Told(), "hello http://a/x ");
   EXPECT_NEAR(static_cast<double>(MachineUs() - times_.at(0)), 5e6, 1e6);
   EXPECT_NEAR(static_cast<double>(MachineUs() - times_.at(1)), 0, 1e6);
@@ -217,6 +246,8 @@ TEST_F(LogFollowerTest, TellsNothingFromUnderABlindfold) {
   Hear("Network.loadingFinished", {{"requestId", "1"}});
   Pass(std::chrono::seconds(1));
   EXPECT_EQ(Told(), "");
+  EXPECT_EQ(heard_, "on ");
+  follower->Taken();
   // What is this near to it still counts as from under it.
   Say("public", SystemMs() + 1000);
   Pass(std::chrono::seconds(1));
@@ -226,10 +257,14 @@ TEST_F(LogFollowerTest, TellsNothingFromUnderABlindfold) {
 TEST_F(LogFollowerTest, EndsWithTheTab) {
   const auto follower = Follow(tab_);
   EXPECT_EQ(Told(), "");
+  AnswerAll();
   Ask("tab.close", {{"tab", tab_}});
+  tools().tools.at(1).back()->OnToolsClosed();
+  Run();
   Engine().OnViewClosed(1, "closed");
   Run();
   EXPECT_EQ(Told(), "end ");
+  EXPECT_EQ(heard_, "on ") << "that it closes is no news";
   Follow(tab_);
   EXPECT_EQ(Told(), "end ");
 }
@@ -260,6 +295,42 @@ TEST_F(LogFollowerTest, ListensAgainToTheNextPage) {
   EXPECT_EQ(TimesAsked("Runtime.enable"), 1);
   Hear("Page.frameNavigated", {{"frame", {{"id", "F"}, {"loaderId", "L"}}}});
   EXPECT_EQ(TimesAsked("Runtime.enable"), 2);
+  AnswerAll();
+  Pass(LogFollower::kGather);
+  EXPECT_EQ(heard_, "on off on ");
+  // One that comes later hears how it is.
+  heard_.clear();
+  const auto late = Follow(tab_);
+  Pass(LogFollower::kGather);
+  EXPECT_EQ(heard_, "on ");
+}
+
+TEST_F(LogFollowerTest, SaysThatTheBrowserRefuses) {
+  tools().refuses_tools = true;
+  const auto follower = Follow(tab_);
+  Pass(LogFollower::kGather);
+  EXPECT_EQ(heard_, "off ");
+}
+
+// Read from the clocks once more, it would be a little different.
+TEST_F(LogFollowerTest, ARequestAlwaysBeganAtTheSameTime) {
+  const auto follower = Follow(tab_);
+  AnswerAll();
+  Hear("Network.requestWillBeSent",
+       {{"requestId", "1"},
+        {"wallTime", SystemMs() / 1000},
+        {"request", {{"url", "http://a/x"}, {"method", "GET"}}}});
+  Pass(LogFollower::kGather);
+  follower->Taken();
+  for (int i = 0; i < 20; ++i) {
+    Hear("Network.responseReceived",
+         {{"requestId", "1"}, {"response", {{"status", 500 + i}}}});
+    Pass(LogFollower::kGather);
+    follower->Taken();
+  }
+  ASSERT_GE(times_.size(), 3u);
+  EXPECT_EQ(std::count(times_.begin(), times_.end(), times_[0]),
+            static_cast<int64_t>(times_.size()));
 }
 
 }  // namespace

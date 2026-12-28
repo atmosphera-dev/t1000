@@ -312,6 +312,11 @@ struct RunScriptResult {
 struct ToolsFollower {
   std::function<void(const ConsoleMessage&, double time_ms)> message;
   std::function<void(const NetworkRequest&, double began_ms)> request;
+  // Whether the tab is listened to since that time. Until the first call nobody
+  // knows. If it is, nothing is missing since the tab was followed. If not,
+  // nothing more comes before the next call: the tools have refused, or a page
+  // has said something that is too long for them.
+  std::function<void(bool is_on, double since_ms)> listening;
   // So many messages and requests, or other things, have come too fast.
   std::function<void(uint64_t count)> lost;
   // The last one: the tab has ended, or there is none.

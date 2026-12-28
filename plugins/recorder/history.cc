@@ -80,7 +80,7 @@ bool IsKnownKind(const std::string& kind) {
 }
 
 bool IsLogKind(const std::string& kind) {
-  return kind == "console" || kind == "network";
+  return kind == "console" || kind == "network" || kind == "lost";
 }
 
 // 0 if there is none.
@@ -237,6 +237,15 @@ bool HistoryWriter::AddLog(const std::string& kind,
   AddLine({{"kind", kind}, {"time_us", time_us}, {"data", std::move(data)}});
   entries_.back().is_log = true;
   return true;
+}
+
+void HistoryWriter::AddListening(int64_t time_us, Json entry) {
+  std::lock_guard lock(mutex_);
+  if (!IsInBreak(time_us)) {
+    AddLine({{"kind", "listening"},
+             {"time_us", time_us},
+             {"data", std::move(entry)}});
+  }
 }
 
 void HistoryWriter::AddGap(int64_t time_us, const std::string& what) {
@@ -479,6 +488,7 @@ bool HistoryReader::ReadLines() {
   for (const auto& [time_us, line] : log_lines_) {
     logs_[times_.Find(time_us)].push_back(line);
   }
+  missing_.gaps = listening_.Gaps();
   for (const auto& [handle, dialog] : all_dialogs_.dialogs()) {
     dialogs_[times_.Find(GetTime(dialog, "time_us"))].push_back(dialog);
   }
@@ -501,6 +511,9 @@ void HistoryReader::AddLine(int64_t start, const std::string& text) {
     }
     if (IsLogKind(kind)) {
       log_lines_.emplace_back(GetTime(json, "time_us"), line);
+      CountMissing(missing_, kind == "console", Get(json, "data"));
+    } else if (kind == "listening") {
+      listening_.Add(GetTime(json, "time_us"), Get(json, "data"));
     } else if (kind == "event") {
       all_dialogs_.Add(GetTime(json, "time_us"), GetText(json, "type"),
                        Get(json, "data"));
@@ -623,6 +636,7 @@ StepLog HistoryReader::ReadLog(uint64_t number) const {
     }
   }
   StepLog log = MergeLog(lines);
+  log.gaps = GapsIn(missing_.gaps, times_.SpanOf(number));
   if (const auto found = dialogs_.find(number); found != dialogs_.end()) {
     log.dialogs = found->second;
     std::stable_sort(log.dialogs.begin(), log.dialogs.end(),

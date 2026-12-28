@@ -13,6 +13,7 @@
 
 #include "history.h"
 #include "index.h"
+#include "listening_keeper.h"
 #include "log_keeper.h"
 #include "picture.h"
 #include "store.h"
@@ -83,7 +84,11 @@ class SessionRecording {
   // What its page has said and loaded, see LogKeeper.
   void AddMessage(const std::string& tab, int64_t time_us, Json message);
   void AddRequest(const std::string& tab, int64_t time_us, Json request);
-  void AddLostLog(int64_t time_us, uint64_t count);
+  void AddLostLog(int64_t time_us, const LostLog& lost);
+  // Whether T1000 hears that, see ListeningKeeper.
+  void FollowLog(const std::string& tab, int64_t time_us);
+  void SetListening(const std::string& tab, int64_t time_us, bool on);
+  void EndLog(const std::string& tab, int64_t time_us);
   // A blindfold is on, so what the tab showed until now is no more.
   void HidePicture(const std::string& tab);
   void SetBlindfold(int64_t time_us, bool on);
@@ -125,6 +130,7 @@ class SessionRecording {
 
   std::unique_ptr<Recording> recording_;
   LogKeeper log_;
+  ListeningKeeper listening_;
   const std::function<void(const std::string&)> follow_;
   std::map<std::string, Tab> tabs_;
   uint64_t uses_ = 0;

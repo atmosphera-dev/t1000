@@ -325,12 +325,14 @@ TEST_F(RecorderSessionTest, KeepsWhatPagesSayWithTheirSteps) {
   Finish(2, 210);
   session_->AddRequest("t-1", At(112), {{"request", "r1"}, {"status", 500}});
   session_->AddRequest("t-1", At(220), {{"request", "r2"}, {"pending", true}});
-  session_->AddLostLog(At(230), 3);
+  session_->AddLostLog(At(230), {3, 1, 0, 0, 4});
   const HistoryReader history = End(300);
   EXPECT_EQ(DescribeLog(history.ReadLog(1)), "2 errors, 1 failed request");
   const StepLog second = history.ReadLog(2);
   EXPECT_EQ(second.requests.at(0)["pending"], true);
   EXPECT_EQ(second.left_out_messages, 3u);
+  EXPECT_EQ(second.left_out_errors, 1u);
+  EXPECT_EQ(second.lost, 4u);
 }
 
 TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
@@ -394,6 +396,42 @@ TEST_F(RecorderSessionTest, TellsNothingOfAnOpenCallUnderABlindfold) {
   EXPECT_EQ(step["command"], "page.act");
   EXPECT_EQ(step["withheld"], true);
   EXPECT_FALSE(step.contains("page"));
+}
+
+// T1000 tells of a title only if it is another one.
+TEST_F(RecorderSessionTest, KnowsTheSameTitleAgainAfterABlindfold) {
+  session_->AddTab("t-1");
+  Address(1, "http://a/", "Shop");
+  session_->SetBlindfold(At(10), true);
+  session_->SetBlindfold(At(20), false);
+  Start(1, 100, "tab.goto");
+  session_->SetAddress("t-1", At(105), "http://a/");
+  Finish(1, 110, {{"status", 200}, {"title", "Shop"}});
+  Start(2, 200, "tab.goto");
+  session_->SetAddress("t-1", At(205), "http://a/plain");
+  Finish(2, 210, {{"status", 200}, {"title", ""}});
+  const HistoryReader history = End(300);
+  EXPECT_EQ((*history.ReadStep(1))["page"]["title"], "Shop");
+  EXPECT_FALSE((*history.ReadStep(2))["page"].contains("title"));
+}
+
+TEST_F(RecorderSessionTest, NamesAtTheEndWhenATabWasNotHeard) {
+  session_->FollowLog("t-1", At(0));
+  session_->SetListening("t-1", At(1), true);
+  for (int i = 0; i < 7; ++i) {
+    session_->SetListening("t-1", At(1000 * i + 500), false);
+    session_->SetListening("t-1", At(1000 * i + 700), true);
+  }
+  const HistoryReader history = End(9000);
+  const std::vector<std::string>& problems = history.index().problems;
+  ASSERT_EQ(problems.size(), 6u);
+  EXPECT_EQ(
+      problems[0],
+      "T1000 did not hear tab t-1 from 0.5 s to 0.7 s. What its page said "
+      "and loaded then may be missing.");
+  EXPECT_EQ(problems[5],
+            "There are 2 more times in which T1000 did not hear a tab.");
+  EXPECT_EQ(history.missing().gaps.size(), 7u);
 }
 
 TEST_F(RecorderSessionTest, IgnoresWhatItDoesNotKnow) {

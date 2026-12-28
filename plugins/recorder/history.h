@@ -28,9 +28,10 @@ namespace t1000::recorder {
 
 // The history is steps.jsonl in the folder of a recording, one JSON object on
 // each line. "kind" says what it is: "step", "event", "gap", "paused" or
-// "resumed", or "console" and "network" for what pages said and loaded. Readers
-// skip what they do not know. All times are in microseconds on the session
-// clock.
+// "resumed", or "console" and "network" for what pages said and loaded, "lost"
+// for what came too fast, and "listening" for whether T1000 heard a tab.
+// Readers skip what they do not know. All times are in microseconds on the
+// session clock.
 
 // One command that somebody gave.
 struct Step {
@@ -95,6 +96,8 @@ class HistoryWriter {
   // What a page has said or loaded: |kind| is "console" or "network". False if
   // so much of it waits for the disk already that this has to be left out.
   bool AddLog(const std::string& kind, int64_t time_us, Json data);
+  // Whether what pages say and load is heard, see ListeningKeeper.
+  void AddListening(int64_t time_us, Json entry);
   // Something is missing here; |what| says what and why.
   void AddGap(int64_t time_us, const std::string& what);
 
@@ -197,8 +200,11 @@ class HistoryReader {
   // What pages said and loaded during a step or after it, until the next one,
   // and which dialogs they showed. 0: before the first step.
   StepLog ReadLog(uint64_t number) const;
-  // The numbers of all steps, and 0, with something in ReadLog().
+  // The numbers of all steps, and 0, for which ReadLog() has more than gaps.
   std::vector<uint64_t> StepsWithLog() const;
+  // What the whole recording lacks: a log with only the counts and the gaps.
+  const StepLog& missing() const { return missing_; }
+  bool had_blindfold() const { return others_.contains("paused"); }
 
   enum class When { kBefore, kAfter };
   // The PNG file, or nothing if there is none.
@@ -234,6 +240,8 @@ class HistoryReader {
   // With the times at which they belong, and then by step.
   std::vector<std::pair<int64_t, Line>> log_lines_;
   std::map<uint64_t, std::vector<Line>> logs_;
+  ListeningLog listening_;
+  StepLog missing_;
   DialogLog all_dialogs_;
   std::map<uint64_t, std::vector<Json>> dialogs_;
   uint64_t last_step_ = 0;

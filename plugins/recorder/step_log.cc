@@ -50,17 +50,28 @@ void Tell(std::string& text, uint64_t count, const char* what) {
 
 }  // namespace
 
+bool CountMissing(StepLog& log, bool is_message, const Json& data) {
+  if (data.contains("lost")) {
+    log.lost += CountOf(data, "lost", 0);
+    return true;
+  }
+  if (!data.contains("left_out")) {
+    return false;
+  }
+  (is_message ? log.left_out_messages : log.left_out_requests) +=
+      CountOf(data, "left_out", 0);
+  (is_message ? log.left_out_errors : log.left_out_failed) +=
+      CountOf(data, "left_out_bad", 0);
+  return true;
+}
+
 StepLog MergeLog(const std::vector<LogLine>& lines) {
   StepLog log;
   std::map<std::string, size_t> messages;
   std::map<std::tuple<std::string, std::string, int64_t>, size_t> requests;
   for (const LogLine& line : lines) {
     const Json& data = line.data;
-    if (data.contains("left_out")) {
-      const uint64_t bad = CountOf(data, "left_out_bad", 0);
-      (line.is_message ? log.left_out_messages : log.left_out_requests) +=
-          CountOf(data, "left_out", 0);
-      (line.is_message ? log.left_out_errors : log.left_out_failed) += bad;
+    if (CountMissing(log, line.is_message, data)) {
       continue;
     }
     Json entry = data;
@@ -113,6 +124,12 @@ std::string DescribeLog(const StepLog& log) {
   Tell(text, warnings, "warning");
   Tell(text, failed, "failed request");
   Tell(text, log.dialogs.size(), "dialog");
+  if (log.lost > 0) {
+    text += (text.empty() ? "" : ", ") + std::to_string(log.lost) + " lost";
+  }
+  if (!log.gaps.empty()) {
+    text += text.empty() ? "not listened to" : ", not listened to";
+  }
   return text;
 }
 
@@ -129,6 +146,64 @@ uint64_t StepTimes::Find(int64_t time_us) const {
       starts_.begin(), starts_.end(),
       std::pair(time_us, std::numeric_limits<uint64_t>::max()));
   return next == starts_.begin() ? 0 : std::prev(next)->second;
+}
+
+std::pair<int64_t, std::optional<int64_t>> StepTimes::SpanOf(
+    uint64_t step) const {
+  if (step == 0) {
+    return {
+        std::numeric_limits<int64_t>::min(),
+        starts_.empty() ? std::nullopt : std::optional(starts_.front().first)};
+  }
+  const auto found =
+      std::find_if(starts_.begin(), starts_.end(),
+                   [step](const auto& start) { return start.second == step; });
+  if (found == starts_.end()) {
+    return {0, 0};
+  }
+  const auto next = std::next(found);
+  return {found->first,
+          next == starts_.end() ? std::nullopt : std::optional(next->first)};
+}
+
+void ListeningLog::Add(int64_t time_us, const Json& entry) {
+  if (entry.is_object()) {
+    changes_.push_back(
+        {time_us, TextOf(entry, "tab"), entry.value("on", Json()) == false});
+  }
+}
+
+std::vector<Gap> ListeningLog::Gaps() const {
+  std::vector<Change> changes = changes_;
+  std::stable_sort(
+      changes.begin(), changes.end(),
+      [](const Change& a, const Change& b) { return a.time_us < b.time_us; });
+  std::vector<Gap> gaps;
+  std::map<std::string, size_t> open;  // By tab, places in |gaps|.
+  for (const Change& change : changes) {
+    const auto found = open.find(change.tab);
+    if (change.is_off && found == open.end()) {
+      open[change.tab] = gaps.size();
+      gaps.push_back({change.tab, change.time_us, std::nullopt});
+    } else if (!change.is_off && found != open.end()) {
+      gaps[found->second].to_us = change.time_us;
+      open.erase(found);
+    }
+  }
+  std::erase_if(gaps, [](const Gap& gap) { return gap.to_us == gap.from_us; });
+  return gaps;
+}
+
+std::vector<Gap> GapsIn(
+    const std::vector<Gap>& gaps,
+    const std::pair<int64_t, std::optional<int64_t>>& span) {
+  std::vector<Gap> touching;
+  std::copy_if(gaps.begin(), gaps.end(), std::back_inserter(touching),
+               [&span](const Gap& gap) {
+                 return (!span.second || gap.from_us < *span.second) &&
+                        (!gap.to_us || *gap.to_us > span.first);
+               });
+  return touching;
 }
 
 void DialogLog::Add(int64_t time_us,

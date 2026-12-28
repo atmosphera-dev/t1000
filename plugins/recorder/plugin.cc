@@ -281,7 +281,8 @@ void RecorderPlugin::RegisterCommands() {
       "Lists the steps of a recording, also of one that is still running: what "
       "was called, with what, and what happened in between. The \"notes\" of a "
       "step say if pages had errors, failed requests or dialogs during it or "
-      "after it. recording.step tells more about one.",
+      "after it, and \"not listened to\" if T1000 did not hear a tab then. "
+      "recording.step tells more about one.",
       Schema({{"recording", RecordingProperty()},
               {"first", StepProperty("Start with this step. Without it: 1.")},
               {"last", StepProperty("Stop after this step.")},
@@ -331,7 +332,8 @@ void RecorderPlugin::RegisterCommands() {
       "Compares two steps, of one recording or of two: which lines of the "
       "result went (-) and came (+), whether the picture changed, and which "
       "errors, failed requests and dialogs are new. Without steps, two whole "
-      "recordings: what is new in the second.",
+      "recordings: what is new in the second. If the first may lack something, "
+      "it is in \"cannot_tell\" instead, and \"missing\" says why.",
       Schema({{"recording", RecordingProperty()},
               {"with", Property("string",
                                 "Another recording, which \"second\" is of. "
@@ -520,8 +522,12 @@ void RecorderPlugin::FollowLog(const std::string& session,
         OnLog(session, tab, *follower, json);
       },
       follower.get());
+  Active& active = active_[session];
+  active.recording->FollowLog(tab, NowUs());
   if (status == T1000_OK) {
-    active_[session].log_followers.insert(*follower);
+    active.log_followers.insert(*follower);
+  } else {
+    active.recording->SetListening(tab, NowUs(), false);
   }
 }
 
@@ -551,6 +557,9 @@ void RecorderPlugin::OnLog(const std::string& session,
         }
       }
     };
+    each("listening", [&](int64_t time_us, const Json& listening) {
+      active.recording->SetListening(tab, time_us, listening.at("on"));
+    });
     if (index.has_console) {
       each("messages", [&](int64_t time_us, Json message) {
         active.recording->AddMessage(tab, time_us, std::move(message));
@@ -561,9 +570,22 @@ void RecorderPlugin::OnLog(const std::string& session,
         active.recording->AddRequest(tab, time_us, std::move(request));
       });
     }
-    active.recording->AddLostLog(NowUs(), log.value("lost", uint64_t{0}));
+    if (const auto lost = log.find("lost");
+        lost != log.end() && lost->at("time_us") <= end_us) {
+      const auto count = [&lost](const char* what, bool is_recorded) {
+        return is_recorded ? lost->value(what, uint64_t{0}) : 0;
+      };
+      active.recording->AddLostLog(
+          lost->at("time_us"),
+          {count("messages", index.has_console),
+           count("errors", index.has_console),
+           count("requests", index.has_network),
+           count("failed", index.has_network), count("unknown", true)});
+    }
     return;
   }
+  active.recording->EndLog(
+      tab, active.stopping ? active.stopping->time_us : NowUs());
   active.log_followers.erase(follower);
   if (active.stopping && active.log_followers.empty()) {
     const Stopping stopping = *active.stopping;

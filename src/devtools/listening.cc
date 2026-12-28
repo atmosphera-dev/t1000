@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "devtools/listening.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <iterator>
 #include <utility>
@@ -16,6 +18,13 @@ constexpr const char* kOldObjects = "t1000-old";  // Their group.
 bool IsMainFrameNavigated(const ToolsEvent& event) {
   return event.method == "Page.frameNavigated" &&
          !ObjectOf(event.parameters, "frame").contains("parentId");
+}
+
+// Since 1970.
+double NowMs() {
+  return std::chrono::duration<double, std::milli>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
 }
 
 // Whether |value| is an object of which only the name is known.
@@ -76,6 +85,7 @@ void PageListening::Start(const std::shared_ptr<ToolsChannel>& channel,
 }
 
 void PageListening::OnEvent(ToolsEvent event) {
+  last_heard_ms_ = NowMs();
   if (state_ == State::kStarting) {
     return Hold(std::move(event));
   }
@@ -200,10 +210,17 @@ void PageListening::PassOn() {
 }
 
 void PageListening::Settle(State state) {
+  const bool was_on = state_ == State::kOn;
   state_ = state;
   held_.clear();
   held_bytes_ = 0;
   asked_ = 0;
+  if (state != State::kStarting && surroundings_.changed) {
+    const double now_ms = NowMs();
+    surroundings_.changed(state == State::kOn,
+                          was_on ? std::min(last_heard_ms_, now_ms) : now_ms);
+    last_heard_ms_ = now_ms;
+  }
   for (const auto& done : std::exchange(waiting_, {})) {
     done();
   }

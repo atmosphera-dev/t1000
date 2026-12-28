@@ -59,10 +59,14 @@ class Recording {
   void AddEvent(int64_t time_us, const std::string& type, Json data);
   // See HistoryWriter::AddLog().
   bool AddLog(const std::string& kind, int64_t time_us, Json data);
+  void AddListening(int64_t time_us, Json entry);
   void AddGap(int64_t time_us, const std::string& what);
   void Pause(int64_t time_us);
   void Resume(int64_t time_us);
   void Finish(int64_t time_us);
+
+  // Something is missing. Tells about it, unless it is known.
+  void AddProblem(const std::string& problem);
 
   // What the index says now.
   RecordingIndex index() const;
@@ -87,8 +91,6 @@ class Recording {
   void Saw(int64_t time_us);
   void OnVideo(const VideoStatus& status);
   void OnHistory(const HistoryStatus& status);
-  // Tells about it, unless it is known.
-  void AddProblem(const std::string& problem);
   // When one of the writers has finished.
   void OnWriterDone();
   void SaveIndex();

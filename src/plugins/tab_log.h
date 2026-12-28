@@ -28,14 +28,24 @@ class PageLogBatch {
   // Of errors and warnings, and as many others.
   static constexpr size_t kMostMessages = 500;
   static constexpr size_t kMostRequests = 1000;
+  // Equal messages become one only within such a time: a plugin wants to know
+  // what led to each.
+  static constexpr int64_t kTogetherUs = 5000;
 
   // The times are those for the plugin.
   void Add(const ConsoleMessage& message, int64_t time_us);
   void Add(const NetworkRequest& request, int64_t time_us);
-  void Lose(uint64_t count) { lost_ += count; }
+  // Messages, requests or other things.
+  void Lose(uint64_t count, int64_t time_us) {
+    LoseAt(time_us).unknown += count;
+  }
+  void Listen(bool is_on, int64_t time_us) {
+    listening_.push_back({is_on, time_us});
+  }
 
   bool empty() const {
-    return messages_.empty() && requests_.empty() && lost_ == 0;
+    return messages_.empty() && requests_.empty() && listening_.empty() &&
+           lost_ == Lost();
   }
   // All of it, which is then gone from here.
   Json Take();
@@ -49,14 +59,31 @@ class PageLogBatch {
     NetworkRequest request;
     int64_t time_us = 0;
   };
-  using Key = std::tuple<ConsoleLevel, std::string, std::string, int, int>;
+  struct Listening {
+    bool is_on = false;
+    int64_t time_us = 0;
+  };
+  struct Lost {
+    uint64_t messages = 0;
+    uint64_t errors = 0;  // And warnings, among those.
+    uint64_t requests = 0;
+    uint64_t failed = 0;  // Among those.
+    uint64_t unknown = 0;
+    int64_t time_us = 0;  // Of the first of them.
+
+    bool operator==(const Lost&) const = default;
+  };
+  Lost& LoseAt(int64_t time_us);
+  using Key =
+      std::tuple<int64_t, ConsoleLevel, std::string, std::string, int, int>;
 
   std::vector<Message> messages_;
   std::map<Key, size_t> places_;  // In |messages_|.
   size_t important_ = 0;          // Errors and warnings among them.
   std::vector<Request> requests_;
   std::map<std::string, size_t> request_places_;
-  uint64_t lost_ = 0;
+  std::vector<Listening> listening_;
+  Lost lost_;
 };
 
 // Follows the log of one tab from Start() to End(). |give| is called on the
@@ -79,8 +106,8 @@ class LogFollower final : public std::enable_shared_from_this<LogFollower> {
   void Taken();
 
  private:
-  template <typename Entry>
-  void Hear(const Entry& entry, double time_ms);
+  void Hear(const ConsoleMessage& message, double time_ms);
+  void Hear(const NetworkRequest& request, double began_ms);
   void GiveSoon();
   void Give();
 
@@ -90,6 +117,9 @@ class LogFollower final : public std::enable_shared_from_this<LogFollower> {
   const std::function<void(std::optional<Json>)> give_;
 
   PageLogBatch batch_;
+  // When requests began that have not ended, by their names. Read from the
+  // clocks once more, it would not be exactly the same.
+  std::map<std::string, int64_t> began_us_;
   std::optional<ToolsFollowerId> id_;
   std::optional<TaskQueue::TaskId> timer_;
   bool is_busy_ = false;  // Until Taken().

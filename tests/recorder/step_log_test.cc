@@ -4,7 +4,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace t1000::recorder {
@@ -29,7 +32,8 @@ TEST(RecorderMergeLogTest, PutsTogetherWhatIsTheSame) {
                 {false, 6, done},  // Of another recorder, or a restart.
                 {true, 1, {{"left_out", 7}, {"left_out_bad", 2}}},
                 {true, 2, {{"left_out", 1}}},
-                {false, 3, {{"left_out", 9}, {"left_out_bad", 9}}}});
+                {false, 3, {{"left_out", 9}, {"left_out_bad", 9}}},
+                {false, 4, {{"lost", 5}}}});
   ASSERT_EQ(log.console.size(), 2u);
   EXPECT_EQ(log.console[0]["tab"], "t-2");
   EXPECT_FALSE(log.console[0].contains("count"));
@@ -41,7 +45,8 @@ TEST(RecorderMergeLogTest, PutsTogetherWhatIsTheSame) {
   EXPECT_EQ(log.left_out_errors, 2u);
   EXPECT_EQ(log.left_out_requests, 9u);
   EXPECT_EQ(log.left_out_failed, 9u);
-  EXPECT_EQ(DescribeLog(log), "8 errors, 11 failed requests");
+  EXPECT_EQ(log.lost, 5u);
+  EXPECT_EQ(DescribeLog(log), "8 errors, 11 failed requests, 5 lost");
 }
 
 TEST(RecorderMergeLogTest, StandsStrangeLines) {
@@ -60,6 +65,12 @@ TEST(RecorderDescribeLogTest, SaysOnlyWhatOneWouldLookFor) {
   log.requests = {{{"status", 200}}, {{"error", "net::ERR_FAILED"}}};
   log.dialogs = {{{"kind", "confirm"}}};
   EXPECT_EQ(DescribeLog(log), "1 warning, 1 failed request, 1 dialog");
+  log.gaps = {{"t-1", 1, 2}};
+  EXPECT_EQ(DescribeLog(log),
+            "1 warning, 1 failed request, 1 dialog, not listened to");
+  log = {};
+  log.gaps = {{"t-1", 1, 2}};
+  EXPECT_EQ(DescribeLog(log), "not listened to");
 }
 
 TEST(RecorderStepTimesTest, FindsTheStepThatBeganLast) {
@@ -75,6 +86,29 @@ TEST(RecorderStepTimesTest, FindsTheStepThatBeganLast) {
   EXPECT_EQ(times.Find(199), 1u);
   EXPECT_EQ(times.Find(250), 3u);
   EXPECT_EQ(times.Find(1000), 2u);
+  EXPECT_EQ(times.SpanOf(0).second, 100);
+  EXPECT_EQ(times.SpanOf(1),
+            std::pair(int64_t{100}, std::optional<int64_t>(200)));
+  EXPECT_EQ(times.SpanOf(3),
+            std::pair(int64_t{200}, std::optional<int64_t>(300)));
+  EXPECT_EQ(times.SpanOf(2), std::pair(int64_t{300}, std::optional<int64_t>()));
+}
+
+TEST(RecorderListeningLogTest, FindsGapsAlsoInStrangeLines) {
+  ListeningLog log;
+  log.Add(50, {{"tab", "t-1"}, {"on", true}});
+  log.Add(300, {{"tab", "t-1"}, {"ended", true}});
+  log.Add(100, {{"tab", "t-1"}, {"on", false}});
+  log.Add(150, {{"tab", "t-1"}, {"on", false}});
+  log.Add(200, {{"tab", "t-2"}, {"on", false}});
+  log.Add(0, "nothing");
+  log.Add(0, {{"on", 7}});
+  const std::vector<Gap> gaps = log.Gaps();
+  EXPECT_EQ(gaps, (std::vector<Gap>{{"t-1", 100, 300}, {"t-2", 200, {}}}));
+  EXPECT_EQ(GapsIn(gaps, {0, 100}).size(), 0u);
+  EXPECT_EQ(GapsIn(gaps, {0, 101}).size(), 1u);
+  EXPECT_EQ(GapsIn(gaps, {250, 260}).size(), 2u);
+  EXPECT_EQ(GapsIn(gaps, {300, {}}).size(), 1u);
 }
 
 TEST(RecorderDialogLogTest, MakesOneOfAllEventsOfADialog) {

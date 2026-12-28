@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -123,7 +125,13 @@ Step MakeStep(int64_t start_us, const std::string& result) {
 
 class RecorderLogAnswersTest : public testing::Test {
  protected:
-  RecorderLogAnswersTest() { WriteIndex(folder_.path(), RecordingIndex{}); }
+  RecorderLogAnswersTest() { WriteIndex(folder_.path(), Listened()); }
+
+  static RecordingIndex Listened() {
+    RecordingIndex index;
+    index.has_console = index.has_network = true;
+    return index;
+  }
 
   HistoryReader Read() {
     history_.reset();
@@ -266,7 +274,7 @@ TEST_F(RecorderLogAnswersTest, ShowsWhatIsNewInTheSecond) {
             "recording ended.\n");
 
   const TemporaryFolder other;
-  WriteIndex(other.path(), RecordingIndex{});
+  WriteIndex(other.path(), Listened());
   {
     HistoryWriter history(other.path());
     history.AddLog("console", 1, Say("new"));
@@ -278,6 +286,88 @@ TEST_F(RecorderLogAnswersTest, ShowsWhatIsNewInTheSecond) {
   ASSERT_EQ(runs["new"]["console"].size(), 1u);
   EXPECT_EQ(runs["new"]["console"][0]["text"], "only here");
   EXPECT_EQ(runs["new"]["console"][0]["step"], 0);
+  EXPECT_FALSE(runs.contains("cannot_tell"));
+  EXPECT_FALSE(runs.contains("missing"));
+}
+
+TEST_F(RecorderLogAnswersTest, SaysWhenAPageWasNotHeard) {
+  history_->AddStep(MakeStep(1'000'000, "a"));
+  history_->AddStep(MakeStep(2'000'000, "b"));
+  history_->AddListening(2'500'000, {{"tab", "t-1"}, {"on", false}});
+  history_->AddStep(MakeStep(3'000'000, "c"));
+  history_->AddListening(3'500'000, {{"tab", "t-1"}, {"on", true}});
+  history_->AddStep(MakeStep(4'000'000, "d"));
+  const HistoryReader read = Read();
+  const Json steps = DescribeSteps(read, {})["steps"];
+  EXPECT_FALSE(steps[0].contains("notes"));
+  EXPECT_EQ(steps[1]["notes"], "not listened to");
+  EXPECT_EQ(steps[2]["notes"], "not listened to");
+  EXPECT_FALSE(steps[3].contains("notes"));
+  EXPECT_EQ(
+      DescribeStep(*read.ReadStep(2), read.ReadLog(2), 0)["not_listened_to"],
+      Json::array({{{"tab", "t-1"}, {"at", 2.5}, {"until", 3.5}}}));
+  EXPECT_EQ(SearchLog(read, {.what = "console"})["missing"],
+            Json::array({"T1000 did not hear tab t-1 from 2.5 s to 3.5 s."}));
+  EXPECT_FALSE(SearchLog(read, {.what = "dialog"}).contains("missing"));
+}
+
+// Something is new only if the first one would have heard it.
+TEST_F(RecorderLogAnswersTest, SaysWhatItCannotTell) {
+  history_->AddStep(MakeStep(1'000'000, "a"));
+  history_->AddStep(MakeStep(2'000'000, "b"));
+  history_->AddListening(2'000'000, {{"tab", "t-1"}, {"on", false}});
+  history_->AddListening(2'500'000, {{"tab", "t-1"}, {"on", true}});
+  history_->AddStep(MakeStep(3'000'000, "c"));
+  history_->AddLog("console", 3'000'001, Say("Oh no"));
+  history_->AddLog("network", 3'000'002, Load("http://a/x", 500));
+  history_->AddEvent(3'000'003, "dialog.opened",
+                     {{"dialog", "d-1"}, {"text", "?"}});
+  history_->AddStep(MakeStep(4'000'000, "d"));
+  history_->AddLog("console", 4'000'001,
+                   {{"left_out", 9}, {"left_out_bad", 2}});
+  history_->AddLog("lost", 4'000'002, {{"lost", 7}});
+  const HistoryReader read = Read();
+  EXPECT_EQ(Compare({&read, 1}, {&read, 3})["new"].size(), 3u);
+
+  const Json deaf = Compare({&read, 2}, {&read, 3});
+  EXPECT_EQ(deaf["new"].size(), 1u);
+  EXPECT_EQ(deaf["new"]["dialogs"][0]["text"], "?");
+  EXPECT_EQ(deaf["cannot_tell"]["console"][0]["text"], "Oh no");
+  EXPECT_EQ(deaf["cannot_tell"]["requests"][0]["status"], 500);
+  EXPECT_EQ(
+      deaf["missing"],
+      Json::array({"First: T1000 did not hear tab t-1 from 2.0 s to 2.5 s."}));
+
+  const Json flooded = Compare({&read, 4}, {&read, 3});
+  EXPECT_EQ(flooded["cannot_tell"].size(), 2u);
+  EXPECT_EQ(
+      flooded["missing"],
+      (Json{"First: There were 2 more errors and warnings than fit in.",
+            "First: 7 messages, requests or other things came too fast."}));
+
+  // The second one may lack something, but what it has is new.
+  const Json other_way = Compare({&read, 1}, {&read, 2});
+  EXPECT_FALSE(other_way.contains("cannot_tell"));
+  EXPECT_EQ(other_way["missing"].size(), 1u);
+
+  const TemporaryFolder other;
+  RecordingIndex index;
+  index.has_console = true;
+  WriteIndex(other.path(), index);
+  {
+    HistoryWriter history(other.path());
+    history.Pause(1);
+    history.Resume(2);
+  }
+  const HistoryReader first = *HistoryReader::Open(other.path());
+  const Json runs = Compare({&first, {}}, {&read, {}});
+  EXPECT_EQ(runs["new"]["console"].size(), 1u);
+  EXPECT_FALSE(runs["new"].contains("requests"));
+  EXPECT_EQ(runs["cannot_tell"]["requests"].size(), 1u);
+  EXPECT_NE(std::find(runs["missing"].begin(), runs["missing"].end(),
+                      "First: It was recorded without the requests."),
+            runs["missing"].end());
+  EXPECT_EQ(runs["missing"].back(), "First: A blindfold hid a part of it.");
 }
 
 TEST(RecorderAnswersTest, DescribesARecording) {

@@ -51,7 +51,8 @@ inline constexpr size_t kMaxEntries = 100;
 Json DescribeSteps(const HistoryReader& history, HistoryReader::Filter filter);
 
 // A step with its result and all that is in |log|: "console", "requests" and
-// "dialogs", each with "..._left_out" if there is more.
+// "dialogs", each with "..._left_out" if there is more. "lost" says how much
+// came too fast, and "not_listened_to" when T1000 did not hear a tab.
 Json DescribeStep(Json step, const StepLog& log, int64_t start_us);
 
 struct LogFilter {
@@ -64,6 +65,7 @@ struct LogFilter {
 };
 // {"found"}: a list of {"step", "what", ...}. "more_from" is as in
 // DescribeSteps(), and "left_out" says how much is missing of a single step.
+// "missing" says in sentences what the recording may not have.
 Json SearchLog(const HistoryReader& history, const LogFilter& filter);
 
 // One of two things to compare: a step, or all of a recording.
@@ -73,7 +75,9 @@ struct Compared {
 };
 // How the second one differs from the first: "text" and "picture_changed" for
 // steps, as in CompareSteps(), and "new" for the errors, warnings, failed
-// requests and dialogs that the first one did not have. Both steps must exist.
+// requests and dialogs that the first one did not have. What the first one may
+// have had without knowing is in "cannot_tell" instead, and "missing" says why,
+// for both. Both steps must exist.
 Json Compare(const Compared& first, const Compared& second);
 
 // A line of the history as in the file, but with other times, and without what

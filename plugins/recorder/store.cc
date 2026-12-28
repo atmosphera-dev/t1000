@@ -171,6 +171,12 @@ bool Recording::AddLog(const std::string& kind, int64_t time_us, Json data) {
   return !history_ || history_->AddLog(kind, time_us, std::move(data));
 }
 
+void Recording::AddListening(int64_t time_us, Json entry) {
+  if (history_) {
+    history_->AddListening(time_us, std::move(entry));
+  }
+}
+
 void Recording::AddGap(int64_t time_us, const std::string& what) {
   if (history_) {
     Saw(time_us);

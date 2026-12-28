@@ -21,11 +21,11 @@ Look at a recording with these, also while it is still running:
 
 | Tool | Gives |
 |---|---|
-| `recording_steps` | What was called, with what, on which page, and what happened in between. At most 100 lines; `more_from` says where to go on. `text` finds steps by what is in them, `errors` those that failed. The `notes` of a step say what went wrong in the page, like `2 errors, 1 failed request, 1 dialog`; `before` says it for the time before the first step |
-| `recording_step` | One step with its whole result, and the `console`, `requests` and `dialogs` that belong to it |
+| `recording_steps` | What was called, with what, on which page, and what happened in between. At most 100 lines; `more_from` says where to go on. `text` finds steps by what is in them, `errors` those that failed. The `notes` of a step say what went wrong in the page, like `2 errors, 1 failed request, 1 dialog`; `before` says it for the time before the first step. `not listened to` means that T1000 did not hear a tab then, so nobody knows |
+| `recording_step` | One step with its whole result, and the `console`, `requests` and `dialogs` that belong to it. `not_listened_to` says when T1000 did not hear a tab |
 | `recording_search` | Messages of the console, requests and dialogs, each with its step: those with a `text`, only `failed` ones, or only `what` you name: `console`, `request` or `dialog` |
 | `recording_picture` | What the tab showed `before` or `after` a step |
-| `recording_compare` | What is different between the results of two steps, whether the picture is, and in `new`, which errors, warnings, failed requests and dialogs only the second one has. With another recording as `with`, `second` is a step of that one; without steps, it compares the whole recordings |
+| `recording_compare` | What is different between the results of two steps, whether the picture is, and in `new`, which errors, warnings, failed requests and dialogs only the second one has. With another recording as `with`, `second` is a step of that one; without steps, it compares the whole recordings. If the first may lack something, because it was recorded without the console or requests, or T1000 did not hear a tab, then what only the second has is in `cannot_tell` instead of `new`. `missing` says why, for both |
 | `recording_list`, `recording_delete` | All recordings, and an end to one |
 
 Times are in seconds from the start of the recording. The `video` of a step says in
@@ -53,16 +53,24 @@ step. If the same run worked before, `recording_compare` with both recordings sh
   after which it came, by its own time: until the next step begins, whoever that is by. Requests
   count from when they began. There are errors and
   messages with their `place` in the page's code, and requests with method, address, status, kind, size, time
-  and the reason if they failed. The headers and the content of requests are never recorded.
+  and the reason if they failed. T1000
+  does not add the headers and the content of requests. But the results of steps are there as they are:
+  if you read a request with `network_read`, what you got is in that step.
 - **Events** between the steps, like a loaded page, a download or a popup.
 
 Pictures and files that are part of a call are left out of the history, as they are
 large. Of each step there are at most 100 errors and warnings, 100 other messages, 100 failed requests
 and 200 others, and 20,000 in a recording. Equal messages are there once, with a `count`. Where
-there was more, `console_left_out` and `requests_left_out` say how much. If something else is missing, because the machine was too slow or a disk was
+there was more, `console_left_out` and `requests_left_out` say how much, and `lost` counts what came too
+fast for T1000. If something else is missing, because the machine was too slow or a disk was
 full, a `gap` in the history or `problems` in the result of `recording_stop` says so.
 
 ## What is not in it
+
+T1000 cannot always hear a page: the browser may refuse, and after a single message of more than
+64 MiB it says nothing more until the next page. Then the steps are `not listened to`, from the last
+thing that T1000 heard on, and
+`recording_stop` names tab and time in its `problems`.
 
 While a session has a blindfold, **nothing** is recorded: no picture, no sound, no step,
 no event, and nothing that a page says or loads. The video says "Not recorded" for that time, and the history has `paused`
@@ -90,7 +98,7 @@ To hear the console and the requests, T1000 turns on the browser's developer too
 of the session, and they stay on until the tab closes. Most pages do not get slower by that. One
 that writes a lot does: with 20,000 messages in one go, a page was done after 2 seconds instead
 of 0.4. If you record such a page, or want to know how fast a page is, start with
-`"console": false` and `"network": false`. A slow disk does not slow down the pages.
+`"console": false` and `"network": false`. Only both together keep the tools off. A slow disk does not slow down the pages.
 
 ## The files
 

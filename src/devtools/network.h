@@ -39,6 +39,9 @@ struct NetworkRequest {
   std::string tools_id;  // For the developer tools.
 };
 
+// With an error, or a status from 400 on.
+bool HasFailed(const NetworkRequest& request);
+
 // The names for NetworkRequest::kind.
 const std::vector<std::string>& RequestKinds();
 

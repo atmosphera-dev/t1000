@@ -40,15 +40,25 @@ extern "C" {
  * object. All members may be missing:
  *
  *   messages  A list of {level, text, at, count, time_us}: what "console.read"
- *             tells, and when it was said. Equal ones are there once, with
- *             their "count" and the time of the first.
+ *             tells, and when it was said. Equal ones within some milliseconds
+ *             are there once, with "count" and the time of the first.
  *   requests  A list of {request, method, url, kind, pending, status, error,
  *             type, bytes, ms, from_cache, time_us}: what "network.list" tells,
  *             and when it began. The same request comes again when more is
- *             known, until it is not "pending" any more. If a blindfold comes
- *             in between, it does not come again.
- *   lost      How many messages and requests are missing here, because they
- *             came faster than anybody could take them.
+ *             known, until it is not "pending" any more, always with the same
+ *             "time_us". If a blindfold comes in between, it does not come
+ *             again.
+ *   listening A list of {on, time_us}: whether T1000 hears the tab since then.
+ *             The first one is for all the time since follow(). It comes when
+ *             the tab has its first page. If it is off, the browser refuses, or
+ *             a page has said something of more than 64 MiB. T1000 tries again
+ *             with the next page. Only this tells a tab that is silent from one
+ *             that is not heard. That a tab closes is no news here.
+ *   lost      {messages, errors, requests, failed, unknown, time_us}: how much
+ *             is missing here, because it came faster than anybody could take
+ *             it, and when that began. The "errors", with warnings, are among
+ *             the messages, and the "failed" ones among the requests. Nobody
+ *             knows what the "unknown" ones were.
  *
  * All times are in microseconds on the clock CLOCK_MONOTONIC. If the page is
  * already there, the messages it has written before may come as well.

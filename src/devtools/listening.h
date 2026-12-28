@@ -40,6 +40,11 @@ class PageListening final : public std::enable_shared_from_this<PageListening> {
     // 1970, but not then. The browser shows an old object as it is now, with
     // what a person has put into it meanwhile. So nobody looks into it.
     std::function<bool(double time_ms)> had_blindfold_since;
+    // Hears whenever it begins to listen, and when it stops or could not begin.
+    // If it stops, something may be missing from |since_ms| on, in milliseconds
+    // since 1970: the last time that it heard anything. The browser says
+    // nothing while it works on the message that is too long.
+    std::function<void(bool is_on, double since_ms)> changed;
   };
 
   // While it starts, |most_bytes| of the events may wait. If there are more,
@@ -91,6 +96,7 @@ class PageListening final : public std::enable_shared_from_this<PageListening> {
   uint64_t last_held_ = 0;
   size_t held_bytes_ = 0;
   int asked_ = 0;  // Objects without an answer.
+  double last_heard_ms_ = 0;
 };
 
 }  // namespace t1000

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "plugins/tab_log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -10,24 +11,27 @@
 namespace t1000 {
 namespace {
 
-// What happened at |time_ms|, in milliseconds since 1970, in microseconds on
-// the clock that plugins know.
+// In microseconds on the clock that plugins know.
+int64_t NowForPlugins() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// What happened at |time_ms|, in milliseconds since 1970, on that clock.
 int64_t ToPluginTime(double time_ms) {
   const double ago_ms = std::chrono::duration<double, std::milli>(
                             std::chrono::system_clock::now().time_since_epoch())
                             .count() -
                         time_ms;
-  return std::chrono::duration_cast<std::chrono::microseconds>(
-             std::chrono::steady_clock::now().time_since_epoch())
-             .count() -
-         std::llround(ago_ms * 1000);
+  return NowForPlugins() - std::llround(ago_ms * 1000);
 }
 
 }  // namespace
 
 void PageLogBatch::Add(const ConsoleMessage& message, int64_t time_us) {
-  const Key key{message.level, message.text, message.url, message.line,
-                message.column};
+  const Key key{time_us / kTogetherUs, message.level, message.text,
+                message.url,           message.line,  message.column};
   if (const auto same = places_.find(key); same != places_.end()) {
     messages_[same->second].message.count += message.count;
     return;
@@ -36,7 +40,9 @@ void PageLogBatch::Add(const ConsoleMessage& message, int64_t time_us) {
   const size_t count =
       is_important ? important_ : messages_.size() - important_;
   if (count >= kMostMessages) {
-    lost_ += static_cast<uint64_t>(message.count);
+    const auto lost = static_cast<uint64_t>(message.count);
+    LoseAt(time_us).messages += lost;
+    lost_.errors += is_important ? lost : 0;
     return;
   }
   important_ += is_important ? 1 : 0;
@@ -51,7 +57,10 @@ void PageLogBatch::Add(const NetworkRequest& request, int64_t time_us) {
     return;
   }
   if (requests_.size() >= kMostRequests) {
-    ++lost_;
+    if (!request.is_pending) {  // Or it comes again.
+      ++LoseAt(time_us).requests;
+      lost_.failed += HasFailed(request) ? 1 : 0;
+    }
     return;
   }
   request_places_[request.handle] = requests_.size();
@@ -71,10 +80,28 @@ Json PageLogBatch::Take() {
     request["time_us"] = each.time_us;
     log["requests"].push_back(std::move(request));
   }
-  if (taken.lost_ > 0) {
-    log["lost"] = taken.lost_;
+  for (const Listening& each : taken.listening_) {
+    log["listening"].push_back({{"on", each.is_on}, {"time_us", each.time_us}});
+  }
+  for (const auto& [name, count] :
+       {std::pair("messages", taken.lost_.messages),
+        std::pair("errors", taken.lost_.errors),
+        std::pair("requests", taken.lost_.requests),
+        std::pair("failed", taken.lost_.failed),
+        std::pair("unknown", taken.lost_.unknown)}) {
+    if (count > 0) {
+      log["lost"][name] = count;
+      log["lost"]["time_us"] = taken.lost_.time_us;
+    }
   }
   return log;
+}
+
+PageLogBatch::Lost& PageLogBatch::LoseAt(int64_t time_us) {
+  if (lost_ == Lost()) {
+    lost_.time_us = time_us;
+  }
+  return lost_;
 }
 
 LogFollower::LogFollower(const SessionServices& services,
@@ -101,9 +128,15 @@ void LogFollower::Start() {
       alive->Hear(request, began_ms);
     }
   };
+  follower.listening = [weak](bool is_on, double since_ms) {
+    if (const auto alive = weak.lock()) {
+      alive->batch_.Listen(is_on, ToPluginTime(since_ms));
+      alive->GiveSoon();
+    }
+  };
   follower.lost = [weak](uint64_t count) {
     if (const auto alive = weak.lock()) {
-      alive->batch_.Lose(count);
+      alive->batch_.Lose(count, NowForPlugins());
       alive->GiveSoon();
     }
   };
@@ -138,12 +171,30 @@ void LogFollower::Taken() {
   }
 }
 
-template <typename Entry>
-void LogFollower::Hear(const Entry& entry, double time_ms) {
+void LogFollower::Hear(const ConsoleMessage& message, double time_ms) {
   if (!ended_) {
-    batch_.Add(entry, ToPluginTime(time_ms));
+    batch_.Add(message, ToPluginTime(time_ms));
     GiveSoon();
   }
+}
+
+void LogFollower::Hear(const NetworkRequest& request, double began_ms) {
+  if (ended_) {
+    return;
+  }
+  const int64_t time_us =
+      began_us_.try_emplace(request.handle, ToPluginTime(began_ms))
+          .first->second;
+  if (!request.is_pending) {
+    began_us_.erase(request.handle);
+  } else if (began_us_.size() > 2 * NetworkLog::kMostRequests) {
+    // Nothing more came of some, because of a blindfold.
+    began_us_.erase(std::min_element(
+        began_us_.begin(), began_us_.end(),
+        [](const auto& a, const auto& b) { return a.second < b.second; }));
+  }
+  batch_.Add(request, time_us);
+  GiveSoon();
 }
 
 void LogFollower::GiveSoon() {

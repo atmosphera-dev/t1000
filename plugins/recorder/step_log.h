@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,6 +13,15 @@
 #include "index.h"
 
 namespace t1000::recorder {
+
+// A time in which T1000 did not hear what the pages in a tab say and load.
+struct Gap {
+  std::string tab;
+  int64_t from_us = 0;
+  std::optional<int64_t> to_us;  // Nothing if it is not over.
+
+  bool operator==(const Gap&) const = default;
+};
 
 // What pages said and loaded, and which dialogs they showed, in the time from
 // the start of a step to that of the next one. The oldest come first.
@@ -29,19 +39,27 @@ struct StepLog {
   // Among those: errors and warnings, and requests that have failed.
   uint64_t left_out_errors = 0;
   uint64_t left_out_failed = 0;
+  // Messages, requests or other things that came too fast for T1000.
+  uint64_t lost = 0;
+  // Those that touch this time. What pages did then is not here.
+  std::vector<Gap> gaps;
 };
 
 // A line of a history that a LogKeeper has written.
 struct LogLine {
-  bool is_message = false;  // Or else a request.
+  bool is_message = false;  // Or else a request, or what was lost.
   int64_t time_us = 0;
   Json data;  // An object.
 };
+// Adds to |log| if the line |data| says that something is missing. False if it
+// is about something else.
+bool CountMissing(StepLog& log, bool is_message, const Json& data);
+
 // Puts together what is about the same thing. Without dialogs.
 StepLog MergeLog(const std::vector<LogLine>& lines);
 
 // "2 errors, 1 warning, 1 failed request, 1 dialog", or "" if there is nothing
-// that one would look for.
+// that one would look for. Also says if something may be missing.
 std::string DescribeLog(const StepLog& log);
 
 // Finds the step to which something belongs. Steps may overlap; it is the one
@@ -52,10 +70,33 @@ class StepTimes {
   // After the last Add(). 0 is before the first step.
   void Sort();
   uint64_t Find(int64_t time_us) const;
+  // From when to when Find() gives this step. Without an end for the last one.
+  std::pair<int64_t, std::optional<int64_t>> SpanOf(uint64_t step) const;
 
  private:
   std::vector<std::pair<int64_t, uint64_t>> starts_;
 };
+
+// Finds the gaps in what a ListeningKeeper has written.
+class ListeningLog {
+ public:
+  // In any order, but those of the same time in the order of the file.
+  void Add(int64_t time_us, const Json& entry);
+  // The oldest first.
+  std::vector<Gap> Gaps() const;
+
+ private:
+  struct Change {
+    int64_t time_us = 0;
+    std::string tab;
+    bool is_off = false;
+  };
+  std::vector<Change> changes_;
+};
+
+// Those that touch the time |span|, see StepTimes::SpanOf().
+std::vector<Gap> GapsIn(const std::vector<Gap>& gaps,
+                        const std::pair<int64_t, std::optional<int64_t>>& span);
 
 // Puts the events about dialogs together, one for each dialog.
 class DialogLog {

@@ -11,6 +11,7 @@ add_executable(t1000_recorder_tests
   history_test.cc
   index_test.cc
   input_queue_test.cc
+  listening_keeper_test.cc
   log_keeper_test.cc
   picture_test.cc
   png_test.cc

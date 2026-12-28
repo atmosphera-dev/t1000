@@ -325,7 +325,7 @@ T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
-foreach(name viewer pointer)
+foreach(name viewer pointer recording)
   add_test(NAME integration.${name}
     COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/integration/${name}_test.py" -v)

@@ -162,6 +162,9 @@ TEST_F(ConsoleTest, AFollowerHearsPagesFromTheirStart) {
                 (request.is_pending ? " pending " : " done ") +
                 std::to_string(request.status) + "\n";
     };
+    follower.listening = [heard](bool is_on, double) {
+      *heard += is_on ? "on\n" : "off\n";
+    };
     follower.lost = [](uint64_t) {};
     follower.ended = [heard] { *heard += "ended\n"; };
     return manager_->FollowTools(tab, std::move(follower));
@@ -176,10 +179,14 @@ TEST_F(ConsoleTest, AFollowerHearsPagesFromTheirStart) {
   };
   const ToolsFollowerId first = follow(tab_);
   Show("one", "<script>console.log('from the start')</script>");
-  const std::string lines = take();
+  std::string lines = take();
+  // The browser may say a moment later that a request has ended.
+  while (lines.find("/console done 200\n") == std::string::npos) {
+    lines += take();
+  }
   for (const char* const line :
-       {"/console pending 0\n", "/console pending 200\n", "/console done 200\n",
-        "from the start\n"}) {
+       {"/console pending 0\n", "/console pending 200\n", "from the start\n",
+        "on\n"}) {
     EXPECT_NE(lines.find(line), std::string::npos) << line << lines;
   }
   manager_->StopFollowingTools(tab_, first);
@@ -194,6 +201,8 @@ TEST_F(ConsoleTest, AFollowerHearsPagesFromTheirStart) {
   const size_t before = later.find("before\n");
   ASSERT_NE(before, std::string::npos) << later;
   EXPECT_NE(later.find("after\n", before), std::string::npos) << later;
+  EXPECT_NE(later.find("on\n"), std::string::npos) << later;
+  EXPECT_EQ(later.find("off\n"), std::string::npos) << later;
 }
 
 TEST_F(ConsoleTest, SurvivesAMessageThatIsTooLong) {

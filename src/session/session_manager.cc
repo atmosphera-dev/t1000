@@ -1068,8 +1068,14 @@ class SessionManager::State final : public SessionActions,
       }
       return;
     }
+    const auto listening = follower.listening;
     tab->tools_followers[id] = std::move(follower);
+    const bool is_known = tab->listening && (tab->listening->is_on() ||
+                                             tab->listening->has_stopped());
     StartListening(*session, *tab, [] {});
+    if (is_known) {  // Or else it hears of the change.
+      listening(tab->listening->is_on(), SystemTimeMs());
+    }
   }
 
   void StopFollowingTools(const std::string& handle, ToolsFollowerId id) {
@@ -2614,7 +2620,9 @@ class SessionManager::State final : public SessionActions,
           same.console->Lose(count);
           same.network->Lose(count);
           for (const auto& [id, follower] : same.tools_followers) {
-            follower.lost(count);
+            if (!abandoned_) {
+              follower.lost(count);
+            }
           }
         }
       });
@@ -2664,7 +2672,8 @@ class SessionManager::State final : public SessionActions,
     const auto tell = [this, weak = weak_from_this(),
                        handle = tab.handle](const auto& each) {
       const auto state = weak.lock();
-      if (Tab* const same = state ? FindTab(handle).second : nullptr) {
+      Tab* const same = state && !abandoned_ ? FindTab(handle).second : nullptr;
+      if (same) {
         for (const auto& [id, follower] : same->tools_followers) {
           each(follower);
         }
@@ -2696,6 +2705,22 @@ class SessionManager::State final : public SessionActions,
       console->Lose(count);
       network->Lose(count);
       tell([&](const ToolsFollower& follower) { follower.lost(count); });
+    };
+    surroundings.changed = [this, weak = weak_from_this(), handle = tab.handle,
+                            tell](bool is_on, double since_ms) {
+      const auto state = weak.lock();
+      const auto [in, same] =
+          state ? FindTab(handle) : std::pair<Session*, Tab*>();
+      if (!same || (!is_on && (in->state == LifeState::kClosing ||
+                               same->state == LifeState::kClosing))) {
+        return;  // The tools of a tab that closes end first.
+      }
+      // Nobody is to know what the page did under a blindfold.
+      const double from_ms =
+          IsBlindfolded(PeriodOf(*in, *same)) ? SystemTimeMs() : since_ms;
+      tell([&](const ToolsFollower& follower) {
+        follower.listening(is_on, from_ms);
+      });
     };
     surroundings.had_blindfold_since = [had_blindfold](double time_ms) {
       return !had_blindfold(time_ms, time_ms) &&

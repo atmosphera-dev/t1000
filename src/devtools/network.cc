@@ -74,6 +74,10 @@ Headers WithoutSecrets(Headers headers, bool is_page) {
 
 }  // namespace
 
+bool HasFailed(const NetworkRequest& request) {
+  return !request.error.empty() || request.status >= 400;
+}
+
 const std::vector<std::string>& RequestKinds() {
   static const std::vector<std::string> kKinds = {
       "document", "stylesheet", "image",     "media", "font",
@@ -138,8 +142,7 @@ NetworkAnswer NetworkLog::List(const NetworkQuery& query) const {
     NetworkRequest request = Show(entry, query.has_private);
     const bool is_asked_for =
         query.after == 0 ? order >= page_start_ : request.number > query.after;
-    const bool has_failed = !request.error.empty() || request.status >= 400;
-    if (is_asked_for && (!query.only_failed || has_failed) &&
+    if (is_asked_for && (!query.only_failed || HasFailed(request)) &&
         (query.kind.empty() || request.kind == query.kind) &&
         request.url.find(query.text) != std::string::npos) {
       answer.requests.push_back(std::move(request));

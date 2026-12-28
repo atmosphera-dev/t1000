@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace t1000::recorder {
 namespace {
@@ -14,6 +15,8 @@ constexpr int64_t kQuietUs = 300'000;
 // One that never stops moving, or draws nothing, is taken as it is after this
 // long.
 constexpr int64_t kLimitUs = 2'000'000;
+// So many times in which T1000 did not hear a tab are told one by one.
+constexpr size_t kMostGaps = 5;
 
 std::string TextOf(const Json& object, const char* key) {
   if (object.is_object()) {
@@ -23,6 +26,12 @@ std::string TextOf(const Json& object, const char* key) {
     }
   }
   return "";
+}
+
+// Its result has the title of the page it led to.
+bool IsNavigation(const std::string& command) {
+  return command == "tab.goto" || command == "tab.back" ||
+         command == "tab.forward" || command == "tab.reload";
 }
 
 }  // namespace
@@ -35,6 +44,9 @@ SessionRecording::SessionRecording(
            [this](const std::string& kind, int64_t time_us, Json data) {
              return recording_->AddLog(kind, time_us, std::move(data));
            }),
+      listening_([this](int64_t time_us, Json entry) {
+        recording_->AddListening(time_us, std::move(entry));
+      }),
       follow_(std::move(follow)),
       last_video_us_(recording_->index().start_us) {}
 
@@ -72,6 +84,9 @@ void SessionRecording::SetAddress(const std::string& tab,
   Tick(time_us);  // As in ShowPicture().
   if (const auto found = tabs_.find(tab); found != tabs_.end()) {
     found->second.url = url;
+    if (!url.empty()) {
+      listening_.HasPage(tab, time_us);
+    }
   }
 }
 
@@ -96,12 +111,27 @@ void SessionRecording::AddRequest(const std::string& tab,
   log_.AddRequest(tab, time_us, std::move(request));
 }
 
-void SessionRecording::AddLostLog(int64_t time_us, uint64_t count) {
-  log_.AddLost(time_us, count);
+void SessionRecording::AddLostLog(int64_t time_us, const LostLog& lost) {
+  log_.AddLost(time_us, lost);
+}
+
+void SessionRecording::FollowLog(const std::string& tab, int64_t time_us) {
+  listening_.Follow(tab, time_us);
+}
+
+void SessionRecording::SetListening(const std::string& tab,
+                                    int64_t time_us,
+                                    bool on) {
+  listening_.Set(tab, time_us, on);
+}
+
+void SessionRecording::EndLog(const std::string& tab, int64_t time_us) {
+  listening_.End(tab, time_us);
 }
 
 void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
   WriteAll();
+  listening_.Close(tab);
   tabs_.erase(tab);
   if (tab != active_) {
     return;
@@ -119,7 +149,8 @@ void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
 void SessionRecording::StartCall(StartedCall call) {
   // What this one does must not get into the pictures of those before.
   WriteAll();
-  log_.NextStep();
+  log_.NextStep(call.time_us);
+  listening_.CheckAnswers(call.time_us);
   AddTab(call.tab);
   if (call.acts) {
     SetActiveTab(call.tab, call.time_us);
@@ -153,6 +184,11 @@ void SessionRecording::FinishCall(FinishedCall end) {
   Step& step = ended.step;
   if (const auto tab = tabs_.find(opened.empty() ? call.tab : opened);
       tab != tabs_.end()) {
+    // T1000 tells only of titles that change, but after a blindfold the one
+    // from before is not known here any more.
+    if (IsNavigation(call.command) && end.result.contains("title")) {
+      tab->second.title = TextOf(end.result, "title");
+    }
     TakePage(step, tab->second);
     if (call.acts && !end.hidden) {
       ended.tab = tab->first;
@@ -231,8 +267,9 @@ void SessionRecording::HidePicture(const std::string& name) {
 void SessionRecording::SetBlindfold(int64_t time_us, bool on) {
   if (on) {
     WriteAll();
-    log_.NextStep();
+    log_.Flush();
     log_.ForgetOpenRequests(time_us);
+    listening_.Pause(time_us);
     recording_->Pause(time_us);
   } else {
     // T1000 tells again where the tabs are, once it is certain that this is not
@@ -242,6 +279,7 @@ void SessionRecording::SetBlindfold(int64_t time_us, bool on) {
       tab.title.clear();
     }
     recording_->Resume(time_us);
+    listening_.Resume(time_us);
     ShowInVideo(time_us);
   }
 }
@@ -265,6 +303,17 @@ std::unique_ptr<Recording> SessionRecording::Finish(int64_t time_us) {
     WriteUnfinished(std::move(open), time_us);
   }
   log_.Finish();
+  const std::vector<Gap> gaps = listening_.Finish(time_us);
+  for (size_t i = 0; i < std::min(gaps.size(), kMostGaps); ++i) {
+    recording_->AddProblem(
+        DescribeGap(gaps[i], recording_->index().start_us) +
+        ". What its page said and loaded then may be missing.");
+  }
+  if (gaps.size() > kMostGaps) {
+    recording_->AddProblem("There are " +
+                           std::to_string(gaps.size() - kMostGaps) +
+                           " more times in which T1000 did not hear a tab.");
+  }
   recording_->Finish(time_us);
   return std::move(recording_);
 }
