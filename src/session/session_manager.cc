@@ -646,7 +646,8 @@ class SessionManager::State final : public SessionActions,
       tab->scripts_of_agents[id] = running;
     }
     const auto run = [this, self = shared_from_this(), tools = tab->tools,
-                      order, handle, id, running] {
+                      order, handle, id, running,
+                      document = CurrentDocument(*tab)] {
       const auto [now, same] = FindTab(handle);
       if (same && same->scripts_of_agents.contains(id) &&
           IsNearPrivatePage(*now, *same)) {
@@ -654,6 +655,13 @@ class SessionManager::State final : public SessionActions,
       }
       if (!running->done) {
         return;  // It has been ended.
+      }
+      if (same && !IsStillThere(*same, document)) {
+        // It was meant for the page before this one.
+        same->scripts_of_agents.erase(id);
+        RunScriptResult gone;
+        gone.script.outcome = ScriptResult::Outcome::kPageGone;
+        return Report(std::exchange(running->done, nullptr), gone);
       }
       running->give_up = t1000::RunScript(
           core_, tools, order,
@@ -926,9 +934,11 @@ class SessionManager::State final : public SessionActions,
           Tab* const same = FindTab(handle).second;
           same ? read(*same) : refuse(PageError::kClosed);
         });
+    // It waits in the tab, so it must not keep this alive.
     StartListening(
-        *session, *tab, [this, self = shared_from_this(), handle, heard] {
-          if (Tab* const same = FindTab(handle).second) {
+        *session, *tab, [this, weak = weak_from_this(), handle, heard] {
+          const auto state = weak.lock();
+          if (Tab* const same = state ? FindTab(handle).second : nullptr) {
             same->tools->Call("Runtime.evaluate", {{"expression", "0"}},
                               [heard](const ToolsAnswer&) { heard(); });
           }

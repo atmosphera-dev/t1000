@@ -140,7 +140,8 @@ void ToolsChannel::Drain() {
 
 void ToolsChannel::Hear(const Json& message) {
   if (message.contains("id")) {
-    const auto asked = waiting_.extract(IntOf(message, "id"));
+    const Json& id = Inside(message, {"id"});
+    const auto asked = waiting_.extract(id.is_number_integer() ? AsInt(id) : 0);
     if (!asked.empty() && asked.mapped()) {
       asked.mapped()(ReadAnswer(message));
     }

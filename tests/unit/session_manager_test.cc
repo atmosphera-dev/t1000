@@ -2109,6 +2109,16 @@ TEST_F(SessionManagerTest, NothingWaitsForToolsAfterItsEnd) {
   Pass(seconds(5));
 }
 
+TEST_F(SessionManagerTest, ToolsThatDoNotStartKeepNothingAlive) {
+  const std::string tab = OpenTab(OpenSession());
+  fake(0).refuses_tools = false;  // They do not answer either.
+  manager_->ReadConsole(tab, {}, [](const ReadConsoleResult&) {});
+  Run();
+  manager_.reset();
+  Pass(seconds(20));
+  EXPECT_EQ(engine_->sessions.at(0).use_count(), 1);
+}
+
 // Pictures.
 
 TEST_F(SessionManagerTest, GivesTheLatestPicture) {

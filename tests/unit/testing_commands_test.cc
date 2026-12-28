@@ -271,6 +271,28 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
   }
 }
 
+// It waits for what was typed before. That may lead to another page.
+TEST_F(TestingCommandsTest, RunsNoScriptInThePageAfterItsOwn) {
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
+  const Json asked = LatestCommand();
+  const CallAnswer waiting = Run("buy()");
+  EXPECT_EQ(waiting.code(), "none");
+  Load("Next");
+  Say({{"id", asked["id"]}, {"error", {{"message", "it is gone"}}}});
+  EXPECT_EQ(waiting.code(), "page-changed");
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("buy()"), std::string::npos) << command;
+  }
+}
+
 // Without a blindfold just then: the browser brings a page back that has seen
 // one.
 TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
