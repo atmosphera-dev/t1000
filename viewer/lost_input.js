@@ -18,6 +18,11 @@ export function describeLostInput({ code, message }) {
         "The page was not there at that moment, so your last click or key did " +
         "not count."
       );
+    case "dialog-open":
+      return (
+        "The page opened a dialog at that moment, so what you did last did " +
+        "not reach it. Answer the dialog, and do again what is missing."
+      );
     case "blindfold-changed":
       return (
         "Somebody turned the blindfold on or off, so what you did last did " +

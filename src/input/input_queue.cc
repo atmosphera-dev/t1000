@@ -250,29 +250,47 @@ void InputQueue::Suspend(EngineViewId view) {
         return operation.done && operation.view == view;
       },
       InputError::kDialogOpen);
-  if (!running_ || running_->view != view) {
+  if (running_ && running_->view == view) {
+    EndForDialog();
+  }
+  // Also what the page may get a second time, because it is on its way.
+  ReleaseHoldsIf([view](const Hold& hold) { return hold.view == view; });
+  StartNext();
+}
+
+void InputQueue::EndForDialog() {
+  if (!running_->done) {  // It lets go of something, and does so again.
+    Operation release = *std::exchange(running_, std::nullopt);
+    StopLimit();
+    StopPause();
+    release.receipt = 0;
+    release.outdated = false;
+    waiting_.push_front(std::move(release));
     return;
   }
   NoteUnconfirmedHold();
-  if (running_->receipt != 0) {
+  if (running_->receipt != 0 &&
+      !std::holds_alternative<FocusInput>(running_->sent)) {
     // The page gets it, now or after the dialog.
     NotePointer();
+    running_->has_sent = true;
+    if (!running_->more) {
+      ++running_->next;
+    }
   }
-  Operation operation = *std::exchange(running_, std::nullopt);
+  const Operation operation = *std::exchange(running_, std::nullopt);
   StopLimit();
   StopPause();
-  if (operation.done) {
-    PutReleasesFirst(view, operation.caller, operation.releases);
-    if (gone_.erase(operation.caller) > 0) {
-      ReleaseHolds(operation.caller);
-    }
-    Complete(operation, {});
-  } else {  // It lets go of something, and does so again.
-    operation.receipt = 0;
-    operation.outdated = false;
-    waiting_.push_front(std::move(operation));
+  if (gone_.erase(operation.caller) > 0) {
+    ReleaseHolds(operation.caller);
   }
-  StartNext();
+  InputResult result;
+  if (!operation.has_sent) {
+    result.error = InputError::kDialogOpen;
+  }
+  result.rests = operation.rests;
+  result.cut_off = operation.next < operation.steps.size();
+  Complete(operation, result);
 }
 
 void InputQueue::Resume(EngineViewId view) {
@@ -313,6 +331,7 @@ void InputQueue::Receipt(EngineViewId view,
     } else if (!running_->more) {
       ++running_->next;
     }
+    running_->has_sent |= !std::holds_alternative<FocusInput>(running_->sent);
     StartLimit();
   } else if (IsOutdated(outcome)) {
     running_->outdated = true;
@@ -676,16 +695,20 @@ void InputQueue::NoteHolds(Operation& operation) {
   std::for_each(operation.releases.begin(), operation.releases.end(), follow);
 }
 
-void InputQueue::ReleaseHolds(const std::string& caller) {
-  std::map<EngineViewId, std::vector<Input>> releases;
+void InputQueue::ReleaseHoldsIf(const std::function<bool(const Hold&)>& ends) {
+  std::map<std::pair<EngineViewId, std::string>, std::vector<Input>> releases;
   for (const Hold& hold : holds_) {
-    if (hold.caller == caller && !hold.releasing) {
-      releases[hold.view].push_back(hold.release);
+    if (!hold.releasing && ends(hold)) {
+      releases[{hold.view, hold.caller}].push_back(hold.release);
     }
   }
-  for (const auto& [view, inputs] : releases) {
-    PutReleasesFirst(view, caller, inputs);
+  for (const auto& [holder, inputs] : releases) {
+    PutReleasesFirst(holder.first, holder.second, inputs);
   }
+}
+
+void InputQueue::ReleaseHolds(const std::string& caller) {
+  ReleaseHoldsIf([&caller](const Hold& hold) { return hold.caller == caller; });
 }
 
 void InputQueue::DropHolds(EngineViewId view,

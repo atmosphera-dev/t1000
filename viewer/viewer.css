@@ -166,7 +166,7 @@ body {
 #dialog h2 {
   font-size: 12px;
   font-weight: 400;
-  color: var(--label);
+  color: var(--value);
   overflow-wrap: anywhere;
 }
 

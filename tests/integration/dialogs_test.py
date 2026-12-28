@@ -187,6 +187,18 @@ class DialogsTest(ApiTestCase):
         self.assertFalse(self.on_tab("tab.close")["forced"])
         self.assertEqual([event["name"] for event in self.client.events], ["tab.ended"])
 
+    def test_a_page_is_asked_also_after_a_load_that_led_nowhere(self):
+        self.show()
+        self.press("Guard")
+        self.assert_said("guarded")
+        self.assert_dialog(self.show("/nothing"), "leave", "")
+        self.on_tab("dialog.answer", accept=True)
+        self.on_tab("wait", until="loaded")
+        self.assert_said("guarded")
+        self.assert_dialog(self.on_tab("tab.close"), "leave", "")
+        self.on_tab("dialog.answer", accept=False)
+        self.assert_said("guarded")
+
     def test_a_page_that_hangs_or_has_crashed_closes(self):
         self.server.pages["/hangs"] = ("<!doctype html><button onmousedown='setTimeout(() => "
                                        "{ for (;;); })'>Hang</button>")

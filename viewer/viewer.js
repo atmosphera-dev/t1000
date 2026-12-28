@@ -97,6 +97,8 @@ const dialogView = new DialogView(byId("dialog"), {
       accept,
       text,
     ),
+  onMiss: () => noteLostInput({ subscription: null, code: "dialog-open" }),
+  onDone: () => page.focus(),
 });
 const input = new PersonInput({
   connection,
@@ -160,11 +162,12 @@ function render(state) {
   } else {
     input.detach();
   }
+  const isFromPage = page.hasKeyboard;
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
-  dialogView.render(
-    state.isKnown ? (tab?.dialog ?? null) : null,
-    state.pending.some(({ method }) => method === "dialog.answer"),
-  );
+  dialogView.render(state.isKnown ? (tab?.dialog ?? null) : null, {
+    isAnswering: state.pending.some(({ method }) => method === "dialog.answer"),
+    isFromPage,
+  });
   watch(tab?.tab ?? null, entry?.session.session);
   showAddress(state);
 }

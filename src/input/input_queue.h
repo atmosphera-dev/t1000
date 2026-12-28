@@ -55,6 +55,8 @@ struct InputResult {
   std::vector<TaskQueue::Duration> rests{};
   // Of an agent's click at an element, if the page tells.
   std::optional<ClickHits> hits{};
+  // A dialog of the page has ended this before all of it was sent.
+  bool cut_off = false;
 };
 
 // What one step of an operation comes to, each time it is asked:
@@ -146,10 +148,10 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   void Exclude(std::function<bool(const std::string& caller)> excluded);
 
   // The page in the view has opened a dialog, and takes nothing until that is
-  // answered. What runs there ends without an error: as far as anybody can
-  // tell, it has led to the dialog. All else for this view ends as kDialogOpen
-  // until Resume(). Keys and buttons that are down go up after that. The other
-  // views go on.
+  // answered. What runs there ends without an error if any of it has been sent:
+  // as far as anybody can tell, it has led to the dialog. All else for this
+  // view ends as kDialogOpen until Resume(). Keys and buttons that are down go
+  // up after that, whoever holds them. The other views go on.
   void Suspend(EngineViewId view);
   void Resume(EngineViewId view);
 
@@ -187,6 +189,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     size_t next = 0;       // Of |steps|.
     uint64_t receipt = 0;  // The one it waits for.
     Input sent;
+    bool has_sent = false;  // More than the focus, and it got through.
     uint64_t sent_geometry = 0;
     bool more = false;
     std::function<void()> taken;  // See SendIt.
@@ -219,6 +222,8 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // The page may still get a key or button whose receipt is late, so it is
   // released like any other.
   void NoteUnconfirmedHold();
+  // The page that |running_| works on has opened a dialog.
+  void EndForDialog();
   // What was sent last gets through, so the pointer is there.
   void NotePointer();
   void Finish(std::optional<InputError> error, const std::string& detail = "");
@@ -249,7 +254,9 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   void DropHolds(EngineViewId view,
                  const std::string& caller,
                  const std::vector<Input>& releases);
-  // Puts the releases of what |caller| holds in front of everything else.
+  // Puts the releases of all holds for which |ends| is true in front of
+  // everything else.
+  void ReleaseHoldsIf(const std::function<bool(const Hold&)>& ends);
   void ReleaseHolds(const std::string& caller);
   void PutReleasesFirst(EngineViewId view,
                         const std::string& caller,

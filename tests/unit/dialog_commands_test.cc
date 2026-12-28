@@ -212,6 +212,24 @@ TEST_F(DialogCommandsTest, ADialogFromUnderABlindfoldIsForPeople) {
   }
 }
 
+TEST_F(DialogCommandsTest, ABlindfoldAlsoHidesADialogFromBeforeIt) {
+  OpenDialogOf(DialogKind::kConfirm, "Balance: 12?");
+  Blindfold(true, kPerson);
+  const Json element = {
+      {"tab", tab_}, {"until", "element"}, {"text", "Thanks"}};
+  const CallAnswer waiting = Ask("wait", element);
+  EXPECT_EQ(waiting.code(), "blindfolded");
+  EXPECT_FALSE(waiting.error().details.contains("text"));
+  EXPECT_EQ(DialogFor(kAgent), Json());
+  EXPECT_EQ(CallAs(kPerson, "wait", element).code(), "dialog-open");
+}
+
+TEST_F(DialogCommandsTest, OneThatHasItsAnswerIsNotListed) {
+  OpenDialogOf(DialogKind::kConfirm, "Sure?");
+  Answer(true, Json::object(), kPerson);
+  EXPECT_EQ(DialogFor(kPerson), Json());
+}
+
 class ClosingTest : public DialogCommandsTest {
  protected:
   void SetUp() override {
@@ -225,11 +243,24 @@ class ClosingTest : public DialogCommandsTest {
   bool IsClosing() { return Asked("close view") > 0; }
 };
 
-TEST_F(ClosingTest, APageThatNobodyHasUsedIsNotAsked) {
-  GoTo("Another");
-  Close();
-  EXPECT_TRUE(IsClosing());
+TEST_F(DialogCommandsTest, AnUnusedPageIsNotAskedBeforeItsTabCloses) {
+  Ask("tab.close", InTab());
+  EXPECT_EQ(Asked("close view"), 1);
   EXPECT_EQ(Asked("go about:blank"), 0);
+}
+
+// Like one that led to a download.
+TEST_F(ClosingTest, APageIsAskedAlsoAfterANavigationThatWasAborted) {
+  Engine().OnNavigationComplete(1, 0, ++document_, kNavigationAborted);
+  Show({Make(2, "button", "Buy")});
+  Close();
+  EXPECT_EQ(Asked("go about:blank"), 1);
+  // It gets another number meanwhile.
+  ++document_;
+  Show({Make(2, "button", "Buy")});
+  Engine().OnTitleChanged(1, document_, "Shop");
+  Run();
+  EXPECT_FALSE(IsClosing());
 }
 
 TEST_F(ClosingTest, ATabClosesOnceItHasLeft) {
@@ -245,14 +276,17 @@ TEST_F(ClosingTest, ATabClosesOnceItHasLeft) {
 }
 
 TEST_F(ClosingTest, TheEmptyPageCanBeDescribedBeforeAnythingElseTellsOfIt) {
+  people_heard_.clear();
   Close();
   PageUpdate update;
   update.sequence = 100;
   update.document = document_ + 1;
   update.complete = true;
   Engine().OnPageUpdate(1, update);
+  Engine().OnTitleChanged(1, document_ + 1, "about:blank");
   Run();
   EXPECT_TRUE(IsClosing());
+  EXPECT_EQ(people_heard_.size(), 1u) << "the start of the call";
 }
 
 TEST_F(ClosingTest, NobodyHearsOfTheEmptyPage) {
@@ -280,6 +314,7 @@ TEST_F(ClosingTest, NobodyHearsOfTheEmptyPage) {
 TEST_F(ClosingTest, ItStaysIfSomebodySaysSo) {
   const CallAnswer closed = Close();
   OpenDialogOf(DialogKind::kLeave, "");
+  EXPECT_EQ(closed.value()["still_open"], true);
   EXPECT_EQ(closed.value()["dialog"]["kind"], "leave");
   EXPECT_EQ(EventsWith(closed), Names());
   Pass(std::chrono::hours(1));
@@ -300,6 +335,31 @@ TEST_F(ClosingTest, ItGoesWithAYes) {
   Engine().OnTitleChanged(1, document_ + 1, "about:blank");
   Run();
   EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, AStoppedYesLeavesNothingBehind) {
+  Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  Answer(true);
+  EndDialog();
+  Pass(std::chrono::milliseconds(400));
+  Engine().OnNavigationComplete(1, 2, 0, kNavigationAborted);
+  Run();
+  Close();  // Has half a second of its own.
+  Pass(std::chrono::milliseconds(400));
+  EXPECT_FALSE(IsClosing());
+  Pass(std::chrono::milliseconds(100));
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, TheSecondCallDoesNotWaitForTheQuestion) {
+  const CallAnswer first = Close();
+  const CallAnswer second = Close();
+  EXPECT_TRUE(IsClosing());
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(first.value(), Json({{"forced", false}}));
+  EXPECT_EQ(second.value(), Json({{"forced", false}}));
 }
 
 TEST_F(ClosingTest, TheSecondCallDoesNotAsk) {
@@ -336,8 +396,10 @@ TEST_F(ClosingTest, AgentsDoNotHearOfAQuestionUnderABlindfold) {
   Blindfold(true, kPerson);
   const CallAnswer closed = Close();
   OpenDialogOf(DialogKind::kLeave, "");
-  EXPECT_TRUE(closed.value().contains("not_told"));
+  EXPECT_EQ(closed.value()["still_open"], true);
   EXPECT_FALSE(closed.value().contains("dialog"));
+  Close();
+  EXPECT_TRUE(IsClosing());
 }
 
 TEST_F(DialogCommandsTest, ATabClosesWithADialogOpen) {

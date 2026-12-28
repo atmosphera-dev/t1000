@@ -211,15 +211,31 @@ test("answers the dialog that the person saw", async () => {
     "dialog.answer",
     { tab: "t", dialog: "d-1", accept: true, text: "Bob" },
   ]);
-  await connection.refuse("dialog.answer", "other-dialog");
-  assert.equal(await answering, false);
-  assert.equal(sessions.state.failure.session, "s");
+  await connection.answer("dialog.answer");
+  assert.equal(await answering, true);
   sessions.answerDialog("s", "t", dialog, false, null);
   assert.deepEqual(connection.sent.at(-1)[1], {
     tab: "t",
     dialog: "d-1",
     accept: false,
   });
+});
+
+test("gets rid of a dialog whose end it has missed", async () => {
+  const dialog = { dialog: "d-1", kind: "alert", text: "", origin: "o" };
+  for (const code of ["no-dialog", "other-dialog"]) {
+    const tabs = [{ tab: "t", dialog }];
+    const { connection, sessions } = await followed({ tabs });
+    const [{ session }] = sessions.state.sessions;
+    const shown = () => sessions.state.sessions[0].tabs[0].dialog;
+    assert.equal(shown().dialog, "d-1");
+    const answering = sessions.answerDialog(session, "t", dialog, true, null);
+    await connection.refuse("dialog.answer", code);
+    assert.equal(await answering, false);
+    assert.equal(sessions.state.failure.session, session);
+    await connection.answer("session.list", listed({ tabs: [{ tab: "t" }] }));
+    assert.equal(shown(), null);
+  }
 });
 
 test("knows who has accepted the certificate of a page", () => {

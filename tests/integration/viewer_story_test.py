@@ -128,6 +128,10 @@ class ViewerStoryTestCase(ViewerTestCase):
         """The heading of the panel."""
         self.until(f"document.querySelector('#status h1')?.textContent === {json.dumps(title)}")
 
+    def until_failure(self, start):
+        self.until("document.querySelector('.failure').textContent"
+                   f".startsWith({json.dumps(start)})")
+
     def text(self, selector):
         return self.browser.run(f"document.querySelector({json.dumps(selector)}).textContent")
 
@@ -432,10 +436,6 @@ class ViewerStoryTest(ViewerStoryTestCase):
         """The next pictures never get to the screen."""
         self.browser.run("window.createImageBitmap = () => new Promise(() => {}); null")
 
-    def until_failure(self, start):
-        self.until("document.querySelector('.failure').textContent"
-                   f".startsWith({json.dumps(start)})")
-
     def test_does_not_give_back_when_input_got_lost(self):
         service = self.serve_viewer()
         agent, session, tab = self.visit("/keys", "Quick")
@@ -684,6 +684,10 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_stops(service)
 
 
+# Whether the dialog itself has the keyboard, and no button or field in it.
+IN_DIALOG = "document.activeElement.matches('[role=alertdialog]')"
+
+
 class DialogStoryTest(ViewerStoryTestCase):
     def test_a_person_answers_what_the_page_asks(self):
         self.server.pages["/asks"] = """<!doctype html><title>asks</title>
@@ -706,11 +710,13 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.assertEqual(self.browser.run("document.querySelector('#dialog input').value"),
                          "Ann")
         self.assert_fails("dialog-open", agent.call, "page.read", tab=tab)
+        self.assertTrue(self.browser.run(IN_DIALOG))
         self.click_on("#dialog input")
         self.browser.key("End", "End")
         self.type(" B")
         self.click_on("#dialog .yes")
         self.until("!isSeen('#dialog')")
+        self.assertEqual(self.focused(), "TEXTAREA")
         self.until_drawn(640, 400, (0, 255, 0))
         self.assert_no_errors()
 
@@ -723,6 +729,32 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         agent.call("dialog.answer", tab=tab, accept=False)
         self.until("!isSeen('#dialog')")
         self.assert_no_errors()
+
+    def test_does_not_give_back_when_a_dialog_got_what_was_typed(self):
+        self.server.pages["/login"] = """<!doctype html><title>login</title>
+<style>* { margin: 0 } input { width: 100vw; height: 100vh; border: 0; background: blue }</style>
+<input type=password oninput="if (value === 'abc') setTimeout(() => alert('Update now!'))">"""
+        self.serve_viewer()
+        agent, session, tab = self.visit("/login", "shop")
+        agent.call("help.ask", session=session, reason="Log in.")
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.until_drawn(640, 400, (0, 0, 255))
+        self.click_on(".help")
+        self.until_title("You are helping")
+        self.click_in_page(640, 400)
+        self.type("abc")
+        self.until("isSeen('#dialog')")
+        self.assertTrue(self.browser.run(IN_DIALOG))
+        self.type("def")
+        self.until_failure("The page opened a dialog")
+        self.click_on("#dialog .yes")
+        self.until("!isSeen('#dialog')")
+        self.click_on(".give-back")
+        self.until_failure("Not given back. The page opened a dialog")
+        self.assertIsNotNone(agent.call("session.list")["sessions"][0]["help"])
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
 
 
 class CertificateStoryTest(ViewerStoryTestCase):

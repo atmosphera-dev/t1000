@@ -656,10 +656,14 @@ void LiveInput::Done(const Item& item, const InputResult& result) {
     }
     EndPasteIn(kPasteLimit, false);
   }
-  if (result.error) {
+  // The person has to do again what a dialog has cut off, also if a part of it
+  // got through.
+  const auto error =
+      result.cut_off ? std::optional(InputError::kDialogOpen) : result.error;
+  if (error) {
     // A page that has gone takes nothing with it but this.
-    Fail(item, DescribeInput(result),
-         *result.error != InputError::kPageChanged);
+    Fail(item, DescribeInput({*error, result.detail}),
+         *error != InputError::kPageChanged);
     return Advance();
   }
   if (IsRelease(item.action)) {
@@ -703,8 +707,10 @@ void LiveInput::Fail(const Item& item,
     LetGo();  // Or it would stay down, and nobody would let go of it again.
   }
   RefuseTasks(problem);
-  const bool is_page_gone = !drops_others || problem.error->code == "closed";
-  if (lost > 0 && (is_missed || !is_page_gone)) {
+  // Then nobody misses a move of the mouse.
+  const bool is_page_away = !drops_others || problem.error->code == "closed" ||
+                            problem.error->code == "dialog-open";
+  if (lost > 0 && (is_missed || !is_page_away)) {
     send_(InputFailed(item.subscription, *problem.error, lost));
   }
 }

@@ -66,7 +66,12 @@ class SessionCall final : public GuardedCall {
                               : std::nullopt;
     }
     if (use == PageUse::kFilter) {
-      return RefuseBecauseOfDialog();
+      const auto refusal = RefuseBecauseOfDialog();
+      // Filter() lets this pass, and the dialog may be from before a blindfold.
+      const auto problem = refusal ? services_.sharing->Check(caller_, session_,
+                                                              SessionUse::kSee)
+                                   : std::nullopt;
+      return problem ? DescribeSharingError(*problem) : refusal;
     }
     if (services_.journals->HasEnded(session_)) {
       return SessionHasEnded(services_.journals->Read(session_, 0));

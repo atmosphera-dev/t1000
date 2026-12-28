@@ -160,10 +160,17 @@ CommandResult DescribeInterruption(const OpenDialog& open,
 
 CommandResult DescribeObjection(const OpenDialog& open, const Caller& caller) {
   if (!MayFind(caller, {open.period, open.period})) {
-    return NotTold();
+    // The caller has to know that it is not done, and nothing more.
+    return AlwaysVisible(Succeeded(
+        {{"still_open", true},
+         {"note",
+          "The tab is still open: its page asks whether to leave it. That was "
+          "under a blindfold, so only a person can answer. You can call "
+          "tab.close once more to close the tab all the same."}}));
   }
   return WithoutItsEvent(
-      Succeeded({{"dialog", DialogJson(open)},
+      Succeeded({{"still_open", true},
+                 {"dialog", DialogJson(open)},
                  {"note",
                   "The tab is still open: its page asks whether to leave it. "
                   "Answer with dialog.answer, or call tab.close once more to "

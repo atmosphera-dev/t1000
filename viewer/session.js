@@ -368,6 +368,9 @@ export class Sessions {
     } catch ({ code, message }) {
       failure = { ...action, code, message };
     }
+    if (["no-dialog", "other-dialog"].includes(failure?.code)) {
+      this.#list(); // The end of the one that is shown got lost.
+    }
     this.#change({
       pending: this.#state.pending.filter((other) => other !== action),
       failure: failure ?? this.#state.failure,

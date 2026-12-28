@@ -269,10 +269,10 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
       "error. If the page asks whether to leave it, the tab stays, and the "
-      "result has that dialog: answer it with dialog.answer, or call this "
-      "once more to close the tab all the same. If a person is helping there, "
-      "the page they work on is lost, but "
-      "they still help until they give the session back.";
+      "result says that it is still open and has the dialog: answer it with "
+      "dialog.answer, or call this once more to close the tab all the same. If "
+      "a person is helping there, the page they work on is lost, but they "
+      "still help until they give the session back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -637,7 +637,8 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
           described["url"] = tab.url;
           described["asked"] = false;
         }
-        if (tab.dialog &&
+        // One that has its answer is over for everybody who hears the events.
+        if (tab.dialog && !tab.dialog->answer &&
             MayFind(caller, {tab.dialog->period, tab.dialog->period})) {
           described["dialog"] = DialogJson(*tab.dialog);
         }

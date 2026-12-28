@@ -610,6 +610,7 @@ TEST_F(InputQueueTest, ADoubleClickEndsWithTheDialogOfItsFirstDown) {
   input_->Suspend(kView);
   AcceptAll();
   ExpectOk(answer);
+  EXPECT_TRUE((*answer)->cut_off);
   EXPECT_EQ(Sent(), Texts{});
   input_->Resume(kView);
   AcceptAll();
@@ -637,6 +638,48 @@ TEST_F(InputQueueTest, AWayEndsWithADialogAndTheNextBeginsThere) {
   AcceptAll();
   EXPECT_EQ(Sent(), (Texts{"move 50,70", "move 50,60"}));
   EXPECT_EQ(world_->steps, (std::vector<int>{2, 1, 2}));
+}
+
+TEST_F(InputQueueTest, SaysWhatADialogHasKeptFromThePage) {
+  const Answer unsent = Press("a");
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"focus"});
+  input_->Suspend(kView);
+  queue_->RunDue();
+  ExpectError(unsent, InputError::kDialogOpen);
+  input_->Resume(kView);
+  AcceptAll();
+  // The last thing is on its way, so the page gets all of it.
+  const Answer whole = Click();
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  Pass(milliseconds(90));
+  EXPECT_EQ(Sent().back(), "up 3,4 left x1");
+  input_->Suspend(kView);
+  queue_->RunDue();
+  ExpectOk(whole);
+  EXPECT_FALSE((*whole)->cut_off);
+  EXPECT_EQ((*whole)->rests.size(), 1u);
+}
+
+TEST_F(InputQueueTest, WhatIsHeldGoesUpAfterADialog) {
+  Press("Shift", KeyStroke::kDown, "a");
+  Press("Alt", KeyStroke::kDown, "b");
+  AcceptAll();
+  Sent();
+  Press("Shift", KeyStroke::kUp, "a");
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  input_->Suspend(kView);  // Nobody knows whether that got through.
+  AcceptAll();
+  EXPECT_EQ(Sent(), Texts{});
+  input_->Resume(kView);
+  AcceptAll();
+  Texts sent = Sent();
+  std::sort(sent.begin(), sent.end());
+  EXPECT_EQ(sent, (Texts{"key up 16", "key up 18"}));
 }
 
 TEST_F(InputQueueTest, AReleaseThatMeetsADialogIsSentAgain) {

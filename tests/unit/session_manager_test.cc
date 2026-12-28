@@ -2591,6 +2591,7 @@ TEST_F(PageInputTest, ADialogEndsWhatLedToIt) {
                            log += result.error ? "failed, " : "pressed, ";
                          });
   Run();
+  Reply();  // It has the focus, and gets the action.
   EXPECT_EQ(log, "");
   Engine(0, [](auto& events) {
     events.OnDialogOpened(1,

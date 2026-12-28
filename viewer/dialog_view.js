@@ -25,25 +25,49 @@ export function describeDialog({ kind, text, origin }) {
   };
 }
 
+// What to send with an answer: the text of a prompt, or null. A person who cancels
+// does not say anything with what they have typed.
+export function textOfAnswer({ kind }, accept, typed) {
+  return accept && kind === "prompt" ? typed : null;
+}
+
+// Whether a key is a part of a text or presses something, and not a way to get around
+// or a command to the browser.
+export function isTyping({ key, ctrlKey, altKey, metaKey }) {
+  return key.length === 1 && !ctrlKey && !altKey && !metaKey;
+}
+
 export class DialogView {
   #element;
   #part;
   #onAnswer;
+  #onMiss;
+  #onDone;
   #dialog = null;
+  #isFromPage = false; // Whether the person was typing there when it opened.
 
-  // |onAnswer(dialog, accept, text)| hears what the person says. |text| is null
-  // if there is no field.
-  constructor(element, { onAnswer }) {
+  // |onAnswer(dialog, accept, text)| hears what the person says; see textOfAnswer().
+  // |onMiss()| hears that they go on typing for the page, which does not get it.
+  // |onDone()| hears that the dialog is gone and had the keyboard.
+  constructor(element, { onAnswer, onMiss, onDone }) {
     this.#element = element;
     this.#onAnswer = onAnswer;
+    this.#onMiss = onMiss;
+    this.#onDone = onDone;
     this.#part = {
+      box: element.querySelector("[role=alertdialog]"),
       title: element.querySelector("h2"),
       text: element.querySelector(".text"),
       field: element.querySelector("input"),
       no: element.querySelector(".no"),
       yes: element.querySelector(".yes"),
     };
-    const { no, yes, field } = this.#part;
+    const { box, no, yes, field } = this.#part;
+    box.addEventListener("keydown", (event) => {
+      if (this.#isFromPage && event.target === box && isTyping(event)) {
+        this.#onMiss();
+      }
+    });
     this.#onClick(yes, () => this.#answer(true));
     this.#onClick(no, () => this.#answer(false));
     field.addEventListener("keydown", (event) => {
@@ -55,9 +79,11 @@ export class DialogView {
   }
 
   // |dialog| is one of the state, or null. |isAnswering|: the person has answered,
-  // and T1000 has not said yet that it is over.
-  render(dialog, isAnswering) {
+  // and T1000 has not said yet that it is over. |isFromPage|: the page had the
+  // keyboard until now.
+  render(dialog, { isAnswering, isFromPage }) {
     const part = this.#part;
+    const hadKeyboard = this.#element.contains(document.activeElement);
     this.#element.hidden = dialog === null;
     for (const button of [part.yes, part.no]) {
       button.setAttribute("aria-disabled", isAnswering);
@@ -67,6 +93,9 @@ export class DialogView {
     }
     this.#dialog = dialog;
     if (dialog === null) {
+      if (hadKeyboard) {
+        this.#onDone();
+      }
       return;
     }
     const { title, text, hasField, yes, no } = describeDialog(dialog);
@@ -77,12 +106,18 @@ export class DialogView {
     part.yes.textContent = yes;
     part.no.textContent = no ?? "";
     part.no.hidden = no === null;
+    if (hadKeyboard || isFromPage || document.activeElement === document.body) {
+      // Not a button or the field: whoever is typing for the page would press the
+      // one, or write a password into the other.
+      part.box.focus();
+      this.#isFromPage = isFromPage;
+    }
   }
 
   #answer(accept) {
     const { yes, field } = this.#part;
     if (yes.getAttribute("aria-disabled") !== "true") {
-      const text = this.#dialog.kind === "prompt" ? field.value : null;
+      const text = textOfAnswer(this.#dialog, accept, field.value);
       this.#onAnswer(this.#dialog, accept, text);
     }
   }
