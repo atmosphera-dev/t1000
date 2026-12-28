@@ -56,6 +56,20 @@ class PageConsoleTest : public testing::Test {
   PageConsole console_{[](double time) { return time == kPrivateTime; }};
 };
 
+TEST_F(PageConsoleTest, TellsAnObserverOfEachThatIsNotPrivate) {
+  Strings heard;
+  console_.Observe([&](const ConsoleMessage& message, double time_ms) {
+    EXPECT_EQ(message.count, 1);
+    heard.push_back(message.text + " " + std::to_string(int(time_ms)));
+  });
+  Log("one", "log", 1);
+  Log("one", "log", 2);
+  Log("secret", "log", kPrivateTime);
+  told_under_blindfold_ = true;
+  Log("late", "log", 3);
+  EXPECT_EQ(heard, (Strings{"one 1", "one 2"}));
+}
+
 TEST_F(PageConsoleTest, KeepsWhatThePageSays) {
   Log("one");
   Log("two", "error");

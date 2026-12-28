@@ -237,7 +237,7 @@ constexpr const char* kStoppedNote =
     "tab.reload to hear more.";
 
 // Without what is not known.
-Json RequestJson(const NetworkRequest& request) {
+Json WholeRequestJson(const NetworkRequest& request) {
   Json told = {{"request", request.handle},
                {"method", request.method},
                {"url", request.url},
@@ -358,16 +358,32 @@ CommandDefinition ReadRequestCommand(const SessionServices& services) {
 
 }  // namespace
 
-CommandResult DescribeRequests(const ListRequestsResult& result) {
+Json MessageJson(const ConsoleMessage& message) {
+  Json told = {{"level", NameOf(message.level)}, {"text", message.text}};
+  if (const std::string place = PlaceOf(message); !place.empty()) {
+    told["at"] = place;
+  }
+  if (message.count > 1) {
+    told["count"] = message.count;
+  }
+  return told;
+}
+
+Json RequestJson(const NetworkRequest& request) {
   constexpr size_t kMostUrl = 500;
+  Json told = WholeRequestJson(request);
+  if (request.url.size() > kMostUrl) {
+    told["url"] = StartOf(request.url, kMostUrl) + "...";
+  }
+  return told;
+}
+
+CommandResult DescribeRequests(const ListRequestsResult& result) {
   if (result.error) {
     return DescribePageError(*result.error);
   }
   Json requests = Json::array();
-  for (NetworkRequest request : result.network.requests) {
-    if (request.url.size() > kMostUrl) {
-      request.url = StartOf(request.url, kMostUrl) + "...";
-    }
+  for (const NetworkRequest& request : result.network.requests) {
     requests.push_back(RequestJson(request));
   }
   Json value = {{"requests", std::move(requests)},
@@ -413,7 +429,7 @@ CommandResult DescribeRequest(const ReadRequestResult& result,
                   "and none of a page that is gone.");
   }
   if (part == RequestPart::kHeaders) {
-    Json value = RequestJson(result.request);
+    Json value = WholeRequestJson(result.request);
     value["sent"] = result.request.sent;
     value["received"] = result.request.received;
     return Succeeded(std::move(value));
@@ -441,15 +457,8 @@ CommandResult DescribeConsole(const ReadConsoleResult& result) {
   }
   Json messages = Json::array();
   for (const ConsoleMessage& message : result.console.messages) {
-    Json told = {{"number", message.number},
-                 {"level", NameOf(message.level)},
-                 {"text", message.text}};
-    if (const std::string place = PlaceOf(message); !place.empty()) {
-      told["at"] = place;
-    }
-    if (message.count > 1) {
-      told["count"] = message.count;
-    }
+    Json told = MessageJson(message);
+    told["number"] = message.number;
     messages.push_back(std::move(told));
   }
   Json value = {{"messages", std::move(messages)},

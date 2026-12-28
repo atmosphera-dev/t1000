@@ -200,6 +200,14 @@ class SessionManager {
                    bool has_private,
                    std::function<void(const ReadRequestResult&)> done);
 
+  // Tells |follower| of both from now on, on the core thread, and at first
+  // maybe what the page has said before. This turns on the tools that they
+  // need, and they stay on. It does not count as use of the session.
+  ToolsFollowerId FollowTools(const std::string& tab, ToolsFollower follower);
+  // Then |follower| is not called any more, also not at the end. It still may
+  // be until this has reached the core thread.
+  void StopFollowingTools(const std::string& tab, ToolsFollowerId follower);
+
   // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,
                      const std::string& ref,

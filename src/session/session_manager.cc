@@ -215,6 +215,7 @@ struct Tab {
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
   std::shared_ptr<PageListening> listening;
+  std::map<ToolsFollowerId, ToolsFollower> tools_followers;
   // Its page was there while a blindfold was on.
   bool is_private = false;
   // The first of the tabs that have opened each other. Their pages may be able
@@ -1055,6 +1056,26 @@ class SessionManager::State final : public SessionActions,
                               [heard](const ToolsAnswer&) { heard(); });
           }
         });
+  }
+
+  void FollowTools(ToolsFollowerId id,
+                   const std::string& handle,
+                   ToolsFollower follower) {
+    const auto [session, tab] = FindTab(handle);
+    if (!tab || tab->state == LifeState::kClosing) {
+      if (!abandoned_) {
+        follower.ended();
+      }
+      return;
+    }
+    tab->tools_followers[id] = std::move(follower);
+    StartListening(*session, *tab, [] {});
+  }
+
+  void StopFollowingTools(const std::string& handle, ToolsFollowerId id) {
+    if (Tab* const tab = FindTab(handle).second) {
+      tab->tools_followers.erase(id);
+    }
   }
 
   void LocateElement(const std::string& handle,
@@ -2592,6 +2613,9 @@ class SessionManager::State final : public SessionActions,
             !IsFromBlindfold(now.handle, same.handle, SystemTimeMs())) {
           same.console->Lose(count);
           same.network->Lose(count);
+          for (const auto& [id, follower] : same.tools_followers) {
+            follower.lost(count);
+          }
         }
       });
     };
@@ -2636,6 +2660,27 @@ class SessionManager::State final : public SessionActions,
         });
     tab.network = std::make_shared<NetworkLog>(
         NetworkLog::Surroundings{had_blindfold, [] { return SystemTimeMs(); }});
+    // For those who follow the tab.
+    const auto tell = [this, weak = weak_from_this(),
+                       handle = tab.handle](const auto& each) {
+      const auto state = weak.lock();
+      if (Tab* const same = state ? FindTab(handle).second : nullptr) {
+        for (const auto& [id, follower] : same->tools_followers) {
+          each(follower);
+        }
+      }
+    };
+    tab.console->Observe([tell](const ConsoleMessage& message, double time_ms) {
+      tell([&](const ToolsFollower& follower) {
+        follower.message(message, time_ms);
+      });
+    });
+    tab.network->Observe(
+        [tell](const NetworkRequest& request, double began_ms) {
+          tell([&](const ToolsFollower& follower) {
+            follower.request(request, began_ms);
+          });
+        });
     PageListening::Surroundings surroundings;
     surroundings.start = [console =
                               tab.console](const std::string& main_frame) {
@@ -2646,10 +2691,11 @@ class SessionManager::State final : public SessionActions,
       console->Hear(event);
       network->Hear(event);
     };
-    surroundings.lose = [console = tab.console,
-                         network = tab.network](uint64_t count) {
+    surroundings.lose = [console = tab.console, network = tab.network,
+                         tell](uint64_t count) {
       console->Lose(count);
       network->Lose(count);
+      tell([&](const ToolsFollower& follower) { follower.lost(count); });
     };
     surroundings.had_blindfold_since = [had_blindfold](double time_ms) {
       return !had_blindfold(time_ms, time_ms) &&
@@ -2679,6 +2725,10 @@ class SessionManager::State final : public SessionActions,
   // not look into it. One that is loaded again does not: it still knows which
   // page led to it.
   void PageLoadedAnew(Session& session, Tab& tab, PageLoads::Kind kind) {
+    if (!tab.tools_followers.empty()) {
+      // Again, if the page before has said something too long to listen on.
+      StartListening(session, tab, [] {});
+    }
     // From before the end of the blindfold, or maybe so.
     const bool is_late = tab.aftermath && !tab.aftermath->tools_caught_up;
     if (kind == PageLoads::Kind::kHistory && session.blindfolds.Overlap(0, 0)) {
@@ -3406,6 +3456,11 @@ class SessionManager::State final : public SessionActions,
     for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
       EndFollower(follower, PageError::kClosed);
     }
+    for (const auto& [id, follower] : std::exchange(tab.tools_followers, {})) {
+      if (!abandoned_) {
+        follower.ended();
+      }
+    }
     tab.feed->End();
   }
 
@@ -3843,6 +3898,22 @@ void SessionManager::StopFollowing(const std::string& tab,
                                    PageFollowerId follower) {
   core_->Post(
       [state = state_, tab, follower] { state->StopFollowing(tab, follower); });
+}
+
+ToolsFollowerId SessionManager::FollowTools(const std::string& tab,
+                                            ToolsFollower follower) {
+  const ToolsFollowerId id = state_->NewId();
+  core_->Post([state = state_, id, tab, follower = std::move(follower)] {
+    state->FollowTools(id, tab, follower);
+  });
+  return id;
+}
+
+void SessionManager::StopFollowingTools(const std::string& tab,
+                                        ToolsFollowerId follower) {
+  core_->Post([state = state_, tab, follower] {
+    state->StopFollowingTools(tab, follower);
+  });
 }
 
 void SessionManager::SendInput(const std::string& tab,

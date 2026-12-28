@@ -306,6 +306,19 @@ struct RunScriptResult {
   ScriptResult script;     // Without an error.
 };
 
+// Hears what the pages of a tab say in their console and load, as it comes and
+// without what is private. See PageConsole::Observe() and
+// NetworkLog::Observe(). All but the last must only take note.
+struct ToolsFollower {
+  std::function<void(const ConsoleMessage&, double time_ms)> message;
+  std::function<void(const NetworkRequest&, double began_ms)> request;
+  // So many messages and requests, or other things, have come too fast.
+  std::function<void(uint64_t count)> lost;
+  // The last one: the tab has ended, or there is none.
+  std::function<void()> ended;
+};
+using ToolsFollowerId = uint64_t;
+
 // What a page says in its console.
 
 struct ReadConsoleResult {

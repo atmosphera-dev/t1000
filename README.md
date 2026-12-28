@@ -193,7 +193,7 @@ with pictures. [docs/RECORDING.md](docs/RECORDING.md) says how, and what is in i
 ## Write a plugin
 
 A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
-describes the interface, and is all a plugin in C needs. `pictures.h` and `sound.h`
+describes the interface, and is all a plugin in C needs. `pictures.h`, `sound.h` and `page_log.h`
 beside it are for plugins that want to know what tabs show and play. The interface is
 version 0: it may change with every release.
 

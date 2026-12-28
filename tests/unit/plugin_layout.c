@@ -8,6 +8,7 @@
  */
 #include "plugin_layout.h"
 
+#include "t1000/page_log.h"
 #include "t1000/pictures.h"
 #include "t1000/sound.h"
 

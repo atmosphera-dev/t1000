@@ -5,8 +5,10 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "session_fixture.h"
 
@@ -146,6 +148,54 @@ TEST_F(ConsoleTest, BeginsAnewWithEachPageAndKeepsTheOrder) {
 }
 
 // Alloy ends the developer tools when a message has more than 64 MiB.
+// Like a recording, which begins in a new tab or in a page that is there.
+TEST_F(ConsoleTest, AFollowerHearsPagesFromTheirStart) {
+  Open();
+  const auto heard = std::make_shared<std::string>();  // On the core thread.
+  const auto follow = [&](const std::string& tab) {
+    ToolsFollower follower;
+    follower.message = [heard](const ConsoleMessage& message, double) {
+      *heard += message.text + "\n";
+    };
+    follower.request = [heard](const NetworkRequest& request, double) {
+      *heard += request.url.substr(request.url.find('/', 8)) +
+                (request.is_pending ? " pending " : " done ") +
+                std::to_string(request.status) + "\n";
+    };
+    follower.lost = [](uint64_t) {};
+    follower.ended = [heard] { *heard += "ended\n"; };
+    return manager_->FollowTools(tab, std::move(follower));
+  };
+  // All that the page has said until now.
+  const auto take = [&] {
+    Read();
+    Pending<std::string> taken;
+    core_->queue()->Post(
+        [heard, done = taken.Function()] { done(std::exchange(*heard, "")); });
+    return taken.Get();
+  };
+  const ToolsFollowerId first = follow(tab_);
+  Show("one", "<script>console.log('from the start')</script>");
+  const std::string lines = take();
+  for (const char* const line :
+       {"/console pending 0\n", "/console pending 200\n", "/console done 200\n",
+        "from the start\n"}) {
+    EXPECT_NE(lines.find(line), std::string::npos) << line << lines;
+  }
+  manager_->StopFollowingTools(tab_, first);
+  RunScript("console.log('nobody hears it')");
+  EXPECT_EQ(take(), "");
+
+  tab_ = OpenTab(session_);
+  Show("two", "<script>console.log('before')</script>");
+  follow(tab_);
+  RunScript("console.log('after')");
+  const std::string later = take();
+  const size_t before = later.find("before\n");
+  ASSERT_NE(before, std::string::npos) << later;
+  EXPECT_NE(later.find("after\n", before), std::string::npos) << later;
+}
+
 TEST_F(ConsoleTest, SurvivesAMessageThatIsTooLong) {
   Open();
   Show("one", "<script>console.log('fine')</script>");

@@ -114,6 +114,9 @@ void PageConsole::Add(ConsoleMessage message,
   const bool is_private = event.is_private || had_blindfold_(time_ms);
   message.number = ++last_;
   const uint64_t public_number = is_private ? 0 : ++last_public_;
+  if (observer_ && !is_private) {
+    observer_(message, time_ms);
+  }
   Key key{page_,        is_private,     message.level, message.url,
           message.line, message.column, message.text};
   const auto [found, is_new] =

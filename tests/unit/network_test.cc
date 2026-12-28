@@ -102,6 +102,32 @@ TEST_F(NetworkLogTest, FollowsARequest) {
   EXPECT_FALSE(log_.Find("r2", false));
 }
 
+TEST_F(NetworkLogTest, TellsAnObserverOfEachStep) {
+  Strings heard;
+  log_.Observe([&](const NetworkRequest& request, double began_ms) {
+    heard.push_back(request.handle + (request.is_pending ? " " : " done ") +
+                    std::to_string(request.status) + " " +
+                    std::to_string(int(began_ms)));
+  });
+  Load("a");
+  now_ms_ = 2000;
+  Send("b");
+  Send("b", "Script", {{"redirectResponse", {{"status", 302}}}});
+  EXPECT_EQ(heard, (Strings{"r1 0 1000", "r1 200 1000", "r1 done 200 1000",
+                            "r2 0 2000", "r2 done 302 2000", "r3 0 2000"}));
+  heard.clear();
+  // It overlaps a blindfold, so nothing more is told of it.
+  blindfold_from_ = 2500;
+  blindfold_to_ = 3000;
+  now_ms_ = 4000;
+  Respond("b", 500);
+  Finish("b");
+  Finish("b");
+  EXPECT_EQ(heard, Strings{});
+  Load("c");
+  EXPECT_EQ(heard.size(), 3u);
+}
+
 TEST_F(NetworkLogTest, TellsWhyOneFailed) {
   const auto fail = [this](const std::string& id, const Json& more) {
     Send(id);

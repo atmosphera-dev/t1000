@@ -95,6 +95,12 @@ mod tests {
         assert_eq!(offset_of!(t1000_sound_api, listen), 8);
         assert_eq!(offset_of!(t1000_sound_api, unlisten), 16);
 
+        assert_eq!(size_of::<t1000_page_log_api>(), 24);
+        assert_eq!(offset_of!(t1000_page_log_api, struct_size), 0);
+        assert_eq!(offset_of!(t1000_page_log_api, reserved), 4);
+        assert_eq!(offset_of!(t1000_page_log_api, follow), 8);
+        assert_eq!(offset_of!(t1000_page_log_api, unfollow), 16);
+
         assert_eq!(size_of::<t1000_entry>(), 56);
         assert_eq!(offset_of!(t1000_entry, struct_size), 0);
         assert_eq!(offset_of!(t1000_entry, interface_min), 4);

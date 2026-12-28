@@ -106,6 +106,7 @@ void NetworkLog::Hear(const ToolsEvent& event) {
   if (method == "Network.responseReceived" ||
       method == "Network.webSocketHandshakeResponseReceived") {
     HearResponse(*entry, ObjectOf(parameters, "response"));
+    TellObserver(*entry);
   } else if (method == "Network.webSocketWillSendHandshakeRequest") {
     TakeStart(*entry, event);
     entry->sent =
@@ -117,7 +118,11 @@ void NetworkLog::Hear(const ToolsEvent& event) {
              method == "Network.loadingFailed" ||
              method == "Network.webSocketClosed" ||
              method == "Network.webSocketFrameError") {
+    const bool was_pending = entry->request.is_pending;
     Complete(*entry, event);
+    if (was_pending) {
+      TellObserver(*entry);
+    }
   }
 }
 
@@ -234,6 +239,12 @@ NetworkRequest NetworkLog::Show(const Entry& entry, bool has_private) const {
   return request;
 }
 
+void NetworkLog::TellObserver(const Entry& entry) const {
+  if (observer_ && !IsPrivate(entry)) {
+    observer_(Show(entry, false), entry.began_ms);
+  }
+}
+
 void NetworkLog::Begin(const ToolsEvent& event) {
   const Json& parameters = event.parameters;
   const std::string id = TextOf(parameters, "requestId");
@@ -243,6 +254,7 @@ void NetworkLog::Begin(const ToolsEvent& event) {
     HearResponse(*before, ObjectOf(parameters, "redirectResponse"));
     Complete(*before, event);
     before->request.is_redirect = true;
+    TellObserver(*before);
     chains_[id].hops.back().has_no_extra =
         parameters.contains("redirectHasExtraInfo") &&
         !FlagOf(parameters, "redirectHasExtraInfo");
@@ -272,8 +284,10 @@ void NetworkLog::Begin(const ToolsEvent& event) {
   }
   Chain& chain = chains_[id];
   chain.hops.push_back({entry.order});
-  entries_[entry.order] = std::move(entry);
+  Entry& kept = entries_[entry.order];
+  kept = std::move(entry);
   Spread(chain);
+  TellObserver(kept);
   if (entries_.size() > kMostRequests) {
     DropOldest();
   }
