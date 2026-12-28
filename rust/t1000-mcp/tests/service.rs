@@ -9,7 +9,7 @@ use rmcp::service::ClientLifecycleMode;
 use serde_json::{Value, json};
 use support::{
     Home, Pages, SECRET, Video, current, guests, has_recorder, read_files, read_video, reference,
-    wait_for_video,
+    wait_for_video, within,
 };
 
 const TOOLS: [&str; 42] = [
@@ -58,11 +58,12 @@ const TOOLS: [&str; 42] = [
 ];
 
 /// Those of the recorder.
-const RECORDER_TOOLS: [&str; 8] = [
+const RECORDER_TOOLS: [&str; 9] = [
     "recording_compare",
     "recording_delete",
     "recording_list",
     "recording_picture",
+    "recording_search",
     "recording_start",
     "recording_step",
     "recording_steps",
@@ -1001,6 +1002,118 @@ async fn an_agent_records_itself() {
     let seconds = stopped["seconds"].as_f64().unwrap();
     let end = video.last().unwrap().time as f64 / 1000.0;
     assert!(end <= seconds && end > seconds - 5.0, "{end} of {seconds}");
+    t1000.stop().await;
+}
+
+/// An agent looks back at a run and finds the error next to the click that caused it.
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn a_recording_tells_what_went_wrong() {
+    if !has_recorder() {
+        return;
+    }
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (session, tab) = agent.open_tab().await;
+    let in_session = json!({"session": session});
+    let started = agent.result("recording_start", in_session.clone()).await;
+    let goto = json!({"tab": tab, "url": pages.url("/order"), "read": true});
+    let page = agent.page("tab_goto", goto).await;
+    let press = |page: &str, name: &str| {
+        let button = reference(page, &format!("button \"{name}\""));
+        json!({"tab": tab, "ref": button, "action": "press"})
+    };
+    let yes = json!({"tab": tab, "accept": true});
+    let pressed = agent.result("page_act", press(&page, "Order")).await;
+    assert_eq!(pressed["dialog"]["text"], "Go on?", "{pressed}");
+    agent.result("dialog_answer", yes.clone()).await;
+
+    // The same for a person, who has something to hide.
+    agent.result("blindfold_on", in_session.clone()).await;
+    let pay = press(&page, "Pay");
+    agent.as_person("page.act", pay).await;
+    // What a person does returns before the page has dealt with it.
+    within(async {
+        let mut list = Value::Null;
+        while !list.to_string().contains(SECRET) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            list = agent.as_person("session.list", json!({})).await;
+        }
+    })
+    .await;
+    agent.as_person("dialog.answer", yes).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    agent.result("blindfold_off", in_session.clone()).await;
+
+    // Where a link and the way back lead.
+    let links = json!({"tab": tab, "url": pages.url("/links"), "read": true});
+    let page = agent.page("tab_goto", links).await;
+    let link = json!({"tab": tab, "ref": reference(&page, "link \"Go in\""),
+                      "action": "press", "read": true});
+    let page = agent.page("page_act", link).await;
+    assert!(page.contains("Welcome"), "{page}");
+    agent.result("tab_back", json!({"tab": tab})).await;
+    let stopped = agent.result("recording_stop", in_session).await;
+    assert_eq!(stopped.get("problems"), None, "{stopped}");
+    let folder = home
+        .recordings()
+        .join(started["recording"].as_str().unwrap());
+    keep(&folder);
+
+    let recording = &started["recording"];
+    let steps = agent
+        .result("recording_steps", json!({"recording": recording}))
+        .await;
+    let step = |number: u64| {
+        let mut steps = steps["steps"].as_array().unwrap().iter();
+        steps.find(|step| step["step"] == number).unwrap()
+    };
+    let notes = step(2)["notes"].as_str().unwrap();
+    assert_eq!(step(2)["command"], "page.act", "{steps}");
+    assert!(notes.contains("error"), "{steps}");
+    assert!(notes.ends_with("1 failed request, 1 dialog"), "{steps}");
+    let mut last = steps["steps"].as_array().unwrap().iter().rev();
+    let mut last_page = |command: &str| {
+        let step = last.find(|step| step["command"] == command).unwrap();
+        step["page"]["url"].clone()
+    };
+    assert_eq!(last_page("tab.back"), pages.url("/links"), "{steps}");
+    assert_eq!(last_page("page.act"), pages.url("/welcome?you"), "{steps}");
+
+    let looked = json!({"recording": recording, "step": 2});
+    let looked = agent.result("recording_step", looked).await;
+    let console = looked["console"].as_array().unwrap();
+    let error = console.iter().find(|said| {
+        let text = said["text"].as_str().unwrap();
+        text.contains("no price") && said["level"] == "error"
+    });
+    let place = error.unwrap()["place"].as_str().unwrap();
+    assert!(place.contains("/order:"), "{looked}");
+    let requests = looked["requests"].as_array().unwrap();
+    let mut stock = requests.iter().filter(|request| request["status"] == 500);
+    assert_eq!(
+        stock.next().unwrap()["url"],
+        pages.url("/stock?"),
+        "{looked}"
+    );
+    assert_eq!(looked["dialogs"][0]["text"], "Go on?", "{looked}");
+    assert_eq!(looked["dialogs"][0]["answer"], "ok", "{looked}");
+
+    let search = json!({"recording": recording, "text": "NO PRICE"});
+    let found = agent.result("recording_search", search).await;
+    assert_eq!(found["found"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["found"][0]["step"], 2, "{found}");
+
+    let files = read_files(&folder);
+    for text in [SECRET, "eferer", "ookie", "uthorization"] {
+        let has = |content: &[u8]| {
+            let mut parts = content.windows(text.len());
+            parts.any(|part| part == text.as_bytes())
+        };
+        assert!(!files.iter().any(|(_, content)| has(content)), "{text}");
+    }
     t1000.stop().await;
 }
 

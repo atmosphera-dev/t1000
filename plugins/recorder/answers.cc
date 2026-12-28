@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <utility>
 #include <vector>
+
+#include "log_keeper.h"
 
 namespace t1000::recorder {
 namespace {
@@ -73,6 +76,167 @@ std::vector<Json> ShortenGroup(std::vector<Json> group) {
   return group;
 }
 
+std::string TextOf(const Json& object, const char* key) {
+  const auto member = object.find(key);
+  return member != object.end() && member->is_string()
+             ? member->get<std::string>()
+             : "";
+}
+
+bool IsError(const Json& message) {
+  return TextOf(message, "level") == "error";
+}
+bool IsBad(const Json& message) {
+  return IsError(message) || TextOf(message, "level") == "warning";
+}
+
+// Without what is of use only to this program.
+Json DescribeEntry(Json entry, int64_t start_us) {
+  entry.erase("request");
+  MoveTime(entry, "time_us", "at", start_us);
+  return entry;
+}
+
+// Puts at most kMaxEntries into |json|, those for which |is_important| before
+// others, but in their order. |more| are missing already.
+void AddEntries(Json& json,
+                const char* name,
+                std::vector<Json> entries,
+                uint64_t more,
+                bool (*is_important)(const Json&),
+                int64_t start_us) {
+  size_t other_room = kMaxEntries;
+  for (const Json& entry : entries) {
+    other_room -= other_room > 0 && is_important(entry) ? 1 : 0;
+  }
+  size_t important_room = kMaxEntries;
+  for (Json& entry : entries) {
+    size_t& room = is_important(entry) ? important_room : other_room;
+    if (room > 0) {
+      --room;
+      json[name].push_back(DescribeEntry(std::move(entry), start_us));
+    } else {
+      ++more;
+    }
+  }
+  if (more > 0) {
+    json[std::string(name) + "_left_out"] = more;
+  }
+}
+
+bool IsAlwaysImportant(const Json&) {
+  return true;
+}
+
+// The entries of |log| that |filter| is about, as {"what", ...}.
+std::vector<Json> FindEntries(const StepLog& log, const LogFilter& filter) {
+  const std::string text = ToLower(filter.text);
+  std::vector<Json> found;
+  const auto look = [&](const char* what, const std::vector<Json>& entries,
+                        bool (*has_failed)(const Json&)) {
+    if (!filter.what.empty() && filter.what != what) {
+      return;
+    }
+    for (const Json& entry : entries) {
+      if ((!filter.failed_only || has_failed(entry)) &&
+          (text.empty() || ContainsText(entry, text))) {
+        found.push_back(entry);
+        found.back()["what"] = what;
+      }
+    }
+  };
+  look("console", log.console, IsError);
+  look("request", log.requests, HasFailed);
+  look("dialog", log.dialogs, [](const Json&) { return false; });
+  std::stable_sort(found.begin(), found.end(),
+                   [](const Json& a, const Json& b) {
+                     return a.at("time_us") < b.at("time_us");
+                   });
+  return found;
+}
+
+// By which one knows the same thing again in another step or recording.
+std::string Identity(const char* what, const Json& entry) {
+  std::string identity = what;
+  for (const char* const key :
+       {"level", "text", "place", "method", "url", "status", "error", "kind"}) {
+    const auto member = entry.find(key);
+    identity += "\n" + (member == entry.end() ? "" : ToText(*member));
+  }
+  return identity;
+}
+
+// What one would look for, by its identity. Of equal ones the first.
+struct Findings {
+  std::vector<std::pair<std::string, Json>> console;
+  std::vector<std::pair<std::string, Json>> requests;
+  std::vector<std::pair<std::string, Json>> dialogs;
+};
+
+Findings FindAll(const Compared& compared) {
+  Findings all;
+  std::set<std::string> known;
+  const std::vector<uint64_t> steps =
+      compared.step ? std::vector<uint64_t>{*compared.step}
+                    : compared.history->StepsWithLog();
+  for (const uint64_t step : steps) {
+    const StepLog log = compared.history->ReadLog(step);
+    const auto add = [&](const char* what, const std::vector<Json>& entries,
+                         bool (*matters)(const Json&), auto& to) {
+      for (const Json& entry : entries) {
+        std::string identity = Identity(what, entry);
+        if (matters(entry) && known.insert(identity).second) {
+          to.emplace_back(std::move(identity), entry);
+          to.back().second["step"] = step;
+        }
+      }
+    };
+    add("console", log.console, IsBad, all.console);
+    add("request", log.requests, HasFailed, all.requests);
+    add("dialog", log.dialogs, IsAlwaysImportant, all.dialogs);
+  }
+  return all;
+}
+
+Json WhatIsNew(const Compared& first, const Compared& second) {
+  const Findings before = FindAll(first);
+  Findings after = FindAll(second);
+  Json fresh = Json::object();
+  const auto add = [&](const char* name, const auto& old, auto& now) {
+    std::set<std::string> known;
+    for (const auto& [identity, entry] : old) {
+      known.insert(identity);
+    }
+    std::vector<Json> entries;
+    for (auto& [identity, entry] : now) {
+      if (!known.contains(identity)) {
+        entries.push_back(std::move(entry));
+      }
+    }
+    AddEntries(fresh, name, std::move(entries), 0, IsAlwaysImportant,
+               second.history->index().start_us);
+  };
+  add("console", before.console, after.console);
+  add("requests", before.requests, after.requests);
+  add("dialogs", before.dialogs, after.dialogs);
+  return fresh;
+}
+
+// Why nobody knows what came of a step, or "".
+std::string WhyNoResult(const Json& step) {
+  const auto is = [&step](const char* key) {
+    return step.value(key, Json()) == true;
+  };
+  const char* const why = is("unfinished")
+                              ? "it was still running when the recording ended"
+                          : is("withheld")    ? "a blindfold hides it"
+                          : is("result_lost") ? "it could not be written"
+                                              : nullptr;
+  return why ? "Step " + ToText(step.at("number")) + " has no result: " + why +
+                   "."
+             : "";
+}
+
 }  // namespace
 
 Refusal NoRecording(const std::string& id) {
@@ -111,10 +275,14 @@ Json DescribeList(const std::vector<Store::Entry>& entries) {
   Json list = Json::array();
   for (const Store::Entry& entry : entries) {
     const RecordingIndex& index = entry.index;
-    Json json = {
-        {"recording", entry.id},        {"state", NameOf(entry.state)},
-        {"session", index.session},     {"started", index.started},
-        {"has_steps", index.has_steps}, {"has_video", index.has_video}};
+    Json json = {{"recording", entry.id},
+                 {"state", NameOf(entry.state)},
+                 {"session", index.session},
+                 {"started", index.started},
+                 {"has_steps", index.has_steps},
+                 {"has_video", index.has_video},
+                 {"has_console", index.has_console},
+                 {"has_network", index.has_network}};
     if (!index.name.empty()) {
       json["name"] = index.name;
     }
@@ -142,11 +310,79 @@ Json DescribeSteps(const HistoryReader& history, HistoryReader::Filter filter) {
     }
     ++next;
     for (Json& line : ShortenGroup(std::move(group))) {
+      const uint64_t step = line.value("number", uint64_t{0});
       steps.push_back(DescribeLine(std::move(line), start_us));
+      if (step != 0) {
+        if (const std::string notes = DescribeLog(history.ReadLog(step));
+            !notes.empty()) {
+          steps.back()["notes"] = notes;
+        }
+      }
+    }
+  }
+  if (filter.first <= 1) {
+    if (const std::string notes = DescribeLog(history.ReadLog(0));
+        !notes.empty()) {
+      answer["before"] = notes;
     }
   }
   answer["steps"] = std::move(steps);
   answer["summary"] = history.Summarize()["counts"];
+  return answer;
+}
+
+Json DescribeStep(Json step, const StepLog& log, int64_t start_us) {
+  Json described = DescribeLine(std::move(step), start_us);
+  AddEntries(described, "console", log.console, log.left_out_messages, IsBad,
+             start_us);
+  AddEntries(described, "requests", log.requests, log.left_out_requests,
+             HasFailed, start_us);
+  AddEntries(described, "dialogs", log.dialogs, 0, IsAlwaysImportant, start_us);
+  return described;
+}
+
+Json SearchLog(const HistoryReader& history, const LogFilter& filter) {
+  Json answer = {{"found", Json::array()}};
+  Json& all = answer["found"];
+  for (const uint64_t step : history.StepsWithLog()) {
+    if (step < filter.first) {
+      continue;
+    }
+    std::vector<Json> found = FindEntries(history.ReadLog(step), filter);
+    if (!all.empty() && all.size() + found.size() > kMaxEntries) {
+      answer["more_from"] = step;
+      break;
+    }
+    if (found.size() > kMaxEntries) {
+      answer["left_out"] = found.size() - kMaxEntries;
+      found.resize(kMaxEntries);
+    }
+    for (Json& entry : found) {
+      entry["step"] = step;
+      all.push_back(DescribeEntry(std::move(entry), history.index().start_us));
+    }
+  }
+  return answer;
+}
+
+Json Compare(const Compared& first, const Compared& second) {
+  Json answer = Json::object();
+  if (first.step && second.step) {
+    const Json a = first.history->ReadStep(*first.step).value_or(Json());
+    const Json b = second.history->ReadStep(*second.step).value_or(Json());
+    answer = CompareSteps(a, b);
+    std::string text;
+    for (const std::string& why : {WhyNoResult(a), WhyNoResult(b)}) {
+      text += why.empty() ? "" : why + "\n";
+    }
+    if (text.empty()) {
+      for (const Json& line : answer["text"]) {
+        text += line.get<std::string>() + "\n";
+      }
+    }
+    answer["text"] = text.empty() ? "The results are the same." : text;
+  }
+  answer["new"] = WhatIsNew(first, second);
   return answer;
 }
 

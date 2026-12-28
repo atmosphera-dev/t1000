@@ -224,6 +224,8 @@ class RecorderPlugin final : public plugin::Plugin {
   Answer LookAt(const HistoryReader& history,
                 std::string_view command,
                 const Json& parameters) const;
+  Answer CompareWith(const HistoryReader& history,
+                     const Json& parameters) const;
 
   const Host host_;
   const std::optional<Pictures> pictures_;
@@ -277,8 +279,9 @@ void RecorderPlugin::RegisterCommands() {
       Schema(Json::object(), Json::array()), T1000_PAGE_NONE);
   add("recording.steps",
       "Lists the steps of a recording, also of one that is still running: what "
-      "was called, with what, and what happened in between. recording.step "
-      "tells more about one.",
+      "was called, with what, and what happened in between. The \"notes\" of a "
+      "step say if pages had errors, failed requests or dialogs during it or "
+      "after it. recording.step tells more about one.",
       Schema({{"recording", RecordingProperty()},
               {"first", StepProperty("Start with this step. Without it: 1.")},
               {"last", StepProperty("Stop after this step.")},
@@ -288,7 +291,9 @@ void RecorderPlugin::RegisterCommands() {
               {"errors", Property("boolean", "Only steps that failed.")}},
              {"recording"}),
       T1000_PAGE_SEE);
-  add("recording.step", "Returns one step with its whole result.",
+  add("recording.step",
+      "Returns one step with its whole result, and what pages said in their "
+      "console, loaded and asked in dialogs until the next step.",
       Schema({{"recording", RecordingProperty()},
               {"step", StepProperty("The number of the step.")}},
              {"recording", "step"}),
@@ -304,14 +309,36 @@ void RecorderPlugin::RegisterCommands() {
               {"when", when}},
              {"recording", "step"}),
       T1000_PAGE_SEE);
-  add("recording.compare",
-      "Compares two steps: which lines of the result went (-) and came (+), "
-      "and "
-      "whether the picture changed.",
+  Json what = Property("string", "Only these. Without it: all.");
+  what["enum"] = {"console", "request", "dialog"};
+  Json from = Property("integer",
+                       "Begin with this step: \"more_from\" of an earlier "
+                       "answer. 0, or without it: from the start.");
+  from["minimum"] = 0;
+  add("recording.search",
+      "Finds what pages said in their console, loaded and asked in dialogs, "
+      "with the step to which it belongs. Step 0 is the time before the first "
+      "one. For steps themselves use recording.steps with \"text\".",
       Schema({{"recording", RecordingProperty()},
+              {"what", what},
+              {"text", Property("string", "Only what has this in it.")},
+              {"failed",
+               Property("boolean", "Only errors, and requests that failed.")},
+              {"first", from}},
+             {"recording"}),
+      T1000_PAGE_SEE);
+  add("recording.compare",
+      "Compares two steps, of one recording or of two: which lines of the "
+      "result went (-) and came (+), whether the picture changed, and which "
+      "errors, failed requests and dialogs are new. Without steps, two whole "
+      "recordings: what is new in the second.",
+      Schema({{"recording", RecordingProperty()},
+              {"with", Property("string",
+                                "Another recording, which \"second\" is of. "
+                                "Without it: the same one.")},
               {"first", StepProperty("The number of the earlier step.")},
               {"second", StepProperty("The number of the later step.")}},
-             {"recording", "first", "second"}),
+             {"recording"}),
       T1000_PAGE_SEE);
   add("recording.delete", "Deletes a recording with all of its files.",
       Schema({{"recording", RecordingProperty()}}, {"recording"}),
@@ -774,21 +801,14 @@ RecorderPlugin::Answer RecorderPlugin::LookAt(const HistoryReader& history,
     filter.errors_only = FlagOf(parameters, "errors", false);
     return DescribeSteps(history, filter);
   }
+  if (command == "recording.search") {
+    return SearchLog(history,
+                     {TextOf(parameters, "what"), TextOf(parameters, "text"),
+                      FlagOf(parameters, "failed", false),
+                      parameters.value("first", uint64_t{0})});
+  }
   if (command == "recording.compare") {
-    const uint64_t first = parameters.at("first");
-    const uint64_t second = parameters.at("second");
-    const auto a = history.ReadStep(first);
-    const auto b = history.ReadStep(second);
-    if (!a || !b) {
-      return NoStep(a ? second : first);
-    }
-    Json compared = CompareSteps(*a, *b);
-    std::string text;
-    for (const Json& line : compared["text"]) {
-      text += line.get<std::string>() + "\n";
-    }
-    compared["text"] = text.empty() ? "The results are the same." : text;
-    return compared;
+    return CompareWith(history, parameters);
   }
   const uint64_t number = parameters.at("step");
   auto step = history.ReadStep(number);
@@ -796,7 +816,8 @@ RecorderPlugin::Answer RecorderPlugin::LookAt(const HistoryReader& history,
     return NoStep(number);
   }
   if (command == "recording.step") {
-    return DescribeLine(std::move(*step), history.index().start_us);
+    return DescribeStep(std::move(*step), history.ReadLog(number),
+                        history.index().start_us);
   }
   const bool before = TextOf(parameters, "when") == "before";
   const auto png =
@@ -808,6 +829,41 @@ RecorderPlugin::Answer RecorderPlugin::LookAt(const HistoryReader& history,
                    "it has, and only steps that do something have any."};
   }
   return Json{{"image", {{"mime", "image/png"}, {"data", ToBase64(*png)}}}};
+}
+
+RecorderPlugin::Answer RecorderPlugin::CompareWith(
+    const HistoryReader& history,
+    const Json& parameters) const {
+  Compared first{&history, {}};
+  Compared second{&history, {}};
+  std::optional<HistoryReader> other;
+  if (const std::string with = TextOf(parameters, "with");
+      parameters.contains("with")) {
+    other = store_.Read(with);
+    if (!other) {
+      return NoRecording(with);
+    }
+    if (other->problem()) {
+      return Refusal{"unreadable-recording", *other->problem()};
+    }
+    second.history = &*other;
+  }
+  if (parameters.contains("first") != parameters.contains("second") ||
+      (!other && !parameters.contains("first"))) {
+    return Refusal{"bad-parameters",
+                   "Give the steps \"first\" and \"second\", or another "
+                   "recording as \"with\", or all three."};
+  }
+  if (parameters.contains("first")) {
+    first.step = parameters["first"];
+    second.step = parameters["second"];
+    for (const Compared* const each : {&first, &second}) {
+      if (!each->history->ReadStep(*each->step)) {
+        return NoStep(*each->step);
+      }
+    }
+  }
+  return Compare(first, second);
 }
 
 }  // namespace

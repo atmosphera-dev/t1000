@@ -534,6 +534,20 @@ TEST_F(RecorderPluginTest, RecordsWhatPagesSayAndLoad) {
   Call("recording.stop", {{"session", session_}});
   EXPECT_FALSE(IsAnywhere(kSecret));
   EXPECT_FALSE(IsAnywhere("Basic abc"));
+  const Json steps = Call("recording.steps", {{"recording", recording}});
+  // Behind the event that the page has loaded.
+  EXPECT_EQ(steps["steps"][1]["notes"], "1 error, 1 failed request") << steps;
+  const Json step =
+      Call("recording.step", {{"recording", recording}, {"step", 1}});
+  EXPECT_EQ(step["console"][0]["text"], "Out of tea");
+  EXPECT_EQ(step["requests"][0]["url"], "http://a/buy");
+  const Json found = Call("recording.search", {{"recording", recording},
+                                               {"what", "console"},
+                                               {"text", "last"},
+                                               {"failed", true},
+                                               {"first", 2}})["found"];
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0]["step"], 3);
   // The second has failed, and the third is the blindfold.
   EXPECT_EQ(Log(recording), "1: 1 error, 1 failed request\n3: 1 error\n");
 
@@ -550,6 +564,21 @@ TEST_F(RecorderPluginTest, RecordsWhatPagesSayAndLoad) {
   Request("3", "http://a/x");
   StopRecording();
   EXPECT_EQ(Log(only_console), "0: 1 error\n");
+
+  const auto compare = [&](Json parameters) {
+    parameters["recording"] = without;
+    return Call("recording.compare", parameters);
+  };
+  EXPECT_EQ(compare({{"with", recording}})["new"]["console"].size(), 2u);
+  for (const Json& bad : {Json::object(), Json{{"first", 1}},
+                          Json{{"with", recording}, {"second", 1}}}) {
+    EXPECT_EQ(compare(bad)["error"]["code"], "bad-parameters") << bad;
+  }
+  EXPECT_EQ(compare({{"with", "none"}})["error"]["code"], "unknown-recording");
+  EXPECT_EQ(
+      compare(
+          {{"with", recording}, {"first", 1}, {"second", 9}})["error"]["code"],
+      "unknown-step");
 }
 
 TEST_F(RecorderPluginTest, RecordsTheSoundOfTheActiveTab) {

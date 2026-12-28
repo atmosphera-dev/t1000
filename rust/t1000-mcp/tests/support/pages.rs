@@ -65,6 +65,16 @@ return left.textContent = (await answer.json()).count;
 });
 stock.then(() => {});</script>";
 
+/// Its button does all at once that can go wrong: a script fails, "/stock" is gone, and
+/// a question stops the page. The other one does the same with what is secret.
+const ORDER: &str = "<!doctype html><title>Order</title>
+<button id=order>Order</button><button id=pay>Pay</button><p id=state>
+<script>function go(button,secret){
+button.addEventListener('click',()=>{throw new Error('no price'+secret)});
+button.addEventListener('click',()=>{fetch('/stock?'+secret);
+state.textContent=confirm('Go on?'+secret)?'Ordered':'Kept'})}
+go(order,'');go(pay,'hunter2')</script>";
+
 /// The headers and the body of the answer.
 pub fn answer(path: &str) -> (&'static str, String) {
     let html = "Content-Type: text/html; charset=utf-8\r\n";
@@ -75,6 +85,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
         "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
         "/links" => "<!doctype html><title>Links</title><a href=/welcome?you>Go in</a>".to_owned(),
         "/beeper" => BEEPER.to_owned(),
+        "/order" => ORDER.to_owned(),
         "/shop" => SHOP.to_owned(),
         "/files" => FILES.to_owned(),
         "/opener" => OPENER.to_owned(),

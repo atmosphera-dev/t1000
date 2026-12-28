@@ -240,13 +240,14 @@ from the start of the recording.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `recording.start` | `session`, `name`?, `video`?, `sound`?, `steps`? | `recording`, `folder` |
+| `recording.start` | `session`, `name`?, `video`?, `sound`?, `steps`?, `console`?, `network`? | `recording`, `folder` |
 | `recording.stop` | `session` | `recording`, `folder`, `seconds`, `video` (names of files), `steps` (how many), `problems`; once all is written |
-| `recording.list` | | `recordings`: a list of `recording`, `name`, `state` (`recording`, `finished` or `interrupted`), `session`, `started`, `seconds`, `has_steps`, `has_video` |
-| `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from`. A line of the `kind` `left-out` says how many `events` before a step were too many |
-| `recording.step` | `recording`, `step` | The step with its whole result |
+| `recording.list` | | `recordings`: a list of `recording`, `name`, `state` (`recording`, `finished` or `interrupted`), `session`, `started`, `seconds`, `has_steps`, `has_video`, `has_console`, `has_network` |
+| `recording.steps` | `recording`, `first`?, `last`?, `text`?, `errors`? | `steps`, `summary`, and if there is more, `more_from`. A line of the `kind` `left-out` says how many `events` before a step were too many. A step has `notes` if there were errors, warnings, failed requests or dialogs in its pages, and `before` tells of those before the first step |
+| `recording.step` | `recording`, `step` | The step with its whole result, and `console` (`level`, `text`, `place`, `count`, `tab`, `at`), `requests` (as in `network.list`, with `tab` and `at`) and `dialogs` (`kind`, `text`, `origin`, `answer`, `entered`, `by`, or `unanswered`), and how many are missing: `console_left_out` and so on |
+| `recording.search` | `recording`, `what`? (`console`, `request` or `dialog`), `text`?, `failed`?, `first`? | `found`: a list of these with `step` (0: before the first) and `what`; if there is more, `more_from`, for `first`, and `left_out` for what is missing of one step |
 | `recording.picture` | `recording`, `step`, `when`? (`before` or `after`) | `image` (`mime`, and `data` in base64) |
-| `recording.compare` | `recording`, `first`, `second` | `text`: lines that went (`-`) and came (`+`), `picture_changed` |
+| `recording.compare` | `recording`, `with`? (another one), `first`?, `second`? (steps; both, or with `with` none) | For steps, `text`: lines that went (`-`) and came (`+`), and `picture_changed`. `new`: `console`, `requests` and `dialogs` that only the second has: errors, warnings and failed requests |
 | `recording.delete` | `recording` | |
 
 `session` and `tab` are handles: texts without further meaning. They are the same for

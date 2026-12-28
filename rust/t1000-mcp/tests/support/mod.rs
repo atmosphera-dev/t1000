@@ -116,7 +116,8 @@ async fn answer(mut stream: TcpStream, held: Arc<Notify>, repaired: Arc<AtomicBo
     let request = String::from_utf8_lossy(&request);
     let path = request.split(' ').nth(1).unwrap_or("/");
     let (headers, body) = pages::answer(path);
-    let (status, body) = match path {
+    let page = path.split('?').next().unwrap();
+    let (status, body) = match page {
         "/stock" if repaired.load(Ordering::Relaxed) => ("200 OK", r#"{"count": 3}"#.into()),
         "/stock" => ("500 Internal Server Error", "The shelf is gone".into()),
         _ => ("200 OK", body),
