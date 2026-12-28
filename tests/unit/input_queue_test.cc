@@ -20,6 +20,7 @@
 namespace t1000 {
 namespace {
 
+using std::chrono::milliseconds;
 using std::chrono::seconds;
 using Texts = std::vector<std::string>;
 
@@ -29,13 +30,15 @@ constexpr EngineViewId kOther = 2;
 struct FakeTab {
   uint64_t document = 1;
   uint64_t geometry = 1;
+  ViewSize size{100, 100, 1};
 };
 
 // What the queue sees and does. Outlives the queue's own host.
 struct World {
   std::map<EngineViewId, FakeTab> tabs = {{kView, {}}, {kOther, {}}};
   std::vector<std::pair<EngineViewId, uint64_t>> asked;
-  Texts sent;  // "view caller@document/geometry: input"
+  Texts sent;              // "view caller@document/geometry: input"
+  std::vector<int> steps;  // See PointerInput.
   uint64_t last = 0;
   bool takes = true;
 };
@@ -50,6 +53,9 @@ class FakeHost final : public InputQueue::Host {
   uint64_t GeometryOf(EngineViewId view) override {
     return world_->tabs.at(view).geometry;
   }
+  ViewSize SizeOf(EngineViewId view) override {
+    return world_->tabs.at(view).size;
+  }
   void AskForPicture(EngineViewId view, uint64_t document) override {
     world_->asked.push_back({view, document});
   }
@@ -58,6 +64,9 @@ class FakeHost final : public InputQueue::Host {
                 uint64_t document,
                 uint64_t geometry,
                 const Input& input) override {
+    if (const auto* const pointer = std::get_if<PointerInput>(&input)) {
+      world_->steps.push_back(pointer->step);
+    }
     world_->sent.push_back(std::to_string(view) + " " + caller + "@" +
                            std::to_string(document) + "/" +
                            std::to_string(geometry) + ": " + Describe(input));
@@ -92,7 +101,9 @@ class InputQueueTest : public testing::Test {
   }
 
   Answer Click(const std::string& caller = "a") {
-    return Add(MakeSteps(MakeClick({3, 4}, MouseButton::kLeft, 1)), caller);
+    Motions click = MakeClick(MouseButton::kLeft, 1);
+    click.insert(click.begin(), GoTo{{3, 4}});
+    return Add(input_->StepsFor(kView, click), caller);
   }
 
   void Draw(EngineViewId view = kView) {
@@ -119,6 +130,7 @@ class InputQueueTest : public testing::Test {
         Draw(view);
         Reply("accepted", view);
       }
+      Pass(milliseconds(90));  // The longest rest.
     } while (asked != world_->asked.size() || sent != world_->sent.size());
   }
 
@@ -154,7 +166,8 @@ class InputQueueTest : public testing::Test {
   std::shared_ptr<InputQueue> input_ =
       std::make_shared<InputQueue>(queue_,
                                    std::make_unique<FakeHost>(world_),
-                                   seconds(5));
+                                   seconds(5),
+                                   PointerOptions());
 };
 
 TEST_F(InputQueueTest, SendsNothingBeforeThePageHasDrawnSomething) {
@@ -169,6 +182,8 @@ TEST_F(InputQueueTest, SendsNothingBeforeThePageHasDrawnSomething) {
   EXPECT_EQ(Sent(), Texts{"down 3,4 left x1 l"});
   Reply();
   EXPECT_FALSE(*answer);
+  EXPECT_EQ(Sent(), Texts{}) << "the button stays down for a moment";
+  Pass(milliseconds(90));
   EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
   Reply();
   ExpectOk(answer);
@@ -227,6 +242,7 @@ TEST_F(InputQueueTest, SendsAgainWhatTheViewDroppedBecauseItChanged) {
   Reply();  // The focus.
   Reply();  // The move.
   Reply();  // The button is down, and a list opens.
+  Pass(milliseconds(90));
   Sent();
   world_->tabs[kView].geometry = 2;
   input_->Changed(kView);
@@ -314,6 +330,7 @@ TEST_F(InputQueueTest, ALastClickMayLeaveThePage) {
   Reply();
   Reply();
   Reply();
+  Pass(milliseconds(90));
   world_->tabs[kView].document = 2;
   Reply();
   ExpectOk(answer);
@@ -336,6 +353,121 @@ TEST_F(InputQueueTest, ReleasesWhatAFailedOperationHolds) {
   EXPECT_EQ(Sent(), Texts{"key down 66"}) << "only now the next one";
   AcceptAll();
   ExpectOk(next);
+}
+
+TEST_F(InputQueueTest, ThePointerGoesOnFromWhereAnybodyHasLeftIt) {
+  Click("a");
+  PointerInput move;
+  move.x = 50;
+  move.y = 50;
+  Add(MakeSteps({move}), "person", kOther);
+  AcceptAll();
+  Sent();
+  const auto go = [this](ViewPoint to, EngineViewId view) {
+    Add(input_->StepsFor(view, {GoTo{to}}), "b", view);
+    AcceptAll();
+    return Sent();
+  };
+  EXPECT_EQ(go({50, 70}, kView), (Texts{"move 50,60", "move 50,70"}));
+  world_->tabs[kOther].size = {40, 40, 1};
+  EXPECT_EQ(go({19, 39}, kOther), (Texts{"move 29,39", "move 19,39"}));
+}
+
+// Two that are alike become one for the page.
+TEST_F(InputQueueTest, NoStepIsLikeTheOneBefore) {
+  for (const ViewPoint& to : {ViewPoint{50, 30}, {50, 60}, {50, 60}}) {
+    Add(input_->StepsFor(kView, {GoTo{to}}));
+  }
+  AcceptAll();
+  ASSERT_EQ(world_->steps.size(), 7u);
+  for (size_t i = 0; i < world_->steps.size(); ++i) {
+    EXPECT_EQ(world_->steps[i], i % 2 == 0 ? 1 : 2);
+  }
+}
+
+TEST_F(InputQueueTest, LeavesOutNoStepThatDidNotGetThrough) {
+  const Answer answer = Add(input_->StepsFor(kView, {GoTo{{50, 30}}}));
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent(), (Texts{"focus", "move 50,10"}));
+  Reply("retired");
+  EXPECT_EQ(Sent(), Texts{}) << "the same again would not help yet";
+  world_->tabs[kView].geometry = 2;
+  input_->Changed(kView);
+  EXPECT_EQ(Sent(), Texts{"move 50,10"});
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"move 50,20"});
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"move 50,30"});
+  Reply("retired");
+  world_->tabs[kView].geometry = 3;
+  input_->Changed(kView);
+  EXPECT_EQ(Sent(), Texts{"move 50,30"}) << "it has to get there";
+  Reply();
+  ExpectOk(answer);
+  // Those that got through are still not alike.
+  EXPECT_EQ(world_->steps, (std::vector<int>{1, 1, 2, 1, 1}));
+}
+
+TEST_F(InputQueueTest, TellsHowLongTheHandRested) {
+  const Answer answer = Click();
+  AcceptAll();
+  ExpectOk(answer);
+  ASSERT_EQ((*answer)->rests.size(), 1u);
+  EXPECT_GE((*answer)->rests[0], milliseconds(40));
+  EXPECT_LE((*answer)->rests[0], milliseconds(90));
+}
+
+TEST_F(InputQueueTest, AHandTakesItsTime) {
+  input_ = std::make_shared<InputQueue>(
+      queue_, std::make_unique<FakeHost>(world_), seconds(5),
+      PointerOptions{PointerStyle::kNatural, 1});
+  const Answer answer = Click();
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"focus"}) << "it has not moved yet";
+  int since = 0;
+  for (int i = 0; i < 2000 && !*answer; ++i) {
+    Pass(milliseconds(1));
+    ++since;
+    if (const Texts sent = Sent(); !sent.empty()) {
+      EXPECT_EQ(sent.size(), 1u);
+      EXPECT_GE(since, 16) << sent[0];
+      since = 0;
+      Reply();
+    }
+  }
+  ExpectOk(answer);
+  EXPECT_EQ((*answer)->rests.size(), 1u) << "without the one before the click";
+}
+
+// Nothing that happens to the page cuts it short.
+TEST_F(InputQueueTest, RestsForItsWholeTime) {
+  Click();
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  Sent();
+  Pass(milliseconds(39));
+  input_->Changed(kView);
+  EXPECT_EQ(Sent(), Texts{});
+  Pass(milliseconds(51));
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
+}
+
+TEST_F(InputQueueTest, LetsGoOfTheButtonAlsoWhenThePageGoesAwayMeanwhile) {
+  const Answer answer = Click();
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  Sent();
+  world_->tabs[kView].document = 2;
+  input_->Changed(kView);
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
+  AcceptAll();
+  ExpectError(answer, InputError::kPageChanged);
 }
 
 TEST_F(InputQueueTest, WhatACallerHoldsIsHeldForItsOwnInput) {
@@ -574,6 +706,7 @@ TEST_F(InputQueueTest, TriesAReleaseAgainThatWasNeverConfirmed) {
   for (int i = 0; i < 3; ++i) {
     Reply();
   }
+  Pass(milliseconds(90));
   Sent();
   Pass(seconds(5));
   ExpectError(click, InputError::kNoAnswer);

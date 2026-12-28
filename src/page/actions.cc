@@ -125,6 +125,7 @@ StepResult ActOn(const PageTree& tree,
       return Step(tree, place, "decrement");
     case ElementAction::kScrollIntoView:
     case ElementAction::kHover:
+    case ElementAction::kClick:
     case ElementAction::kDoubleClick:
       break;
   }
@@ -149,6 +150,11 @@ bool PreparesForKeys(const NodePlace& place, ElementAction action) {
           Has(place.node->states, "editable"));
 }
 
+bool NeedsPointer(ElementAction action) {
+  return action == ElementAction::kHover || action == ElementAction::kClick ||
+         action == ElementAction::kDoubleClick;
+}
+
 bool HasFocus(const PageTree& tree, const NodePlace& place) {
   NodePlace focused = tree.Focused();
   while (focused && focused.node != place.node) {
@@ -157,13 +163,17 @@ bool HasFocus(const PageTree& tree, const NodePlace& place) {
   return static_cast<bool>(focused);
 }
 
-std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place) {
+std::optional<PointerTarget> TargetOn(const PageTree& tree,
+                                      const NodePlace& place) {
   const auto part = PartInView(tree, place);
   if (!part) {
     return std::nullopt;
   }
-  return ViewPoint{static_cast<int>(std::floor(part->x + part->width / 2)),
-                   static_cast<int>(std::floor(part->y + part->height / 2))};
+  return PointerTarget{
+      {static_cast<int>(std::floor(part->x + part->width / 2)),
+       static_cast<int>(std::floor(part->y + part->height / 2))},
+      part->width,
+      part->height};
 }
 
 }  // namespace t1000

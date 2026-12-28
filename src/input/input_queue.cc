@@ -96,8 +96,94 @@ InputStep OnlyWhile(InputCheck check, InputStep step) {
 
 InputQueue::InputQueue(std::shared_ptr<TaskQueue> core,
                        std::unique_ptr<Host> host,
-                       TaskQueue::Duration limit)
-    : core_(std::move(core)), host_(std::move(host)), limit_(limit) {}
+                       TaskQueue::Duration limit,
+                       const PointerOptions& pointer)
+    : core_(std::move(core)),
+      host_(std::move(host)),
+      limit_(limit),
+      pointer_(pointer) {}
+
+std::vector<InputStep> InputQueue::StepsFor(EngineViewId view,
+                                            const Motions& motions) {
+  std::vector<InputStep> steps;
+  for (const Motion& motion : motions) {
+    if (const auto* const go = std::get_if<GoTo>(&motion)) {
+      steps.push_back(Go(view, *go));
+    } else if (const auto* const stroke = std::get_if<MouseStroke>(&motion)) {
+      steps.push_back(Strike(*stroke));
+    } else if (const auto* const rest = std::get_if<Rest>(&motion)) {
+      steps.push_back(TakeRest(*rest));
+    } else {
+      steps.push_back([input = *InputIn(motion)] { return SendIt{input}; });
+    }
+  }
+  return steps;
+}
+
+// The queue asks a step only while it is there itself, so all of these may use
+// it.
+
+InputStep InputQueue::Go(EngineViewId view, const GoTo& go) {
+  struct Progress {
+    // Empty until it is the turn of this.
+    std::vector<SessionPointer::Step> way;
+    size_t next = 0;
+    std::optional<TaskQueue::TimePoint> due;  // The next step.
+  };
+  return [this, view, go,
+          progress = std::make_shared<Progress>()]() -> StepResult {
+    auto& [way, next, due] = *progress;
+    if (way.empty()) {
+      way = pointer_.WayTo(go, host_->SizeOf(view));
+    }
+    const auto& step = way[next];
+    const TaskQueue::TimePoint now = core_->Now();
+    if (!due) {
+      due = now + step.pause;
+    }
+    if (now < *due) {
+      return AskAgain{InputError::kNoAnswer, *due - now};
+    }
+    PointerInput move;
+    move.x = step.point.x;
+    move.y = step.point.y;
+    move.step = last_step_ == 1 ? 2 : 1;
+    return SendIt{move, 0, next + 1 < way.size(),
+                  [this, progress, number = move.step] {
+                    last_step_ = number;
+                    ++progress->next;
+                    progress->due.reset();
+                  }};
+  };
+}
+
+InputStep InputQueue::Strike(const MouseStroke& stroke) const {
+  return [this, stroke]() -> StepResult {
+    const ViewPoint place = pointer_.place().value_or(ViewPoint());
+    return SendIt{PointerInput{
+        stroke.down ? PointerInput::Kind::kDown : PointerInput::Kind::kUp,
+        place.x, place.y, stroke.button, stroke.clicks, 0}};
+  };
+}
+
+InputStep InputQueue::TakeRest(Rest rest) {
+  return [this, rest,
+          end = std::make_shared<std::optional<TaskQueue::TimePoint>>()]()
+             -> StepResult {
+    const TaskQueue::TimePoint now = core_->Now();
+    if (!*end) {
+      const TaskQueue::Duration length = pointer_.RestFor(rest);
+      if (rest != Rest::kBeforeClick) {
+        running_->rests.push_back(length);
+      }
+      *end = now + length;
+    }
+    if (now >= **end) {
+      return NothingToDo();
+    }
+    return AskAgain{InputError::kNoAnswer, **end - now};
+  };
+}
 
 void InputQueue::Add(EngineViewId view,
                      const std::string& caller,
@@ -180,6 +266,10 @@ void InputQueue::Receipt(EngineViewId view,
   running_->detail = outcome;
   if (outcome == kInputAccepted) {
     NoteHolds(*running_);
+    pointer_.Note(running_->sent);
+    if (const auto taken = std::exchange(running_->taken, nullptr)) {
+      taken();
+    }
     if (std::holds_alternative<FocusInput>(running_->sent)) {
       focused_[view] = running_->document;
     } else if (!running_->more) {
@@ -311,6 +401,7 @@ void InputQueue::Send(const SendIt& send) {
   operation.sent = send.input;
   operation.sent_geometry = geometry;
   operation.more = send.more;
+  operation.taken = send.taken;
   operation.otherwise = InputError::kNoAnswer;
   operation.receipt = host_->Send(operation.view, operation.caller,
                                   operation.document, geometry, operation.sent);
@@ -357,7 +448,7 @@ void InputQueue::Finish(std::optional<InputError> error,
   if (operation.done && gone_.erase(operation.caller) > 0) {
     ReleaseHolds(operation.caller);
   }
-  Complete(operation, {error, detail});
+  Complete(operation, {error, detail, operation.rests});
   StartNext();
 }
 

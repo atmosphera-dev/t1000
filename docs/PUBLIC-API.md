@@ -186,7 +186,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protected`, and if that is `false`, `why_unprotected` |
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected` |
 | `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
@@ -205,6 +205,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
 | `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
+| `page.move` | `tab`, `x` and `y`, or `path` (a list of `x` and `y`), `held`?, `read`? | |
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
@@ -273,6 +274,39 @@ The descriptions in `command.list` say more about each command.
 
 All programs of a user see and use the same sessions. Close those you open: they do
 not end with your connection.
+
+## The mouse
+
+A session has one mouse pointer. People and agents share it, and it goes along from tab to
+tab, also through a blindfold. It moves from where it was to the new place, and the page sees
+its whole way: what opens when the mouse passes by, opens. The first time it comes in at the
+edge that is nearest. `pointer` of `session.open` says how it moves; without it, `input.pointer`
+of the [configuration](../README.md#run-it) does, or else it is `direct`:
+
+| | `direct` | `natural`, as a person's hand |
+|---|---|---|
+| Way | Straight, in even steps of about 10 pixels | A little bent, slow at the start and the end, with small corrections there |
+| Time | At once. A click across a whole tab takes about 100 milliseconds more than one on the spot | Up to about one and a half seconds, longer to things that are far or small |
+| Where it clicks on an element | In the middle | Somewhere near the middle |
+| Before a click | | It rests for a moment |
+| The button stays down | 40 to 90 milliseconds | 60 to 160, now and then up to 600 |
+
+Some pages act when a button goes down and others when it goes up, so it always stays down for a
+moment. The answer to a call that used the mouse has the lengths in `pauses_ms`, with those
+between the clicks of a double-click and at both ends of a drag.
+
+Everything that varies comes from the `seed` of the session: `session.open` tells it, and takes it.
+**To run a failed test again just as it was, open the session with the `pointer` and the `seed` it
+had.**
+
+`page.move` only moves it, straight to a place or along a path: for maps, charts, drawings, and
+menus that close when the mouse leaves them on its way.
+
+`page.act` with `click` or `double-click` scrolls to an element, moves the mouse there and clicks. What is
+under the mouse at that moment gets it, as for a person. If that is not the element, or it moves
+away or goes before the button is up, `note` says what happened. With `press` it does not use the
+mouse, so none of that can come between: take `press` to get on, and `click` to test what people
+meet.
 
 ## Certificates
 

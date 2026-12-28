@@ -47,7 +47,11 @@ class InputCommandsTest : public SessionCommandTest {
     Lines sent;
     const auto& inputs = engine->sessions[0]->inputs;
     for (; seen_ < inputs.size(); ++seen_) {
-      if (!std::holds_alternative<FocusInput>(inputs[seen_].input)) {
+      const bool goes_on =
+          seen_ + 1 < inputs.size() &&
+          IsOnTheWay(inputs[seen_].input, inputs[seen_ + 1].input);
+      if (!goes_on &&
+          !std::holds_alternative<FocusInput>(inputs[seen_].input)) {
         sent.push_back(t1000::Describe(inputs[seen_].input));
       }
     }
@@ -160,19 +164,48 @@ TEST_F(InputCommandsTest, ReturnsThePageOnceItHasReacted) {
 }
 
 TEST_F(InputCommandsTest, UsesTheMouseAndTheKeyboard) {
-  Do("page.click", {{"x", 5}, {"y", 6}, {"button", "right"}});
+  const CallAnswer click =
+      Do("page.click", {{"x", 5}, {"y", 6}, {"button", "right"}});
   EXPECT_EQ(Sent(),
             (Lines{"move 5,6", "down 5,6 right x1 r", "up 5,6 right x1"}));
+  ASSERT_EQ(click.value()["pauses_ms"].size(), 1u) << click.value();
+  EXPECT_GE(click.value()["pauses_ms"][0], 40);
   Do("page.type", {{"text", "Hej"}});
   EXPECT_EQ(Sent(), Lines{"text Hej"});
   Do("page.press", {{"keys", "Enter"}});
   EXPECT_FALSE(Sent().empty());
   Do("page.drag", {{"x", 1}, {"y", 2}, {"to_x", 30}, {"to_y", 40}});
   const Lines drag = Sent();
-  EXPECT_EQ(drag.front(), "move 1,2");
-  EXPECT_EQ(drag.back(), "up 30,40 left x1");
+  EXPECT_EQ(drag, (Lines{"move 1,2", "down 1,2 left x1 l", "move 30,40 l",
+                         "up 30,40 left x1"}));
   const CallAnswer wrong = Do("page.press", {{"keys", "Entr"}});
   EXPECT_EQ(wrong.code(), "bad-input");
+}
+
+TEST_F(InputCommandsTest, MovesTheMouse) {
+  const CallAnswer move = Do("page.move", {{"x", 5}, {"y", 6}});
+  EXPECT_EQ(Sent(), Lines{"move 5,6"});
+  EXPECT_EQ(move.code(), "");
+  const Json first = {{"x", 50}, {"y", 6}};
+  const Json second = {{"x", 50}, {"y", 90}};
+  const Json path = Json::array({first, second});
+  Do("page.move", {{"path", path}});
+  // The steps on the way are left out here, so also the first end.
+  EXPECT_EQ(Sent(), Lines{"move 50,90"});
+  size_t passed = 0;
+  for (const auto& sent : engine->sessions[0]->inputs) {
+    passed += Describe(sent.input) == "move 50,6";
+  }
+  EXPECT_EQ(passed, 1u);
+  for (const Json& wrong :
+       {Json::object(), Json{{"x", 1}}, Json{{"y", 1}},
+        Json{{"path", Json::array()}}, Json{{"x", 1}, {"path", path}},
+        Json{{"x", 1}, {"y", 1}, {"path", path}}}) {
+    EXPECT_EQ(Do("page.move", wrong).code(), "bad-parameters") << wrong;
+  }
+  const CallAnswer held = Do("page.move", {{"x", 1}, {"y", 1}, {"held", "a"}});
+  EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(held.code(), "bad-input");
 }
 
 TEST_F(InputCommandsTest, ScrollsThePageOrABox) {

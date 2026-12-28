@@ -11,32 +11,82 @@ namespace {
 
 constexpr const char* kWorld = "t1000";
 
-// How long an event may take, in milliseconds. The page's own time: it does not
-// run while the page is busy.
+// How long an event may take after the one before, in milliseconds. The page's
+// own time: it does not run while the page is busy.
 constexpr int kLongestWay = 300;
+
+// Its place in InputArrivals::Counts.
+constexpr size_t kSteps = 5;
 
 // Puts the listeners there, unless they are already. The numbers are those of
 // InputArrivals::Counts.
 constexpr const char* kInstall = R"js((() => {
   if (globalThis.t1000Input) return t1000Input.seen;
-  const kinds = ['keydown', 'keyup', 'pointerdown', 'pointerup'];
+  const kinds = ['keydown', 'keyup', 'pointerdown', 'pointerup', '',
+                 'pointermove'];
   const text = 4;
-  const seen = [0, 0, 0, 0, 0];
+  const seen = [0, 0, 0, 0, 0, 0];
   const waiting = new Set();
   let typed = null;  // What the key that is down is about to put in.
   const count = kind => {
     ++seen[kind];
     for (const check of [...waiting]) check();
   };
+  // What the mouse hits when somebody has aimed at an element.
+  const noted = new Map();
+  let aimed = null;
+  const aim = (element, number) => {
+    aimed = {element, hits: {clicks: []}};
+    noted.set(number, aimed);
+  };
+  const hits = number => {
+    const found = noted.get(number);
+    noted.delete(number);
+    if (aimed === found) aimed = null;
+    return found?.hits;
+  };
+  const isIn = (node, outer) => {
+    while (node && node !== outer) {
+      node = node.parentNode || node.host || node.defaultView?.frameElement;
+    }
+    return !!node;
+  };
+  const cut = (text, most) =>
+      text.length > most ? text.slice(0, most - 3) + '...' : text;
+  const nameOf = element => {
+    const attributes = ['id', 'class', 'role', 'aria-label'].filter(
+        key => element.getAttribute?.(key)).map(
+        key => ` ${key}="${cut(element.getAttribute(key), 40)}"`);
+    const isPage = /^(html|body)$/.test(element.localName);
+    const text = isPage ? '' : cut((element.textContent || '').slice(0, 1000)
+        .replace(/\s+/g, ' ').trim(), 60);
+    return `<${element.localName}${attributes.join('')}>` +
+        (text && ` "${text}"`);
+  };
+  const noteHit = event => {
+    const target = event.composedPath()[0];
+    const hit = {meant: isIn(target, aimed.element), name: nameOf(target)};
+    if (event.type === 'pointerdown') {
+      aimed.hits = {down: hit, clicks: []};
+    } else if (event.type === 'pointerup') {
+      aimed.hits.up = hit;
+    } else {
+      aimed.hits.clicks.push(hit);
+    }
+  };
   const hear = event => {
     if (!event.isTrusted) return;
+    if (aimed && /^(pointerdown|pointerup|click)$/.test(event.type)) {
+      noteHit(event);
+    }
+    if (event.type === 'click') return;
     if (event.type === 'keypress') {
       typed = event.key;
     } else if (event.type === 'beforeinput') {
       if (event.data !== null && event.data !== typed) count(text);
       typed = null;
     } else {
-      typed = null;
+      if (event.type !== 'pointermove') typed = null;
       count(kinds.indexOf(event.type));
     }
   };
@@ -51,8 +101,8 @@ constexpr const char* kInstall = R"js((() => {
   const watch = page => {
     if (!page || known.has(page)) return;
     known.add(page);
-    for (const type of [...kinds, 'keypress', 'beforeinput']) {
-      page.defaultView.addEventListener(type, hear, true);
+    for (const type of [...kinds, 'keypress', 'beforeinput', 'click']) {
+      if (type) page.defaultView.addEventListener(type, hear, true);
     }
     page.addEventListener('load', event => watch(inside(event.target)), true);
     for (const frame of page.querySelectorAll('iframe, frame, object')) {
@@ -72,20 +122,24 @@ constexpr const char* kInstall = R"js((() => {
     return true;
   };
   const wait = (expected, limit) => new Promise(done => {
+    let timer = 0;
     const end = () => {
+      clearTimeout(timer);
       waiting.delete(check);
       done(seen);
     };
     const check = () => {
+      // As long as something comes, there may be more.
+      clearTimeout(timer);
+      timer = setTimeout(end, limit);
       const missing = expected.map((count, kind) => seen[kind] < count);
-      const isButton = missing[2] || missing[3];
-      if (!missing.includes(true) || (!isButton && isAway())) end();
+      const isMouse = missing[2] || missing[3] || missing[5];
+      if (!missing.includes(true) || (!isMouse && isAway())) end();
     };
     waiting.add(check);
-    setTimeout(end, limit);
     check();
   });
-  globalThis.t1000Input = {seen, wait};
+  globalThis.t1000Input = {seen, wait, aim, hits};
   watch(document);
   return seen;
 })())js";
@@ -112,6 +166,28 @@ std::optional<InputArrivals::Counts> ReadCounts(const Json& value) {
     }
   }
   return counts;
+}
+
+std::optional<ClickHits::Hit> ReadHit(const Json& value) {
+  if (!value.is_object()) {
+    return std::nullopt;
+  }
+  return ClickHits::Hit{FlagOf(value, "meant"), TextOf(value, "name")};
+}
+
+std::optional<ClickHits> ReadHits(const Json& value) {
+  if (!value.is_object()) {
+    return std::nullopt;
+  }
+  ClickHits hits;
+  hits.down = ReadHit(Inside(value, {"down"}));
+  hits.up = ReadHit(Inside(value, {"up"}));
+  for (const Json& click : ListOf(value, "clicks")) {
+    if (const auto hit = ReadHit(click)) {
+      hits.clicks.push_back(*hit);
+    }
+  }
+  return hits;
 }
 
 Json Script(const std::string& script, int context) {
@@ -141,7 +217,8 @@ std::optional<size_t> InputArrivals::KindOf(const Input& input) {
       case PointerInput::Kind::kUp:
         return 3;
       case PointerInput::Kind::kMove:
-        return std::nullopt;
+        return pointer->step != 0 ? std::optional<size_t>(kSteps)
+                                  : std::nullopt;
     }
   }
   return std::holds_alternative<TextInput>(input) ? std::optional<size_t>(4)
@@ -258,6 +335,7 @@ void InputArrivals::Receipt(uint64_t number, bool accepted) {
     ++expected_[sent.mapped()];
     ++since_[sent.mapped()];
     is_missing_ = true;
+    ends_with_move_ = sent.mapped() == kSteps;
   }
 }
 
@@ -313,7 +391,11 @@ bool InputArrivals::WhenThere(std::function<void()> done) {
   since_ = {};
   is_missing_ = false;
   latest_wait_ = std::make_shared<Wait>(1, std::move(done));
-  const std::string script = "t1000Input.wait(" + Json(expected_).dump() + "," +
+  Counts expected = expected_;
+  if (!ends_with_move_) {
+    expected[kSteps] = 0;
+  }
+  const std::string script = "t1000Input.wait(" + Json(expected).dump() + "," +
                              std::to_string(kLongestWay) + ")";
   channel_->Call("Runtime.evaluate", Script(script, context_),
                  [weak = weak_from_this(), round = round_,
@@ -338,6 +420,52 @@ bool InputArrivals::WhenThere(std::function<void()> done) {
                    }
                  });
   return true;
+}
+
+bool InputArrivals::Aim(uint64_t number,
+                        ElementPath path,
+                        std::function<void(bool)> done) {
+  if (state_ != State::kWatching) {
+    return false;
+  }
+  const std::string group = channel_->NewObjectGroup();
+  const auto finish = [channel = channel_, group,
+                       done = std::move(done)](bool aims) {
+    channel->Call("Runtime.releaseObjectGroup", {{"objectGroup", group}},
+                  nullptr);
+    done(aims);
+  };
+  FindElement(
+      channel_, std::move(path), group,
+      [channel = channel_, number, finish](const ElementInTools& found) {
+        if (found.state != ElementInTools::State::kFound) {
+          return finish(false);
+        }
+        channel->Call(
+            "Runtime.callFunctionOn",
+            {{"functionDeclaration",
+              "function(number) { t1000Input.aim(this, number); return true; "
+              "}"},
+             {"objectId", found.object},
+             {"arguments", Json::array({{{"value", number}}})},
+             {"returnByValue", true}},
+            [finish](const ToolsAnswer& answer) {
+              finish(ValueOf(answer) == true);
+            });
+      },
+      context_);
+  return true;
+}
+
+void InputArrivals::AskForHits(
+    uint64_t number,
+    std::function<void(std::optional<ClickHits>)> done) {
+  channel_->Call(
+      "Runtime.evaluate",
+      Script("t1000Input.hits(" + std::to_string(number) + ")", context_),
+      [done = std::move(done)](const ToolsAnswer& answer) {
+        done(ReadHits(ValueOf(answer)));
+      });
 }
 
 }  // namespace t1000

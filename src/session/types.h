@@ -18,6 +18,7 @@
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
+#include "input/pointer.h"
 #include "input/tab_input.h"
 #include "page/actions.h"
 #include "page/refs.h"
@@ -38,6 +39,8 @@ struct SessionManagerOptions {
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
+  // For sessions that do not say it.
+  PointerStyle pointer = PointerStyle::kDirect;
   // See DecideAboutCertificate().
   std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
@@ -52,6 +55,10 @@ struct SessionOptions {
   // Run even without Alloy's write protection. It is then off everywhere, also
   // where it would work.
   bool allow_unprotected = false;
+  // What varies a little in how the mouse is used comes from it, so that a test
+  // can be run again just the same. 0: any.
+  uint64_t seed = 0;
+  std::optional<PointerStyle> pointer;
 };
 
 enum class OpenSessionError {
@@ -68,6 +75,7 @@ enum class OpenSessionError {
 struct OpenSessionResult {
   std::optional<OpenSessionError> error;
   std::string session;
+  uint64_t seed = 0;  // The one that it uses.
   // Empty if the session ended before the engine reported it.
   ProtectionReached protection;
   std::string engine_reason;  // The engine's word for a failure, if any.

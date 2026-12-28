@@ -197,13 +197,19 @@ TEST_F(PageActionsTest, PointsAtTheMiddleOfWhatIsInView) {
     Element element = Some("button");
     element.node.bounds = bounds;
     Load({element});
-    const auto at = PointOn(tree_, tree_.Find("main", 2));
-    return at ? std::to_string(at->x) + "," + std::to_string(at->y) : "nowhere";
+    const auto at = TargetOn(tree_, tree_.Find("main", 2));
+    return at ? std::to_string(at->middle.x) + "," +
+                    std::to_string(at->middle.y)
+              : "nowhere";
   };
   EXPECT_EQ(point({10, 20, 30, 40}), "25,40");
   EXPECT_EQ(point({-20, 580, 40, 100}), "10,590");
   EXPECT_EQ(point({0.4, 0.4, 0.4, 0.4}), "0,0");
   EXPECT_EQ(point({0, 600, 10, 10}), "nowhere");
+  EXPECT_FALSE(TargetOn(tree_, tree_.Find("main", 2)));
+  point({-20, 580, 50, 100});
+  EXPECT_EQ(TargetOn(tree_, tree_.Find("main", 2))->width, 30);
+  EXPECT_EQ(TargetOn(tree_, tree_.Find("main", 2))->height, 20);
 }
 
 }  // namespace

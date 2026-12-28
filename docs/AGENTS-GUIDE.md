@@ -91,8 +91,8 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
-| `page_act` | Uses an element: press, set-value, select-text, expand, hover and more |
-| `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
+| `page_act` | Uses an element: press, click, set-value, select-text, expand, hover and more |
+| `page_click`, `page_move`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
@@ -174,6 +174,22 @@ another tab has opened that page, or it has opened others, load all of them agai
 script that was left in a page **before** the blindfold goes on
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
+
+### Test as a person would
+
+`page_act` with `press` uses an element without the mouse, wherever it is: the way to get things
+done. A test of what people meet needs more:
+
+1. Open the session with `"pointer": "natural"`. The mouse then moves and clicks as a person's hand
+   does. **Note the `seed` that `session_open` tells.** With the same `pointer` and `seed`, another
+   session does all of that just the same, so you can run a failed test again.
+2. Use elements with `click` instead of `press`. The mouse goes there, and whatever is under it by then
+   gets the click. If that is something else, like a tooltip that has opened on the way, `note` in the
+   result says so. That is a fault people meet, too.
+3. Look at the dialogs of the page, see below, and read the console at the end.
+
+`page_move` only moves the mouse. With a `path` it goes around what a straight line would touch,
+like the edge of a menu.
 
 ## Dialogs of a page
 

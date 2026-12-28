@@ -60,11 +60,14 @@ class Sender {
   uint64_t operator()(const PointerInput& input) const {
     const SurfacePoint point = OnSurface(target_.drop_down, input.x, input.y);
     const bool moves = input.kind == PointerInput::Kind::kMove;
+    // Chromium joins only moves with the same flags. This one is for keys, so a
+    // page cannot see it in a move.
+    const uint32_t apart = input.step == 2 ? EVENTFLAG_IS_REPEAT : 0;
     return stream_ ? stream_->SendPointer(
                          target_.source, target_.document, target_.geometry,
                          point.surface, point.x, point.y, NameOf(input.kind),
                          static_cast<int>(input.button),
-                         moves ? 0 : input.clicks, input.held, NowUs())
+                         moves ? 0 : input.clicks, input.held | apart, NowUs())
                    : 0;
   }
 

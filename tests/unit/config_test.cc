@@ -96,6 +96,7 @@ TEST(ParseConfigTest, ReadsEveryKey) {
   const ConfigResult result = ParseConfig(R"({
     // One line.
     "sessions": {"idle_timeout_minutes": 0, "max": 3},
+    "input": {"pointer": "natural"},
     /* Several
        lines. */
     "plugins": [
@@ -107,6 +108,7 @@ TEST(ParseConfigTest, ReadsEveryKey) {
   EXPECT_EQ(result.error, "");
   EXPECT_EQ(result.config.idle_timeout, minutes(0));
   EXPECT_EQ(result.config.max_sessions, 3u);
+  EXPECT_EQ(result.config.pointer, PointerStyle::kNatural);
   ASSERT_EQ(result.config.plugins.size(), 2u);
   EXPECT_EQ(result.config.plugins[0].path, "/opt/a.so");
   EXPECT_EQ(result.config.plugins[0].config, Json::object());
@@ -183,6 +185,12 @@ TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
        "52560000"},
       {R"({"sessions": {"idle_timeout_minutes": 52560001}})",
        "sessions.idle_timeout_minutes must be"},
+      {R"({"input": 1})", "input must be an object"},
+      {R"({"input": {"mouse": 1}})", "unknown key \"input.mouse\""},
+      {R"({"input": {"pointer": "fast"}})",
+       "input.pointer must be \"direct\" or \"natural\""},
+      {R"({"input": {"pointer": 1}})",
+       "input.pointer must be \"direct\" or \"natural\""},
       {R"({"mcp": true})", "mcp must be an object"},
       {R"({"mcp": {"address": "a"}})", "unknown key \"mcp.address\""},
       {R"({"mcp": {"enabled": 1}})", "mcp.enabled must be true or false"},
