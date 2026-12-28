@@ -116,6 +116,61 @@ TEST(ParseConfigTest, ReadsEveryKey) {
   EXPECT_EQ(result.config.plugins[1].config, Json({{"x", {1}}}));
 }
 
+TEST(ParseConfigTest, AddsCertificateRulesToTheDefaults) {
+  const std::string fingerprint(64, 'a');
+  const std::string rules = R"("accept": [
+    {"name": "NAS.example.", "addresses": "local-network"},
+    {"name": "*.shop.example", "addresses": "any", "fingerprint": ")" +
+                            std::string(64, 'A') + R"("},
+    {"name": "::1", "addresses": "this-machine"}])";
+  const std::vector<CertificateRule> own = {
+      {"nas.example", AddressScope::kLocalNetwork, ""},
+      {"*.shop.example", AddressScope::kAny, fingerprint},
+      {"[::1]", AddressScope::kThisMachine, ""}};
+  std::vector<CertificateRule> all = DefaultCertificateRules();
+  EXPECT_EQ(ParseConfig("{}", "/etc").config.certificates, all);
+  all.insert(all.end(), own.begin(), own.end());
+
+  const ConfigResult added =
+      ParseConfig("{\"certificates\": {" + rules + "}}", "/etc");
+  EXPECT_EQ(added.error, "");
+  EXPECT_EQ(added.config.certificates, all);
+  const ConfigResult alone = ParseConfig(
+      "{\"certificates\": {\"defaults\": false, " + rules + "}}", "/etc");
+  EXPECT_EQ(alone.error, "");
+  EXPECT_EQ(alone.config.certificates, own);
+  EXPECT_TRUE(ParseConfig(R"({"certificates": {"defaults": false}})", "/etc")
+                  .config.certificates.empty());
+}
+
+TEST(ParseConfigTest, NeverTakesACertificateRuleWithoutNameAndAddresses) {
+  const auto error_of = [](const std::string& rule) {
+    return ParseConfig(R"({"certificates": {"accept": [)" + rule + "]}}", "/")
+        .error;
+  };
+  for (const char* rule :
+       {R"({"addresses": "any"})", R"({"name": "", "addresses": "any"})",
+        R"({"name": "*", "addresses": "any"})",
+        R"({"name": "*.", "addresses": "any"})",
+        R"({"name": "a.*.home", "addresses": "any"})",
+        R"({"name": "192.168.0.0/16", "addresses": "any"})",
+        R"({"name": "https://nas.home", "addresses": "any"})"}) {
+    EXPECT_NE(error_of(rule).find("certificates.accept[0].name"),
+              std::string::npos)
+        << rule << ": " << error_of(rule);
+  }
+  for (const char* rule : {R"({"name": "a.home"})",
+                           R"({"name": "a.home", "addresses": "10.0.0.1"})"}) {
+    EXPECT_NE(error_of(rule).find("certificates.accept[0].addresses"),
+              std::string::npos)
+        << rule << ": " << error_of(rule);
+  }
+  EXPECT_NE(error_of(R"({"name": "a.home", "addresses": "any",
+                         "fingerprint": "ab"})")
+                .find("certificates.accept[0].fingerprint"),
+            std::string::npos);
+}
+
 TEST(ParseConfigTest, NamesTheKeyThatIsWrong) {
   const std::vector<std::pair<const char*, const char*>> wrong = {
       {"[]", "the configuration must be an object"},

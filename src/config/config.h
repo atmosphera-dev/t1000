@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "api/options.h"
+#include "certificates/rules.h"
 #include "input/pointer.h"
 #include "plugins/host.h"
 
@@ -37,6 +38,7 @@ struct Config {
   RecorderConfig recorder;
   ApiOptions api;
   std::vector<PluginFile> plugins;
+  std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
 
 struct ConfigResult {

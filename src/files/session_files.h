@@ -36,6 +36,7 @@ struct PageNotice {
   std::map<std::string, std::string> details;
   // The one to tell it in, see PeriodToTell().
   uint64_t period = 0;
+  uint64_t load = 0;  // As in JournalEvent.
 };
 
 enum class ClipboardError {

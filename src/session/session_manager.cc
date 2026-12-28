@@ -160,6 +160,7 @@ struct Tab {
   // moment where the tab is now.
   bool asked_is_over = false;
   AddressDocument address_document;
+  CertificateOfPage certificate;
   uint64_t announced_url_period = 0;  // Of the address told last.
   uint64_t announced_document = 0;
   std::vector<std::pair<NavigationDone, NavigationResult>> loads;  // For then.
@@ -172,9 +173,6 @@ struct Tab {
   bool page_requested = false;  // A complete update is on its way.
   ElementRefs refs;
   std::map<uint64_t, PageReader> readers;
-  // While somebody waits for the page: readers, followers, or whoever opens the
-  // tab.
-  std::optional<TaskQueue::TaskId> silence_timer;
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   // The latest one of which no more comes, because the load was broken off.
   uint64_t broken_off = 0;
@@ -232,6 +230,7 @@ struct Session {
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
   std::shared_ptr<SessionFiles> files;
+  std::shared_ptr<SessionCertificates> certificates;
   std::shared_ptr<InputQueue> input;
   std::map<EngineViewId, Tab> tabs;  // View IDs grow, so this is in order.
   EngineViewId last_view = 0;
@@ -363,6 +362,8 @@ class SessionManager::State final : public SessionActions,
     session.events = std::move(events);
     session.files = MakeFiles(handle);
     session.engine->HandlePageRequests(session.files);
+    session.certificates = std::make_shared<SessionCertificates>(
+        options_.certificates, NoticesOf(handle));
     session.input = std::make_shared<InputQueue>(
         core_, std::make_unique<InputHost>(*this, handle), options_.page_limit,
         PointerOptions{options.pointer.value_or(options_.pointer),
@@ -724,6 +725,18 @@ class SessionManager::State final : public SessionActions,
     if (tab) {
       session->files->OnActed(tab->view, false);
     }
+  }
+
+  std::optional<AcceptCertificateError> AcceptCertificate(
+      const std::string& handle,
+      const Caller& caller,
+      const CertificateKey& key) override {
+    Session* const session = FindSession(handle);
+    if (!session || session->state != LifeState::kOpen) {
+      return AcceptCertificateError::kNoSession;
+    }
+    session->last_use = core_->Now();
+    return session->certificates->Accept(caller, key, PeriodOf(handle));
   }
 
   std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
@@ -1291,7 +1304,6 @@ class SessionManager::State final : public SessionActions,
     void OnViewReady(EngineViewId view) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.TabReady(session, tab);
-        state.WatchForSilence(session, tab);
       });
     }
     void OnViewClosed(EngineViewId view, const std::string& reason) override {
@@ -1330,6 +1342,16 @@ class SessionManager::State final : public SessionActions,
         state.NavigationTold(session, tab, navigation);
       });
     }
+    CertificateAnswer OnCertificateQuestion(
+        EngineViewId view,
+        const CertificateQuestion& question) override {
+      CertificateAnswer answer = CertificateAnswer::kRefuseAll;
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        answer = session.certificates->Decide(view, tab.handle, question,
+                                              state.PeriodOf(session, tab));
+      });
+      return answer;
+    }
     void OnCaughtUp(EngineViewId view, uint64_t number) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.CaughtUp(session, tab, number);
@@ -1341,6 +1363,13 @@ class SessionManager::State final : public SessionActions,
                               int status) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.RequestCompleted(session, tab, request, document, status);
+      });
+    }
+    void OnPageCrashed(EngineViewId view) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        const uint64_t period = state.PeriodOf(session, tab);
+        NoteTrouble(tab, kNavigationCrashed, period);
+        state.PageCrashed(session, tab, CrashReports::Source::kPage, period);
       });
     }
     void OnPageUpdate(EngineViewId view, PageUpdate update) override {
@@ -1416,6 +1445,15 @@ class SessionManager::State final : public SessionActions,
     const std::string session_;
   };
 
+  // Takes what is to be told of a session.
+  std::function<void(PageNotice)> NoticesOf(const std::string& handle) {
+    return [weak = weak_from_this(), handle](PageNotice notice) {
+      if (const auto state = weak.lock()) {
+        state->AnnounceNotice(handle, std::move(notice));
+      }
+    };
+  }
+
   std::shared_ptr<SessionFiles> MakeFiles(const std::string& handle) {
     SessionFiles::Callbacks callbacks;
     callbacks.period = [weak = weak_from_this(), handle] {
@@ -1433,11 +1471,7 @@ class SessionManager::State final : public SessionActions,
                  ? state->PeriodOf(handle)
                  : state->PeriodOf(*session, tab->second);
     };
-    callbacks.notice = [weak = weak_from_this(), handle](PageNotice notice) {
-      if (const auto state = weak.lock()) {
-        state->AnnounceNotice(handle, std::move(notice));
-      }
-    };
+    callbacks.notice = NoticesOf(handle);
     callbacks.clipboard_changed = [weak = weak_from_this(), handle] {
       const auto state = weak.lock();
       Session* const session = state ? state->FindSession(handle) : nullptr;
@@ -2057,8 +2091,15 @@ class SessionManager::State final : public SessionActions,
                : 0;
   }
 
+  // There may be another page now.
+  static void LookAtCertificate(const Session& session, Tab& tab) {
+    tab.certificate.PageIs(*session.certificates, tab.view,
+                           tab.address_document.Current(), tab.url);
+  }
+
   // If it is known now, and nobody has been told.
   void AnnounceDocument(const Session& session, Tab& tab) {
+    LookAtCertificate(session, tab);
     const uint64_t document = DocumentOf(tab);
     if (tab.state == LifeState::kOpen && document != 0 &&
         document != tab.announced_document) {
@@ -2068,6 +2109,7 @@ class SessionManager::State final : public SessionActions,
 
   // The one that a person would see now.
   void AnnounceAddress(const Session& session, Tab& tab) {
+    LookAtCertificate(session, tab);
     const bool asked = !tab.asked_url.empty();
     if (tab.state != LifeState::kOpen || (!asked && tab.url.empty())) {
       return;
@@ -2083,7 +2125,8 @@ class SessionManager::State final : public SessionActions,
         kind, session, tab.handle, asked ? tab.asked_url : tab.url,
         PeriodToTell({tab.announced_url_period, tab.announced_url_period},
                      PeriodOf(session.handle)),
-        asked, tab.announced_document);
+        asked, tab.announced_document,
+        asked ? std::nullopt : tab.certificate.Get());
   }
 
   // Whether the tab still loads what |stop| was meant for. A request that came
@@ -2123,6 +2166,7 @@ class SessionManager::State final : public SessionActions,
     bool wakes_readers = false;
     if (status == kNavigationAborted) {
       tab.address_document.GoOnAs(document);
+      tab.certificate.GoOnAs(tab.address_document.Current());
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
       wakes_readers = document != 0;
@@ -2141,9 +2185,9 @@ class SessionManager::State final : public SessionActions,
       ReportLoadsSoon(session, tab);
     }
     if (status >= 0) {
+      tab.crashes.Forget();
       tab.loaded_document = std::max(tab.loaded_document, document);
       session.input->Changed(tab.view);
-      WatchForSilence(session, tab);
     }
     const bool is_recent =
         tab.aftermath && request > tab.aftermath->last_request;
@@ -2158,6 +2202,11 @@ class SessionManager::State final : public SessionActions,
         : crashed
             ? PageCrashed(session, tab, CrashReports::Source::kLoad, period)
             : NewId();
+    const auto certificate =
+        IsCertificateError(status)
+            ? session.certificates->LoadFailed(tab.view, tab.handle, document,
+                                               load, period)
+            : std::nullopt;
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
@@ -2167,6 +2216,7 @@ class SessionManager::State final : public SessionActions,
       result.move = found->second.move;
       result.status = status;
       result.document = document;
+      result.certificate = certificate;
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
       }
@@ -2324,7 +2374,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   // Connects the tab with its developer tools. With only the domain "Page" they
-  // cost nothing worth mentioning, and they tell of a crash at any time.
+  // cost nothing worth mentioning.
   void StartTools(const Session& session, Tab& tab) {
     tab.tools = ToolsChannel::Create(
         core_, [engine = std::weak_ptr(session.engine),
@@ -2353,13 +2403,6 @@ class SessionManager::State final : public SessionActions,
           same.listening->OnEvent({method, parameters,
                                    IsBlindfolded(PeriodOf(now, same)),
                                    SystemTimeMs()});
-        }
-        if (method == "Inspector.targetCrashed") {
-          const uint64_t period = PeriodOf(now, same);
-          NoteTrouble(same, kNavigationCrashed, period);
-          PageCrashed(now, same, CrashReports::Source::kTools, period);
-        } else if (method == "Inspector.targetReloadedAfterCrash") {
-          same.crashes.Forget();
         }
         if (const auto kind = same.page_loads.Hear(method, parameters)) {
           PageLoadedAnew(now, same, *kind);
@@ -2561,7 +2604,6 @@ class SessionManager::State final : public SessionActions,
       WakeReaders(session, tab);
       ShowPage(session, tab);
     }
-    WatchForSilence(session, tab);
     session.input->Changed(tab.view);
   }
 
@@ -2599,9 +2641,9 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Again and again, because Alloy drops the request without a word if the page
-  // changes at that moment, and cannot tell a time before it has compared the
-  // clocks. A tab that has crashed never answers, so ever less often.
+  // Again and again, because Alloy cannot tell a time before it has compared
+  // the clocks, and draws nothing while a page is on its way. A tab that has
+  // crashed never answers, so ever less often.
   void AskForAftermath(Session& session, Tab& tab) {
     session.engine->StartClock(tab.view);
     session.engine->DescribeAgain(tab.view);
@@ -2827,32 +2869,6 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Alloy sometimes stops telling about a page before it has told what is on
-  // it. If somebody waits for a page that has loaded, and nothing comes for a
-  // while, asks for a new start. Call this again after each update.
-  void WatchForSilence(Session& session, Tab& tab) {
-    constexpr TaskQueue::Duration kSilence = std::chrono::seconds(2);
-    StopTimer(tab.silence_timer);
-    if (tab.readers.empty() && !tab.follow_timer && !tab.opened) {
-      return;
-    }
-    tab.silence_timer = StartTimer(
-        kSilence, session.handle,
-        [view = tab.view](State& state, Session& late) {
-          const auto found = late.tabs.find(view);
-          if (found == late.tabs.end()) {
-            return;
-          }
-          found->second.silence_timer.reset();
-          const Tab& quiet = found->second;
-          if ((quiet.loaded_document != 0 || quiet.broken_off != 0) &&
-              quiet.requests.empty()) {
-            late.engine->DescribeAgain(view);
-          }
-          state.WatchForSilence(late, found->second);
-        });
-  }
-
   // Lets everybody read who waits for the page, if it is known now.
   void WakeReaders(Session& session, Tab& tab) {
     if (IsPageKnown(tab)) {
@@ -2917,9 +2933,6 @@ class SessionManager::State final : public SessionActions,
                      }
                      state.ShowPage(late, same);
                    });
-    if (!tab.silence_timer) {
-      WatchForSilence(session, tab);
-    }
   }
 
   // Nothing if |tab|, which |handle| leads to, is open.
@@ -2993,12 +3006,13 @@ class SessionManager::State final : public SessionActions,
     if (!IsPageHere(tab)) {
       return false;
     }
-    // An early description of the page has only the start of it. Those who
-    // asked for the page know that it is still loading; nobody knows that of a
-    // popup or behind a link.
+    // An early description of the page or a frame has only the start of it.
+    // Those who asked for the page know that it is still loading; nobody knows
+    // that of a popup, behind a link, or of a frame once the page has loaded.
     const bool lags_behind =
         (document == tab.loaded_document || tab.requests.empty()) &&
-        !IsComplete(tab);
+        (!IsComplete(tab) ||
+         (document != tab.broken_off && tab.page.HasLoadingFrame()));
     return document == tab.incomplete_document ||
            (!lags_behind && tab.page.HasAllFrames());
   }
@@ -3028,9 +3042,6 @@ class SessionManager::State final : public SessionActions,
                        state.StopWaiting(late, found->second, id);
                      }
                    });
-    if (!tab->silence_timer) {
-      WatchForSilence(*session, *tab);
-    }
   }
 
   // Makes do with what is known.
@@ -3049,9 +3060,6 @@ class SessionManager::State final : public SessionActions,
       late.read(session, tab);
     }
     WakeReaders(session, tab);
-    if (tab.readers.empty()) {
-      StopTimer(tab.silence_timer);
-    }
   }
 
   static std::optional<PageError> ErrorOf(RefState state) {
@@ -3173,7 +3181,6 @@ class SessionManager::State final : public SessionActions,
       StopTimer(stop.timer);
       Report(stop.done, StopResult{PageError::kClosed});
     }
-    StopTimer(tab.silence_timer);
     LeaveAftermath(tab);
     LeaveLatePopups(tab);
     EndHistoryWaiters(tab);
@@ -3241,6 +3248,7 @@ class SessionManager::State final : public SessionActions,
       Report(done, CloseResult{true, session.forced});
     }
     session.files->RemoveTab(tab.view);
+    session.certificates->EndView(tab.view);
     session.input->EndView(tab.view);
     tab.tools->End();
     ended_.emplace(tab.handle, session.handle);
@@ -3367,8 +3375,10 @@ class SessionManager::State final : public SessionActions,
                     const std::string& text,
                     uint64_t period,
                     bool asked = false,
-                    uint64_t document = 0) {
-    SessionNews news{kind, session.handle, tab, text, asked, period, document};
+                    uint64_t document = 0,
+                    std::optional<PageCertificate> certificate = std::nullopt) {
+    SessionNews news{kind,  session.handle, tab,      text,
+                     asked, period,         document, std::move(certificate)};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->news_observers_) {
@@ -3438,8 +3448,9 @@ class SessionManager::State final : public SessionActions,
            tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
            DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
-           tab.trouble.crashed, tab.trouble.load_error,
-           IsPrivate(tab.trouble)});
+           tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
+           tab.certificate.Get(),
+           session.certificates->RefusedIn(view, LatestPage(tab))});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

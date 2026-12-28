@@ -12,9 +12,10 @@ use support::{
     wait_for_video,
 };
 
-const TOOLS: [&str; 40] = [
+const TOOLS: [&str; 41] = [
     "blindfold_off",
     "blindfold_on",
+    "certificate_accept",
     "clipboard_read",
     "clipboard_write",
     "console_read",

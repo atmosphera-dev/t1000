@@ -54,6 +54,8 @@ add_executable(t1000_core_tests
   unit/base64_test.cc
   unit/blindfold_times_test.cc
   unit/byte_store_test.cc
+  unit/certificate_commands_test.cc
+  unit/certificate_rules_test.cc
   unit/click_note_test.cc
   unit/compose_test.cc
   unit/config_test.cc
@@ -104,6 +106,7 @@ add_executable(t1000_core_tests
   unit/plugin_pictures_test.cc
   unit/plugin_test.cc
   unit/popup_commands_test.cc
+  unit/popup_page_test.cc
   unit/print_types_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc
@@ -122,7 +125,6 @@ add_executable(t1000_core_tests
   unit/sharing_test.cc
   unit/shown_pictures_test.cc
   unit/stop_signals_test.cc
-  unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/tab_pictures_test.cc
@@ -171,6 +173,7 @@ add_executable(t1000_unit_tests
   integration/page_server.cc
   integration/processes.cc
   unit/abi_check_test.cc
+  unit/alloy_certificates_test.cc
   unit/alloy_input_test.cc
   unit/alloy_page_requests_test.cc
   unit/alloy_page_update_test.cc
@@ -286,6 +289,20 @@ add_test(NAME integration.api
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/api_test.py" -v)
 set_tests_properties(integration.api PROPERTIES
+  LABELS integration
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RUST=$<BOOL:${T1000_RUST}>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
+  RUN_SERIAL ON
+  TIMEOUT 900)
+
+# Needs the program "openssl".
+add_test(NAME integration.certificates
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/integration/certificates_test.py"
+    -v CertificatesTest)
+set_tests_properties(integration.certificates PROPERTIES
   LABELS integration
   ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\

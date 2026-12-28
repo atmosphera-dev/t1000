@@ -197,7 +197,7 @@ fetch('/held').then(() => {
   list.firstElementChild.remove();
   list.insertAdjacentHTML('afterbegin', '<li><button>Zero</button>');
   list.insertAdjacentHTML('beforeend', '<li><button>Three</button>');
-  // Alloy describes the whole page anew when a frame comes.
+  // The rest of the page stays what it is when a frame comes.
   document.body.insertAdjacentHTML('beforeend',
       '<iframe title="Late" src="/late"></iframe>');
 });

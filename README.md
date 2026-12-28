@@ -76,6 +76,10 @@ are allowed:
     "enabled": true,             // false: no commands for recording
     "folder": "/srv/recordings"  // Else ~/.local/share/t1000/recordings
   },
+  "certificates": {
+    "defaults": true,            // See "Sites with a certificate of their own"
+    "accept": []
+  },
   "plugins": [
     // Started in this order. A relative path starts at this file.
     {"path": "/opt/t1000/example.so", "config": {"what": "the plugin needs"}}
@@ -91,6 +95,38 @@ are allowed:
 | 3 | `libcef.so` is not the Alloy build T1000 was made for |
 
 Plugins run inside T1000 with all its rights, so only use ones you trust.
+
+### Sites with a certificate of their own
+
+Development servers and devices at home often have a certificate that browsers do not
+trust. T1000 opens such a site only if a rule fits its name **and** the address the name
+leads to. These rules are always there, unless `certificates.defaults` is `false`:
+
+| Names | Only at |
+|---|---|
+| `localhost`, `*.localhost`, `*.test`, `127.0.0.1`, `[::1]` | This machine |
+| `*.home` | The local network: private, link-local and unique local addresses |
+
+`certificates.accept` adds more:
+
+```jsonc
+"accept": [
+  {"name": "nas.example.com", "addresses": "local-network"},
+  // With the SHA-256 of a certificate, only that one counts for this name
+  {"name": "*.lab.example.com", "addresses": "any", "fingerprint": "3f9a..."}
+]
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | A host, or `*.` and what it ends with. `*.home` fits `nas.home` and `a.nas.home`, not `home` |
+| `addresses` | `this-machine`, `local-network` (without this machine) or `any` |
+| `fingerprint` | Can be left out. If a rule for a name has one, rules without one do not count for that name |
+
+If the address is not known, as behind a proxy, no rule fits. What the browser forbids
+altogether, like a revoked certificate or one of a site that insists on a trusted one
+(HSTS), no rule can allow. Any other site stays closed, and the agent hears why. An agent
+or a person can then accept that one certificate for the rest of the session.
 
 ## Connect an agent
 

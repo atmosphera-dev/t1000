@@ -1,6 +1,6 @@
 {
-  "version": "0.2.1",
-  "url": "https://github.com/atmosphera-dev/alloy/releases/download/v0.2.1/alloy-0.2.1-linux-x64.tar.zst",
-  "sha256": "d27ab316b030c1eae797128487d0a8b27b78048d3e4f7848359025c731381ce4",
-  "api_hash": "221145a1e922d076fb4ffd26c47845c91299fcf6"
+  "version": "0.3.1",
+  "url": "https://github.com/atmosphera-dev/alloy/releases/download/v0.3.1/alloy-0.3.1-linux-x64.tar.zst",
+  "sha256": "ee43d61ff30d248b51ce698f5d265df5a6dfc84570db2308e91feb850933c245",
+  "api_hash": "0b4bec006d6a082e19081636441d17f4760cc25c"
 }

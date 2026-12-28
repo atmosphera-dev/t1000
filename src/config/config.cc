@@ -8,6 +8,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 #include "commands/json.h"
 
@@ -188,6 +189,67 @@ ApiOptions ReadApi(const Json& json, const std::filesystem::path& directory) {
   return api;
 }
 
+AddressScope ReadAddressScope(const Json& json, const std::string& key) {
+  for (const auto& [name, scope] :
+       {std::pair("this-machine", AddressScope::kThisMachine),
+        std::pair("local-network", AddressScope::kLocalNetwork),
+        std::pair("any", AddressScope::kAny)}) {
+    if (json == name) {
+      return scope;
+    }
+  }
+  throw ConfigError(key +
+                    " must be \"this-machine\", \"local-network\" or \"any\"");
+}
+
+CertificateRule ReadCertificateRule(const Json& json, const std::string& key) {
+  RequireObject(json, key);
+  RequireKnownKeys(json, key + ".", {"name", "addresses", "fingerprint"});
+  CertificateRule rule;
+  RequireText(json.value("name", Json()), key + ".name");
+  const auto name = NormalRuleName(json["name"].get<std::string>());
+  if (!name) {
+    throw ConfigError(key +
+                      ".name must be the name of a host, or \"*.\" and the end "
+                      "of one, like \"*.home\". Write other alphabets as "
+                      "\"xn--\"");
+  }
+  rule.name = *name;
+  rule.addresses =
+      ReadAddressScope(json.value("addresses", Json()), key + ".addresses");
+  if (json.contains("fingerprint")) {
+    RequireText(json["fingerprint"], key + ".fingerprint");
+    const auto fingerprint =
+        NormalFingerprint(json["fingerprint"].get<std::string>());
+    if (!fingerprint) {
+      throw ConfigError(key +
+                        ".fingerprint must be the SHA-256 of a certificate, "
+                        "64 hexadecimal digits");
+    }
+    rule.fingerprint = *fingerprint;
+  }
+  return rule;
+}
+
+std::vector<CertificateRule> ReadCertificates(const Json& json) {
+  RequireObject(json, "certificates");
+  RequireKnownKeys(json, "certificates.", {"defaults", "accept"});
+  std::vector<CertificateRule> rules;
+  if (!json.contains("defaults") ||
+      ReadSwitch(json["defaults"], "certificates.defaults")) {
+    rules = DefaultCertificateRules();
+  }
+  const Json accept = json.value("accept", Json::array());
+  if (!accept.is_array()) {
+    throw ConfigError("certificates.accept must be a list");
+  }
+  for (size_t i = 0; i < accept.size(); ++i) {
+    rules.push_back(ReadCertificateRule(
+        accept[i], "certificates.accept[" + std::to_string(i) + "]"));
+  }
+  return rules;
+}
+
 PluginFile ReadPlugin(const Json& json,
                       const std::string& key,
                       const std::filesystem::path& directory) {
@@ -208,7 +270,8 @@ PluginFile ReadPlugin(const Json& json,
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
   RequireKnownKeys(json, "",
-                   {"sessions", "input", "mcp", "api", "recorder", "plugins"});
+                   {"sessions", "input", "mcp", "api", "recorder",
+                    "certificates", "plugins"});
   Config config;
   if (json.contains("sessions")) {
     ReadSessions(json["sessions"], config);
@@ -224,6 +287,9 @@ Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   }
   if (json.contains("api")) {
     config.api = ReadApi(json["api"], directory);
+  }
+  if (json.contains("certificates")) {
+    config.certificates = ReadCertificates(json["certificates"]);
   }
   const Json plugins = json.value("plugins", Json::array());
   if (!plugins.is_array()) {

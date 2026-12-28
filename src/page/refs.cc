@@ -53,10 +53,10 @@ std::string TextInside(const PageTree& tree, const NodePlace& place) {
 }  // namespace
 
 // Alloy describes a frame anew, with new incarnations for everything, when the
-// view changes its size, a drop-down list opens or another frame loads. The
-// elements themselves are still the same then. Chromium numbers those of the
-// document with positive IDs that it does not use again in the life of the
-// document, so they can be told. Negative IDs are made up for each description.
+// view changes its size or a drop-down list opens. The elements themselves are
+// still the same then. Chromium numbers those of the document with positive IDs
+// that it does not use again in the life of the document, so they can be told.
+// Negative IDs are made up for each description.
 bool ElementRefs::StillThere(const PageTree& tree, Element& element) {
   const PageFrame* const frame = tree.FindFrame(element.key.first);
   if (!frame) {

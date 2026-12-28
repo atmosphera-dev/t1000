@@ -184,8 +184,10 @@ TEST(SessionOptionsFromTest, TakesTheConfiguredValues) {
   config.idle_timeout = std::chrono::minutes(7);
   config.max_sessions = 3;
   config.pointer = PointerStyle::kNatural;
+  config.certificates = {{"nas.example", AddressScope::kAny, ""}};
   const SessionManagerOptions options = SessionOptionsFrom(config);
   EXPECT_EQ(options.idle_timeout, std::chrono::minutes(7));
+  EXPECT_EQ(options.certificates, config.certificates);
   EXPECT_EQ(options.max_sessions, 3u);
   EXPECT_EQ(options.pointer, PointerStyle::kNatural);
 }
@@ -208,22 +210,52 @@ TEST_F(ServiceTest, ListsTheCommands) {
   for (const Json& command : list["commands"]) {
     names.push_back(command["name"]);
   }
-  EXPECT_EQ(names,
-            (Lines{"blindfold.off",   "blindfold.on",   "clipboard.read",
-                   "clipboard.write", "command.list",   "console.read",
-                   "download.list",   "download.read",  "download.remove",
-                   "events.read",     "files.answer",   "files.refuse",
-                   "help.ask",        "help.give-back", "help.status",
-                   "help.take",       "help.withdraw",  "network.list",
-                   "network.read",    "one.run",        "page.act",
-                   "page.click",      "page.drag",      "page.move",
-                   "page.press",      "page.read",      "page.run",
-                   "page.screenshot", "page.scroll",    "page.type",
-                   "popup.accept",    "popup.refuse",   "session.close",
-                   "session.list",    "session.open",   "session.protection",
-                   "tab.back",        "tab.close",      "tab.forward",
-                   "tab.goto",        "tab.open",       "tab.reload",
-                   "tab.resize",      "tab.stop",       "wait"}));
+  EXPECT_EQ(names, (Lines{"blindfold.off",
+                          "blindfold.on",
+                          "certificate.accept",
+                          "clipboard.read",
+                          "clipboard.write",
+                          "command.list",
+                          "console.read",
+                          "download.list",
+                          "download.read",
+                          "download.remove",
+                          "events.read",
+                          "files.answer",
+                          "files.refuse",
+                          "help.ask",
+                          "help.give-back",
+                          "help.status",
+                          "help.take",
+                          "help.withdraw",
+                          "network.list",
+                          "network.read",
+                          "one.run",
+                          "page.act",
+                          "page.click",
+                          "page.drag",
+                          "page.move",
+                          "page.press",
+                          "page.read",
+                          "page.run",
+                          "page.screenshot",
+                          "page.scroll",
+                          "page.type",
+                          "popup.accept",
+                          "popup.refuse",
+                          "session.close",
+                          "session.list",
+                          "session.open",
+                          "session.protection",
+                          "tab.back",
+                          "tab.close",
+                          "tab.forward",
+                          "tab.goto",
+                          "tab.open",
+                          "tab.reload",
+                          "tab.resize",
+                          "tab.stop",
+                          "wait"}));
 }
 
 TEST_F(ServiceTest, StopsThePluginsBeforeTheSessions) {

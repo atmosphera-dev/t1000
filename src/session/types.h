@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "certificates/session_certificates.h"
 #include "devtools/console.h"
 #include "devtools/network.h"
 #include "devtools/script.h"
@@ -40,6 +41,8 @@ struct SessionManagerOptions {
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
   // For sessions that do not say it.
   PointerStyle pointer = PointerStyle::kDirect;
+  // See DecideAboutCertificate().
+  std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -145,6 +148,8 @@ struct NavigationResult {
   // The same as in the event that tells of this load, and in no other. 0 if
   // there is no such event.
   uint64_t load = 0;
+  // What was refused, if that is why there is a network error and it is known.
+  std::optional<RefusedCertificate> certificate{};
 };
 
 // Reading a page.
@@ -253,6 +258,10 @@ struct TabInfo {
   bool crashed = false;
   int load_error = 0;               // As in NavigationResult, or 0.
   bool trouble_is_private = false;  // That was under a blindfold.
+  // Of the page at |url|, if it is not trusted.
+  std::optional<PageCertificate> certificate{};
+  // What this page did not get from other sites.
+  std::vector<RefusedCertificate> refused_certificates{};
 };
 
 struct SessionInfo {
@@ -340,8 +349,7 @@ enum class EndReason {
 
 struct SessionEvent {
   enum class Kind {
-    // The page's process is gone; the tab can go to a new URL. Alloy tells of
-    // this only while a request is running.
+    // The page's process is gone; the tab can go to a new URL.
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
@@ -392,6 +400,7 @@ struct SessionNews {
   bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
   uint64_t document = 0;
+  std::optional<PageCertificate> certificate{};  // Unless |asked|. See TabInfo.
 };
 
 using ObserverId = uint64_t;

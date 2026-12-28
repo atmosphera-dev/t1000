@@ -29,7 +29,7 @@ std::optional<ScrollMove> NextScroll(const PageTree& tree,
 
 // A step for InputQueue that goes on until the element is in view, or fails as
 // kNotOnScreen. Alloy also has an action for this, "scroll-visible", but it
-// does not do anything (0.2.0).
+// stops at the closest edge, where a bar of the page may cover the element.
 std::function<StepResult(const PageTree&, NodePlace)> ScrollIntoView();
 
 }  // namespace t1000

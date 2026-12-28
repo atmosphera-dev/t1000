@@ -70,6 +70,24 @@ TEST_F(PopupTest, AnAcceptedPopupIsATabThatKnowsItsOpener) {
   EXPECT_EQ(List().at(0).tabs.size(), 1u);
 }
 
+TEST_F(PopupTest, AnAcceptedPopupHasItsPageAtOnce) {
+  server_.SetPage("/slow-opener",
+                  "<!doctype html><title>slow-opener</title>"
+                  "<script>onclick=()=>open('/held')</script>");
+  OpenTabWithPopup("slow-opener", "/held");
+  auto accepting = Accept();
+  ASSERT_TRUE(server_.WaitForHeldRequest());
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  EXPECT_EQ(List().at(0).tabs.at(1).state, LifeState::kStarting);
+  server_.Release();
+  const OpenTabResult accepted = accepting.Get();
+  ASSERT_FALSE(accepted.error);
+  Pending<ReadPageResult> page;
+  manager_->ReadPage(accepted.tab, {}, page.Function());
+  const std::string text = page.Get().text;
+  EXPECT_NE(text.find("Page: \"held\""), std::string::npos) << text;
+}
+
 TEST_F(PopupTest, APopupMayBeWrittenByItsOpener) {
   OpenTabWithPopup("writer", "");
   const OpenTabResult accepted = Accept({300, 200, 1}).Get();
