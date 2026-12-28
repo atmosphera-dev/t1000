@@ -163,13 +163,17 @@ bool HasFocus(const PageTree& tree, const NodePlace& place) {
   return static_cast<bool>(focused);
 }
 
-std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place) {
+std::optional<PointerTarget> TargetOn(const PageTree& tree,
+                                      const NodePlace& place) {
   const auto part = PartInView(tree, place);
   if (!part) {
     return std::nullopt;
   }
-  return ViewPoint{static_cast<int>(std::floor(part->x + part->width / 2)),
-                   static_cast<int>(std::floor(part->y + part->height / 2))};
+  return PointerTarget{
+      {static_cast<int>(std::floor(part->x + part->width / 2)),
+       static_cast<int>(std::floor(part->y + part->height / 2))},
+      part->width,
+      part->height};
 }
 
 }  // namespace t1000

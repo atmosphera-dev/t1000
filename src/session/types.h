@@ -17,6 +17,7 @@
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
+#include "input/pointer.h"
 #include "input/tab_input.h"
 #include "page/actions.h"
 #include "page/refs.h"
@@ -37,6 +38,8 @@ struct SessionManagerOptions {
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
+  // For sessions that do not say it.
+  PointerStyle pointer = PointerStyle::kDirect;
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -52,6 +55,7 @@ struct SessionOptions {
   // What varies a little in how the mouse is used comes from it, so that a test
   // can be run again just the same. 0: any.
   uint64_t seed = 0;
+  std::optional<PointerStyle> pointer;
 };
 
 enum class OpenSessionError {

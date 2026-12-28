@@ -22,12 +22,20 @@ struct ViewPoint {
 // What a mouse does. Where the pointer is, and so its way to a place, shows
 // only when it is the turn of a gesture: see SessionPointer.
 
+// Something to point at: its middle, and its size if that is known.
+struct PointerTarget {
+  ViewPoint middle;
+  double width = 0;
+  double height = 0;
+};
+
 // The pointer goes there from where it is.
 struct GoTo {
   ViewPoint point;
   int least_steps = 1;
-  // Instead of |point|, if that is found out only just before.
-  std::shared_ptr<const ViewPoint> found{};
+  // Instead of |point|, if that is found out only just before. A person does
+  // not always take the very middle.
+  std::shared_ptr<const PointerTarget> found{};
 };
 
 // A button goes down or up where the pointer is.
@@ -39,7 +47,9 @@ struct MouseStroke {
 
 // The hand rests for a moment.
 enum class Rest {
+  kBeforeClick,    // A person looks whether they are there.
   kButtonDown,     // Some pages act when it goes down, others when it goes up.
+  kQuickClick,     // The same in a double click.
   kBetweenClicks,  // Of a double click.
   kBeforeDrag,     // The button is down.
   kBeforeDrop,

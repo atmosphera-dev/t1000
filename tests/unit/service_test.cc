@@ -183,9 +183,11 @@ TEST(SessionOptionsFromTest, TakesTheConfiguredValues) {
   Config config;
   config.idle_timeout = std::chrono::minutes(7);
   config.max_sessions = 3;
+  config.pointer = PointerStyle::kNatural;
   const SessionManagerOptions options = SessionOptionsFrom(config);
   EXPECT_EQ(options.idle_timeout, std::chrono::minutes(7));
   EXPECT_EQ(options.max_sessions, 3u);
+  EXPECT_EQ(options.pointer, PointerStyle::kNatural);
 }
 
 TEST_F(ServiceTest, GivesPluginsTheCommandsAndEventsOfSessions) {

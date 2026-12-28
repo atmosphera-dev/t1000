@@ -28,9 +28,9 @@ TEST(TabInputTest, HoldsKeysAroundAClick) {
   ClickAt click;
   click.point = {1, 2};
   click.held = "Control+Shift";
-  EXPECT_EQ(Made(click),
-            (Texts{"key down 17", "key down 16", "go to 1,2", "down left x1",
-                   "rest", "up left x1", "key up 16", "key up 17"}));
+  EXPECT_EQ(Made(click), (Texts{"key down 17", "key down 16", "go to 1,2",
+                                "rest", "down left x1", "rest", "up left x1",
+                                "key up 16", "key up 17"}));
 }
 
 TEST(TabInputTest, RefusesAClickThatIsNone) {

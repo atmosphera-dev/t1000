@@ -97,11 +97,11 @@ InputStep OnlyWhile(InputCheck check, InputStep step) {
 InputQueue::InputQueue(std::shared_ptr<TaskQueue> core,
                        std::unique_ptr<Host> host,
                        TaskQueue::Duration limit,
-                       uint64_t seed)
+                       const PointerOptions& pointer)
     : core_(std::move(core)),
       host_(std::move(host)),
       limit_(limit),
-      pointer_(seed) {}
+      pointer_(pointer) {}
 
 std::vector<InputStep> InputQueue::StepsFor(EngineViewId view,
                                             const Motions& motions) {
@@ -125,21 +125,31 @@ std::vector<InputStep> InputQueue::StepsFor(EngineViewId view,
 
 InputStep InputQueue::Go(EngineViewId view, const GoTo& go) {
   struct Progress {
-    std::vector<ViewPoint> way;  // Empty until it is the turn of this.
+    // Empty until it is the turn of this.
+    std::vector<SessionPointer::Step> way;
     size_t next = 0;
+    std::optional<TaskQueue::TimePoint> due;  // The next step.
   };
   return [this, view, go,
           progress = std::make_shared<Progress>()]() -> StepResult {
-    auto& [way, next] = *progress;
+    auto& [way, next, due] = *progress;
     if (way.empty()) {
       way = pointer_.WayTo(go, host_->SizeOf(view));
     }
     // The last one again if that did not get through.
-    const ViewPoint point = way[std::min(next, way.size() - 1)];
+    const auto& step = way[std::min(next, way.size() - 1)];
+    const TaskQueue::TimePoint now = core_->Now();
+    if (!due) {
+      due = now + step.pause;
+    }
+    if (now < *due) {
+      return AskAgain{InputError::kNoAnswer, *due - now};
+    }
+    due.reset();
     ++next;
     PointerInput move;
-    move.x = point.x;
-    move.y = point.y;
+    move.x = step.point.x;
+    move.y = step.point.y;
     move.step = last_step_ = last_step_ == 1 ? 2 : 1;
     return SendIt{move, 0, next < way.size()};
   };
@@ -160,8 +170,11 @@ InputStep InputQueue::TakeRest(Rest rest) {
              -> StepResult {
     const TaskQueue::TimePoint now = core_->Now();
     if (!*end) {
-      running_->rests.push_back(pointer_.RestFor(rest));
-      *end = now + running_->rests.back();
+      const TaskQueue::Duration length = pointer_.RestFor(rest);
+      if (rest != Rest::kBeforeClick) {
+        running_->rests.push_back(length);
+      }
+      *end = now + length;
     }
     if (now >= **end) {
       return NothingToDo();

@@ -60,6 +60,9 @@ are allowed:
     "idle_timeout_minutes": 480, // Close a session nobody uses. 0: never
     "max": 0                     // Sessions open at a time. 0: no limit
   },
+  "input": {
+    "pointer": "direct"          // "natural": the mouse moves as a person's does
+  },
   "mcp": {
     "enabled": true,             // false: no MCP server
     "listen": "127.0.0.1",       // See "Use it from other machines"

@@ -66,8 +66,9 @@ bool NeedsPointer(ElementAction action);
 // Whether keys go to |place|, or to something in it.
 bool HasFocus(const PageTree& tree, const NodePlace& place);
 
-// Where to point at it: the middle of the part that is in view, or nothing.
-std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place);
+// Where to point at it: the part that is in view, or nothing.
+std::optional<PointerTarget> TargetOn(const PageTree& tree,
+                                      const NodePlace& place);
 
 }  // namespace t1000
 

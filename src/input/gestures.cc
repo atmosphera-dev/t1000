@@ -20,13 +20,16 @@ std::optional<Input> InputIn(const Motion& motion) {
 
 Motions MakeClick(MouseButton button, int count) {
   Motions motions;
-  motions.reserve(static_cast<size_t>(4) * count);
+  motions.reserve(static_cast<size_t>(4) * count + 1);
+  if (count > 0) {
+    motions.emplace_back(Rest::kBeforeClick);
+  }
   for (int click = 1; click <= count; ++click) {
     if (click > 1) {
       motions.emplace_back(Rest::kBetweenClicks);
     }
     motions.emplace_back(MouseStroke{true, button, click});
-    motions.emplace_back(Rest::kButtonDown);
+    motions.emplace_back(count > 1 ? Rest::kQuickClick : Rest::kButtonDown);
     motions.emplace_back(MouseStroke{false, button, click});
   }
   return motions;

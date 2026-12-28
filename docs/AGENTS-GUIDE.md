@@ -144,15 +144,21 @@ first, with `tab_reload`. A script that was left in a page **before** the blindf
 running and can see what a person types there. So before you ask a person for something
 private, open the page in a new tab in which no scripts were run.
 
-`page_act` with `press` uses an element without the mouse, wherever it is: the way to get things
-done. With `click` the mouse goes there and clicks, as a person does: the way to test what people
-meet. If something else is under the mouse by then, like a tooltip that has opened on the way,
-that gets the click, and `note` in the result says so.
+### Test as a person would
 
-The mouse moves to where it clicks, and the page sees its whole way. `page_move` only moves it.
-With a `path` it goes around what a straight line would touch, like the edge of a menu. A click takes a moment,
-which varies a little from one to the next. Note the `seed` that `session_open` tells: with it,
-another session does all of that just the same.
+`page_act` with `press` uses an element without the mouse, wherever it is: the way to get things
+done. A test of what people meet needs more:
+
+1. Open the session with `"pointer": "natural"`. The mouse then moves and clicks as a person's hand
+   does. **Note the `seed` that `session_open` tells.** With the same `pointer` and `seed`, another
+   session does all of that just the same, so you can run a failed test again.
+2. Use elements with `click` instead of `press`. The mouse goes there, and whatever is under it by then
+   gets the click. If that is something else, like a tooltip that has opened on the way, `note` in the
+   result says so. That is a fault people meet, too.
+3. Look at the dialogs of the page, see below, and read the console at the end.
+
+`page_move` only moves the mouse. With a `path` it goes around what a straight line would touch,
+like the edge of a menu.
 
 ## Dialogs of a page
 

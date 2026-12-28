@@ -253,7 +253,15 @@ class PointerTest(viewer_test.ViewerTestCase):
     def test_hits_what_has_opened_on_the_way(self):
         service = self.serve_api()
         agent = self.connect("agent")
-        _, tab = self.show(agent, "/tip")
+        for pointer in ("direct", "natural"):
+            with self.subTest(pointer):
+                self.check_tip(agent, pointer)
+        self.assert_stops(service)
+
+    def check_tip(self, agent, pointer):
+        session = agent.call("session.open", pointer=pointer, seed=3)["session"]
+        tab = agent.call("tab.open", session=session)["tab"]
+        self.go(agent, tab, "/tip")
 
         def note_and_saved(action):
             agent.call("page.move", tab=tab, x=550, y=10)
@@ -269,6 +277,47 @@ class PointerTest(viewer_test.ViewerTestCase):
         note, saved = note_and_saved("click")
         self.assertEqual(saved, 1)
         self.assertIn("The browser has done this", note)
+
+    def test_moves_as_a_person_does(self):
+        service = self.serve_api(input={"pointer": "natural"})
+        agent = self.connect("agent")
+
+        def way(**options):
+            """All that a page notices of some clicks, without the times."""
+            opened = agent.call("session.open", **options)
+            tab = agent.call("tab.open", session=opened["session"])["tab"]
+            self.go(agent, tab, "/boxes")
+            told = [agent.call("page.click", tab=tab, x=x, y=y)["pauses_ms"]
+                    for x, y in ((900, 600), (300, 150))]
+            told.append(agent.call("page.click", tab=tab, x=310, y=150, count=2)["pauses_ms"])
+            log = agent.call("page.run", tab=tab, script="take()")["value"]
+            agent.call("session.close", session=opened["session"])
+            return told, [entry[:3] for entry in log if entry[0] != "in"]
+
+        told, log = way(seed=7)
+        self.assertEqual([len(pauses) for pauses in told], [1, 1, 3])
+        self.assertEqual([entry[0] for entry in log].count("click"), 4)
+        self.assertEqual(way(seed=7, pointer="natural"), (told, log))
+        self.assertNotEqual(way(seed=8), (told, log))
+        moves = [(x, y) for kind, x, y in log if kind == "move"]
+        begin, end = moves.index((900, 600)), moves.index((300, 150))
+        gaps = [abs(b[0] - a[0]) for a, b in zip(moves[begin:end], moves[begin + 1:end + 1])]
+        self.assertGreater(max(gaps), 3 * max(gaps[0], gaps[-1], 1), "slow at both ends")
+        straight = way(seed=7, pointer="direct")[1]
+        self.assertIn(["move", 892, 594], straight)
+        self.assert_stops(service)
+
+    def test_a_recording_tells_the_pauses(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        session, tab = self.show(agent, "/boxes")
+        agent.call("recording.start", session=session)
+        told = agent.call("page.click", tab=tab, x=10, y=250)["pauses_ms"]
+        recording = agent.call("recording.stop", session=session)["recording"]
+        steps = agent.call("recording.steps", recording=recording)["steps"]
+        (click,) = [step for step in steps if step.get("command") == "page.click"]
+        step = agent.call("recording.step", recording=recording, step=click["step"])
+        self.assertEqual(step["result"]["pauses_ms"], told)
         self.assert_stops(service)
 
     def test_goes_along_a_path_in_a_menu(self):

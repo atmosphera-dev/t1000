@@ -363,7 +363,8 @@ class SessionManager::State final : public SessionActions,
     session.engine->HandlePageRequests(session.files);
     session.input = std::make_shared<InputQueue>(
         core_, std::make_unique<InputHost>(*this, handle), options_.page_limit,
-        session.options.seed);
+        PointerOptions{options.pointer.value_or(options_.pointer),
+                       session.options.seed});
     session.last_use = core_->Now();
     StartIdleTimer(session, options_.idle_timeout);
   }
@@ -1787,14 +1788,14 @@ class SessionManager::State final : public SessionActions,
     if (operation.action == ElementAction::kScrollIntoView) {
       return steps;
     }
-    const auto point = std::make_shared<ViewPoint>();
+    const auto target = std::make_shared<PointerTarget>();
     steps.push_back(
-        element([point](const PageTree& tree, NodePlace place) -> StepResult {
-          const auto now = PointOn(tree, place);
+        element([target](const PageTree& tree, NodePlace place) -> StepResult {
+          const auto now = TargetOn(tree, place);
           if (!now) {
             return AskAgain{InputError::kNotOnScreen};
           }
-          *point = *now;
+          *target = *now;
           return NothingToDo();
         }));
     const int clicks = operation.action == ElementAction::kHover   ? 0
@@ -1804,7 +1805,7 @@ class SessionManager::State final : public SessionActions,
       steps.push_back(UntilAimed(session, view, operation.ref, aimed));
     }
     Motions motions = MakeClick(MouseButton::kLeft, clicks);
-    motions.insert(motions.begin(), GoTo{{}, 1, point});
+    motions.insert(motions.begin(), GoTo{{}, 1, target});
     std::vector<InputStep> mouse =
         sessions_.at(session).input->StepsFor(view, motions);
     std::move(mouse.begin(), mouse.end(), std::back_inserter(steps));

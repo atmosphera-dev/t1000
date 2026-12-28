@@ -112,9 +112,15 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
       "with tab.open, and close it with session.close when you are done.";
   Json seed = NumberProperty(
       "To run a test again just as it was: the seed that session.open told "
-      "then. How long the mouse button stays down varies a little, and the "
-      "seed decides how.");
+      "then. The \"pointer\" has to be that of then, too. What varies in how "
+      "the mouse is used comes from the seed.");
   seed["minimum"] = 1;
+  Json pointer = TextProperty(
+      "How the mouse moves and clicks. \"direct\": straight and fast. "
+      "\"natural\": as a person's hand does, to test what people meet. Without "
+      "it: as T1000 is configured, which is \"direct\" if nobody has changed "
+      "it.");
+  pointer["enum"] = {"direct", "natural"};
   command.schema = ObjectSchema(
       {{"storage",
         {{"type", "string"},
@@ -130,6 +136,7 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
          {"description",
           "Run without write protection, also where it would work. Only for "
           "machines that cannot provide it."}}},
+       {"pointer", std::move(pointer)},
        {"seed", std::move(seed)}});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -141,6 +148,7 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
     options.allow_unprotected =
         call.parameters.value("allow_unprotected", false);
     options.seed = call.parameters.value("seed", uint64_t{0});
+    options.pointer = FindPointerStyle(call.parameters.value("pointer", ""));
     manager->OpenSession(options,
                          Answer(std::move(reply), DescribeOpenedSession));
   };

@@ -167,7 +167,7 @@ class InputQueueTest : public testing::Test {
       std::make_shared<InputQueue>(queue_,
                                    std::make_unique<FakeHost>(world_),
                                    seconds(5),
-                                   /*seed=*/1);
+                                   PointerOptions());
 };
 
 TEST_F(InputQueueTest, SendsNothingBeforeThePageHasDrawnSomething) {
@@ -409,6 +409,29 @@ TEST_F(InputQueueTest, TellsHowLongTheHandRested) {
   ASSERT_EQ((*answer)->rests.size(), 1u);
   EXPECT_GE((*answer)->rests[0], milliseconds(40));
   EXPECT_LE((*answer)->rests[0], milliseconds(90));
+}
+
+TEST_F(InputQueueTest, AHandTakesItsTime) {
+  input_ = std::make_shared<InputQueue>(
+      queue_, std::make_unique<FakeHost>(world_), seconds(5),
+      PointerOptions{PointerStyle::kNatural, 1});
+  const Answer answer = Click();
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"focus"}) << "it has not moved yet";
+  int since = 0;
+  for (int i = 0; i < 2000 && !*answer; ++i) {
+    Pass(milliseconds(1));
+    ++since;
+    if (const Texts sent = Sent(); !sent.empty()) {
+      EXPECT_EQ(sent.size(), 1u);
+      EXPECT_GE(since, 16) << sent[0];
+      since = 0;
+      Reply();
+    }
+  }
+  ExpectOk(answer);
+  EXPECT_EQ((*answer)->rests.size(), 1u) << "without the one before the click";
 }
 
 // Nothing that happens to the page cuts it short.

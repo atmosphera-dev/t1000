@@ -49,7 +49,8 @@ enum class InputError {
 struct InputResult {
   std::optional<InputError> error;
   std::string detail;
-  // The rests of the hand, one after the other. See Rest.
+  // The rests of the hand, one after the other, but not those before a click.
+  // See Rest.
   std::vector<TaskQueue::Duration> rests{};
   // Of an agent's click at an element, if the page tells.
   std::optional<ClickHits> hits{};
@@ -113,12 +114,11 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   };
 
   // |limit| is how long an operation may wait for the page or the engine
-  // without getting any further. What varies a little in the pointer's motions
-  // comes from |seed|.
+  // without getting any further.
   InputQueue(std::shared_ptr<TaskQueue> core,
              std::unique_ptr<Host> host,
              TaskQueue::Duration limit,
-             uint64_t seed);
+             const PointerOptions& pointer);
   InputQueue(const InputQueue&) = delete;
   InputQueue& operator=(const InputQueue&) = delete;
 
