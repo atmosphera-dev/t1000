@@ -24,6 +24,7 @@
 #include "page/refs.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
+#include "session/open_dialog.h"
 
 namespace t1000 {
 
@@ -224,6 +225,9 @@ struct PictureResult {
 struct CloseResult {
   bool known = false;   // There is or was such a thing.
   bool forced = false;  // Pages held up the end of the session for too long.
+  // The page asks whether to leave it, so the tab is still there. Closing it
+  // once more needs no answer.
+  std::optional<OpenDialog> dialog{};
 };
 
 struct StopResult {
@@ -262,6 +266,7 @@ struct TabInfo {
   std::optional<PageCertificate> certificate{};
   // What this page did not get from other sites.
   std::vector<RefusedCertificate> refused_certificates{};
+  std::optional<OpenDialog> dialog{};
 };
 
 struct SessionInfo {
@@ -402,6 +407,9 @@ struct SessionNews {
   uint64_t document = 0;
   std::optional<PageCertificate> certificate{};  // Unless |asked|. See TabInfo.
 };
+
+using DialogObserver =
+    std::function<void(const std::string& tab, const OpenDialog&)>;
 
 using ObserverId = uint64_t;
 using SessionObserver = std::function<void(const SessionEvent&)>;

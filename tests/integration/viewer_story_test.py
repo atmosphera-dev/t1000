@@ -7,7 +7,6 @@ For the variables see serve_test.py and chromium.py.
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import threading
 import unittest
@@ -128,6 +127,10 @@ class ViewerStoryTestCase(ViewerTestCase):
     def until_title(self, title):
         """The heading of the panel."""
         self.until(f"document.querySelector('#status h1')?.textContent === {json.dumps(title)}")
+
+    def until_failure(self, start):
+        self.until("document.querySelector('.failure').textContent"
+                   f".startsWith({json.dumps(start)})")
 
     def text(self, selector):
         return self.browser.run(f"document.querySelector({json.dumps(selector)}).textContent")
@@ -412,30 +415,6 @@ class ViewerStoryTest(ViewerStoryTestCase):
             self.assertEqual(raised.exception.code, "aborted")
         self.fail("every crash was called aborted")
 
-    def end_renderers(self, service):
-        """Ends the processes that draw pages, as KillRenderers() in processes.cc does it."""
-        children, commands = {}, {}
-        for directory in Path("/proc").iterdir():
-            if directory.name.isdigit():
-                try:
-                    stat = (directory / "stat").read_text(errors="replace")
-                    commands[int(directory.name)] = (directory / "cmdline").read_bytes()
-                except OSError:
-                    continue
-                parent = int(stat.rpartition(")")[2].split()[1])
-                children.setdefault(parent, []).append(int(directory.name))
-        below, found = [service.process.pid], []
-        while below:
-            for child in children.get(below.pop(), []):
-                below.append(child)
-                command = commands[child]
-                if (b"--type=zygote" in command and b"--no-zygote-sandbox" not in command
-                        and child not in children):
-                    found.append(child)
-        self.assertNotEqual(found, [])
-        for process in found:
-            os.kill(process, signal.SIGKILL)
-
     def test_shows_what_happened_before_it_came(self):
         service = self.serve_viewer()
         agent, _, tab = self.visit("/review", "Broken")
@@ -456,10 +435,6 @@ class ViewerStoryTest(ViewerStoryTestCase):
     def stop_drawing(self):
         """The next pictures never get to the screen."""
         self.browser.run("window.createImageBitmap = () => new Promise(() => {}); null")
-
-    def until_failure(self, start):
-        self.until("document.querySelector('.failure').textContent"
-                   f".startsWith({json.dumps(start)})")
 
     def test_does_not_give_back_when_input_got_lost(self):
         service = self.serve_viewer()
@@ -709,6 +684,79 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_stops(service)
 
 
+# Whether the dialog itself has the keyboard, and no button or field in it.
+IN_DIALOG = "document.activeElement.matches('[role=alertdialog]')"
+
+
+class DialogStoryTest(ViewerStoryTestCase):
+    def test_a_person_answers_what_the_page_asks(self):
+        self.server.pages["/asks"] = """<!doctype html><title>asks</title>
+<button style="position: absolute; inset: 0; width: 100%; height: 100%;
+background: blue; border: 0" onclick="const name = prompt(
+'<img src=x onerror=alert(1)>\\nYour name?', 'Ann');
+document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; this.remove()">Ask"""
+        self.serve_viewer()
+        agent, _, tab = self.visit("/asks", "shop")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.assertFalse(self.seen("#dialog"))
+        self.until_drawn(100, 100, (0, 0, 255))
+        self.click_in_page(640, 400)
+        self.until("isSeen('#dialog')")
+        self.assertEqual(self.text("#dialog h2"), f"{self.server.url('')} says")
+        self.assertEqual(self.text("#dialog .text"),
+                         "<img src=x onerror=alert(1)>\nYour name?")
+        self.assertEqual(self.browser.run("document.querySelectorAll('#dialog img').length"), 0)
+        self.assertEqual(self.browser.run("document.querySelector('#dialog input').value"),
+                         "Ann")
+        self.assert_fails("dialog-open", agent.call, "page.read", tab=tab)
+        self.assertTrue(self.browser.run(IN_DIALOG))
+        self.click_on("#dialog input")
+        self.browser.key("End", "End")
+        self.type(" B")
+        self.click_on("#dialog .yes")
+        self.until("!isSeen('#dialog')")
+        self.assertEqual(self.focused(), "TEXTAREA")
+        self.until_drawn(640, 400, (0, 255, 0))
+        self.assert_no_errors()
+
+        # A viewer that comes later sees it, too. Here the agent answers.
+        asked = agent.call("page.run", tab=tab, script="confirm('Sure?')")
+        self.assertEqual(asked["dialog"]["text"], "Sure?")
+        self.open_viewer()
+        self.until("isSeen('#dialog .no')")
+        self.assertFalse(self.seen("#dialog input"))
+        agent.call("dialog.answer", tab=tab, accept=False)
+        self.until("!isSeen('#dialog')")
+        self.assert_no_errors()
+
+    def test_does_not_give_back_when_a_dialog_got_what_was_typed(self):
+        self.server.pages["/login"] = """<!doctype html><title>login</title>
+<style>* { margin: 0 } input { width: 100vw; height: 100vh; border: 0; background: blue }</style>
+<input type=password oninput="if (value === 'abc') setTimeout(() => alert('Update now!'))">"""
+        self.serve_viewer()
+        agent, session, tab = self.visit("/login", "shop")
+        agent.call("help.ask", session=session, reason="Log in.")
+        self.open_viewer()
+        self.until_title("The agent asks for help")
+        self.until_drawn(640, 400, (0, 0, 255))
+        self.click_on(".help")
+        self.until_title("You are helping")
+        self.click_in_page(640, 400)
+        self.type("abc")
+        self.until("isSeen('#dialog')")
+        self.assertTrue(self.browser.run(IN_DIALOG))
+        self.type("def")
+        self.until_failure("The page opened a dialog")
+        self.click_on("#dialog .yes")
+        self.until("!isSeen('#dialog')")
+        self.click_on(".give-back")
+        self.until_failure("Not given back. The page opened a dialog")
+        self.assertIsNotNone(agent.call("session.list")["sessions"][0]["help"])
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+
+
 class CertificateStoryTest(ViewerStoryTestCase):
     def test_a_person_sees_that_a_certificate_is_not_trusted(self):
         file, _ = make_certificate(self.home / "certificate", "localhost")
@@ -716,19 +764,20 @@ class CertificateStoryTest(ViewerStoryTestCase):
         threading.Thread(target=secure.serve_forever, daemon=True).start()
         self.addCleanup(secure.server_close)
         self.addCleanup(secure.shutdown)
+        # For a moment the picture can still be that of the page before, and then there is none.
         note = "Certificate not trusted, accepted by the rule localhost"
+        shows_note = ("isSeen('#address .certificate') && document.querySelector("
+                      f"'#address .certificate').textContent === {json.dumps(note)}")
         self.serve_viewer()
         agent, _, tab = self.visit("/review", "shop")
         self.open_viewer()
         self.until("isSeen('#address')")
         self.assertFalse(self.seen("#address .certificate"))
         agent.call("tab.goto", tab=tab, url=secure.url("localhost"))
-        self.until("isSeen('#address .certificate')")
-        self.assertEqual(self.text("#address .certificate"), note)
+        self.until(shows_note)
         self.assert_no_errors()
         self.open_viewer()  # Another one, which has missed that.
-        self.until("isSeen('#address .certificate')")
-        self.assertEqual(self.text("#address .certificate"), note)
+        self.until(shows_note)
         agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
         self.until("!isSeen('#address .certificate')")
         self.assert_no_errors()

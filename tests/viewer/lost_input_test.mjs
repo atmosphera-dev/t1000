@@ -12,6 +12,7 @@ test("speaks to people, and not to agents", () => {
   const text = (code) => describeLostInput({ code, message: "Too long." });
   assert.match(text("page-changed"), /^The page changed/);
   assert.match(text("blindfold-changed"), /^Somebody turned/);
+  assert.match(text("dialog-open"), /^The page opened a dialog/);
   for (const code of ["unknown-subscription", "no-picture", "closed"]) {
     assert.match(text(code), /^The page was not there/);
   }

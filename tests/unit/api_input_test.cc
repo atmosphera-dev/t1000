@@ -740,6 +740,23 @@ TEST_F(LiveInputTest, ALostMoveHoldsUpWhatLetsAgentsSee) {
   EXPECT_EQ(failures_.size(), 0u);
 }
 
+// A password, and the page opens a dialog in the middle of it.
+TEST_F(LiveInputTest, WhatADialogCutsOffIsLost) {
+  Type("a", "KeyA");  // It waits for the page.
+  std::string code;
+  live_->CallInOrder(
+      kPerson, "help.give-back", {{"session", session_}}, [] { FAIL(); },
+      [&code](const CommandResult& refusal) { code = refusal.error->code; });
+  Engine().OnDialogOpened(1, {1, DialogKind::kAlert, "Hi", "http://a", ""});
+  Run();
+  EXPECT_EQ(code, "dialog-open");
+  ASSERT_EQ(failures_.size(), 1u);
+  EXPECT_EQ(failures_[0]["code"], "dialog-open");
+  EXPECT_EQ(failures_[0]["lost"], 2);
+  Pointer("move", 3);
+  EXPECT_EQ(failures_.size(), 1u) << "nobody misses that";
+}
+
 TEST_F(LiveInputTest, NothingWaitsAtTheEnd) {
   Type("a", "KeyA");
   int called = 0;

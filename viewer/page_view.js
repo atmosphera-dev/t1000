@@ -120,6 +120,19 @@ export class PageView {
     });
   }
 
+  get hasKeyboard() {
+    return document.activeElement === this.keyboard;
+  }
+
+  // Gives the keyboard to the page, if it takes any input.
+  focus() {
+    if (this.keyboard.disabled) {
+      this.#onLeave();
+    } else {
+      this.keyboard.focus({ preventScroll: true });
+    }
+  }
+
   // |tab| is one of the state, or null. |kind| is of the situation.
   render({ kind, tab, takesInput }) {
     this.#frame.dataset.kind = kind;
@@ -128,7 +141,7 @@ export class PageView {
     this.surface.hidden = hasCrashed;
     this.surface.setAttribute("aria-label", tab?.title || "The page");
     this.surface.style.cursor = takesInput ? tab.cursor : "default";
-    const hadKeyboard = document.activeElement === this.keyboard;
+    const hadKeyboard = this.hasKeyboard;
     this.keyboard.disabled = !takesInput;
     if (hadKeyboard && !takesInput) {
       this.#onLeave();

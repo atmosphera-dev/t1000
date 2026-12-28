@@ -21,6 +21,12 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.told = std::make_shared<ToldEvents>(services.sharing);
   services.waits = std::make_shared<Waits>(core, services.manager,
                                            services.journals, services.sharing);
+  services.running = std::make_shared<RunningCalls>();
+  services.manager->ObserveDialogs(
+      [running = services.running](const std::string& tab,
+                                   const OpenDialog& dialog) {
+        running->DialogOpened(tab, dialog);
+      });
   KeepJournals(*services.manager, services.sharing);
   // The manager keeps the sharing, so not the other way round as well.
   services.sharing->ObserveBlindfolds(

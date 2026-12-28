@@ -112,6 +112,14 @@ class GuestCheck final : public EngineSessionEvents,
 
   void OnViewClosed(EngineViewId, const std::string&) override { FailView(); }
 
+  // Nobody is there to answer, and the page stands still until somebody does.
+  // So it hears what a person says who wants nothing from it.
+  void OnDialogOpened(EngineViewId view, const PageDialog& dialog) override {
+    const bool accept =
+        dialog.kind == DialogKind::kAlert || dialog.kind == DialogKind::kLeave;
+    session_->AnswerDialog(view, dialog.id, accept, "");
+  }
+
   void OnTitleChanged(EngineViewId,
                       uint64_t document,
                       const std::string& title) override {

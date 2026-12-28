@@ -42,6 +42,17 @@ function describe(session, state) {
   return describeSituation({ ...STATE, ...state }, entry);
 }
 
+test("gives no input to a page that waits for an answer", () => {
+  const takes = (dialog) => {
+    const [entry] = listEntries([
+      { ...SESSION, tabs: [{ ...TAB, dialog }] },
+    ]);
+    return takesInput(describeSituation(STATE, entry), entry);
+  };
+  assert.equal(takes(null), true);
+  assert.equal(takes({ dialog: "d-1" }), false);
+});
+
 test("shows nothing from before after a refusal", () => {
   const { sessions } = STATE;
   assert.equal(visibleSessions({ connection: "lost", sessions }), sessions);

@@ -76,12 +76,10 @@ class LateNewsTest : public SessionCommandTest {
     EXPECT_TRUE(Has(emitted_, text)) << text;
   }
 
-  // A page asks something, and the browser says no.
+  // A page asks something, and goes elsewhere.
   void AskInADialog(const std::string& text) {
-    SayInTools({{"method", "Page.javascriptDialogOpening"},
-                {"params", {{"type", "confirm"}, {"message", text}}}});
-    SayInTools({{"method", "Page.javascriptDialogClosed"},
-                {"params", {{"result", false}}}});
+    Engine().OnDialogOpened(1, {7, DialogKind::kConfirm, text, "http://a", ""});
+    Engine().OnDialogEnded(1, 7);
     Run();
   }
   void SayInTools(const Json& message) {
@@ -215,7 +213,7 @@ TEST_F(LateNewsTest, KeepsLateDialogsPrivate) {
   Run();
   AskInADialog("Buy it?");
   ExpectPublic("Buy it?");
-  ExpectPublic("dialog.answered");
+  ExpectPublic("dialog.ended");
 }
 
 TEST_F(LateNewsTest, TakesNoLateCopy) {

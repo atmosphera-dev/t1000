@@ -57,6 +57,22 @@ The page for people who watch agents and help them. viewer.js fills it.
           <h2>This page has crashed</h2>
           <p>It comes back when somebody opens an address in it.</p>
         </div>
+        <div id="dialog" hidden>
+          <div
+            role="alertdialog"
+            tabindex="-1"
+            aria-labelledby="dialog-title"
+            aria-describedby="dialog-text"
+          >
+            <h2 id="dialog-title"></h2>
+            <p class="text" id="dialog-text"></p>
+            <input type="text" aria-labelledby="dialog-text" autocomplete="off" />
+            <div class="buttons">
+              <button type="button" class="no"></button>
+              <button type="button" class="yes"></button>
+            </div>
+          </div>
+        </div>
       </div>
       <p class="hint" id="way-out">
         Keys go to the page. Ctrl+Alt+Shift gives them back.

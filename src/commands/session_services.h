@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 
+#include "commands/running_calls.h"
 #include "core/task_queue.h"
 #include "session/caller.h"
 #include "session/journal.h"
@@ -29,6 +30,7 @@ struct SessionServices {
   std::shared_ptr<ShownPictures> shown;
   std::shared_ptr<ToldEvents> told;
   std::shared_ptr<Waits> waits;
+  std::shared_ptr<RunningCalls> running;
 };
 
 // Makes the others for |manager|, and keeps the journals of its sessions from

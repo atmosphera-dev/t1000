@@ -564,6 +564,138 @@ TEST_F(InputQueueTest, GetsThoseOutOfTheWayWhoAreExcluded) {
   ExpectOk(again);
 }
 
+TEST_F(InputQueueTest, ADialogEndsWhatRunsInItsViewAndNothingElse) {
+  const Answer running = Click();
+  const Answer waiting = Press("a");
+  const Answer other = Press("b", KeyStroke::kPress, "a", kOther);
+  Draw();
+  Reply();  // It has the focus.
+  EXPECT_EQ(Sent().back(), "move 3,4");
+  Reply();
+  Sent();
+  Reply();  // The button is down, and that has opened it.
+  input_->Suspend(kView);
+  queue_->RunDue();
+  ExpectOk(running);
+  ExpectError(waiting, InputError::kDialogOpen);
+  Sent();
+  AcceptAll();
+  ExpectOk(other);
+  for (const std::string& sent : Sent()) {
+    EXPECT_EQ(sent.find("3,4"), std::string::npos) << sent;
+  }
+  const Answer late = Press("c");
+  queue_->RunDue();
+  ExpectError(late, InputError::kDialogOpen);
+
+  input_->Resume(kView);
+  AcceptAll();
+  const Texts sent = Sent();
+  ASSERT_EQ(sent.size(), 1U) << "the button goes up";
+  EXPECT_NE(sent[0].find("3,4"), std::string::npos) << sent[0];
+  const Answer after = Press("d");
+  AcceptAll();
+  ExpectOk(after);
+}
+
+TEST_F(InputQueueTest, ADoubleClickEndsWithTheDialogOfItsFirstDown) {
+  Motions motions = MakeClick(MouseButton::kLeft, 2);
+  motions.insert(motions.begin(), GoTo{{3, 4}});
+  const Answer answer = Add(input_->StepsFor(kView, motions));
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  EXPECT_EQ(Sent().back(), "down 3,4 left x1 l");
+  input_->Suspend(kView);
+  AcceptAll();
+  ExpectOk(answer);
+  EXPECT_TRUE((*answer)->cut_off);
+  EXPECT_EQ(Sent(), Texts{});
+  input_->Resume(kView);
+  AcceptAll();
+  EXPECT_EQ(Sent(), Texts{"up 3,4 left x1"});
+}
+
+// The step that led to it has got through, also if its receipt is late.
+TEST_F(InputQueueTest, AWayEndsWithADialogAndTheNextBeginsThere) {
+  const Answer answer = Add(input_->StepsFor(kView, {GoTo{{50, 90}}}));
+  Draw();
+  Reply();
+  EXPECT_EQ(Sent().back(), "move 50,90");
+  world_->steps.clear();
+  const Answer way = Add(input_->StepsFor(kView, {GoTo{{50, 30}}}));
+  Reply();
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"move 50,80"});
+  input_->Suspend(kView);
+  AcceptAll();
+  ExpectOk(answer);
+  ExpectOk(way);
+  EXPECT_EQ(Sent(), Texts{});
+  input_->Resume(kView);
+  Add(input_->StepsFor(kView, {GoTo{{50, 60}}}));
+  AcceptAll();
+  EXPECT_EQ(Sent(), (Texts{"move 50,70", "move 50,60"}));
+  EXPECT_EQ(world_->steps, (std::vector<int>{2, 1, 2}));
+}
+
+TEST_F(InputQueueTest, SaysWhatADialogHasKeptFromThePage) {
+  const Answer unsent = Press("a");
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"focus"});
+  input_->Suspend(kView);
+  queue_->RunDue();
+  ExpectError(unsent, InputError::kDialogOpen);
+  input_->Resume(kView);
+  AcceptAll();
+  // The last thing is on its way, so the page gets all of it.
+  const Answer whole = Click();
+  Draw();
+  for (int i = 0; i < 3; ++i) {
+    Reply();
+  }
+  Pass(milliseconds(90));
+  EXPECT_EQ(Sent().back(), "up 3,4 left x1");
+  input_->Suspend(kView);
+  queue_->RunDue();
+  ExpectOk(whole);
+  EXPECT_FALSE((*whole)->cut_off);
+  EXPECT_EQ((*whole)->rests.size(), 1u);
+}
+
+TEST_F(InputQueueTest, WhatIsHeldGoesUpAfterADialog) {
+  Press("Shift", KeyStroke::kDown, "a");
+  Press("Alt", KeyStroke::kDown, "b");
+  AcceptAll();
+  Sent();
+  Press("Shift", KeyStroke::kUp, "a");
+  Draw();
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+  input_->Suspend(kView);  // Nobody knows whether that got through.
+  AcceptAll();
+  EXPECT_EQ(Sent(), Texts{});
+  input_->Resume(kView);
+  AcceptAll();
+  Texts sent = Sent();
+  std::sort(sent.begin(), sent.end());
+  EXPECT_EQ(sent, (Texts{"key up 16", "key up 18"}));
+}
+
+TEST_F(InputQueueTest, AReleaseThatMeetsADialogIsSentAgain) {
+  Press("Shift", KeyStroke::kDown);
+  AcceptAll();
+  input_->ReleaseCaller("a");
+  queue_->RunDue();
+  EXPECT_EQ(Sent().back(), "key up 16");
+  input_->Suspend(kView);
+  AcceptAll();
+  EXPECT_TRUE(Sent().empty());
+  input_->Resume(kView);
+  AcceptAll();
+  EXPECT_EQ(Sent(), Texts{"key up 16"});
+}
+
 TEST_F(InputQueueTest, WhatGoesUpLaterIsStillHeldInARelease) {
   Press("Control", KeyStroke::kDown);
   Press("Shift", KeyStroke::kDown);

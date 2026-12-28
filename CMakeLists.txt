@@ -41,6 +41,7 @@ set(viewer_files
   address.js
   address_view.js
   connection.js
+  dialog_view.js
   input.js
   lost_input.js
   page_view.js
@@ -89,6 +90,7 @@ add_library(t1000_core STATIC
   src/commands/certificate_commands.cc
   src/commands/click_note.cc
   src/commands/command.cc
+  src/commands/dialog_commands.cc
   src/commands/event_bus.cc
   src/commands/event_json.cc
   src/commands/file_commands.cc
@@ -99,6 +101,7 @@ add_library(t1000_core STATIC
   src/commands/page_commands.cc
   src/commands/popup_commands.cc
   src/commands/registry.cc
+  src/commands/running_calls.cc
   src/commands/schema.cc
   src/commands/schema_parts.cc
   src/commands/session_commands.cc
@@ -113,7 +116,6 @@ add_library(t1000_core STATIC
   src/devtools/arrivals.cc
   src/devtools/channel.cc
   src/devtools/console.cc
-  src/devtools/dialogs.cc
   src/devtools/element.cc
   src/devtools/fields.cc
   src/devtools/inbox.cc
@@ -164,6 +166,7 @@ add_library(t1000_core STATIC
   src/session/private_history.cc
   src/session/ids.cc
   src/session/journal.cc
+  src/session/open_dialog.cc
   src/session/journal_feed.cc
   src/session/page_settled.cc
   src/session/session_manager.cc

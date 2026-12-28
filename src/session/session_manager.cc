@@ -13,7 +13,6 @@
 #include "devtools/arrivals.h"
 #include "devtools/channel.h"
 #include "devtools/console.h"
-#include "devtools/dialogs.h"
 #include "devtools/listening.h"
 #include "devtools/network.h"
 #include "devtools/page_loads.h"
@@ -27,6 +26,7 @@
 #include "session/blindfold_times.h"
 #include "session/crash_reports.h"
 #include "session/ids.h"
+#include "session/open_dialog.h"
 #include "session/private_history.h"
 #include "session/shown_pictures.h"
 
@@ -43,6 +43,9 @@ using PictureDone = std::function<void(const PictureResult&)>;
 using FeedDone = std::function<void(const std::shared_ptr<TabFeed>&)>;
 using InputDone = std::function<void(const InputResult&)>;
 using CloseDone = std::function<void(const CloseResult&)>;
+
+// Where a tab goes to leave its page.
+constexpr const char* kEmptyPage = "about:blank";
 
 struct Session;
 struct Tab;
@@ -130,6 +133,16 @@ struct Trouble {
   uint64_t error_period = 0;
 };
 
+// The tab is to close, but its page may ask whether to leave it. The engine
+// closes a view without that question, so the view goes elsewhere first.
+struct Leaving {
+  uint64_t request = 0;
+  uint64_t document = 0;  // The page.
+  bool asked = false;     // It has asked.
+  // A page that hangs does not even ask.
+  std::optional<TaskQueue::TaskId> timer;
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -187,7 +200,16 @@ struct Tab {
   std::optional<LatePopups> late_popups;
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
-  DialogReader dialogs;
+  std::optional<OpenDialog> dialog;
+  // Who has answered it, and waits until the page has heard that.
+  std::vector<std::function<void()>> dialog_answers;
+  // Any page in it got input. Browsers let only such a page object to the end
+  // of its tab. Whether it is the one that is there now does not matter: if
+  // not, the question costs no more than some milliseconds. The number of a
+  // page would not tell, as it changes when a navigation ends without a new
+  // page.
+  bool was_used = false;
+  std::optional<Leaving> leaving;
   PageLoads page_loads;
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
@@ -727,6 +749,69 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  void AnswerDialog(
+      const std::string& handle,
+      const std::string& dialog,
+      const Caller& caller,
+      const DialogAnswer& answer,
+      const std::function<void(const DialogResult&)>& done) override {
+    const auto refuse = [&](DialogError error) {
+      Report(done, DialogResult{error, ""});
+    };
+    const auto [session, tab] = FindTab(handle);
+    if (!tab) {
+      return refuse(ended_.contains(handle) ? DialogError::kClosed
+                                            : DialogError::kUnknownTab);
+    }
+    if (tab->state != LifeState::kOpen) {
+      return refuse(tab->state == LifeState::kStarting ? DialogError::kNotReady
+                                                       : DialogError::kClosed);
+    }
+    session->last_use = core_->Now();
+    const std::optional<OpenDialog> open = tab->dialog;
+    if (open && !MayFind(caller, {open->period, open->period})) {
+      return refuse(DialogError::kPrivate);
+    }
+    if (!dialog.empty() && (!open || open->handle != dialog)) {
+      return refuse(open ? DialogError::kOther : DialogError::kNone);
+    }
+    if (!open || open->answer ||
+        !session->engine->AnswerDialog(
+            tab->view, open->dialog.id, answer.accept,
+            answer.text.value_or(open->dialog.suggestion))) {
+      return refuse(DialogError::kNone);
+    }
+    tab->dialog->answer = answer.accept;
+    AnnounceNotice(session->handle, {"dialog.answered", handle,
+                                     DescribeAnswer(*open, answer, caller),
+                                     PeriodToTell({open->period, open->period},
+                                                  PeriodOf(session->handle))});
+    const DialogResult result{std::nullopt,
+                              NameOfAnswer(open->dialog.kind, answer.accept)};
+    // What the page does next at once, like asking again, is told before.
+    tab->dialog_answers.push_back(
+        Within(options_.page_limit, [this, handle, done, result] {
+          const auto same = FindTab(handle).second;
+          if (!same) {
+            return Report(done, result);
+          }
+          same->arrivals->WhenDealtWith(Within(
+              kLongestTelling, [this, done, result] { Report(done, result); }));
+        }));
+  }
+
+  std::optional<OpenDialog> DialogIn(const std::string& handle) const {
+    const auto found = tabs_.find(handle);
+    return found == tabs_.end() ? std::nullopt
+                                : sessions_.at(found->second.first)
+                                      .tabs.at(found->second.second)
+                                      .dialog;
+  }
+
+  void ObserveDialogs(DialogObserver observer) {
+    dialog_observer_ = std::move(observer);
+  }
+
   std::optional<AcceptCertificateError> AcceptCertificate(
       const std::string& handle,
       const Caller& caller,
@@ -1169,10 +1254,74 @@ class SessionManager::State final : public SessionActions,
       return;
     }
     session->last_use = core_->Now();
-    FinishWork(*session, *tab, OpenTabError::kClosed,
-               NavigationOutcome::kClosed);
-    session->input->EndView(tab->view);
-    session->engine->CloseView(tab->view);
+    // Whoever asks for it a second time does not wait for the page.
+    if (tab->leaving || !MayObject(*tab) || !AskBeforeClosing(*session, *tab)) {
+      CloseNow(*session, *tab);
+    }
+  }
+
+  // Whether the page may have something against it.
+  static bool MayObject(const Tab& tab) {
+    return tab.state == LifeState::kOpen && !tab.dialog &&
+           !tab.trouble.crashed && tab.was_used;
+  }
+
+  // False if the engine does not take it.
+  bool AskBeforeClosing(Session& session, Tab& tab) {
+    const uint64_t request = session.engine->Navigate(tab.view, kEmptyPage);
+    if (request == 0) {
+      return false;
+    }
+    tab.leaving = Leaving{request, CurrentDocument(tab), false, {}};
+    CloseSoon(session, tab);
+    return true;
+  }
+
+  // Unless the page says something. Without a question it is gone within
+  // milliseconds.
+  void CloseSoon(const Session& session, Tab& tab) {
+    StopTimer(tab.leaving->timer);
+    tab.leaving->timer =
+        StartTimer(std::chrono::milliseconds(500), session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found != late.tabs.end() && found->second.leaving) {
+                       state.CloseNow(late, found->second);
+                     }
+                   });
+  }
+
+  // The tab stays, or somebody closes it for good.
+  void StopLeaving(Tab& tab) {
+    if (tab.leaving) {
+      StopTimer(tab.leaving->timer);
+      tab.leaving.reset();
+    }
+  }
+
+  void CloseNow(Session& session, Tab& tab) {
+    FinishWork(session, tab, OpenTabError::kClosed, NavigationOutcome::kClosed);
+    session.input->EndView(tab.view);
+    session.engine->CloseView(tab.view);
+  }
+
+  // The tab waited for its page to let it close, and |document| has this title.
+  // Returns whether that was the end of the page, and closes the tab then. What
+  // comes later is of no page that anybody has asked for. A new number alone
+  // says nothing: the page that is still there can get one.
+  bool HasLeft(Session& session,
+               Tab& tab,
+               uint64_t document,
+               const std::string& title) {
+    if (tab.state == LifeState::kClosing) {
+      return true;
+    }
+    if (!tab.leaving || document <= tab.leaving->document ||
+        title != kEmptyPage) {
+      return false;
+    }
+    CloseNow(session, tab);
+    return true;
   }
 
   void CloseSession(const std::string& handle, CloseDone done) {
@@ -1315,6 +1464,9 @@ class SessionManager::State final : public SessionActions,
                         uint64_t document,
                         const std::string& title) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (state.HasLeft(session, tab, document, title)) {
+          return;
+        }
         tab.title_document = document;
         tab.address_document.Found(document);
         state.AnnounceDocument(session, tab);
@@ -1337,7 +1489,13 @@ class SessionManager::State final : public SessionActions,
     void OnNavigationState(EngineViewId view,
                            const NavigationState& navigation) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (tab.state == LifeState::kClosing) {
+          return;
+        }
         const bool elsewhere = navigation.url != tab.url;
+        if (tab.leaving && elsewhere && navigation.url == kEmptyPage) {
+          return state.CloseNow(session, tab);
+        }
         tab.address_document.Move(elsewhere, navigation.is_loading);
         state.NavigationTold(session, tab, navigation);
       });
@@ -1352,6 +1510,18 @@ class SessionManager::State final : public SessionActions,
       });
       return answer;
     }
+    void OnDialogOpened(EngineViewId view, const PageDialog& dialog) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        state.DialogOpened(session, tab, dialog);
+      });
+    }
+    void OnDialogEnded(EngineViewId view, uint64_t dialog) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (tab.dialog && tab.dialog->dialog.id == dialog) {
+          state.DialogEnded(session, tab);
+        }
+      });
+    }
     void OnCaughtUp(EngineViewId view, uint64_t number) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.CaughtUp(session, tab, number);
@@ -1362,6 +1532,12 @@ class SessionManager::State final : public SessionActions,
                               uint64_t document,
                               int status) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (tab.leaving && request == tab.leaving->request) {
+          if (status != kNavigationAborted || !tab.leaving->asked) {
+            return state.CloseNow(session, tab);
+          }
+          state.StopLeaving(tab);  // Somebody wants to stay.
+        }
         state.RequestCompleted(session, tab, request, document, status);
       });
     }
@@ -1374,7 +1550,9 @@ class SessionManager::State final : public SessionActions,
     }
     void OnPageUpdate(EngineViewId view, PageUpdate update) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
-        state.PageUpdated(session, tab, std::move(update));
+        if (tab.state != LifeState::kClosing) {
+          state.PageUpdated(session, tab, std::move(update));
+        }
       });
     }
     void OnViewGeometry(EngineViewId view, uint64_t geometry) override {
@@ -1526,7 +1704,9 @@ class SessionManager::State final : public SessionActions,
       session().files->OnActed(view, IsInputOfPerson(caller));
       const uint64_t number = session().engine->SendInput(
           view, caller.empty() ? "t1000" : caller, document, geometry, input);
-      session().tabs.at(view).arrivals->Sent(number, document, input);
+      Tab& tab = session().tabs.at(view);
+      tab.arrivals->Sent(number, document, input);
+      tab.was_used = true;
       return number;
     }
 
@@ -2396,9 +2576,6 @@ class SessionManager::State final : public SessionActions,
     listener.event = [this, in_tab](const std::string& method,
                                     const Json& parameters) {
       in_tab([&](Session& now, Tab& same) {
-        if (const auto dialog = same.dialogs.Hear(method, parameters)) {
-          TellOfDialog(now, same, *dialog);
-        }
         if (same.listening) {
           same.listening->OnEvent({method, parameters,
                                    IsBlindfolded(PeriodOf(now, same)),
@@ -2535,19 +2712,51 @@ class SessionManager::State final : public SessionActions,
     return path;
   }
 
-  void TellOfDialog(const Session& session,
-                    const Tab& tab,
-                    const AnsweredDialog& dialog) {
-    PageNotice notice{"dialog.answered",
-                      tab.handle,
-                      {{"kind", dialog.kind},
-                       {"text", dialog.text},
-                       {"answer", dialog.answer}},
-                      PeriodOf(session, tab)};
-    if (dialog.is_last) {
-      notice.details["more"] = "No more dialogs of this page are told.";
+  void DialogOpened(Session& session, Tab& tab, const PageDialog& dialog) {
+    if (tab.dialog) {  // There is one at a time.
+      DialogEnded(session, tab);
     }
-    AnnounceNotice(session.handle, std::move(notice));
+    tab.dialog =
+        OpenDialog{NewDialogHandle(), dialog, PeriodOf(session, tab), {}};
+    session.input->Suspend(tab.view);
+    AnnounceNotice(session.handle,
+                   {"dialog.opened", tab.handle, DescribeDialog(*tab.dialog),
+                    tab.dialog->period});
+    if (dialog_observer_ && !abandoned_) {
+      dialog_observer_(tab.handle, *tab.dialog);
+    }
+    if (tab.leaving && dialog.kind == DialogKind::kLeave) {
+      StopTimer(tab.leaving->timer);
+      tab.leaving->asked = true;
+      for (const CloseDone& done : std::exchange(tab.closers, {})) {
+        Report(done, CloseResult{true, false, tab.dialog});
+      }
+    }
+  }
+
+  void DialogEnded(Session& session, Tab& tab) {
+    const OpenDialog over = *std::exchange(tab.dialog, std::nullopt);
+    if (!over.answer) {
+      AnnounceNotice(
+          session.handle,
+          {"dialog.ended", tab.handle, DescribeDialog(over),
+           PeriodToTell({over.period, over.period}, PeriodOf(session.handle))});
+    }
+    ReportDialogAnswers(tab);
+    if (tab.leaving && over.dialog.kind == DialogKind::kLeave) {
+      if (over.answer.value_or(false)) {
+        CloseSoon(session, tab);
+      } else {
+        StopLeaving(tab);  // It stays.
+      }
+    }
+    session.input->Resume(tab.view);
+  }
+
+  static void ReportDialogAnswers(Tab& tab) {
+    for (const auto& report : std::exchange(tab.dialog_answers, {})) {
+      report();
+    }
   }
 
   // One message of more than 64 MiB is enough for Alloy to give up on them. If
@@ -3177,6 +3386,8 @@ class SessionManager::State final : public SessionActions,
       Report(request.done, Unfinished(navigation, request.move));
     }
     ReportLoads(tab);
+    ReportDialogAnswers(tab);
+    StopLeaving(tab);
     for (auto& [id, stop] : std::exchange(tab.stops, {})) {
       StopTimer(stop.timer);
       Report(stop.done, StopResult{PageError::kClosed});
@@ -3450,7 +3661,7 @@ class SessionManager::State final : public SessionActions,
            DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
            tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
            tab.certificate.Get(),
-           session.certificates->RefusedIn(view, LatestPage(tab))});
+           session.certificates->RefusedIn(view, LatestPage(tab)), tab.dialog});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -3474,6 +3685,7 @@ class SessionManager::State final : public SessionActions,
   std::map<ObserverId, NoticeObserver> notice_observers_;
   std::map<ObserverId, NewsObserver> news_observers_;
   std::function<uint64_t(const std::string&)> period_;  // Or empty.
+  DialogObserver dialog_observer_;                      // The same.
   bool shutting_down_ = false;
   std::vector<std::function<void()>> shutdowns_;
 };
@@ -3708,6 +3920,17 @@ void SessionManager::CloseSession(const std::string& session, CloseDone done) {
 
 std::string SessionManager::SessionOf(const std::string& handle) const {
   return state_->SessionOf(handle);
+}
+
+std::optional<OpenDialog> SessionManager::DialogIn(
+    const std::string& tab) const {
+  return state_->DialogIn(tab);
+}
+
+void SessionManager::ObserveDialogs(DialogObserver observer) {
+  core_->Post([state = state_, observer = std::move(observer)] {
+    state->ObserveDialogs(observer);
+  });
 }
 
 std::string SessionManager::AddressForAgents(const std::string& tab) const {

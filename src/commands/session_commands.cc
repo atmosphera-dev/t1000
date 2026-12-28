@@ -13,6 +13,7 @@
 
 #include "commands/acting.h"
 #include "commands/certificate_commands.h"
+#include "commands/dialog_commands.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -267,14 +268,21 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error. If a person is helping there, the page they work on is lost, but "
-      "they still help until they give the session back.";
+      "error. If the page asks whether to leave it, the tab stays, and the "
+      "result says that it is still open and has the dialog: answer it with "
+      "dialog.answer, or call this once more to close the tab all the same. If "
+      "a person is helping there, the page they work on is lost, but they "
+      "still help until they give the session back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
     const std::string tab = call.parameters["tab"];
     manager->CloseTab(
-        tab, [tab, reply = std::move(reply)](const CloseResult& closed) {
+        tab, [tab, caller = call.caller,
+              reply = std::move(reply)](const CloseResult& closed) {
+          if (closed.dialog) {
+            return reply(DescribeObjection(*closed.dialog, caller));
+          }
           CommandResult result = DescribeClosedTab(closed);
           result.tells = [tab](const JournalEntry& entry) {
             return entry.event.kind == "tab.ended" && entry.event.tab == tab;
@@ -629,6 +637,12 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
           described["url"] = tab.url;
           described["asked"] = false;
         }
+        // One that has its answer is over for everybody who hears the events.
+        if (tab.dialog && !tab.dialog->answer &&
+            MayFind(caller, {tab.dialog->period, tab.dialog->period})) {
+          described["dialog"] = DialogJson(*tab.dialog);
+        }
+        has_private |= tab.dialog && IsBlindfolded(tab.dialog->period);
         has_private |= AddCertificates(tab, !described.value("asked", true),
                                        is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||

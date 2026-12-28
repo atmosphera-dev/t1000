@@ -65,6 +65,9 @@ class TestSession final : public EngineSession {
                      const Input&) override {
     return 0;
   }
+  bool AnswerDialog(EngineViewId, uint64_t, bool, const std::string&) override {
+    return false;
+  }
   void AnnounceClipboardChange() override {}
   uint64_t GoBack(EngineViewId) override { return 0; }
   uint64_t GoForward(EngineViewId) override { return 0; }
@@ -217,6 +220,7 @@ TEST_F(ServiceTest, ListsTheCommands) {
                           "clipboard.write",
                           "command.list",
                           "console.read",
+                          "dialog.answer",
                           "download.list",
                           "download.read",
                           "download.remove",
