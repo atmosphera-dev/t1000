@@ -4,3 +4,8 @@ version = 1
 path = "**"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 SPDX-FileCopyrightText = "2026 Alex Indigo"
+
+[[annotations]]
+path = "viewer/public_suffix_list.dat"
+SPDX-License-Identifier = "MPL-2.0"
+SPDX-FileCopyrightText = "The Public Suffix List contributors"

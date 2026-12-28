@@ -116,6 +116,17 @@ TEST_F(PageCommandsTest, GoesToAPageAndReadsIt) {
   EXPECT_EQ(EventsWith(answer), std::vector<std::string>{});
 }
 
+TEST_F(PageCommandsTest, SaysNoStatusOfAnotherPageThanItReads) {
+  const CallAnswer answer =
+      Ask("tab.goto", InTab({{"url", "http://b/"}, {"read", true}}));
+  Load("Sign in", {}, 201);
+  // The page goes to the next one by itself.
+  Load("Account", {Make(2, "heading", "Hello Ann")});
+  Pass(milliseconds(300));
+  EXPECT_NE(TextOf(answer).find("Hello Ann"), std::string::npos);
+  EXPECT_FALSE(answer.value().contains("status")) << answer.value();
+}
+
 TEST_F(PageCommandsTest, DoesNotTakeThePageBeforeForASettledOne) {
   // The page goes to the next one by itself: that has a title, and nothing else
   // of it is there yet.

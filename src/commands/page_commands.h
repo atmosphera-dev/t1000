@@ -28,10 +28,11 @@ void WithArea(const SessionServices& services,
               std::function<void(const PageRect&)> next);
 
 // Reads the page after an action, when it seems to have done what it is going
-// to do.
+// to do. |document|: see ReadPageOptions.
 void ReadSettledPage(const SessionServices& services,
                      const std::string& tab,
-                     std::function<void(const ReadPageResult&)> done);
+                     std::function<void(const ReadPageResult&)> done,
+                     uint64_t document = 0);
 
 // The parameters of page.read that say how to read, for commands that return
 // the page as well.

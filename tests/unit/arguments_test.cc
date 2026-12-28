@@ -39,6 +39,12 @@ TEST(ParseArgumentsTest, CheckWithEveryOption) {
   EXPECT_TRUE(parsed.arguments->json);
 }
 
+TEST(ParseArgumentsTest, Viewer) {
+  const ParsedArguments parsed = ParseArguments({"viewer"});
+  ASSERT_TRUE(parsed.arguments);
+  EXPECT_EQ(parsed.arguments->command, Command::kViewer);
+}
+
 TEST(ParseArgumentsTest, Serve) {
   const ParsedArguments parsed = ParseArguments({"serve"});
   ASSERT_TRUE(parsed.arguments);
@@ -69,6 +75,7 @@ TEST(ParseArgumentsTest, RejectsWrongCommandLines) {
       {"serve", "--config"},
       {"serve", "--config", ""},
       {"serve", "--json"},
+      {"viewer", "--config"},
   };
   for (const auto& words : wrong) {
     const ParsedArguments parsed = ParseArguments(words);

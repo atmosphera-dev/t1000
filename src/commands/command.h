@@ -62,6 +62,9 @@ struct CommandCall {
   // Runs the given function, once, when the call is over: it has been answered,
   // or its caller has given up. Only while the handler runs.
   std::function<void(std::function<void()>)> at_end;
+  // Whether somebody still waits for the answer. May be called later, on the
+  // core thread. Empty: yes.
+  std::function<bool()> is_open;
 };
 
 using CommandDone = std::function<void(const CommandResult&)>;

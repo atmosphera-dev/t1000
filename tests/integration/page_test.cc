@@ -35,12 +35,7 @@ class PageTest : public testing::Test {
                      std::make_shared<AlloyEngine>(core_->queue()));
     const auto session = Wait<OpenSessionResult>(
         [&](auto done) { manager_->OpenSession({}, done); });
-    // See "Known problem" in docs/DEVELOPMENT.md.
-    ASSERT_FALSE(session.error)
-        << (session.engine_reason == "failed" &&
-                    session.protection.filesystem.empty()
-                ? "KNOWN ALLOY START FAILURE"
-                : "the session did not start");
+    ASSERT_FALSE(session.error) << session.engine_reason;
     const auto tab = Wait<OpenTabResult>(
         [&](auto done) { manager_->OpenTab(session.session, {}, done); });
     ASSERT_FALSE(tab.error);

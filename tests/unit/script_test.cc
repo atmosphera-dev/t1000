@@ -123,6 +123,8 @@ TEST_F(RunScriptTest, DoesNotReleaseTheElementOfAnother) {
   EXPECT_NE(first, "");
   EXPECT_NE(group_of(tools_.Asked()), "");
   EXPECT_NE(group_of(tools_.Asked()), first);
+  tools_.channel->End();  // Nobody answers the last one.
+  tools_.queue->RunDue();
 }
 
 TEST_F(RunScriptTest, RunsWhereThePageCannotKeepTheElement) {
@@ -158,6 +160,32 @@ TEST_F(RunScriptTest, SaysThatAResultIsNoJson) {
   Returns({{"problem", "TypeError: circular"}});
   EXPECT_EQ(result_->outcome, Outcome::kNotJson);
   EXPECT_EQ(result_->error, "TypeError: circular");
+}
+
+TEST_F(RunScriptTest, SaysThatAResultIsNoJsonWithoutAReason) {
+  Start("a");
+  Compiles();
+  Returns({{"problem", ""}});
+  EXPECT_EQ(result_->outcome, Outcome::kNotJson);
+  EXPECT_NE(result_->error, "");
+}
+
+TEST_F(RunScriptTest, ReleasesAnElementThatIsFoundTooLate) {
+  ScriptOrder order;
+  order.script = "element.id";
+  order.element = ElementPath{{{1, 12}}};
+  const auto give_up = RunScript(
+      tools_.queue, tools_.channel, order,
+      [](const ScriptResult&) { ADD_FAILURE() << "nobody wants it"; });
+  give_up();
+  tools_.Answer({{"result", {{"objectId", "D"}}}});
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
+  tools_.Answer(Json::object());
+  tools_.Answer({{"node", {{"backendNodeId", 1}}}});
+  tools_.Answer({{"object", {{"objectId", "E"}}}});
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup");
+  tools_.Answer(Json::object());
+  EXPECT_TRUE(tools_.IsIdle());
 }
 
 TEST_F(RunScriptTest, SaysWhereItFailed) {

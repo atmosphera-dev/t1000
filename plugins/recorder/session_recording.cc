@@ -222,6 +222,10 @@ std::optional<int64_t> SessionRecording::NextTick() const {
 
 std::unique_ptr<Recording> SessionRecording::Finish(int64_t time_us) {
   WriteAll();
+  // The call that closes the session is one of these: the session ends first.
+  for (auto& [id, open] : std::exchange(open_, {})) {
+    WriteUnfinished(std::move(open), time_us);
+  }
   recording_->Finish(time_us);
   return std::move(recording_);
 }
@@ -261,6 +265,18 @@ void SessionRecording::Write(EndedStep ended) {
     ended.step.title = tab->second.title;
   }
   recording_->AddStep(std::move(ended.step));
+}
+
+void SessionRecording::WriteUnfinished(OpenCall open, int64_t time_us) {
+  Step step;
+  step.start_us = open.call.time_us;
+  step.end_us = time_us;
+  step.caller = std::move(open.call.caller);
+  step.command = std::move(open.call.command);
+  step.params = std::move(open.call.params);
+  step.unfinished = true;
+  step.before = std::move(open.before);
+  recording_->AddStep(std::move(step));
 }
 
 void SessionRecording::WriteAll() {

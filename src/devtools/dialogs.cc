@@ -5,15 +5,10 @@
 #include <utility>
 
 #include "core/utf8.h"
+#include "devtools/fields.h"
 
 namespace t1000 {
 namespace {
-
-std::string TextOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_string() ? found->get<std::string>()
-                                                     : "";
-}
 
 std::string StartOf(const std::string& text, size_t most) {
   if (text.size() <= most) {
@@ -44,9 +39,8 @@ std::string AnswerTo(const AnsweredDialog& dialog, bool accepted) {
 std::optional<AnsweredDialog> DialogReader::Hear(const std::string& method,
                                                  const Json& parameters) {
   if (method == "Page.frameNavigated") {
-    const auto frame = parameters.find("frame");
-    if (frame != parameters.end() && frame->is_object() &&
-        !frame->contains("parentId")) {
+    const Json& frame = Inside(parameters, {"frame"});
+    if (frame.is_object() && !frame.contains("parentId")) {
       told_ = 0;
     }
     return std::nullopt;
@@ -64,10 +58,7 @@ std::optional<AnsweredDialog> DialogReader::Hear(const std::string& method,
     return std::nullopt;
   }
   AnsweredDialog dialog = std::move(closed.mapped());
-  const auto result = parameters.find("result");
-  dialog.answer =
-      AnswerTo(dialog, result != parameters.end() && result->is_boolean() &&
-                           result->get<bool>());
+  dialog.answer = AnswerTo(dialog, FlagOf(parameters, "result"));
   dialog.is_last = ++told_ == kMostOfAPage;
   return dialog;
 }

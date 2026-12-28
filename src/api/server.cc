@@ -284,7 +284,7 @@ class ApiServer::State final : private ApiHost {
         registry->CallNow(kApi, caller, command, parameters, answer);
       };
       if (live) {
-        live->CallInOrder(caller, parameters, call);
+        live->CallInOrder(caller, command, parameters, call, answer);
       } else {
         call();
       }

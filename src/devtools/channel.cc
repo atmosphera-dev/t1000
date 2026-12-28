@@ -2,8 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "devtools/channel.h"
 
+#include <exception>
+#include <iostream>
+#include <string>
 #include <utility>
 #include <vector>
+
+#include "devtools/fields.h"
 
 namespace t1000 {
 namespace {
@@ -11,16 +16,11 @@ namespace {
 // The answer in |message|, which has an ID.
 ToolsAnswer ReadAnswer(const Json& message) {
   ToolsAnswer answer;
-  if (const auto error = message.find("error"); error != message.end()) {
+  if (message.contains("error")) {
     answer.state = ToolsAnswer::State::kRefused;
-    const auto text =
-        error->is_object() ? error->find("message") : error->end();
-    if (error->is_object() && text != error->end() && text->is_string()) {
-      answer.error = *text;
-    }
-  } else if (const auto result = message.find("result");
-             result != message.end() && result->is_object()) {
-    answer.result = *result;
+    answer.error = AsText(Inside(message, {"error", "message"}));
+  } else {
+    answer.result = ObjectOf(message, "result");
   }
   return answer;
 }
@@ -123,7 +123,15 @@ void ToolsChannel::Drain() {
       return;
     }
     heard_ = true;
-    Hear(message);
+    // A page has a say in these. If somebody here did not think of something,
+    // that must not end T1000, only these tools.
+    try {
+      Hear(message);
+    } catch (const std::exception& error) {
+      std::cerr << std::string("t1000: a message of the developer tools: ") +
+                       error.what() + "\n";
+      return End();
+    }
   }
   if (news.ended) {
     End();
@@ -131,24 +139,21 @@ void ToolsChannel::Drain() {
 }
 
 void ToolsChannel::Hear(const Json& message) {
-  if (const auto id = message.find("id"); id != message.end()) {
-    const auto asked = id->is_number_integer()
-                           ? waiting_.extract(id->get<ToolsCommandId>())
-                           : decltype(waiting_)::node_type();
+  if (message.contains("id")) {
+    const Json& id = Inside(message, {"id"});
+    const auto asked = waiting_.extract(id.is_number_integer() ? AsInt(id) : 0);
     if (!asked.empty() && asked.mapped()) {
       asked.mapped()(ReadAnswer(message));
     }
     return;
   }
-  const auto method = message.find("method");
-  if (method == message.end() || !method->is_string()) {
+  const std::string method = TextOf(message, "method");
+  if (method.empty()) {
     return;
   }
-  const auto parameters = message.find("params");
-  const Json none = Json::object();
-  Tell([&, name = method->get<std::string>()](const ToolsListener& listener) {
+  Tell([&](const ToolsListener& listener) {
     if (listener.event) {
-      listener.event(name, parameters == message.end() ? none : *parameters);
+      listener.event(method, ObjectOf(message, "params"));
     }
   });
 }

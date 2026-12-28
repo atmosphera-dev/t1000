@@ -153,6 +153,28 @@ TEST_F(RecorderHistoryTest, LeavesOutFilesInBase64) {
   EXPECT_EQ(json["result"]["data"], file);
 }
 
+TEST_F(RecorderHistoryTest, KeepsTextThatOnlyLooksLikeBase64) {
+  Start();
+  const std::string many(1996, 'Q');
+  const auto files = [](const std::vector<std::string>& texts) {
+    Json list = Json::array();
+    for (const std::string& text : texts) {
+      list.push_back({{"base64", text}});
+    }
+    return Json{{"files", list}};
+  };
+  Step step = MakeStep(1, "page.act");
+  step.params =
+      files({many + "Q", many + "QQ",
+             many + "Q===", many + "====", "QQ==" + many, many + "QQ=Q"});
+  step.result = files({many + "QQ==", many + "QQQ=", many + "QQQQ"});
+  history_->AddStep(step);
+  const Json json = *Read().ReadStep(1);
+  EXPECT_EQ(json["params"], step.params);
+  const std::string left_out = "(2000 characters left out)";
+  EXPECT_EQ(json["result"], files({left_out, left_out, left_out}));
+}
+
 TEST_F(RecorderHistoryTest, IsForTheUserOnly) {
   Start();
   Step step = MakeStep(1, "a");

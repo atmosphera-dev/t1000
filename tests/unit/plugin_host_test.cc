@@ -431,13 +431,13 @@ TEST_F(PluginHostTest, DropsTheOldestEventsOfAPluginThatIsBusy) {
             "test." + std::to_string(kMaxWaitingEvents + 2) + "{}");
 }
 
-TEST_F(PluginHostTest, TellsWhenAnEventHappenedAndDropsNoBlindfold) {
+TEST_F(PluginHostTest, TellsWhenAnEventHappenedAndDropsNoEndOrBlindfold) {
   std::promise<void> busy;
   std::promise<void> go_on;
   one_.start = [&] { return one_.Subscribe(""); };
   std::vector<int64_t> times;
   one_.on_event = [&](const std::string& name, const std::string& json) {
-    if (name == "events.dropped" || name.starts_with("blindfold.")) {
+    if (!name.starts_with("test.")) {
       journal_.Add(name);
     } else {
       times.push_back(Json::parse(json)["time_us"]);
@@ -452,6 +452,8 @@ TEST_F(PluginHostTest, TellsWhenAnEventHappenedAndDropsNoBlindfold) {
   Emit("test.first");
   busy.get_future().wait();
   Emit("blindfold.on");
+  Emit("tab.ended");
+  Emit("session.ended");
   for (size_t i = 0; i < kMaxWaitingEvents + 3; ++i) {
     Emit("test.more");
   }
@@ -461,7 +463,8 @@ TEST_F(PluginHostTest, TellsWhenAnEventHappenedAndDropsNoBlindfold) {
   go_on.set_value();
   host_.Stop();
   EXPECT_EQ(journal_.Lines(),
-            (Lines{"blindfold.on", "events.dropped", "blindfold.off"}));
+            (Lines{"blindfold.on", "tab.ended", "session.ended",
+                   "events.dropped", "blindfold.off"}));
   ASSERT_EQ(times.size(), kMaxWaitingEvents + 1);
   EXPECT_LE(before, times.front());
   EXPECT_TRUE(std::is_sorted(times.begin(), times.end()));

@@ -85,6 +85,7 @@ class Client:
         self.answers = []
         self.events = []
         self.others = []
+        self.failures = []  # Of input that could not be passed on.
         self.hello = self.call("hello", versions=[0], name=name, kind=kind, **hello)
 
     def call(self, method, **params):
@@ -119,7 +120,9 @@ class Client:
             self.events.append(message["params"])
         elif "id" in message:
             self.answers.append(message)
-        else:  # About live pictures and input.
+        elif message.get("method") == "input.failed":
+            self.failures.append(message["params"])
+        else:  # About live pictures.
             self.others.append(message)
 
     def notify(self, method, **params):

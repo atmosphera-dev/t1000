@@ -12,13 +12,17 @@ const FORM: &str = "<!doctype html><title>Sign up</title><h1>Sign up</h1>
 <label><input type=checkbox name=terms required> I agree</label>
 <button>Create account</button></form>";
 
-/// Flashes and beeps at the same time, twice a second.
+/// Flashes and beeps at the same time, about twice a second. Each flash, and each
+/// pause between them, lasts until it has been drawn and heard.
 const BEEPER: &str = "<!doctype html><title>Beeper</title><body style='background:black'>
 <button onclick=play()>Play</button>
-<script>function play(){const context=new AudioContext(),gain=context.createGain(),
+<script>async function play(){const context=new AudioContext(),gain=context.createGain(),
 tone=context.createOscillator();gain.gain.value=0;gain.connect(context.destination);
-tone.connect(gain);tone.start();let on=false;setInterval(()=>{on=!on;
-gain.gain.value=on?0.5:0;document.body.style.background=on?'white':'black'},250)}</script>";
+tone.connect(gain);tone.start();const frame=()=>new Promise(requestAnimationFrame);
+for(let on=true;;on=!on){gain.gain.value=on?0.5:0;
+document.body.style.background=on?'white':'black';const end=context.currentTime+0.25;
+await new Promise(done=>setTimeout(done,250));await frame();await frame();
+while(context.currentTime<end)await frame()}}</script>";
 
 const SHOP: &str = "<!doctype html><title>Shop</title><h1>Tea shop</h1>
 <ul><li>Green tea <button onclick=add(4)>Add green tea</button>
@@ -52,12 +56,14 @@ const OPENER: &str = "<!doctype html><title>Opener</title>
 const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
 <script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
 
-/// Needs "/stock" and "/stock.css", see [`super::Pages::repair`].
+/// Needs "/stock" and "/stock.css", see [`super::Pages::repair`]. Its last line catches
+/// nothing, so its error stays one even if a test catches that of `stock`.
 const STOCK: &str = "<!doctype html><title>Stock</title><link rel=stylesheet href=/stock.css>
 <h1>Stock</h1><p id=left></p><script>const stock = fetch('/stock').then(async answer => {
 if (!answer.ok) throw new Error('no stock');
 return left.textContent = (await answer.json()).count;
-});</script>";
+});
+stock.then(() => {});</script>";
 
 /// The headers and the body of the answer.
 pub fn answer(path: &str) -> (&'static str, String) {

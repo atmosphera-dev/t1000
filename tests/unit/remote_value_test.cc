@@ -72,6 +72,20 @@ TEST(RemoteValueTest, PutsArgumentsTogether) {
   EXPECT_EQ(Arguments(R"js([{"type":"string","value":"100%s"}])js"), "100%s");
 }
 
+TEST(RemoteValueTest, ATextThatIsPutInMayHavePlacesItself) {
+  EXPECT_EQ(Arguments(R"js([{"type":"string","value":"%s"},
+      {"type":"string","value":"%s"}, {"type":"string","value":"ok"}])js"),
+            "ok");
+  EXPECT_EQ(Arguments(R"js([{"type":"string","value":"<%s> %d"},
+      {"type":"string","value":"a %d b %s"}, {"type":"number","value":1},
+      {"type":"string","value":"c"}, {"type":"number","value":2}])js"),
+            "<a 1 b c> 2");
+  EXPECT_EQ(Arguments(R"js([{"type":"string","value":"%s"},
+      {"type":"string","value":"%s %d"}])js"),
+            "%s %d")
+      << "there is nothing left for them";
+}
+
 TEST(RemoteValueTest, TurnsArgumentsIntoNumbers) {
   const auto format = [](const std::string& kind, const Json& argument) {
     return DescribeArguments(

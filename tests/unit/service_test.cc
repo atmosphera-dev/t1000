@@ -75,6 +75,7 @@ class TestSession final : public EngineSession {
     receiver->OnToolsClosed();
   }
   bool SendToTools(EngineViewId, const std::string&) override { return false; }
+  void CloseTools(EngineViewId) override {}
   void RequestPage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}
   void CatchUp(EngineViewId, uint64_t) override {}

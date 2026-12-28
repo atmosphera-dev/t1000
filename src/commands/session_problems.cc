@@ -91,6 +91,11 @@ CommandResult DescribeSharingError(SharingError error) {
       return Problem("not-taken",
                      "Nobody has taken this request yet. Take it with "
                      "help.take first.");
+    case SharingError::kOtherRequest:
+      return Problem("other-request",
+                     "The request that you gave back is over already. The "
+                     "agent has asked for something else since then, which is "
+                     "still open.");
     case SharingError::kOnlyAgents:
       return Problem("only-agents", "Only agents can do this.");
     case SharingError::kOnlyPeople:
@@ -130,8 +135,7 @@ CommandResult PrivateHistoryLeft() {
   return Problem("private-history",
                  "A blindfold is over, but it is not certain yet that nobody "
                  "can go back to the pages that this tab showed under it. "
-                 "Often a page still loads. Try again in a moment, or open "
-                 "another tab with tab.open.");
+                 "Try again in a moment, or open another tab with tab.open.");
 }
 
 CommandResult TabNotOpen() {

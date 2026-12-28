@@ -49,6 +49,27 @@ TEST_F(LiveTabsTest, ShowsATab) {
   EXPECT_EQ(Said(kPerson), Lines{"picture"});
 }
 
+TEST_F(LiveTabsTest, TellsOnlyPeopleTheNumberOfThePage) {
+  OpenTab();
+  GoTo("A page");
+  Draw(1280, 800);
+  for (const Caller& caller : {kPerson, kAgent}) {
+    std::vector<Json> pictures;
+    LiveClient client = Client(caller);
+    client.send = [&pictures](const ApiMessage& message) {
+      const Json json = *ParseJson(message->data);
+      if (json["method"] == "picture") {
+        pictures.push_back(json["params"]);
+      }
+    };
+    Watch(client);
+    ASSERT_EQ(pictures.size(), 1u);
+    EXPECT_EQ(pictures[0].contains("document"),
+              caller.kind == CallerKind::kPerson);
+    live_->Forget(caller);
+  }
+}
+
 TEST_F(LiveTabsTest, SaysWhyItCannotShowATab) {
   const LiveClient ann = Client(kPerson);
   EXPECT_EQ(Do(ann, "pictures.subscribe", {{"tab", "none"}}).code(),
@@ -254,6 +275,27 @@ TEST_F(LiveTabsTest, SaysThatTheTabIsGone) {
   Run();
   EXPECT_EQ(Said(kPerson), Lines{"pictures.ended"});
   EXPECT_EQ(Do(ann, "pictures.next", {{"subscription", id}}).code(),
+            "unknown-subscription");
+}
+
+TEST_F(LiveTabsTest, ChangesTheSizeOfPictures) {
+  OpenTab();
+  GoTo("A page");
+  Draw(1280, 800);
+  const LiveClient ann = Client(kPerson);
+  const uint64_t id = Watch(ann);
+  Next(ann, id);
+  Pass(std::chrono::seconds(1));
+  Said(kPerson);
+  EXPECT_EQ(
+      Do(ann, "pictures.change", {{"subscription", id}, {"max_width", 640}})
+          .code(),
+      "");
+  EXPECT_EQ(Said(kPerson), Lines{"picture"}) << "the page has not changed";
+  EXPECT_EQ(Do(ann, "pictures.change", {{"subscription", id}, {"max_width", 0}})
+                .code(),
+            "bad-parameters");
+  EXPECT_EQ(Do(ann, "pictures.change", {{"subscription", 99}}).code(),
             "unknown-subscription");
 }
 

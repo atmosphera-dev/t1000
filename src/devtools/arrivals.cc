@@ -4,6 +4,8 @@
 
 #include <utility>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
 
@@ -88,26 +90,24 @@ constexpr const char* kInstall = R"js((() => {
 
 // The value of a script that was run, or null.
 Json ValueOf(const ToolsAnswer& answer) {
-  const auto failed = answer.result.find("exceptionDetails");
-  const auto result = answer.result.find("result");
-  if (answer.state != ToolsAnswer::State::kDone ||
-      failed != answer.result.end() || result == answer.result.end() ||
-      !result->is_object()) {
-    return nullptr;
-  }
-  return result->value("value", Json());
+  return answer.state == ToolsAnswer::State::kDone &&
+                 !answer.result.contains("exceptionDetails")
+             ? Inside(answer.result, {"result", "value"})
+             : Json();
 }
 
 std::optional<InputArrivals::Counts> ReadCounts(const Json& value) {
+  constexpr int kMostOfAKind = 1'000'000'000;
   InputArrivals::Counts counts{};
   if (!value.is_array() || value.size() != counts.size()) {
     return std::nullopt;
   }
   for (size_t kind = 0; kind < counts.size(); ++kind) {
-    if (!value[kind].is_number_integer()) {
+    counts[kind] = AsInt(value[kind]);
+    if (!value[kind].is_number_integer() || counts[kind] < 0 ||
+        counts[kind] > kMostOfAKind) {
       return std::nullopt;
     }
-    counts[kind] = value[kind];
   }
   return counts;
 }
@@ -182,8 +182,7 @@ void InputArrivals::GiveUpWatching() {
 
 void InputArrivals::FindFrame() {
   Ask("Page.getFrameTree", Json::object(), [this](const ToolsAnswer& answer) {
-    const Json::json_pointer id("/frameTree/frame/id");
-    frame_ = answer.result.value(id, "");
+    frame_ = AsText(Inside(answer.result, {"frameTree", "frame", "id"}));
     if (frame_.empty()) {
       return Settle(State::kUseless);
     }
@@ -195,7 +194,7 @@ void InputArrivals::MakeWorld() {
   Ask("Page.createIsolatedWorld",
       {{"frameId", frame_}, {"worldName", kToolsWorld}},
       [this](const ToolsAnswer& answer) {
-        const int context = answer.result.value("executionContextId", 0);
+        const int context = IntOf(answer.result, "executionContextId");
         if (context == 0) {
           frame_.clear();  // Looks for it again with the next page.
           return Settle(State::kUseless);
@@ -274,8 +273,11 @@ bool InputArrivals::WhenActionsAreDone(std::function<void()> done) {
 }
 
 void InputArrivals::WhenDealtWith(std::function<void()> done) {
-  auto run = [self = shared_from_this(), done = std::move(done)] {
-    self->RunEmptyScript(done);
+  // It may wait in here, and must not keep this alive then.
+  auto run = [weak = weak_from_this(), done = std::move(done)] {
+    if (const auto alive = weak.lock()) {
+      alive->RunEmptyScript(done);
+    }
   };
   if (!WhenThere(run)) {
     run();
@@ -316,11 +318,13 @@ bool InputArrivals::WhenThere(std::function<void()> done) {
                  [weak = weak_from_this(), round = round_,
                   wait = latest_wait_](const ToolsAnswer& answer) {
                    const auto alive = weak.lock();
-                   if (alive && alive->latest_wait_ == wait) {
+                   // A later one knows better what there should be.
+                   const bool is_latest = alive && alive->latest_wait_ == wait;
+                   if (is_latest) {
                      alive->latest_wait_ = nullptr;
                    }
                    const auto counts = ReadCounts(ValueOf(answer));
-                   if (alive && alive->round_ == round && counts) {
+                   if (is_latest && alive->round_ == round && counts) {
                      // Something may have been lost, or a person may have
                      // typed.
                      for (size_t kind = 0; kind < counts->size(); ++kind) {

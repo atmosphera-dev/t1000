@@ -3,6 +3,7 @@
 #ifndef T1000_FEED_TAB_FEED_H_
 #define T1000_FEED_TAB_FEED_H_
 
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -77,8 +79,8 @@ class TabFeed final : public EngineViewStream {
   // |take| gets every piece of sound from now on, and null when the tab ends,
   // which may be at once. Its calls come one after the other, never inside one
   // another: what comes while one is going on follows it. Null is the last one.
-  // After StopListening(), one that is going on may still end, but none
-  // follows.
+  // StopListening() waits for the one that is going on, unless it is called
+  // from there, and none follows. So do not hold a lock that |take| needs.
   using SoundTaker = std::function<void(const std::shared_ptr<const Sound>&)>;
   SubscriberId Listen(SoundTaker take);
   void StopListening(SubscriberId listener);
@@ -107,18 +109,26 @@ class TabFeed final : public EngineViewStream {
    public:
     explicit Listener(SoundTaker take) : take_(std::move(take)) {}
 
-    void Give(const std::shared_ptr<const Sound>& sound);
-    void Stop();
+    // Both return true if it has stopped and no call is going on, so that it
+    // can be forgotten. Give() does so only to the one who has called.
+    bool Give(const std::shared_ptr<const Sound>& sound);
+    bool Stop();
 
    private:
     const SoundTaker take_;
     std::mutex mutex_;
+    std::condition_variable idle_;  // |calling_| has become false.
     // Guarded by |mutex_|.
     std::deque<std::shared_ptr<const Sound>> waiting_;
     bool calling_ = false;
-    bool over_ = false;  // Nothing more is taken in.
+    std::thread::id caller_;  // While |calling_|.
+    bool over_ = false;       // Nothing more is taken in.
+    bool stopped_ = false;
   };
   using Listeners = std::map<SubscriberId, std::shared_ptr<Listener>>;
+  void Give(const Listeners& listeners,
+            const std::shared_ptr<const Sound>& sound);
+  void Forget(SubscriberId listener);
   using Waiter =
       std::pair<PictureWish, std::function<void(std::optional<FeedPicture>)>>;
   using Calls = std::vector<std::function<void()>>;
@@ -141,7 +151,8 @@ class TabFeed final : public EngineViewStream {
   SubscriberId last_subscriber_ = 0;
   std::map<SubscriberId, Subscriber> subscribers_;
   std::vector<Waiter> waiters_;
-  Listeners listeners_;  // Also after the end, until they stop.
+  // Also after the end, until they have stopped and their last call has ended.
+  Listeners listeners_;
 };
 
 }  // namespace t1000

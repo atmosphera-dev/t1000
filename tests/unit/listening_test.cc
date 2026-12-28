@@ -31,31 +31,41 @@ class PageListeningTest : public testing::Test {
     EXPECT_EQ(tools_.Method(), "Log.enable");
     tools_.Answer(Json::object());
   }
+  void Tell(const std::string& method, const Json& parameters) {
+    listening_->OnEvent({method, parameters, tells_private_, 1000});
+  }
   void LogObject(const std::string& id) {
-    listening_->OnEvent("Runtime.consoleAPICalled",
-                        {{"args",
-                          {{{"type", "string"}, {"value", id}},
-                           {{"type", "object"}, {"objectId", id}}}}});
+    Tell("Runtime.consoleAPICalled",
+         {{"args",
+           {{{"type", "string"}, {"value", id}},
+            {{"type", "object"}, {"objectId", id}}}}});
   }
-  void Say(const std::string& method) {
-    listening_->OnEvent(method, Json::object());
-  }
+  void Say(const std::string& method) { Tell(method, Json::object()); }
 
   FakeTools tools_;
   Strings log_;
   const std::shared_ptr<PageListening> listening_ =
       std::make_shared<PageListening>(
-          [this](const std::string& frame) { log_.push_back("in " + frame); },
-          [this](const PageListening::Event& event) {
-            std::string text = event.first;
-            if (event.second.contains("args")) {
-              text = event.second["args"]
-                         .back()
-                         .value("preview", Json("?"))
-                         .dump();
-            }
-            log_.push_back(text);
-          });
+          PageListening::Surroundings{
+              [this](const std::string& frame) {
+                log_.push_back("in " + frame);
+              },
+              [this](const ToolsEvent& event) {
+                const Json& parameters = event.parameters;
+                log_.push_back(parameters.contains("args")
+                                   ? parameters["args"]
+                                         .back()
+                                         .value("preview", Json("?"))
+                                         .dump()
+                                   : event.method);
+              },
+              [this](uint64_t count) {
+                log_.push_back("lost " + std::to_string(count));
+              },
+              [this](double) { return had_blindfold_since_; }},
+          50'000);
+  bool tells_private_ = false;
+  bool had_blindfold_since_ = false;
 };
 
 TEST_F(PageListeningTest, HearsNothingBeforeItStarts) {
@@ -72,6 +82,64 @@ TEST_F(PageListeningTest, HearsNothingBeforeItStarts) {
   EXPECT_EQ(log_, (Strings{"in F", "Log.entryAdded", "one", "two",
                            "Other.thing", "three"}));
   EXPECT_TRUE(tools_.IsIdle());
+}
+
+// A page may say a lot before the browser has turned everything on.
+TEST_F(PageListeningTest, HoldsOnlySoMuchWhileItStarts) {
+  const auto say_much = [this](const std::string& method) {
+    Tell(method, {{"text", std::string(20'000, 'x')}});
+  };
+  Start();
+  say_much("one");
+  Tell("Page.frameNavigated", {{"frame", {{"id", "F"}}}});
+  Tell("Runtime.executionContextCreated",
+       {{"context", {{"auxData", {{"isDefault", true}, {"frameId", "F"}}}}}});
+  for (const char* method : {"two", "three", "four", "five"}) {
+    say_much(method);
+  }
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "lost 1", "Page.frameNavigated",
+                           "Runtime.executionContextCreated", "lost 2", "four",
+                           "five", "ready"}));
+}
+
+TEST_F(PageListeningTest, DoesNotSayThatPrivateOnesWereLost) {
+  Start();
+  tells_private_ = true;
+  Say("secret");
+  tells_private_ = false;
+  Say("small");
+  Tell("large", {{"text", std::string(100'000, 'x')}});
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "lost 1", "large", "ready"}));
+}
+
+// It may begin while the browser still answers.
+TEST_F(PageListeningTest, TakesNoContentFromUnderABlindfold) {
+  Start();
+  LogObject("A");
+  TurnOn();
+  had_blindfold_since_ = true;
+  tools_.Answer({{"result", {{"preview", "secret"}}}});
+  EXPECT_EQ(log_, (Strings{"in F", "\"?\"", "ready"}));
+}
+
+TEST_F(PageListeningTest, HoldsALastOneOfAnySize) {
+  Start();
+  Say("small");
+  Tell("large", {{"text", std::string(100'000, 'x')}});
+  TurnOn();
+  EXPECT_EQ(log_, (Strings{"in F", "lost 1", "large", "ready"}));
+}
+
+TEST_F(PageListeningTest, PassesOnWhatItHeldIfItCannotStart) {
+  Start();
+  Say("Log.entryAdded");
+  tools_.channel->End();
+  tools_.queue->RunDue();
+  listening_->OnToolsEnded();
+  EXPECT_EQ(log_, (Strings{"in ", "Log.entryAdded", "ready"}));
+  EXPECT_TRUE(listening_->has_stopped());
 }
 
 TEST_F(PageListeningTest, AsksForTheContentOfOldObjects) {
@@ -132,11 +200,10 @@ TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
   Start("no use");
   EXPECT_TRUE(tools_.IsIdle());
   Say("Log.entryAdded");
-  listening_->OnEvent("Page.frameNavigated",
-                      {{"frame", {{"id", "G"}, {"parentId", "F"}}}});
+  Tell("Page.frameNavigated", {{"frame", {{"id", "G"}, {"parentId", "F"}}}});
   EXPECT_TRUE(listening_->has_stopped());
   EXPECT_EQ(log_, Strings{"no use"});
-  listening_->OnEvent("Page.frameNavigated", {{"frame", {{"id", "F"}}}});
+  Tell("Page.frameNavigated", {{"frame", {{"id", "F"}}}});
   EXPECT_FALSE(listening_->has_stopped());
   Start();
   TurnOn();

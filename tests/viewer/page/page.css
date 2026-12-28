@@ -1,0 +1,8 @@
+/* SPDX-FileCopyrightText: 2026 Alex Indigo
+   SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Neither the size of the picture nor that of the page. */
+#surface {
+  width: 480px;
+  height: 300px;
+  border: 3px solid;
+}
