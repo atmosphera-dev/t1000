@@ -868,6 +868,7 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.type("abc")
         self.until("isSeen('#login')")
         self.assertTrue(self.browser.run(IN_LOGIN))
+        self.assertFalse(self.seen(".hint"), "keys do not go to the page")
         self.type("def")
         self.assertEqual(self.browser.run(FIELDS), ["", ""])
         self.until_failure("The page wanted a login")
@@ -888,8 +889,14 @@ class LoginStoryTest(ViewerStoryTestCase):
         agent.call("help.ask", session=session, reason="Sign in.")
         self.until_title("The agent asks for help")
         self.assertFalse(self.seen("#login"))
+        # The box does not wait for T1000 to say that they are helping.
+        self.browser.run("hold(message => message.includes('help.taken'))")
         self.click_on(".help")
         self.until("isSeen('#login')")
+        self.assertFalse(self.seen(".give-back"))
+        self.browser.run("letGo()")
+        self.until_title("You are helping")
+        self.assertTrue(self.seen("#login"))
         # The agent goes elsewhere once it has the page again, and nothing is left.
         self.click_on(".give-back")
         self.until_title("The agent is working")

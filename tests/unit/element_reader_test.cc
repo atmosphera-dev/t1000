@@ -37,6 +37,9 @@ class ElementReaderTest : public testing::Test {
   }
   void ReadAll(const std::string& html) {
     Find();
+    ReadFound(html);
+  }
+  void ReadFound(const std::string& html) {
     Expect("Runtime.callFunctionOn",
            {{"result", {{"value", {{"html", html}, {"length", 50}}}}}});
     Expect("DOM.getBoxModel", Json::object());
@@ -149,11 +152,18 @@ TEST_F(ElementReaderTest, GoesOnAfterOneThatNobodyWaitsForAnyMore) {
   Expect("CSS.disable", Json::object());
   Expect("DOM.disable", Json::object());
   Expect("Runtime.releaseObjectGroup", Json::object());
-  EXPECT_EQ(tools_.Method(), "Runtime.evaluate");
-  while (tools_.Method() == "DOM.describeNode") {
-    tools_.Refuse();  // What the old one has begun comes to nothing.
-  }
+  Expect("Runtime.evaluate", {{"result", {{"objectId", "D"}}}});
+  EXPECT_EQ(tools_.Method(), "DOM.describeNode");
+  EXPECT_EQ(tools_.Parameters()["objectId"], "OLD");
+  tools_.Refuse();  // So that one finds nothing, which is of no interest.
   EXPECT_TRUE(done_.empty());
+  Expect("DOM.describeNode", {{"node", {{"backendNodeId", 1}}}});
+  Expect("DOM.resolveNode", {{"object", {{"objectId", "E"}}}});
+  ReadFound("<p>");
+  CleanUp();
+  ASSERT_EQ(done_.size(), 1u);
+  EXPECT_EQ(done_[0].html, "<p>");
+  EXPECT_TRUE(tools_.IsIdle());
 }
 
 TEST_F(ElementReaderTest, EndsInTheMiddle) {

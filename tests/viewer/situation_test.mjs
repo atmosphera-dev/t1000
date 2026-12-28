@@ -254,13 +254,15 @@ test("knows when the address may not be that of the page", () => {
 test("asks for a login until the person cancels that", () => {
   const login = { login: "l-1", origin: "http://a", realm: "" };
   const tab = { ...TAB, login };
-  assert.equal(shownLogin(null, null), null);
-  assert.equal(shownLogin({ ...TAB, login: null }, null), null);
-  assert.equal(shownLogin(tab, null), login);
-  assert.equal(shownLogin(tab, "l-0"), login);
-  assert.equal(shownLogin(tab, "l-1"), null);
   const [entry] = listEntries([{ ...SESSION, tabs: [tab] }]);
   const situation = describeSituation(STATE, entry);
+  assert.equal(shownLogin(situation, null, null), null);
+  assert.equal(shownLogin(situation, { ...TAB, login: null }, null), null);
+  assert.equal(shownLogin(situation, tab, null), login);
+  assert.equal(shownLogin(situation, tab, "l-0"), login);
+  assert.equal(shownLogin(situation, tab, "l-1"), null);
+  assert.equal(shownLogin(describe({ help: MINE }), tab, null), login);
+  assert.equal(shownLogin(describe({ help: OTHER }), tab, null), null);
   assert.equal(takesInput(situation, entry, login), false);
   assert.equal(takesInput(situation, entry, null), true);
 });

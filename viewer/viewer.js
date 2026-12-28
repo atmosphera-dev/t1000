@@ -168,7 +168,9 @@ function render(state) {
   });
   const tab = entry?.tab ?? null;
   const situation = describeSituation(state, entry);
-  const login = state.isKnown ? shownLogin(tab, cancelledLogin) : null;
+  const login = state.isKnown
+    ? shownLogin(situation, tab, cancelledLogin)
+    : null;
   const isOpen = takesInput(situation, entry, login);
 
   document.title = titleOf(visible);

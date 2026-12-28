@@ -197,10 +197,12 @@ export function isAddressChanging({ isBehind }, tab, picture) {
 }
 
 // The login to ask the person for, or null. |cancelled| is one that they do not want
-// to answer: then they see what the browser shows without it.
-export function shownLogin(tab, cancelled) {
+// to answer: then they see what the browser shows without it. Nor is it for somebody
+// who only watches while another person helps.
+export function shownLogin({ kind }, tab, cancelled) {
   const login = tab?.login ?? null;
-  return login === null || login.login === cancelled ? null : login;
+  const isTheirs = kind !== "other" && login?.login !== cancelled;
+  return isTheirs ? login : null;
 }
 
 // Whether the person has sent something for |tab| that is not answered yet.

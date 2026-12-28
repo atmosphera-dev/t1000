@@ -489,6 +489,7 @@ TEST(NastyMessagesTest, LoggingInStandsThem) {
     tools.Answer(nasty);
     tools.Answer(Json::object());
     attempt->OnEvent("Fetch.authRequired", asked);
+    tools.Answer(Json::object());
   });
 }
 

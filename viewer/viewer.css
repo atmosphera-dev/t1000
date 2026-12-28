@@ -230,7 +230,7 @@ body {
   visibility: hidden;
 }
 
-.frame:focus-within + .hint {
+.frame:has(> textarea:focus) + .hint {
   visibility: visible;
 }
 
