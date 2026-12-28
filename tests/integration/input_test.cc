@@ -407,6 +407,33 @@ TEST_F(InputTest, ALinkLeadsToAPageThatTakesInputAtOnce) {
   ExpectLog("clicked");
 }
 
+// The wheel turned on the page before must not swallow that of the next one.
+TEST_F(InputTest, TheWheelTurnsRightAfterEveryPage) {
+  const std::string page = LoggingPage(R"html(<div style="height:3000px"></div>
+<script>onscroll=()=>{if(scrollY==300)log('scrolled')};</script>)html");
+  Show(page);
+  for (int i = 0; i < 5; ++i) {
+    SCOPED_TRACE(i);
+    ExpectOk(Send(TurnWheel{{10, 20}, 0, 300, ""}));
+    ExpectLog("scrolled");
+    const std::string next = "/next" + std::to_string(i);
+    server_.SetPage(next, page);
+    ExpectLoads(tab_, next, "ready");
+  }
+}
+
+// Alloy's own action for this stops at the edge, which is under the bar.
+TEST_F(InputTest, PointsAtAnElementThatABarWouldCover) {
+  Show(LoggingPage(R"html(<style>
+nav{position:fixed;top:0;width:100%;height:80px;background:#ccc}</style>
+<div style="height:1500px"></div>
+<button onmouseenter="log('over')">Covered</button>
+<div style="height:3000px"></div><nav>Bar</nav>
+<script>scrollTo(0,3000)</script>)html"));
+  ExpectOk(Act(RefOf("button \"Covered\""), ElementAction::kHover));
+  ExpectLog("over");
+}
+
 TEST_F(InputTest, APressOpensAFilePicker) {
   const auto notices = std::make_shared<Notices>();
   manager_->AddNoticeObserver(

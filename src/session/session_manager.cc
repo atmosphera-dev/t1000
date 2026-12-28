@@ -2263,12 +2263,13 @@ class SessionManager::State final : public SessionActions,
     if (!IsPageHere(tab)) {
       return false;
     }
-    // An early description of the page has only the start of it. Those who
-    // asked for the page know that it is still loading; nobody knows that of a
-    // popup or behind a link.
+    // An early description of the page or a frame has only the start of it.
+    // Those who asked for the page know that it is still loading; nobody knows
+    // that of a popup, behind a link, or of a frame once the page has loaded.
     const bool lags_behind =
         (document == tab.loaded_document || tab.requests.empty()) &&
-        !IsComplete(tab);
+        (!IsComplete(tab) ||
+         (document != tab.broken_off && tab.page.HasLoadingFrame()));
     return document == tab.incomplete_document ||
            (!lags_behind && tab.page.HasAllFrames());
   }

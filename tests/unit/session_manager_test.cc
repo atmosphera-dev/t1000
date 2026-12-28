@@ -1484,6 +1484,35 @@ TEST_F(PageReadingTest, WaitsForFramesOncePerPage) {
   EXPECT_TRUE(Shows(*Read(), "- button \"Buy\""));
 }
 
+TEST_F(PageReadingTest, WaitsForAllOfAFrameInALoadedPage) {
+  Load(1);
+  Element host = Make(3, "iframe", "Ad");
+  host.node.child_frame = "ad";
+  const PageFrame main = MakeFrame("main", Make(1, "rootWebArea", "", {host}));
+  PageFrame start = MakeFrame("ad", Make(1, "rootWebArea", ""), "main");
+  start.loaded = false;
+  Send(WholePage(1, {main, start}));
+  const auto answer = Read();
+  EXPECT_FALSE(answer) << "that is only the start of the frame";
+  Send(PageChange(
+      2,
+      {MakeFrame("ad", Make(1, "rootWebArea", "", {Make(2, "button", "Buy")}),
+                 "main")}));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Buy\""));
+
+  // One that never ends, like one that waits for its server.
+  Load(2);
+  PageUpdate hanging = WholePage(3, {main, start});
+  hanging.document = 2;
+  Send(hanging);
+  const auto late = Read();
+  EXPECT_FALSE(late);
+  Pass(seconds(5));
+  EXPECT_TRUE(late);
+  EXPECT_TRUE(Read()) << "nobody waits for the same page twice";
+}
+
 TEST_F(PageReadingTest, NobodyWaitsLongerThanTheFirstForTheSamePage) {
   Load(1);
   Element host = Make(3, "iframe", "Ad");
