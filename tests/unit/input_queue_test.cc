@@ -385,21 +385,28 @@ TEST_F(InputQueueTest, NoStepIsLikeTheOneBefore) {
   }
 }
 
-TEST_F(InputQueueTest, GoesOnFromAStepThatDidNotGetThrough) {
-  const Answer answer = Add(input_->StepsFor(kView, {GoTo{{50, 20}}}));
+TEST_F(InputQueueTest, LeavesOutNoStepThatDidNotGetThrough) {
+  const Answer answer = Add(input_->StepsFor(kView, {GoTo{{50, 30}}}));
   Draw();
   Reply();
   EXPECT_EQ(Sent(), (Texts{"focus", "move 50,10"}));
   Reply("retired");
+  EXPECT_EQ(Sent(), Texts{}) << "the same again would not help yet";
   world_->tabs[kView].geometry = 2;
   input_->Changed(kView);
+  EXPECT_EQ(Sent(), Texts{"move 50,10"});
+  Reply();
   EXPECT_EQ(Sent(), Texts{"move 50,20"});
+  Reply();
+  EXPECT_EQ(Sent(), Texts{"move 50,30"});
   Reply("retired");
   world_->tabs[kView].geometry = 3;
   input_->Changed(kView);
-  EXPECT_EQ(Sent(), Texts{"move 50,20"}) << "it has to get there";
+  EXPECT_EQ(Sent(), Texts{"move 50,30"}) << "it has to get there";
   Reply();
   ExpectOk(answer);
+  // Those that got through are still not alike.
+  EXPECT_EQ(world_->steps, (std::vector<int>{1, 1, 2, 1, 1}));
 }
 
 TEST_F(InputQueueTest, TellsHowLongTheHandRested) {

@@ -63,6 +63,9 @@ struct SendIt {
   // force.
   uint64_t geometry = 0;
   bool more = false;  // Ask the same step again when this has been taken.
+  // Called when the engine has taken it. Until then the same step may be asked
+  // again, and has to give the same.
+  std::function<void()> taken{};
 };
 struct NothingToDo {};
 // Ask again when the page has changed; if it never does, this is the error.
@@ -177,6 +180,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     Input sent;
     uint64_t sent_geometry = 0;
     bool more = false;
+    std::function<void()> taken;  // See SendIt.
     // What it sent did not get through, because the view had changed.
     bool outdated = false;
     bool news = false;  // Since then.

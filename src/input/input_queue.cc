@@ -136,8 +136,7 @@ InputStep InputQueue::Go(EngineViewId view, const GoTo& go) {
     if (way.empty()) {
       way = pointer_.WayTo(go, host_->SizeOf(view));
     }
-    // The last one again if that did not get through.
-    const auto& step = way[std::min(next, way.size() - 1)];
+    const auto& step = way[next];
     const TaskQueue::TimePoint now = core_->Now();
     if (!due) {
       due = now + step.pause;
@@ -145,13 +144,16 @@ InputStep InputQueue::Go(EngineViewId view, const GoTo& go) {
     if (now < *due) {
       return AskAgain{InputError::kNoAnswer, *due - now};
     }
-    due.reset();
-    ++next;
     PointerInput move;
     move.x = step.point.x;
     move.y = step.point.y;
-    move.step = last_step_ = last_step_ == 1 ? 2 : 1;
-    return SendIt{move, 0, next < way.size()};
+    move.step = last_step_ == 1 ? 2 : 1;
+    return SendIt{move, 0, next + 1 < way.size(),
+                  [this, progress, number = move.step] {
+                    last_step_ = number;
+                    ++progress->next;
+                    progress->due.reset();
+                  }};
   };
 }
 
@@ -265,6 +267,9 @@ void InputQueue::Receipt(EngineViewId view,
   if (outcome == kInputAccepted) {
     NoteHolds(*running_);
     pointer_.Note(running_->sent);
+    if (const auto taken = std::exchange(running_->taken, nullptr)) {
+      taken();
+    }
     if (std::holds_alternative<FocusInput>(running_->sent)) {
       focused_[view] = running_->document;
     } else if (!running_->more) {
@@ -396,6 +401,7 @@ void InputQueue::Send(const SendIt& send) {
   operation.sent = send.input;
   operation.sent_geometry = geometry;
   operation.more = send.more;
+  operation.taken = send.taken;
   operation.otherwise = InputError::kNoAnswer;
   operation.receipt = host_->Send(operation.view, operation.caller,
                                   operation.document, geometry, operation.sent);

@@ -26,7 +26,7 @@ for (let i = 0; i < 60; ++i) {
 }
 for (const kind of ["move", "down", "up"])
   addEventListener("mouse" + kind, event =>
-      log.push([kind, event.clientX, event.clientY, performance.now(), frames]));
+      log.push([kind, event.clientX, event.clientY, event.timeStamp, frames]));
 addEventListener("click", event => log.push(["click", event.clientX, event.clientY]));
 const draw = () => { ++frames; requestAnimationFrame(draw) };
 draw();
@@ -190,9 +190,12 @@ class PointerTest(viewer_test.ViewerTestCase):
             log = agent.call("page.run", tab=tab, script="take()")["value"]
             downs = [entry for entry in log if entry[0] == "down"]
             ups = [entry for entry in log if entry[0] == "up"]
-            for down, up, pause in zip(downs, ups, told):
-                # The way to the page takes some milliseconds, not always as many.
-                self.assertGreater(up[3] - down[3], pause / 2)
+            # The last but one is between the two clicks of the double click.
+            is_down = told[:4] + told[5:]
+            self.assertEqual((len(downs), len(ups)), (len(is_down), len(is_down)))
+            for down, up, pause in zip(downs, ups, is_down):
+                # By the clock of the browser. Times in pages are a little coarse.
+                self.assertGreaterEqual(up[3] - down[3], pause - 1)
                 self.assertGreater(up[4], down[4], "the page has drawn once")
             self.assertEqual(sum(entry[0] == "click" for entry in log), 5)
             agent.call("session.close", session=opened["session"])
