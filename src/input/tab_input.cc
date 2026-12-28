@@ -4,31 +4,39 @@
 
 #include <iterator>
 #include <optional>
+#include <utility>
 
 #include "core/utf8.h"
 
 namespace t1000 {
 namespace {
 
-using Inputs = std::vector<Input>;
-using Made = std::variant<Inputs, InputResult>;
+using Made = std::variant<Motions, InputResult>;
 
 InputResult Bad(const std::string& why) {
   return {InputError::kBadInput, why};
 }
 
-// Presses the keys |held| before |inputs| and releases them after.
-Made WhileHolding(const std::string& held, Inputs inputs) {
+Motions Press(const KeyChord& chord, KeyStroke stroke) {
+  Motions motions;
+  for (const Input& input : MakeKeyInput(chord, stroke)) {
+    motions.emplace_back(std::get<KeyInput>(input));
+  }
+  return motions;
+}
+
+// Presses the keys |held| before |motions| and releases them after.
+Made WhileHolding(const std::string& held, Motions motions) {
   if (held.empty()) {
-    return inputs;
+    return motions;
   }
   const auto chord = ParseKeys(held);
   if (!chord || ModifierOf(chord->key) == 0) {
     return Bad("cannot hold \"" + held + "\"");
   }
-  Inputs all = MakeKeyInput(*chord, KeyStroke::kDown);
-  std::move(inputs.begin(), inputs.end(), std::back_inserter(all));
-  Inputs up = MakeKeyInput(*chord, KeyStroke::kUp);
+  Motions all = Press(*chord, KeyStroke::kDown);
+  std::move(motions.begin(), motions.end(), std::back_inserter(all));
+  Motions up = Press(*chord, KeyStroke::kUp);
   std::move(up.begin(), up.end(), std::back_inserter(all));
   return all;
 }
@@ -37,15 +45,32 @@ Made Make(const ClickAt& click) {
   if (click.count < 1 || click.count > 3) {
     return Bad("a click counts 1 to 3");
   }
-  return WhileHolding(click.held,
-                      MakeClick(click.point, click.button, click.count));
+  Motions motions = MakeClick(click.button, click.count);
+  motions.insert(motions.begin(), GoTo{click.point});
+  return WhileHolding(click.held, std::move(motions));
+}
+
+PointerInput MoveTo(ViewPoint point) {
+  PointerInput move;
+  move.x = point.x;
+  move.y = point.y;
+  return move;
 }
 
 Made Make(const PointAt& point) {
-  PointerInput move;
-  move.x = point.point.x;
-  move.y = point.point.y;
-  return Inputs{move};
+  return Motions{MoveTo(point.point)};
+}
+
+Made Make(const MoveAlong& move) {
+  if (move.path.empty()) {
+    return Bad("the path has no points");
+  }
+  Motions motions;
+  motions.reserve(move.path.size());
+  for (const ViewPoint& point : move.path) {
+    motions.emplace_back(GoTo{point});
+  }
+  return WhileHolding(move.held, std::move(motions));
 }
 
 Made Make(const DragFromTo& drag) {
@@ -53,8 +78,15 @@ Made Make(const DragFromTo& drag) {
 }
 
 Made Make(const TurnWheel& wheel) {
-  return WhileHolding(wheel.held,
-                      MakeWheel(wheel.point, wheel.right, wheel.down));
+  Motions motions;
+  if (wheel.is_there) {
+    motions.emplace_back(MoveTo(wheel.point));
+  } else {
+    motions.emplace_back(GoTo{wheel.point});
+  }
+  motions.emplace_back(
+      WheelInput{wheel.point.x, wheel.point.y, wheel.right, wheel.down, 0});
+  return WhileHolding(wheel.held, std::move(motions));
 }
 
 Made Make(const PressKeys& press) {
@@ -62,35 +94,34 @@ Made Make(const PressKeys& press) {
   if (!chord) {
     return Bad("no such key: \"" + press.keys + "\"");
   }
-  return MakeKeyInput(*chord, press.stroke);
+  return Press(*chord, press.stroke);
 }
 
 Made Make(const HoldButton& hold) {
-  Inputs inputs = std::get<Inputs>(Make(PointAt{hold.point}));
-  PointerInput button = std::get<PointerInput>(inputs[0]);
+  const PointerInput move = MoveTo(hold.point);
+  PointerInput button = move;
   button.kind = hold.down ? PointerInput::Kind::kDown : PointerInput::Kind::kUp;
   button.button = hold.button;
   button.clicks = hold.clicks;
-  inputs.push_back(button);
-  return inputs;
+  return Motions{move, button};
 }
 
 Made Make(const KeyEvent& event) {
   KeyInput key = event.key;
   key.kind = event.down ? KeyInput::Kind::kDown : KeyInput::Kind::kUp;
-  Inputs inputs = {key};
+  Motions motions = {key};
   if (event.down && event.types) {
     key.kind = KeyInput::Kind::kCharacter;
-    inputs.push_back(key);
+    motions.push_back(key);
   }
-  return inputs;
+  return motions;
 }
 
 Made Make(const TypeText& type) {
   if (type.text.empty() || !IsInputText(type.text)) {
     return Bad("the text is empty, too long or not UTF-8");
   }
-  return Inputs{TextInput{type.text}};
+  return Motions{TextInput{type.text}};
 }
 
 }  // namespace
@@ -99,8 +130,7 @@ bool IsInputText(const std::string& text) {
   return text.size() <= kMaxInputText && IsUtf8(text);
 }
 
-std::variant<std::vector<Input>, InputResult> MakeInputs(
-    const TabInput& input) {
+std::variant<Motions, InputResult> MakeMotions(const TabInput& input) {
   return std::visit([](const auto& what) { return Make(what); }, input);
 }
 

@@ -7,6 +7,7 @@ import { readAddress } from "../../viewer/address.js";
 import {
   addressLines,
   addressTitle,
+  certificateNote,
   wholeAddress,
 } from "../../viewer/address_view.js";
 import {
@@ -77,6 +78,32 @@ test("says whether an address is only asked for", () => {
   assert.equal(addressTitle(null), "Address");
   assert.equal(addressTitle({ asked: true }, false), "Last address asked for");
   assert.match(addressTitle({ asked: true }, true), /^Changing/);
+});
+
+test("says who has accepted the certificate of the page on the screen", () => {
+  const note = (acceptedBy, asked = false, isChanging = false) =>
+    certificateNote({ asked, acceptedBy }, isChanging);
+  const rule = { rule: "*.home" };
+  assert.equal(
+    note(rule),
+    "Certificate not trusted, accepted by the rule *.home",
+  );
+  assert.equal(
+    note({ by: "claude #1", by_kind: "agent" }),
+    "Certificate not trusted, accepted by an agent, claude #1",
+  );
+  assert.equal(
+    note({ by: "viewer #2", by_kind: "person" }),
+    "Certificate not trusted, accepted by a person, viewer #2",
+  );
+  assert.equal(
+    note({}),
+    "Certificate not trusted, accepted earlier in this session",
+  );
+  assert.equal(note(null), "");
+  assert.equal(note(rule, true), "");
+  assert.equal(note(rule, false, true), "");
+  assert.equal(certificateNote(null, false), "");
 });
 
 test("shows a user name that fakes a host", () => {

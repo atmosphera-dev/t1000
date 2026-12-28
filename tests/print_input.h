@@ -83,6 +83,36 @@ inline std::string Describe(const Input& input) {
   return "focus";
 }
 
+// Whether it is a step on the pointer's way, and |next| goes on.
+inline bool IsOnTheWay(const Input& input, const Input& next) {
+  const auto* const move = std::get_if<PointerInput>(&input);
+  const auto* const other = std::get_if<PointerInput>(&next);
+  return move && move->step != 0 && other && other->step != 0;
+}
+
+inline std::string Describe(const Motion& motion) {
+  if (const auto* const go = std::get_if<GoTo>(&motion)) {
+    return "go to " + std::to_string(go->point.x) + "," +
+           std::to_string(go->point.y);
+  }
+  if (const auto* const stroke = std::get_if<MouseStroke>(&motion)) {
+    const char* const buttons[] = {"left", "middle", "right"};
+    return std::string(stroke->down ? "down " : "up ") +
+           buttons[static_cast<int>(stroke->button)] + " x" +
+           std::to_string(stroke->clicks);
+  }
+  return std::holds_alternative<Rest>(motion) ? "rest"
+                                              : Describe(*InputIn(motion));
+}
+
+inline std::vector<std::string> Describe(const Motions& motions) {
+  std::vector<std::string> texts;
+  for (const Motion& motion : motions) {
+    texts.push_back(Describe(motion));
+  }
+  return texts;
+}
+
 inline std::vector<std::string> Describe(const std::vector<Input>& inputs) {
   std::vector<std::string> texts;
   for (const Input& input : inputs) {

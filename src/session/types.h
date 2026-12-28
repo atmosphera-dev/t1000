@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "certificates/session_certificates.h"
 #include "devtools/console.h"
 #include "devtools/element_reader.h"
 #include "devtools/emulation.h"
@@ -21,6 +22,7 @@
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
+#include "input/pointer.h"
 #include "input/tab_input.h"
 #include "page/actions.h"
 #include "page/refs.h"
@@ -41,6 +43,10 @@ struct SessionManagerOptions {
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
+  // For sessions that do not say it.
+  PointerStyle pointer = PointerStyle::kDirect;
+  // See DecideAboutCertificate().
+  std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -53,6 +59,10 @@ struct SessionOptions {
   // Run even without Alloy's write protection. It is then off everywhere, also
   // where it would work.
   bool allow_unprotected = false;
+  // What varies a little in how the mouse is used comes from it, so that a test
+  // can be run again just the same. 0: any.
+  uint64_t seed = 0;
+  std::optional<PointerStyle> pointer;
 };
 
 enum class OpenSessionError {
@@ -69,6 +79,7 @@ enum class OpenSessionError {
 struct OpenSessionResult {
   std::optional<OpenSessionError> error;
   std::string session;
+  uint64_t seed = 0;  // The one that it uses.
   // Empty if the session ended before the engine reported it.
   ProtectionReached protection;
   std::string engine_reason;  // The engine's word for a failure, if any.
@@ -141,6 +152,8 @@ struct NavigationResult {
   // The same as in the event that tells of this load, and in no other. 0 if
   // there is no such event.
   uint64_t load = 0;
+  // What was refused, if that is why there is a network error and it is known.
+  std::optional<RefusedCertificate> certificate{};
 };
 
 // Reading a page.
@@ -260,7 +273,11 @@ struct TabInfo {
   bool crashed = false;
   int load_error = 0;               // As in NavigationResult, or 0.
   bool trouble_is_private = false;  // That was under a blindfold.
-  std::optional<TabEmulation> emulation;
+  // Of the page at |url|, if it is not trusted.
+  std::optional<PageCertificate> certificate{};
+  // What this page did not get from other sites.
+  std::vector<RefusedCertificate> refused_certificates{};
+  std::optional<TabEmulation> emulation{};
 };
 
 struct SessionInfo {
@@ -389,8 +406,7 @@ enum class EndReason {
 
 struct SessionEvent {
   enum class Kind {
-    // The page's process is gone; the tab can go to a new URL. Alloy tells of
-    // this only while a request is running.
+    // The page's process is gone; the tab can go to a new URL.
     kTabCrashed,
     kTabEnded,      // While its session goes on.
     kSessionEnded,  // With all of its tabs, which get no events of their own.
@@ -441,6 +457,7 @@ struct SessionNews {
   bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
   uint64_t document = 0;
+  std::optional<PageCertificate> certificate{};  // Unless |asked|. See TabInfo.
 };
 
 using ObserverId = uint64_t;

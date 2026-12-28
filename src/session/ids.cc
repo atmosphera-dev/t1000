@@ -50,4 +50,12 @@ std::string NewPopupHandle() {
   return FormatHandle("p-", RandomBytes());
 }
 
+uint64_t NewSeed() {
+  uint64_t number = 0;
+  for (const uint8_t byte : RandomBytes()) {
+    number = number << 8 | byte;
+  }
+  return 1 + number % 999'999'999;
+}
+
 }  // namespace t1000

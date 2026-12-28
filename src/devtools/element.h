@@ -38,11 +38,13 @@ struct ElementInTools {
 };
 
 // Finds the element at |path| and calls |done| once. The caller releases
-// |group|, see ToolsChannel::NewObjectGroup().
+// |group|, see ToolsChannel::NewObjectGroup(). The object is for scripts of
+// |context|, or those of the page if that is 0.
 void FindElement(const std::shared_ptr<ToolsChannel>& channel,
                  ElementPath path,
                  std::string group,
-                 std::function<void(const ElementInTools&)> done);
+                 std::function<void(const ElementInTools&)> done,
+                 int context = 0);
 
 }  // namespace t1000
 

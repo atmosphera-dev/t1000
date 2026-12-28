@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "api/options.h"
+#include "certificates/rules.h"
+#include "input/pointer.h"
 #include "plugins/host.h"
 
 namespace t1000 {
@@ -31,10 +33,12 @@ struct RecorderConfig {
 struct Config {
   std::chrono::minutes idle_timeout{480};  // Zero: never.
   uint64_t max_sessions = 0;               // Zero: no limit.
+  PointerStyle pointer = PointerStyle::kDirect;
   McpConfig mcp;
   RecorderConfig recorder;
   ApiOptions api;
   std::vector<PluginFile> plugins;
+  std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
 
 struct ConfigResult {

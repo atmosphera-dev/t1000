@@ -17,6 +17,8 @@
 #include "core/task_queue.h"
 #include "engine/engine.h"
 #include "engine/input.h"
+#include "input/gestures.h"
+#include "input/pointer.h"
 
 namespace t1000 {
 
@@ -47,6 +49,11 @@ enum class InputError {
 struct InputResult {
   std::optional<InputError> error;
   std::string detail;
+  // The rests of the hand, one after the other, but not those before a click.
+  // See Rest.
+  std::vector<TaskQueue::Duration> rests{};
+  // Of an agent's click at an element, if the page tells.
+  std::optional<ClickHits> hits{};
 };
 
 // What one step of an operation comes to, each time it is asked:
@@ -56,6 +63,9 @@ struct SendIt {
   // force.
   uint64_t geometry = 0;
   bool more = false;  // Ask the same step again when this has been taken.
+  // Called when the engine has taken it. Until then the same step may be asked
+  // again, and has to give the same.
+  std::function<void()> taken{};
 };
 struct NothingToDo {};
 // Ask again when the page has changed; if it never does, this is the error.
@@ -95,6 +105,7 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     virtual uint64_t DocumentOf(EngineViewId view) = 0;
     // Grows whenever something about the view changes; see EngineViewStream.
     virtual uint64_t GeometryOf(EngineViewId view) = 0;
+    virtual ViewSize SizeOf(EngineViewId view) = 0;
     // Call Drawn() once there is a picture of this page.
     virtual void AskForPicture(EngineViewId view, uint64_t document) = 0;
     // The number that Receipt() will have, or 0 if it was not taken.
@@ -109,9 +120,14 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   // without getting any further.
   InputQueue(std::shared_ptr<TaskQueue> core,
              std::unique_ptr<Host> host,
-             TaskQueue::Duration limit);
+             TaskQueue::Duration limit,
+             const PointerOptions& pointer);
   InputQueue(const InputQueue&) = delete;
   InputQueue& operator=(const InputQueue&) = delete;
+
+  // For Add() on this queue. Their way begins where the pointer is when it is
+  // their turn.
+  std::vector<InputStep> StepsFor(EngineViewId view, const Motions& motions);
 
   void Add(EngineViewId view,
            const std::string& caller,
@@ -164,16 +180,22 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
     Input sent;
     uint64_t sent_geometry = 0;
     bool more = false;
+    std::function<void()> taken;  // See SendIt.
     // What it sent did not get through, because the view had changed.
     bool outdated = false;
     bool news = false;  // Since then.
     InputError otherwise = InputError::kNoAnswer;
     std::string detail;  // The engine's last word.
+    std::vector<TaskQueue::Duration> rests;
     // For what it pressed and still holds. If it is one of our own: for what it
     // still has to let go of.
     std::vector<Input> releases;
     std::set<int> held_before;  // Modifiers it needs, which were down already.
   };
+
+  InputStep Go(EngineViewId view, const GoTo& go);
+  InputStep Strike(const MouseStroke& stroke) const;
+  InputStep TakeRest(Rest rest);
 
   void StartNext();
   void Begin();
@@ -225,6 +247,8 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   const std::shared_ptr<TaskQueue> core_;
   const std::unique_ptr<Host> host_;
   const TaskQueue::Duration limit_;
+  SessionPointer pointer_;
+  int last_step_ = 0;  // See PointerInput.
   uint64_t last_number_ = 0;
   std::deque<Operation> waiting_;
   bool starting_ = false;

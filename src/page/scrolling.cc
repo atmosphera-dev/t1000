@@ -164,8 +164,8 @@ std::function<StepResult(const PageTree&, NodePlace)> ScrollIntoView() {
     }
     const auto move = NextScroll(tree, place);
     if (!move) {
-      return PointOn(tree, place) ? StepResult(NothingToDo())
-                                  : InputResult{InputError::kNotOnScreen, ""};
+      return TargetOn(tree, place) ? StepResult(NothingToDo())
+                                   : InputResult{InputError::kNotOnScreen, ""};
     }
     if (++progress->sent > kMostMoves) {
       return InputResult{InputError::kNotOnScreen, "it is too far away"};

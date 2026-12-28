@@ -38,6 +38,14 @@ void PrintTo(const CommandCase& command, std::ostream* out) {
 const std::vector<CommandCase> kCommands = {
     {"blindfold.off", PageUse::kNone, {{"session", "SESSION"}}},
     {"blindfold.on", PageUse::kNone, {{"session", "SESSION"}}},
+    {"certificate.accept",
+     PageUse::kAct,
+     {{"session", "SESSION"},
+      {"host", "a"},
+      {"port", 443},
+      {"address", "10.0.0.1"},
+      {"fingerprint", "x"}},
+     "unknown-certificate"},
     {"clipboard.read", PageUse::kSee, {{"session", "SESSION"}}},
     {"clipboard.write", PageUse::kAct, {{"session", "SESSION"}, {"text", "x"}}},
     {"command.list", PageUse::kNone, Json::object()},
@@ -87,6 +95,7 @@ const std::vector<CommandCase> kCommands = {
      PageUse::kAct,
      {{"tab", "TAB"}, {"x", 1}, {"y", 1}, {"to_x", 2}, {"to_y", 2}}},
     {"page.measure", PageUse::kSee, {{"tab", "TAB"}}, "no-answer"},
+    {"page.move", PageUse::kAct, {{"tab", "TAB"}, {"x", 1}, {"y", 1}}},
     {"page.press", PageUse::kAct, {{"tab", "TAB"}, {"keys", "Enter"}}},
     {"page.read", PageUse::kSee, {{"tab", "TAB"}}},
     // The page of these tests has no developer tools.

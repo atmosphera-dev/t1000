@@ -13,8 +13,9 @@ namespace {
 
 // The details that are numbers. The journal keeps all of them as text.
 bool IsNumber(const std::string& name) {
-  static const std::set<std::string> kNumbers = {
-      "download", "error", "files", "picker", "request", "size", "status"};
+  static const std::set<std::string> kNumbers = {"download", "error", "files",
+                                                 "picker",   "port",  "request",
+                                                 "size",     "status"};
   return kNumbers.contains(name);
 }
 

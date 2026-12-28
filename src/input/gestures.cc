@@ -2,46 +2,51 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "input/gestures.h"
 
+#include <type_traits>
+
 namespace t1000 {
-namespace {
 
-PointerInput Pointer(PointerInput::Kind kind,
-                     ViewPoint point,
-                     MouseButton button = MouseButton::kLeft,
-                     int clicks = 1) {
-  return {kind, point.x, point.y, button, clicks, 0};
+std::optional<Input> InputIn(const Motion& motion) {
+  return std::visit(
+      [](const auto& what) -> std::optional<Input> {
+        if constexpr (std::is_constructible_v<Input, decltype(what)>) {
+          return Input(what);
+        } else {
+          return std::nullopt;
+        }
+      },
+      motion);
 }
 
-}  // namespace
-
-std::vector<Input> MakeClick(ViewPoint point, MouseButton button, int count) {
-  std::vector<Input> inputs = {Pointer(PointerInput::Kind::kMove, point)};
+Motions MakeClick(MouseButton button, int count) {
+  Motions motions;
+  motions.reserve(static_cast<size_t>(4) * count + 1);
+  if (count > 0) {
+    motions.emplace_back(Rest::kBeforeClick);
+  }
   for (int click = 1; click <= count; ++click) {
-    inputs.push_back(Pointer(PointerInput::Kind::kDown, point, button, click));
-    inputs.push_back(Pointer(PointerInput::Kind::kUp, point, button, click));
+    if (click > 1) {
+      motions.emplace_back(Rest::kBetweenClicks);
+    }
+    motions.emplace_back(MouseStroke{true, button, click});
+    motions.emplace_back(count > 1 ? Rest::kQuickClick : Rest::kButtonDown);
+    motions.emplace_back(MouseStroke{false, button, click});
   }
-  return inputs;
+  return motions;
 }
 
-std::vector<Input> MakeDrag(ViewPoint from, ViewPoint to, MouseButton button) {
-  constexpr int kSteps = 10;
-  std::vector<Input> inputs = {
-      Pointer(PointerInput::Kind::kMove, from),
-      Pointer(PointerInput::Kind::kDown, from, button)};
-  for (int64_t step = 1; step <= kSteps; ++step) {
-    const auto between = [&](int64_t a, int64_t b) {
-      return static_cast<int>(a + (b - a) * step / kSteps);
-    };
-    inputs.push_back(Pointer(PointerInput::Kind::kMove,
-                             {between(from.x, to.x), between(from.y, to.y)}));
-  }
-  inputs.push_back(Pointer(PointerInput::Kind::kUp, to, button));
-  return inputs;
-}
-
-std::vector<Input> MakeWheel(ViewPoint point, int right, int down) {
-  return {Pointer(PointerInput::Kind::kMove, point),
-          WheelInput{point.x, point.y, right, down, 0}};
+Motions MakeDrag(ViewPoint from, ViewPoint to, MouseButton button) {
+  // Pages often wait for some moves before they take it for a drag.
+  constexpr int kLeastSteps = 10;
+  Motions motions;
+  motions.reserve(6);
+  motions.emplace_back(GoTo{from});
+  motions.emplace_back(MouseStroke{true, button});
+  motions.emplace_back(Rest::kBeforeDrag);
+  motions.emplace_back(GoTo{to, kLeastSteps});
+  motions.emplace_back(Rest::kBeforeDrop);
+  motions.emplace_back(MouseStroke{false, button});
+  return motions;
 }
 
 }  // namespace t1000

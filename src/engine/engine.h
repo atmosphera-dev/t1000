@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/certificates.h"
 #include "engine/input.h"
 #include "engine/page_requests.h"
 #include "engine/page_update.h"
@@ -145,6 +146,11 @@ class EngineSessionEvents {
                                     uint64_t document,
                                     int status) = 0;
 
+  // The process of the view's page is gone, also if the page stood still. Then
+  // the requests that are not completed end with kNavigationCrashed. The view
+  // can go to a page again.
+  virtual void OnPageCrashed(EngineViewId) {}
+
   // Where the view is now, first after it was created and then after every
   // change. It comes after the events that caused it, and states that did not
   // last may be left out.
@@ -153,6 +159,14 @@ class EngineSessionEvents {
   // The answer to CatchUp(), with its number. There may be none if the page
   // changes or crashes at that moment.
   virtual void OnCaughtUp(EngineViewId, uint64_t /*number*/) {}
+
+  // Something in the view needs a site whose certificate the browser does not
+  // trust, and waits for the answer. Comes before the load of a page fails for
+  // that reason.
+  virtual CertificateAnswer OnCertificateQuestion(EngineViewId,
+                                                  const CertificateQuestion&) {
+    return CertificateAnswer::kRefuseAll;
+  }
 
   // For those who want to know what the page consists of. The first update is
   // complete.
@@ -258,9 +272,9 @@ class EngineSession {
 
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
-  // Makes the engine look at the page anew, for when it has stopped telling
-  // about it, or has never begun, so that the view does not become ready. The
-  // view changes its generation, but not its size, and makes a new picture.
+  // Makes the engine describe and draw the page anew, for those who need to
+  // know that something is from after this. The view changes its generation,
+  // but not its size. An open drop-down list may not be drawn again.
   virtual void DescribeAgain(EngineViewId view) = 0;
   // Asks the view to answer behind everything it has told by then, except for
   // the page, its pictures and sound. A state in OnNavigationState() may be

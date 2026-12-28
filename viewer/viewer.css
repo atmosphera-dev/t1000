@@ -281,12 +281,20 @@ button.help {
 }
 
 #address > p {
-  margin-bottom: 10px;
   color: var(--label);
   font-family: var(--sans);
 }
 
-#address.changing > p {
+#address > .title {
+  margin-bottom: 10px;
+}
+
+#address > .certificate {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+#address.changing > .title {
   color: var(--ask);
 }
 

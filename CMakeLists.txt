@@ -81,8 +81,13 @@ add_library(t1000_core STATIC
   src/api/viewer_files.cc
   src/api/viewer_link.cc
   src/api/websocket_server.cc
+  src/certificates/addresses.cc
+  src/certificates/rules.cc
+  src/certificates/session_certificates.cc
   src/commands/acting.cc
   src/commands/base64.cc
+  src/commands/certificate_commands.cc
+  src/commands/click_note.cc
   src/commands/command.cc
   src/commands/emulation_json.cc
   src/commands/event_bus.cc
@@ -123,8 +128,8 @@ add_library(t1000_core STATIC
   src/devtools/remote_value.cc
   src/devtools/script.cc
   src/devtools/styles.cc
+  src/engine/popup_page.cc
   src/engine/session_clock.cc
-  src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
   src/feed/crop.cc
@@ -139,6 +144,7 @@ add_library(t1000_core STATIC
   src/input/gestures.cc
   src/input/input_queue.cc
   src/input/keys.cc
+  src/input/pointer.cc
   src/input/tab_input.cc
   src/input/web_key.cc
   src/page/actions.cc
@@ -219,6 +225,7 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/alloy_certificates.cc
   src/engine/alloy_input.cc
   src/engine/alloy_page_requests.cc
   src/engine/alloy_page_update.cc

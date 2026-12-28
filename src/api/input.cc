@@ -577,6 +577,7 @@ LiveAction LiveInput::Resolve(const Item& item) {
     held.rest_down += scroll->down;
     TurnWheel wheel;
     wheel.point = scroll->point;
+    wheel.is_there = true;
     wheel.right = static_cast<int>(std::trunc(held.rest_right));
     wheel.down = static_cast<int>(std::trunc(held.rest_down));
     held.rest_right -= wheel.right;

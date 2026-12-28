@@ -8,13 +8,14 @@
 #include <utility>
 #include <vector>
 
+#include "engine/alloy_certificates.h"
 #include "engine/alloy_input.h"
 #include "engine/alloy_page_requests.h"
 #include "engine/alloy_page_update.h"
 #include "engine/cursor_name.h"
 #include "engine/landlock.h"
+#include "engine/popup_page.h"
 #include "engine/session_clock.h"
-#include "engine/stream_start.h"
 #include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_devtools.h"
 #include "include/alloy/alloy_guest_integration.h"
@@ -31,8 +32,9 @@ static_assert(kNavigationCrashed == ALLOY_GUEST_NAVIGATION_RENDERER_CRASHED);
 static_assert(kNavigationAborted == ERR_ABORTED);
 
 constexpr const char* kCapabilityNames[] = {
-    "linux_lock",    "stream",         "media",   "integration",
-    "accessibility", "namespace_lock", "capture", "gpu_pictures",
+    "linux_lock",  "stream",        "media",
+    "integration", "accessibility", "namespace_lock",
+    "capture",     "gpu_pictures",  "certificates",
 };
 
 ProtectionReached CopyProtection(AlloyGuestProtection& protection) {
@@ -206,14 +208,12 @@ class ViewBridge final : public AlloyGuestViewHandler {
              EngineViewId id,
              std::function<void(AlloyGuestView&)> prepare,
              std::shared_ptr<EngineViewStream> stream,
-             std::shared_ptr<const SessionClock> clock,
-             StreamStart::View kind = StreamStart::View::kOrdinary)
+             std::shared_ptr<const SessionClock> clock)
       : bridge_(std::move(bridge)),
         id_(id),
         prepare_(std::move(prepare)),
         stream_(std::move(stream)),
-        clock_(std::move(clock)),
-        start_(kind) {}
+        clock_(std::move(clock)) {}
   ViewBridge(const ViewBridge&) = delete;
   ViewBridge& operator=(const ViewBridge&) = delete;
 
@@ -233,6 +233,8 @@ class ViewBridge final : public AlloyGuestViewHandler {
                                 bool can_go_back,
                                 bool can_go_forward,
                                 bool is_loading) override;
+  void OnRendererGone(CefRefPtr<AlloyGuestView> view,
+                      uint64_t document) override;
 
  private:
   // Starts the stream and the description of the page.
@@ -243,9 +245,6 @@ class ViewBridge final : public AlloyGuestViewHandler {
   const std::function<void(AlloyGuestView&)> prepare_;
   const std::shared_ptr<EngineViewStream> stream_;
   const std::shared_ptr<const SessionClock> clock_;
-  // Used on the session's own thread only:
-  StreamStart start_;
-  bool followed_ = false;
 
   IMPLEMENT_REFCOUNTING(ViewBridge);
 };
@@ -420,11 +419,11 @@ class AlloySession final : public EngineSession,
     if (popup.empty() ||
         !popup.mapped().popup->Attach(
             size.width, size.height, size.scale,
-            new ViewBridge(Link(), view, Preparation(view), stream, clock_,
-                           StreamStart::View::kPopup))) {
+            new ViewBridge(Link(), view, Preparation(view), stream, clock_))) {
       return false;
     }
-    views_.emplace(view, View(size, std::move(stream)));
+    views_.emplace(view, View(size, std::move(stream)))
+        .first->second.awaited.emplace();
     return true;
   }
 
@@ -523,9 +522,8 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  // Alloy forgets a page each time one of its frames goes somewhere, and asks
-  // for all of it again. Sometimes the page never answers. Alloy asks once more
-  // when the view gets a size, even if that is the one it has.
+  // Alloy describes and draws a page anew when the view gets a size, even if
+  // that is the one it has. An open list is not drawn again (0.3.1).
   void DescribeAgain(EngineViewId view) override {
     const auto found = views_.find(view);
     if (found != views_.end() && found->second.view && !found->second.closing &&
@@ -601,14 +599,24 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  // Alloy drops the request to describe the page, without a word, if the view
-  // goes to a page before it has dealt with it. So nobody gets to use the view
-  // until Alloy has answered with its first update, or that it cannot. If the
-  // view streams, it also needs its size first.
+  // Nobody gets to use the view until Alloy has begun to describe its page, or
+  // says that it cannot. If the view streams, it also needs its size first.
   void PageAnswered(EngineViewId id) {
     const auto found = views_.find(id);
     if (found != views_.end()) {
       found->second.described = true;
+      ReportWhenReady(id, found->second);
+    }
+  }
+
+  // |take| tells a popup's page what has happened, and returns whether it is
+  // there now. Nobody gets to use the view before that.
+  void LookForPopupPage(EngineViewId id,
+                        const std::function<bool(PopupPage&)>& take) {
+    const auto found = views_.find(id);
+    if (found != views_.end() && found->second.awaited &&
+        take(*found->second.awaited)) {
+      found->second.awaited.reset();
       ReportWhenReady(id, found->second);
     }
   }
@@ -631,22 +639,6 @@ class AlloySession final : public EngineSession,
       ReportWhenReady(id, view);
     } else if (const auto receiver = events()) {
       receiver->OnViewResized(id, size);
-    }
-  }
-
-  // A popup's page may go on to another one just when we start to follow it,
-  // and Alloy forgets about that then: see StreamStart. Asking once a page has
-  // loaded tells: either there is an answer, or Alloy says that it cannot.
-  void CheckStart(EngineViewId id) {
-    const auto found = views_.find(id);
-    if (found == views_.end() || !found->second.view || found->second.closing) {
-      return;
-    }
-    if (!found->second.configured) {
-      Configure(found->second);
-    }
-    if (!found->second.described) {
-      RequestPage(id);
     }
   }
 
@@ -683,6 +675,18 @@ class AlloySession final : public EngineSession,
 
   // Alloy tells of the page and of the end of the view on different threads, so
   // these may come after the end. Then nobody wants to know.
+  // Alloy asks for a view only once it has told that it is there.
+  CertificateAnswer CertificateAsked(uint64_t alloy_view,
+                                     const CertificateQuestion& question) {
+    const auto receiver = events();
+    for (const auto& [id, view] : views_) {
+      if (receiver && view.view && view.view->GetId() == alloy_view) {
+        return receiver->OnCertificateQuestion(id, question);
+      }
+    }
+    return CertificateAnswer::kRefuseAll;
+  }
+
   void DropDownMoved(EngineViewId id, const std::optional<ViewRect>& bounds) {
     const auto found = views_.find(id);
     if (found != views_.end()) {
@@ -745,8 +749,9 @@ class AlloySession final : public EngineSession,
     CefRefPtr<AlloyGuestDevTools> tools;  // Null until they have started.
     std::shared_ptr<EngineToolsReceiver> tools_receiver;  // Until then.
     std::vector<std::string> unsent;                      // Likewise.
-    bool configured;         // It has its size, or does not stream.
-    bool described = false;  // Alloy has begun to describe its page.
+    bool configured;                   // It has its size, or does not stream.
+    bool described = false;            // Alloy has begun to describe its page.
+    std::optional<PopupPage> awaited;  // Of a popup, until its page is there.
     bool ready = false;
     bool closing = false;
     bool has_media = false;  // Its sound and clock are on.
@@ -807,7 +812,8 @@ class AlloySession final : public EngineSession,
   }
 
   void ReportWhenReady(EngineViewId id, View& view) {
-    if (view.ready || view.closing || !view.described || !view.configured) {
+    if (view.ready || view.closing || !view.described || !view.configured ||
+        view.awaited) {
       return;
     }
     view.ready = true;
@@ -854,8 +860,19 @@ void SessionBridge::OnPrepared(CefRefPtr<AlloyGuestSession>,
       });
 }
 
-void SessionBridge::OnStateChanged(CefRefPtr<AlloyGuestSession>,
+void SessionBridge::OnStateChanged(CefRefPtr<AlloyGuestSession> guest,
                                    const CefString& state) {
+  if (state == std::string(kEngineStateActive)) {
+    // Now, because nobody can have created a view yet. Without a handler Alloy
+    // refuses everything.
+    guest->SetCertificateHandler(MakeCertificateHandler(
+        [bridge = bridge_](uint64_t view, const CertificateQuestion& question,
+                           const AnswerCertificate& answer) {
+          bridge.Post([view, question, answer](AlloySession& asked) {
+            answer(asked.CertificateAsked(view, question));
+          });
+        }));
+  }
   bridge_.Post([name = state.ToString()](AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnStateChanged(name);
@@ -875,9 +892,7 @@ void ViewBridge::OnReady(CefRefPtr<AlloyGuestView> view) {
   bridge_.Post([id = id_, view](AlloySession& session) {
     session.ViewCreated(id, view);
   });
-  if (start_.Created()) {
-    Follow(*view);
-  }
+  Follow(*view);
 }
 
 void PageBridge::OnUpdate(CefRefPtr<CefDictionaryValue> update) {
@@ -927,7 +942,6 @@ void MediaBridge::OnClockSample(int64_t offset_us,
 }
 
 void ViewBridge::Follow(AlloyGuestView& view) {
-  followed_ = true;
   const CefRefPtr<PageBridge> page = new PageBridge(bridge_, id_);
   const CefRefPtr<AlloyGuestAccessibility> accessibility =
       view.GetAccessibility();
@@ -945,35 +959,29 @@ void ViewBridge::Follow(AlloyGuestView& view) {
   }
 }
 
-void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView> view,
+void ViewBridge::OnTitleChanged(CefRefPtr<AlloyGuestView>,
                                 uint64_t document,
                                 const CefString& title) {
-  if (start_.TitleChanged(document, title.ToString())) {
-    Follow(*view);
-  }
-  bridge_.Post(
-      [id = id_, document, text = title.ToString()](AlloySession& session) {
-        if (const auto events = session.events()) {
-          events->OnTitleChanged(id, document, text);
-        }
-      });
+  bridge_.Post([id = id_, document,
+                text = title.ToString()](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnTitleChanged(id, document, text);
+    }
+    session.LookForPopupPage(
+        id, [&](PopupPage& page) { return page.TitleChanged(document, text); });
+  });
 }
 
-void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView> view,
+void ViewBridge::OnNavigationComplete(CefRefPtr<AlloyGuestView>,
                                       uint64_t request,
                                       uint64_t document,
                                       int status) {
-  if (start_.Loaded(document, status)) {
-    Follow(*view);
-  }
-  bridge_.Post([id = id_, request, document, status,
-                followed = followed_](AlloySession& session) {
-    if (followed) {
-      session.CheckStart(id);
-    }
+  bridge_.Post([id = id_, request, document, status](AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnNavigationComplete(id, request, document, status);
     }
+    session.LookForPopupPage(
+        id, [&](PopupPage& page) { return page.Loaded(document, status); });
   });
 }
 
@@ -987,6 +995,14 @@ void ViewBridge::OnNavigationStateChanged(CefRefPtr<AlloyGuestView>,
                    AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnNavigationState(id, state);
+    }
+  });
+}
+
+void ViewBridge::OnRendererGone(CefRefPtr<AlloyGuestView>, uint64_t) {
+  bridge_.Post([id = id_](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnPageCrashed(id);
     }
   });
 }

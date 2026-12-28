@@ -8,12 +8,11 @@
 
 namespace t1000 {
 
-// The developer tools tell of each crash of a tab's page, the engine only of
-// one that ends a load. Their reports come in any order; this finds those of
-// the same crash.
+// The engine tells of the crash of a page, and once more if that ends a load.
+// This finds the reports of the same crash.
 class CrashReports {
  public:
-  enum class Source { kLoad, kTools };
+  enum class Source { kLoad, kPage };
 
   // The ID of the crash: |new_id|, or the one it got from the other source.
   struct Crash {
@@ -22,7 +21,7 @@ class CrashReports {
   };
   Crash Report(Source source, uint64_t new_id);
 
-  // The page is back.
+  // A page has loaded since.
   void Forget() { last_.reset(); }
 
  private:

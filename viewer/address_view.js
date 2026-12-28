@@ -43,6 +43,23 @@ export function addressTitle(tab, isChanging) {
   return tab?.asked ? "Last address asked for" : "Address";
 }
 
+// Says that the certificate of the page on the screen is not trusted, and why it
+// counts all the same, or "".
+export function certificateNote(tab, isChanging) {
+  const acceptedBy = isChanging || tab?.asked ? null : tab?.acceptedBy;
+  if (!acceptedBy) {
+    return "";
+  }
+  if (acceptedBy.rule === undefined && acceptedBy.by === undefined) {
+    return "Certificate not trusted, accepted earlier in this session";
+  }
+  const who =
+    acceptedBy.rule !== undefined
+      ? `the rule ${acceptedBy.rule}`
+      : `${acceptedBy.by_kind === "person" ? "a person" : "an agent"}, ${acceptedBy.by}`;
+  return `Certificate not trusted, accepted by ${who}`;
+}
+
 // For an address that nobody can take apart, or not yet.
 export function wholeAddress(address) {
   return [{ label: "address", name: "", text: address, absent: false }];
@@ -64,10 +81,14 @@ export class AddressView {
   }
 
   // |title| is from addressTitle(), |lines| are from addressLines() or
-  // wholeAddress(). No lines hide the view. |isChanging| makes the title stand out.
-  render(title, lines, isChanging) {
+  // wholeAddress(), |note| is from certificateNote(). No lines hide the view.
+  // |isChanging| makes the title stand out.
+  render(title, lines, note, isChanging) {
     this.#element.classList.toggle("changing", isChanging);
-    this.#element.querySelector("p").textContent = title;
+    this.#element.querySelector(".title").textContent = title;
+    const certificate = this.#element.querySelector(".certificate");
+    certificate.textContent = note;
+    certificate.hidden = note === "";
     const shown = JSON.stringify(lines);
     if (shown === this.#shown) {
       return; // Or a selection in it would be lost.

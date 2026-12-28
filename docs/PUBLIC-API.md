@@ -186,7 +186,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`? | `session`, `protected`, and if that is `false`, `why_unprotected` |
+| `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected` |
 | `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
@@ -200,12 +200,14 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.emulate` | `tab`, `color_scheme`? (`light` or `dark`), `reduced_motion`?, `touch`?, `network`? (`slow` or `offline`), `language`? | `emulates`: what the tab pretends from now on. Replaces what was there before; with only `tab` it ends. It also ends when the client leaves that has asked for it |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced` |
+| `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use |
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
 | `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
+| `page.move` | `tab`, `x` and `y`, or `path` (a list of `x` and `y`), `held`?, `read`? | |
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
 | `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
 | `page.type` | `tab`, `text`, `read`? | |
@@ -261,6 +263,12 @@ description of a live picture. It is left out while T1000 does not know it: afte
 when the tab has just gone elsewhere. They get what the events have told before as well: `cursor`; and `crashed` (`true`) and
 `load_error` (Chromium's number) if that is how the page is now. A
 `state` is `starting`, `open` or `closing`.
+If the page at `url` was loaded with a certificate that is not trusted but accepted, the tab
+has `certificate`: `accepted`, and `certificate_by`: the `rule` that accepts it, or `by` and
+`by_kind` of who did. That stays so as long as the page is there. `certificate_by` is left
+out if it is not certain. What somebody has accepted under a blindfold, only people see. `refused_certificates` is a list of what the page wanted from other
+sites and did not get: `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `can_accept` and
+`public_name_at_local_address`, as described under "Certificates".
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
 A tab that pretends something has `emulates`: the parameters of `tab.emulate`, and `by`,
@@ -272,6 +280,69 @@ The descriptions in `command.list` say more about each command.
 
 All programs of a user see and use the same sessions. Close those you open: they do
 not end with your connection.
+
+## The mouse
+
+A session has one mouse pointer. People and agents share it, and it goes along from tab to
+tab, also through a blindfold. It moves from where it was to the new place, and the page sees
+its whole way: what opens when the mouse passes by, opens. The first time it comes in at the
+edge that is nearest. `pointer` of `session.open` says how it moves; without it, `input.pointer`
+of the [configuration](../README.md#run-it) does, or else it is `direct`:
+
+| | `direct` | `natural`, as a person's hand |
+|---|---|---|
+| Way | Straight, in even steps of about 10 pixels | A little bent, slow at the start and the end, with small corrections there |
+| Time | At once. A click across a whole tab takes about 100 milliseconds more than one on the spot | Up to about one and a half seconds, longer to things that are far or small |
+| Where it clicks on an element | In the middle | Somewhere near the middle |
+| Before a click | | It rests for a moment |
+| The button stays down | 40 to 90 milliseconds | 60 to 160, now and then up to 600 |
+
+Some pages act when a button goes down and others when it goes up, so it always stays down for a
+moment. The answer to a call that used the mouse has the lengths in `pauses_ms`, with those
+between the clicks of a double-click and at both ends of a drag.
+
+Everything that varies comes from the `seed` of the session: `session.open` tells it, and takes it.
+**To run a failed test again just as it was, open the session with the `pointer` and the `seed` it
+had.**
+
+`page.move` only moves it, straight to a place or along a path: for maps, charts, drawings, and
+menus that close when the mouse leaves them on its way.
+
+`page.act` with `click` or `double-click` scrolls to an element, moves the mouse there and clicks. What is
+under the mouse at that moment gets it, as for a person. If that is not the element, or it moves
+away or goes before the button is up, `note` says what happened. With `press` it does not use the
+mouse, so none of that can come between: take `press` to get on, and `click` to test what people
+meet.
+
+## Certificates
+
+If the browser does not trust the certificate of a site, T1000 decides by the rules of its
+[configuration](../README.md#sites-with-a-certificate-of-their-own). Nothing waits for an
+answer: what no rule accepts is refused at once, and the load ends as `certificate-refused`
+with these `details`:
+
+| Field | Meaning |
+|---|---|
+| `scheme`, `host`, `port` | The site. The scheme is `https`, or `wss` for a WebSocket |
+| `address` | The IP address its name led to. Empty if that is not known, as behind a proxy |
+| `fingerprint` | The SHA-256 of its certificate, in hexadecimal digits |
+| `problems` | A list of `unknown-issuer`, `other-name`, `out-of-date`, `revoked`, `weak`, `invalid`, `intercepted`, `not-pinned` and `other`. The browser does not look at the dates of one whose issuer it does not know |
+| `can_accept` | `false` if nobody can accept it |
+| `public_name_at_local_address` | `true` is a warning sign: somebody may have pointed a public name at this machine or the local network |
+| `status` | Chromium's number for the error |
+
+If two tabs were on their way to the same site, one of them may get only the `status`. Go
+there again to get the rest.
+
+`certificate.accept` accepts one that was refused in this session, for agents and people
+alike. It counts for exactly this certificate at this scheme, host, port and address, for all
+tabs, until the session ends. A name that leads to two addresses, like `localhost`, may have
+to be accepted twice. Once a page has used it, the browser no longer asks, also not for the
+other scheme at the same place. Nothing is remembered after that. What was refused under a blindfold, only
+people can accept.
+
+T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
+still says `accepted`.
 
 ## Help and the blindfold
 
@@ -319,12 +390,14 @@ connection gets no events.
 | `session.opened` | `session`, `name` |
 | `session.ended` | `session`, `reason` (`closed`, `idle`, `shutdown` or `failed`), `engine_reason`. Its tabs end with it, without events of their own |
 | `tab.opened` | `session`, `tab` |
-| `tab.address` | `session`, `tab`, `url`, `asked`: as in `session.list`. Comes when somebody asks for an address, when the page is there, and when a link or a script has led it elsewhere. For people it also has the `document` once that is known, and comes again when that is new: only without one, `asked` means that somebody has just asked |
+| `tab.address` | `session`, `tab`, `url`, `asked`: as in `session.list`. Comes when somebody asks for an address, when the page is there, and when a link or a script has led it elsewhere. With `certificate` and `certificate_by` as there. For people it also has the `document` once that is known, and comes again when that is new: only without one, `asked` means that somebody has just asked |
 | `tab.title` | `session`, `tab`, `title` |
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
 | `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
+| `certificate.accepted` | `session`, `tab` (not for a call), `scheme`, `host`, `port`, `address`, `fingerprint`, `problems` (as one text), and the `rule` that accepts it, or `by` and `by_kind`. Once in a session for each of them |
+| `certificate.refused` | `session`, `tab`, `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes` or `no`), and `warning` for a public name at a local address |
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
@@ -636,7 +709,8 @@ Commands have more codes. Those of the commands above:
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
-| `tab.goto` | `network-error` (`details.status` is Chromium's number), `login-needed`, `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
+| `certificate.accept` | `unknown-certificate`, `cannot-accept` |
+| `tab.goto` | `certificate-refused`, `network-error` (`details.status` is Chromium's number), `login-needed`, `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
 | `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
 | `login.answer` | As `tab.goto`, and `no-login`, `wrong-login`, `login-elsewhere` (`details.origin`), `refused` |
 | `tab.stop` | `no-answer` |

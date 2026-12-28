@@ -89,11 +89,12 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `tab_goto` | Goes to a URL |
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
 | `login_answer` | A user name and a password for a server that wants them |
+| `certificate_accept` | Opens a site whose certificate the browser does not trust. See below |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
-| `page_act` | Uses an element: press, set-value, select-text, expand, hover and more |
-| `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
+| `page_act` | Uses an element: press, click, set-value, select-text, expand, hover and more |
+| `page_click`, `page_move`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
 | `page_run` | Runs JavaScript in the page |
 | `page_measure` | Load times, jumping layout, busy scripts and memory of a page |
@@ -118,6 +119,29 @@ call, such as a download, a file picker, a dialog, a crash or a person's input. 
 agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
 HTTP are told apart only by the name of their client, so two with the same name share
 these.
+
+## Sites with a certificate of their own
+
+T1000 opens development servers on this machine and `*.home` sites in the local network
+although their certificates are not trusted, and tells of it with the event
+`certificate.accepted`. More such rules can be in the
+[configuration](../README.md#sites-with-a-certificate-of-their-own).
+
+Any other site with such a certificate stays closed. `tab_goto` then ends as
+`certificate-refused` and says what is wrong and which address the name led to. What an
+agent should do:
+
+1. Ask itself whether that is to be expected: a device or a test server that the task is
+   about often has such a certificate, a public site does not. A public name that leads to
+   an address in the local network is a warning sign, and so is another certificate than
+   the one accepted before.
+2. If all is well, call `certificate_accept` with the `host`, `port`, `address` and
+   `fingerprint` from the details, then `tab_goto` again. It counts for this certificate at this address, until
+   the session ends.
+3. If in doubt, ask the user, or a person with `help_ask`. They can accept it as well.
+
+A page can also need something from another site with such a certificate. It loads without
+it, and the event `certificate.refused` with `"for": "resource"` tells of it.
 
 ## Testing a page
 
@@ -170,6 +194,22 @@ again first, with `tab_reload`. If another tab has opened that page, or it has o
 others, load all of them again. A script that was left in a page **before** the
 blindfold goes on running and can see what a person types there. So before you ask a
 person for something private, open the page in a new tab in which no scripts were run.
+
+### Test as a person would
+
+`page_act` with `press` uses an element without the mouse, wherever it is: the way to get things
+done. A test of what people meet needs more:
+
+1. Open the session with `"pointer": "natural"`. The mouse then moves and clicks as a person's hand
+   does. **Note the `seed` that `session_open` tells.** With the same `pointer` and `seed`, another
+   session does all of that just the same, so you can run a failed test again.
+2. Use elements with `click` instead of `press`. The mouse goes there, and whatever is under it by then
+   gets the click. If that is something else, like a tooltip that has opened on the way, `note` in the
+   result says so. That is a fault people meet, too.
+3. Look at the dialogs of the page, see below, and read the console at the end.
+
+`page_move` only moves the mouse. With a `path` it goes around what a straight line would touch,
+like the edge of a menu.
 
 ## Pages that want a login first
 

@@ -24,8 +24,10 @@ enum class ElementAction {
   kIncrement,
   kDecrement,
   kScrollIntoView,
-  // These need a place on the screen, so they scroll there first.
+  // With the mouse. These need a place on the screen, so they scroll there
+  // first. What is there then gets it, also if that is something else.
   kHover,
+  kClick,
   kDoubleClick,
 };
 
@@ -58,11 +60,15 @@ NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place);
 // Whether |action| on |place| is done so that the keys that come next go there.
 bool PreparesForKeys(const NodePlace& place, ElementAction action);
 
+// Whether it is done with the pointer and not by the engine.
+bool NeedsPointer(ElementAction action);
+
 // Whether keys go to |place|, or to something in it.
 bool HasFocus(const PageTree& tree, const NodePlace& place);
 
-// Where to point at it: the middle of the part that is in view, or nothing.
-std::optional<ViewPoint> PointOn(const PageTree& tree, const NodePlace& place);
+// Where to point at it: the part that is in view, or nothing.
+std::optional<PointerTarget> TargetOn(const PageTree& tree,
+                                      const NodePlace& place);
 
 }  // namespace t1000
 

@@ -255,7 +255,7 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
   AcceptInput();
   Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
   Answer({{"executionContextId", 5}});
-  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}});
   AcceptInput();
   const Json waiting = LatestCommand();
   ASSERT_NE(ToText(waiting).find("t1000Input.wait"), std::string::npos);
@@ -278,7 +278,7 @@ TEST_F(TestingCommandsTest, RunsNoScriptInThePageAfterItsOwn) {
   AcceptInput();
   Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
   Answer({{"executionContextId", 5}});
-  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}});
   AcceptInput();
   ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
   const Json asked = LatestCommand();
@@ -314,7 +314,7 @@ TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
   AcceptInput();
   Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
   Answer({{"executionContextId", 5}});
-  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}});
   AcceptInput();
   ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
   const CallAnswer waiting = Run("steal()");

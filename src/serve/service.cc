@@ -14,6 +14,8 @@ SessionManagerOptions SessionOptionsFrom(const Config& config) {
   SessionManagerOptions options;
   options.idle_timeout = config.idle_timeout;
   options.max_sessions = config.max_sessions;
+  options.pointer = config.pointer;
+  options.certificates = config.certificates;
   return options;
 }
 

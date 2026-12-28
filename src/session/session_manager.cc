@@ -140,6 +140,7 @@ struct EmulationWish {
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
+  ViewSize size;  // What the page has, or gets first.
   std::shared_ptr<TabFeed> feed;
   LifeState state = LifeState::kStarting;
   bool was_open = false;
@@ -166,6 +167,7 @@ struct Tab {
   // moment where the tab is now.
   bool asked_is_over = false;
   AddressDocument address_document;
+  CertificateOfPage certificate;
   uint64_t announced_url_period = 0;  // Of the address told last.
   uint64_t announced_document = 0;
   std::vector<std::pair<NavigationDone, NavigationResult>> loads;  // For then.
@@ -178,9 +180,6 @@ struct Tab {
   bool page_requested = false;  // A complete update is on its way.
   ElementRefs refs;
   std::map<uint64_t, PageReader> readers;
-  // While somebody waits for the page: readers, followers, or whoever opens the
-  // tab.
-  std::optional<TaskQueue::TaskId> silence_timer;
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   // The latest one of which no more comes, because the load was broken off.
   uint64_t broken_off = 0;
@@ -246,6 +245,7 @@ struct Session {
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
   std::shared_ptr<SessionFiles> files;
+  std::shared_ptr<SessionCertificates> certificates;
   std::shared_ptr<InputQueue> input;
   std::map<EngineViewId, Tab> tabs;  // View IDs grow, so this is in order.
   EngineViewId last_view = 0;
@@ -280,6 +280,14 @@ OpenSessionError ChooseOpenError(const std::string& engine_reason,
   }
   return engine_reason == "incompatible" ? OpenSessionError::kWrongEngineBuild
                                          : OpenSessionError::kFailed;
+}
+
+// Whether |motion| sends something whose arrival in the page counts.
+bool IsWaitedFor(const Motion& motion) {
+  const std::optional<Input> input = InputIn(motion);
+  return std::holds_alternative<GoTo>(motion) ||
+         std::holds_alternative<MouseStroke>(motion) ||
+         (input && InputArrivals::KindOf(*input));
 }
 
 // Whether the browser may have made the address |real| of what was |asked| for
@@ -362,13 +370,20 @@ class SessionManager::State final : public SessionActions,
     session.handle = handle;
     session.number = NewId();
     session.options = options;
+    if (options.seed == 0) {
+      session.options.seed = NewSeed();
+    }
     session.opened = std::move(done);
     session.engine = std::move(engine);
     session.events = std::move(events);
     session.files = MakeFiles(handle);
     session.engine->HandlePageRequests(session.files);
+    session.certificates = std::make_shared<SessionCertificates>(
+        options_.certificates, NoticesOf(handle));
     session.input = std::make_shared<InputQueue>(
-        core_, std::make_unique<InputHost>(*this, handle), options_.page_limit);
+        core_, std::make_unique<InputHost>(*this, handle), options_.page_limit,
+        PointerOptions{options.pointer.value_or(options_.pointer),
+                       session.options.seed});
     session.last_use = core_->Now();
     StartIdleTimer(session, options_.idle_timeout);
   }
@@ -410,7 +425,7 @@ class SessionManager::State final : public SessionActions,
       return RefuseTab(OpenTabError::kBadSize, std::move(done));
     }
     session->last_use = core_->Now();
-    StartTab(*session, OpenTabError::kFailed, std::move(done), Popup(),
+    StartTab(*session, OpenTabError::kFailed, std::move(done), Popup(), size,
              [&](EngineViewId view, std::shared_ptr<TabFeed> feed) {
                return session->engine->CreateView(view, size, std::move(feed));
              });
@@ -434,7 +449,7 @@ class SessionManager::State final : public SessionActions,
     session.last_use = core_->Now();
     const Popup offered = session.popups.at(popup);
     ForgetPopup(session, popup);
-    StartTab(session, OpenTabError::kClosed, std::move(done), offered,
+    StartTab(session, OpenTabError::kClosed, std::move(done), offered, size,
              [&, id = popup](EngineViewId view, std::shared_ptr<TabFeed> feed) {
                return session.engine->AcceptPopup(id, view, size,
                                                   std::move(feed));
@@ -867,6 +882,18 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  std::optional<AcceptCertificateError> AcceptCertificate(
+      const std::string& handle,
+      const Caller& caller,
+      const CertificateKey& key) override {
+    Session* const session = FindSession(handle);
+    if (!session || session->state != LifeState::kOpen) {
+      return AcceptCertificateError::kNoSession;
+    }
+    session->last_use = core_->Now();
+    return session->certificates->Accept(caller, key, PeriodOf(handle));
+  }
+
   std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
     Session* const session = FindSession(handle);
     if (!session || session->state != LifeState::kOpen) {
@@ -1240,14 +1267,14 @@ class SessionManager::State final : public SessionActions,
                    const std::string& caller,
                    const TabInput& input,
                    const InputDone& done) override {
-    const auto made = MakeInputs(input);
+    const auto made = MakeMotions(input);
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
     const InputDone told = OnceDealtWith(handle, caller, done);
     QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
-      const auto& inputs = std::get<std::vector<Input>>(made);
-      auto steps = MakeSteps(inputs);
+      const auto& motions = std::get<Motions>(made);
+      auto steps = session.input->StepsFor(tab.view, motions);
       for (InputStep& step : steps) {
         if (only_if.check) {
           step = OnlyWhile(only_if.check, std::move(step));
@@ -1258,7 +1285,7 @@ class SessionManager::State final : public SessionActions,
         }
       }
       if (IsInputOfAgent(caller) &&
-          std::any_of(inputs.begin(), inputs.end(), InputArrivals::KindOf)) {
+          std::any_of(motions.begin(), motions.end(), IsWaitedFor)) {
         steps.insert(steps.begin(),
                      {UntilActionsAreDone(session.handle, tab.view),
                       UntilWatched(session.handle, tab.view)});
@@ -1275,10 +1302,15 @@ class SessionManager::State final : public SessionActions,
       return Report(done, InputResult{InputError::kBadInput,
                                       "the value is too long or not UTF-8"});
     }
-    const InputDone told = OnceDealtWith(handle, caller, done);
+    const auto aimed = std::make_shared<uint64_t>(0);
+    const InputDone told = OnceDealtWith(handle, caller, done, aimed);
     QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
       std::vector<InputStep> steps =
-          StepsFor(session.handle, tab.view, operation);
+          StepsFor(session.handle, tab.view, operation,
+                   IsInputOfAgent(caller) ? aimed : nullptr);
+      if (IsInputOfAgent(caller) && NeedsPointer(operation.action)) {
+        steps.insert(steps.begin(), UntilWatched(session.handle, tab.view));
+      }
       steps.insert(steps.begin(), UntilInputIsThere(session.handle, tab.view));
       return steps;
     });
@@ -1506,7 +1538,6 @@ class SessionManager::State final : public SessionActions,
     void OnViewReady(EngineViewId view) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.TabReady(session, tab);
-        state.WatchForSilence(session, tab);
       });
     }
     void OnViewClosed(EngineViewId view, const std::string& reason) override {
@@ -1545,6 +1576,16 @@ class SessionManager::State final : public SessionActions,
         state.NavigationTold(session, tab, navigation);
       });
     }
+    CertificateAnswer OnCertificateQuestion(
+        EngineViewId view,
+        const CertificateQuestion& question) override {
+      CertificateAnswer answer = CertificateAnswer::kRefuseAll;
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        answer = session.certificates->Decide(view, tab.handle, question,
+                                              state.PeriodOf(session, tab));
+      });
+      return answer;
+    }
     void OnCaughtUp(EngineViewId view, uint64_t number) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.CaughtUp(session, tab, number);
@@ -1556,6 +1597,13 @@ class SessionManager::State final : public SessionActions,
                               int status) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.RequestCompleted(session, tab, request, document, status);
+      });
+    }
+    void OnPageCrashed(EngineViewId view) override {
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        const uint64_t period = state.PeriodOf(session, tab);
+        NoteTrouble(tab, kNavigationCrashed, period);
+        state.PageCrashed(session, tab, CrashReports::Source::kPage, period);
       });
     }
     void OnPageUpdate(EngineViewId view, PageUpdate update) override {
@@ -1631,6 +1679,15 @@ class SessionManager::State final : public SessionActions,
     const std::string session_;
   };
 
+  // Takes what is to be told of a session.
+  std::function<void(PageNotice)> NoticesOf(const std::string& handle) {
+    return [weak = weak_from_this(), handle](PageNotice notice) {
+      if (const auto state = weak.lock()) {
+        state->AnnounceNotice(handle, std::move(notice));
+      }
+    };
+  }
+
   std::shared_ptr<SessionFiles> MakeFiles(const std::string& handle) {
     SessionFiles::Callbacks callbacks;
     callbacks.period = [weak = weak_from_this(), handle] {
@@ -1648,11 +1705,7 @@ class SessionManager::State final : public SessionActions,
                  ? state->PeriodOf(handle)
                  : state->PeriodOf(*session, tab->second);
     };
-    callbacks.notice = [weak = weak_from_this(), handle](PageNotice notice) {
-      if (const auto state = weak.lock()) {
-        state->AnnounceNotice(handle, std::move(notice));
-      }
-    };
+    callbacks.notice = NoticesOf(handle);
     callbacks.clipboard_changed = [weak = weak_from_this(), handle] {
       const auto state = weak.lock();
       Session* const session = state ? state->FindSession(handle) : nullptr;
@@ -1676,6 +1729,9 @@ class SessionManager::State final : public SessionActions,
     }
     uint64_t GeometryOf(EngineViewId view) override {
       return session().tabs.at(view).geometry;
+    }
+    ViewSize SizeOf(EngineViewId view) override {
+      return session().tabs.at(view).size;
     }
     void AskForPicture(EngineViewId view, uint64_t document) override {
       session().tabs.at(view).feed->WhenPicture(
@@ -1821,24 +1877,37 @@ class SessionManager::State final : public SessionActions,
 
   // For what an agent does: |done| hears of it once the page has dealt with it.
   // So what comes of it at once, like a dialog, is told before. Those who show
-  // a session to a person do not need that.
+  // a session to a person do not need that. If something was |aimed| at, see
+  // UntilAimed(), the result says what was hit.
   InputDone OnceDealtWith(const std::string& handle,
                           const std::string& caller,
-                          const InputDone& done) {
+                          const InputDone& done,
+                          std::shared_ptr<uint64_t> aimed = nullptr) {
     if (!IsInputOfAgent(caller)) {
       return done;
     }
-    return [this, weak = weak_from_this(), handle,
-            done](const InputResult& result) {
+    return [this, weak = weak_from_this(), handle, done,
+            aimed = std::move(aimed)](const InputResult& result) {
       const auto state = weak.lock();
       Tab* const tab = state ? FindTab(handle).second : nullptr;
       if (result.error || !tab) {
         return done(result);
       }
+      const auto answer = std::make_shared<InputResult>(result);
+      const auto report = Within(kLongestTelling, [this, done, answer] {
+        Report(done, *answer);  // Behind the news, which are posted, too.
+      });
       tab->arrivals->WhenDealtWith(
-          Within(kLongestTelling, [this, done, result] {
-            Report(done, result);  // Behind the news, which are posted, too.
-          }));
+          [arrivals = tab->arrivals, aimed, answer, report] {
+            if (!aimed || *aimed == 0) {
+              return report();
+            }
+            arrivals->AskForHits(
+                *aimed, [answer, report](std::optional<ClickHits> hits) {
+                  answer->hits = std::move(hits);
+                  report();
+                });
+          });
     };
   }
 
@@ -1904,16 +1973,39 @@ class SessionManager::State final : public SessionActions,
   // The page gets keys and clicks on one way, and what is done to an element on
   // another. So whoever goes one of them waits for what went the other before.
   InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
-    return UntilTold(session, view, &InputArrivals::WhenThere);
+    return UntilTold(session, view, std::mem_fn(&InputArrivals::WhenThere));
   }
   InputStep UntilActionsAreDone(const std::string& session, EngineViewId view) {
-    return UntilTold(session, view, &InputArrivals::WhenActionsAreDone);
+    return UntilTold(session, view,
+                     std::mem_fn(&InputArrivals::WhenActionsAreDone));
+  }
+  // The page notes what the mouse hits, if it can. Then |aimed| is the number
+  // to ask with.
+  InputStep UntilAimed(const std::string& session,
+                       EngineViewId view,
+                       const std::string& ref,
+                       const std::shared_ptr<uint64_t>& aimed) {
+    return UntilTold(session, view,
+                     [this, session, view, ref, aimed](
+                         InputArrivals& arrivals, std::function<void()> done) {
+                       const Tab& tab = sessions_.at(session).tabs.at(view);
+                       const RefResult found = Resolve(tab, ref);
+                       const uint64_t number = NewId();
+                       return found.state == RefState::kFound &&
+                              arrivals.Aim(number,
+                                           PathTo(tab.page, found.place),
+                                           [aimed, number, done](bool aims) {
+                                             *aimed = aims ? number : 0;
+                                             done();
+                                           });
+                     });
   }
 
   // Waits until |ask| calls back, if it says that it will, but not for long.
-  InputStep UntilTold(const std::string& session,
-                      EngineViewId view,
-                      bool (InputArrivals::*ask)(std::function<void()>)) {
+  InputStep UntilTold(
+      const std::string& session,
+      EngineViewId view,
+      std::function<bool(InputArrivals&, std::function<void()>)> ask) {
     static constexpr TaskQueue::Duration kLongest = std::chrono::seconds(2);
     enum class Wait { kNotBegun, kRuns, kOver };
     const auto wait = std::make_shared<Wait>(Wait::kNotBegun);
@@ -1921,7 +2013,7 @@ class SessionManager::State final : public SessionActions,
       Session& now = sessions_.at(session);
       if (*wait == Wait::kNotBegun) {
         InputArrivals& arrivals = *now.tabs.at(view).arrivals;
-        const bool waits = (arrivals.*ask)([wait, wake = Waking(now, view)] {
+        const bool waits = ask(arrivals, [wait, wake = Waking(now, view)] {
           *wait = Wait::kOver;
           wake();
         });
@@ -1969,9 +2061,11 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
+  // |aimed| is for UntilAimed(), or null if nobody wants to know.
   std::vector<InputStep> StepsFor(const std::string& session,
                                   EngineViewId view,
-                                  const ElementOperation& operation) {
+                                  const ElementOperation& operation,
+                                  const std::shared_ptr<uint64_t>& aimed) {
     const auto element = [&](ElementStep step) {
       return WithElement(session, view, operation.ref, std::move(step));
     };
@@ -1999,6 +2093,7 @@ class SessionManager::State final : public SessionActions,
       }
       case ElementAction::kScrollIntoView:
       case ElementAction::kHover:
+      case ElementAction::kClick:
       case ElementAction::kDoubleClick:
         break;
       default:
@@ -2008,23 +2103,27 @@ class SessionManager::State final : public SessionActions,
     if (operation.action == ElementAction::kScrollIntoView) {
       return steps;
     }
-    const auto point = std::make_shared<ViewPoint>();
+    const auto target = std::make_shared<PointerTarget>();
     steps.push_back(
-        element([point](const PageTree& tree, NodePlace place) -> StepResult {
-          const auto now = PointOn(tree, place);
+        element([target](const PageTree& tree, NodePlace place) -> StepResult {
+          const auto now = TargetOn(tree, place);
           if (!now) {
             return AskAgain{InputError::kNotOnScreen};
           }
-          *point = *now;
+          *target = *now;
           return NothingToDo();
         }));
-    const int clicks = operation.action == ElementAction::kHover ? 0 : 2;
-    const size_t count = MakeClick({}, MouseButton::kLeft, clicks).size();
-    for (size_t i = 0; i < count; ++i) {
-      steps.push_back([point, clicks, i]() -> StepResult {
-        return SendIt{MakeClick(*point, MouseButton::kLeft, clicks)[i]};
-      });
+    const int clicks = operation.action == ElementAction::kHover   ? 0
+                       : operation.action == ElementAction::kClick ? 1
+                                                                   : 2;
+    if (aimed && clicks > 0) {
+      steps.push_back(UntilAimed(session, view, operation.ref, aimed));
     }
+    Motions motions = MakeClick(MouseButton::kLeft, clicks);
+    motions.insert(motions.begin(), GoTo{{}, 1, target});
+    std::vector<InputStep> mouse =
+        sessions_.at(session).input->StepsFor(view, motions);
+    std::move(mouse.begin(), mouse.end(), std::back_inserter(steps));
     return steps;
   }
 
@@ -2244,8 +2343,15 @@ class SessionManager::State final : public SessionActions,
                : 0;
   }
 
+  // There may be another page now.
+  static void LookAtCertificate(const Session& session, Tab& tab) {
+    tab.certificate.PageIs(*session.certificates, tab.view,
+                           tab.address_document.Current(), tab.url);
+  }
+
   // If it is known now, and nobody has been told.
   void AnnounceDocument(const Session& session, Tab& tab) {
+    LookAtCertificate(session, tab);
     const uint64_t document = DocumentOf(tab);
     if (tab.state == LifeState::kOpen && document != 0 &&
         document != tab.announced_document) {
@@ -2255,6 +2361,7 @@ class SessionManager::State final : public SessionActions,
 
   // The one that a person would see now.
   void AnnounceAddress(const Session& session, Tab& tab) {
+    LookAtCertificate(session, tab);
     const bool asked = !tab.asked_url.empty();
     if (tab.state != LifeState::kOpen || (!asked && tab.url.empty())) {
       return;
@@ -2270,7 +2377,8 @@ class SessionManager::State final : public SessionActions,
         kind, session, tab.handle, asked ? tab.asked_url : tab.url,
         PeriodToTell({tab.announced_url_period, tab.announced_url_period},
                      PeriodOf(session.handle)),
-        asked, tab.announced_document);
+        asked, tab.announced_document,
+        asked ? std::nullopt : tab.certificate.Get());
   }
 
   // Whether the tab still loads what |stop| was meant for. A request that came
@@ -2310,6 +2418,7 @@ class SessionManager::State final : public SessionActions,
     bool wakes_readers = false;
     if (status == kNavigationAborted) {
       tab.address_document.GoOnAs(document);
+      tab.certificate.GoOnAs(tab.address_document.Current());
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
       wakes_readers = document != 0;
@@ -2332,9 +2441,9 @@ class SessionManager::State final : public SessionActions,
       ReportLoadsSoon(session, tab);
     }
     if (status >= 0) {
+      tab.crashes.Forget();
       tab.loaded_document = std::max(tab.loaded_document, document);
       session.input->Changed(tab.view);
-      WatchForSilence(session, tab);
     }
     const bool is_recent =
         tab.aftermath && request > tab.aftermath->last_request;
@@ -2349,6 +2458,11 @@ class SessionManager::State final : public SessionActions,
         : crashed
             ? PageCrashed(session, tab, CrashReports::Source::kLoad, period)
             : NewId();
+    const auto certificate =
+        IsCertificateError(status)
+            ? session.certificates->LoadFailed(tab.view, tab.handle, document,
+                                               load, period)
+            : std::nullopt;
     const auto found = tab.requests.find(request);
     if (found != tab.requests.end()) {
       NavigationResult result;
@@ -2358,6 +2472,7 @@ class SessionManager::State final : public SessionActions,
       result.move = found->second.move;
       result.status = status;
       result.document = document;
+      result.certificate = certificate;
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
       }
@@ -2425,6 +2540,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   void TabResized(Tab& tab, const ViewSize& size) {
+    tab.size = size;
     for (const auto& [wanted, done] : std::exchange(tab.resizes, {})) {
       ResizeTabResult result;
       if (!SameSize(wanted, size)) {
@@ -2483,6 +2599,7 @@ class SessionManager::State final : public SessionActions,
                 OpenTabError error,
                 OpenTabDone done,
                 const Popup& popup,
+                const ViewSize& size,
                 const Create& create) {
     const EngineViewId view = ++session.last_view;
     const std::string handle = NewTabHandle();
@@ -2495,6 +2612,7 @@ class SessionManager::State final : public SessionActions,
     tab.view = view;
     tab.family = popup.family == 0 ? view : popup.family;
     tab.feed = std::move(feed);
+    tab.size = size;
     tab.opened = std::move(done);
     tab.asked_url = popup.url;
     tab.asked_url_period = popup.period;
@@ -2512,7 +2630,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   // Connects the tab with its developer tools. With only the domain "Page" they
-  // cost nothing worth mentioning, and they tell of a crash at any time.
+  // cost nothing worth mentioning.
   void StartTools(const Session& session, Tab& tab) {
     tab.tools = ToolsChannel::Create(
         core_, [engine = std::weak_ptr(session.engine),
@@ -2545,13 +2663,6 @@ class SessionManager::State final : public SessionActions,
           same.listening->OnEvent({method, parameters,
                                    IsBlindfolded(PeriodOf(now, same)),
                                    SystemTimeMs()});
-        }
-        if (method == "Inspector.targetCrashed") {
-          const uint64_t period = PeriodOf(now, same);
-          NoteTrouble(same, kNavigationCrashed, period);
-          PageCrashed(now, same, CrashReports::Source::kTools, period);
-        } else if (method == "Inspector.targetReloadedAfterCrash") {
-          same.crashes.Forget();
         }
         if (const auto kind = same.page_loads.Hear(method, parameters)) {
           PageLoadedAnew(now, same, *kind);
@@ -2764,7 +2875,6 @@ class SessionManager::State final : public SessionActions,
       WakeReaders(session, tab);
       ShowPage(session, tab);
     }
-    WatchForSilence(session, tab);
     session.input->Changed(tab.view);
   }
 
@@ -2802,9 +2912,9 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Again and again, because Alloy drops the request without a word if the page
-  // changes at that moment, and cannot tell a time before it has compared the
-  // clocks. A tab that has crashed never answers, so ever less often.
+  // Again and again, because Alloy cannot tell a time before it has compared
+  // the clocks, and draws nothing while a page is on its way. A tab that has
+  // crashed never answers, so ever less often.
   void AskForAftermath(Session& session, Tab& tab) {
     session.engine->StartClock(tab.view);
     session.engine->DescribeAgain(tab.view);
@@ -3030,32 +3140,6 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Alloy sometimes stops telling about a page before it has told what is on
-  // it. If somebody waits for a page that has loaded, and nothing comes for a
-  // while, asks for a new start. Call this again after each update.
-  void WatchForSilence(Session& session, Tab& tab) {
-    constexpr TaskQueue::Duration kSilence = std::chrono::seconds(2);
-    StopTimer(tab.silence_timer);
-    if (tab.readers.empty() && !tab.follow_timer && !tab.opened) {
-      return;
-    }
-    tab.silence_timer = StartTimer(
-        kSilence, session.handle,
-        [view = tab.view](State& state, Session& late) {
-          const auto found = late.tabs.find(view);
-          if (found == late.tabs.end()) {
-            return;
-          }
-          found->second.silence_timer.reset();
-          const Tab& quiet = found->second;
-          if ((quiet.loaded_document != 0 || quiet.broken_off != 0) &&
-              quiet.requests.empty()) {
-            late.engine->DescribeAgain(view);
-          }
-          state.WatchForSilence(late, found->second);
-        });
-  }
-
   // Lets everybody read who waits for the page, if it is known now.
   void WakeReaders(Session& session, Tab& tab) {
     if (IsPageKnown(tab)) {
@@ -3120,9 +3204,6 @@ class SessionManager::State final : public SessionActions,
                      }
                      state.ShowPage(late, same);
                    });
-    if (!tab.silence_timer) {
-      WatchForSilence(session, tab);
-    }
   }
 
   // Nothing if |tab|, which |handle| leads to, is open.
@@ -3196,12 +3277,13 @@ class SessionManager::State final : public SessionActions,
     if (!IsPageHere(tab)) {
       return false;
     }
-    // An early description of the page has only the start of it. Those who
-    // asked for the page know that it is still loading; nobody knows that of a
-    // popup or behind a link.
+    // An early description of the page or a frame has only the start of it.
+    // Those who asked for the page know that it is still loading; nobody knows
+    // that of a popup, behind a link, or of a frame once the page has loaded.
     const bool lags_behind =
         (document == tab.loaded_document || tab.requests.empty()) &&
-        !IsComplete(tab);
+        (!IsComplete(tab) ||
+         (document != tab.broken_off && tab.page.HasLoadingFrame()));
     return document == tab.incomplete_document ||
            (!lags_behind && tab.page.HasAllFrames());
   }
@@ -3231,9 +3313,6 @@ class SessionManager::State final : public SessionActions,
                        state.StopWaiting(late, found->second, id);
                      }
                    });
-    if (!tab->silence_timer) {
-      WatchForSilence(*session, *tab);
-    }
   }
 
   // Makes do with what is known.
@@ -3252,9 +3331,6 @@ class SessionManager::State final : public SessionActions,
       late.read(session, tab);
     }
     WakeReaders(session, tab);
-    if (tab.readers.empty()) {
-      StopTimer(tab.silence_timer);
-    }
   }
 
   static std::optional<PageError> ErrorOf(RefState state) {
@@ -3376,7 +3452,6 @@ class SessionManager::State final : public SessionActions,
       StopTimer(stop.timer);
       Report(stop.done, StopResult{PageError::kClosed});
     }
-    StopTimer(tab.silence_timer);
     LeaveAftermath(tab);
     LeaveLatePopups(tab);
     EndHistoryWaiters(tab);
@@ -3447,6 +3522,7 @@ class SessionManager::State final : public SessionActions,
       Report(done, CloseResult{true, session.forced});
     }
     session.files->RemoveTab(tab.view);
+    session.certificates->EndView(tab.view);
     session.input->EndView(tab.view);
     tab.tools->End();
     ended_.emplace(tab.handle, session.handle);
@@ -3515,6 +3591,7 @@ class SessionManager::State final : public SessionActions,
     OpenSessionResult result;
     result.error = error;
     result.session = session.handle;
+    result.seed = session.options.seed;
     result.protection = session.protection;
     result.engine_reason = engine_reason;
     Report(std::exchange(session.opened, nullptr), std::move(result));
@@ -3572,8 +3649,10 @@ class SessionManager::State final : public SessionActions,
                     const std::string& text,
                     uint64_t period,
                     bool asked = false,
-                    uint64_t document = 0) {
-    SessionNews news{kind, session.handle, tab, text, asked, period, document};
+                    uint64_t document = 0,
+                    std::optional<PageCertificate> certificate = std::nullopt) {
+    SessionNews news{kind,  session.handle, tab,      text,
+                     asked, period,         document, std::move(certificate)};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->news_observers_) {
@@ -3644,6 +3723,8 @@ class SessionManager::State final : public SessionActions,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
            DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
            tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
+           tab.certificate.Get(),
+           session.certificates->RefusedIn(view, LatestPage(tab)),
            ShownEmulation(tab)});
     }
     if (session.watchers.empty()) {

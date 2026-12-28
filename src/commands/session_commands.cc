@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/acting.h"
+#include "commands/certificate_commands.h"
 #include "commands/emulation_json.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
@@ -91,7 +92,8 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-// Fits only the event of this load, also if others come close to it.
+// Fits only the events of this load, also if others come close to them: its end
+// and the certificate that was refused for it.
 std::function<bool(const JournalEntry&)> TellsOfLoad(uint64_t load) {
   return [load](const JournalEntry& entry) {
     return load != 0 && entry.event.load == load;
@@ -111,6 +113,17 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
       "Returns its handle and whether it is protected, that is, kept from "
       "writing to the files of this machine. Open a tab in it "
       "with tab.open, and close it with session.close when you are done.";
+  Json seed = NumberProperty(
+      "To run a test again just as it was: the seed that session.open told "
+      "then. The \"pointer\" has to be that of then, too. What varies in how "
+      "the mouse is used comes from the seed.");
+  seed["minimum"] = 1;
+  Json pointer = TextProperty(
+      "How the mouse moves and clicks. \"direct\": straight and fast. "
+      "\"natural\": as a person's hand does, to test what people meet. Without "
+      "it: as T1000 is configured, which is \"direct\" if nobody has changed "
+      "it.");
+  pointer["enum"] = {"direct", "natural"};
   command.schema = ObjectSchema(
       {{"storage",
         {{"type", "string"},
@@ -125,7 +138,9 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
         {{"type", "boolean"},
          {"description",
           "Run without write protection, also where it would work. Only for "
-          "machines that cannot provide it."}}}});
+          "machines that cannot provide it."}}},
+       {"pointer", std::move(pointer)},
+       {"seed", std::move(seed)}});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
     SessionOptions options;
@@ -135,6 +150,8 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
     options.name = call.parameters.value("name", "");
     options.allow_unprotected =
         call.parameters.value("allow_unprotected", false);
+    options.seed = call.parameters.value("seed", uint64_t{0});
+    options.pointer = FindPointerStyle(call.parameters.value("pointer", ""));
     manager->OpenSession(options,
                          Answer(std::move(reply), DescribeOpenedSession));
   };
@@ -561,7 +578,8 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
   if (opened.error) {
     return DescribeOpenError(opened);
   }
-  CommandResult result = Succeeded({{"session", opened.session}});
+  CommandResult result =
+      Succeeded({{"session", opened.session}, {"seed", opened.seed}});
   // One that has opened without protection was allowed to.
   AddWhetherProtected(opened.protection, true, result.value);
   return result;
@@ -590,6 +608,10 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
       return Succeeded(
           {{"status", navigation.status}, {"title", navigation.title}});
     case NavigationOutcome::kNetworkError:
+      if (IsCertificateError(navigation.status)) {
+        return DescribeRefusedCertificate(navigation.status,
+                                          navigation.certificate);
+      }
       if (navigation.status == kNavigationNeedsLogin) {
         return Failed("login-needed",
                       "This server wants a user name and a password before it "
@@ -692,6 +714,8 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
           described["url"] = tab.url;
           described["asked"] = false;
         }
+        has_private |= AddCertificates(tab, !described.value("asked", true),
+                                       is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||
                        tab.asked_url_is_private;
         if (is_person) {
@@ -823,11 +847,15 @@ void ForwardNews(SessionManager& manager,
             sharing->Period(news.session) != news.period) {
           event.readers = EventReaders::kPeople;
         }
-        if (news.document == 0) {
+        Event for_people = event;
+        AddPageCertificate(news.certificate, true, for_people.data);
+        AddPageCertificate(news.certificate, false, event.data);
+        if (news.document != 0) {
+          for_people.data["document"] = news.document;
+        }
+        if (for_people.data == event.data) {
           return events->Emit(event);
         }
-        Event for_people = event;
-        for_people.data["document"] = news.document;
         for_people.readers = EventReaders::kPeople;
         events->Emit(for_people);
         if (event.readers == EventReaders::kAll &&
