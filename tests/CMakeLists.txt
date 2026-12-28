@@ -110,7 +110,6 @@ add_executable(t1000_core_tests
   unit/sharing_test.cc
   unit/shown_pictures_test.cc
   unit/stop_signals_test.cc
-  unit/stream_start_test.cc
   unit/tab_feed_test.cc
   unit/tab_input_test.cc
   unit/tab_pictures_test.cc

@@ -111,7 +111,6 @@ add_library(t1000_core STATIC
   src/devtools/channel.cc
   src/devtools/inbox.cc
   src/engine/session_clock.cc
-  src/engine/stream_start.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
   src/feed/crop.cc

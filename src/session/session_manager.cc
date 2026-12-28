@@ -156,9 +156,6 @@ struct Tab {
   bool page_requested = false;  // A complete update is on its way.
   ElementRefs refs;
   std::map<uint64_t, PageReader> readers;
-  // While somebody waits for the page: readers, followers, or whoever opens the
-  // tab.
-  std::optional<TaskQueue::TaskId> silence_timer;
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   // The latest one of which no more comes, because the load was broken off.
   uint64_t broken_off = 0;
@@ -935,7 +932,6 @@ class SessionManager::State final : public SessionActions,
     void OnViewReady(EngineViewId view) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.TabReady(session, tab);
-        state.WatchForSilence(session, tab);
       });
     }
     void OnViewClosed(EngineViewId view, const std::string& reason) override {
@@ -1624,7 +1620,6 @@ class SessionManager::State final : public SessionActions,
     if (status >= 0) {
       tab.loaded_document = std::max(tab.loaded_document, document);
       session.input->Changed(tab.view);
-      WatchForSilence(session, tab);
     }
     const bool is_recent =
         tab.aftermath && request > tab.aftermath->last_request;
@@ -1899,7 +1894,6 @@ class SessionManager::State final : public SessionActions,
       WakeReaders(session, tab);
       ShowPage(session, tab);
     }
-    WatchForSilence(session, tab);
     session.input->Changed(tab.view);
   }
 
@@ -1935,9 +1929,9 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Again and again, because Alloy drops the request without a word if the page
-  // changes at that moment, and cannot tell a time before it has compared the
-  // clocks. A tab that has crashed never answers, so ever less often.
+  // Again and again, because Alloy cannot tell a time before it has compared
+  // the clocks, and draws nothing while a page is on its way. A tab that has
+  // crashed never answers, so ever less often.
   void AskForAftermath(Session& session, Tab& tab) {
     session.engine->StartClock(tab.view);
     session.engine->DescribeAgain(tab.view);
@@ -2138,32 +2132,6 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Alloy sometimes stops telling about a page before it has told what is on
-  // it. If somebody waits for a page that has loaded, and nothing comes for a
-  // while, asks for a new start. Call this again after each update.
-  void WatchForSilence(Session& session, Tab& tab) {
-    constexpr TaskQueue::Duration kSilence = std::chrono::seconds(2);
-    StopTimer(tab.silence_timer);
-    if (tab.readers.empty() && !tab.follow_timer && !tab.opened) {
-      return;
-    }
-    tab.silence_timer = StartTimer(
-        kSilence, session.handle,
-        [view = tab.view](State& state, Session& late) {
-          const auto found = late.tabs.find(view);
-          if (found == late.tabs.end()) {
-            return;
-          }
-          found->second.silence_timer.reset();
-          const Tab& quiet = found->second;
-          if ((quiet.loaded_document != 0 || quiet.broken_off != 0) &&
-              quiet.requests.empty()) {
-            late.engine->DescribeAgain(view);
-          }
-          state.WatchForSilence(late, found->second);
-        });
-  }
-
   // Lets everybody read who waits for the page, if it is known now.
   void WakeReaders(Session& session, Tab& tab) {
     if (IsPageKnown(tab)) {
@@ -2228,9 +2196,6 @@ class SessionManager::State final : public SessionActions,
                      }
                      state.ShowPage(late, same);
                    });
-    if (!tab.silence_timer) {
-      WatchForSilence(session, tab);
-    }
   }
 
   // Nothing if |tab|, which |handle| leads to, is open.
@@ -2340,9 +2305,6 @@ class SessionManager::State final : public SessionActions,
                        state.StopWaiting(late, found->second, id);
                      }
                    });
-    if (!tab->silence_timer) {
-      WatchForSilence(*session, *tab);
-    }
   }
 
   // Makes do with what is known.
@@ -2361,9 +2323,6 @@ class SessionManager::State final : public SessionActions,
       late.read(session, tab);
     }
     WakeReaders(session, tab);
-    if (tab.readers.empty()) {
-      StopTimer(tab.silence_timer);
-    }
   }
 
   static std::optional<PageError> ErrorOf(RefState state) {
@@ -2485,7 +2444,6 @@ class SessionManager::State final : public SessionActions,
       StopTimer(stop.timer);
       Report(stop.done, StopResult{PageError::kClosed});
     }
-    StopTimer(tab.silence_timer);
     LeaveAftermath(tab);
     LeaveLatePopups(tab);
     EndHistoryWaiters(tab);

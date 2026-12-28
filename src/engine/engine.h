@@ -261,9 +261,9 @@ class EngineSession {
 
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
-  // Makes the engine look at the page anew, for when it has stopped telling
-  // about it, or has never begun, so that the view does not become ready. The
-  // view changes its generation, but not its size, and makes a new picture.
+  // Makes the engine describe and draw the page anew, for those who need to
+  // know that something is from after this. The view changes its generation,
+  // but not its size. An open drop-down list may not be drawn again.
   virtual void DescribeAgain(EngineViewId view) = 0;
   // Asks the view to answer behind everything it has told by then, except for
   // the page, its pictures and sound. A state in OnNavigationState() may be

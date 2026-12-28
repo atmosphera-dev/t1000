@@ -39,9 +39,9 @@ std::optional<PixelSize> PixelsOf(const ViewSize& size);
 // Alloy keeps the scale as a float, so that is how scales are compared.
 bool SameSize(const ViewSize& a, const ViewSize& b);
 
-// Brings a view to the size wanted last. Alloy drops a request without a word
-// if the page changes at that moment, but it always reports the size in force
-// after such a change, so a report of another size means: ask again.
+// Brings a view to the size wanted last. Alloy reports each size that a view
+// takes on, and while one report is awaited nothing else is asked for. So a
+// report of another size means: ask again.
 class ViewGeometry {
  public:
   // A view that starts reports its size without being asked.
