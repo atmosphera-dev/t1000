@@ -10,7 +10,10 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -44,10 +47,12 @@ pub async fn within<T>(work: impl Future<Output = T>) -> T {
     timeout(PATIENCE, work).await.expect("it is stuck")
 }
 
-/// Serves the pages of [`pages`]. `/held` gets no answer.
+/// Serves the pages of [`pages`]. `/held` gets no answer. `/stock` is broken
+/// until [`Pages::repair`].
 pub struct Pages {
     port: u16,
     held: Arc<Notify>,
+    repaired: Arc<AtomicBool>,
 }
 
 impl Pages {
@@ -61,12 +66,18 @@ impl Pages {
         let port = listener.local_addr().unwrap().port();
         let held = Arc::new(Notify::new());
         let notify = held.clone();
+        let repaired = Arc::new(AtomicBool::new(false));
+        let is_repaired = repaired.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(answer(stream, notify.clone()));
+                tokio::spawn(answer(stream, notify.clone(), is_repaired.clone()));
             }
         });
-        Self { port, held }
+        Self {
+            port,
+            held,
+            repaired,
+        }
     }
 
     /// A port where nobody listens for now.
@@ -79,12 +90,16 @@ impl Pages {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
+    pub fn repair(&self) {
+        self.repaired.store(true, Ordering::Relaxed);
+    }
+
     pub async fn wait_until_held(&self) {
         within(self.held.notified()).await;
     }
 }
 
-async fn answer(mut stream: TcpStream, held: Arc<Notify>) {
+async fn answer(mut stream: TcpStream, held: Arc<Notify>, repaired: Arc<AtomicBool>) {
     let mut request = Vec::new();
     while !request.ends_with(b"\r\n\r\n") {
         let Ok(byte) = stream.read_u8().await else {
@@ -101,8 +116,13 @@ async fn answer(mut stream: TcpStream, held: Arc<Notify>) {
     let request = String::from_utf8_lossy(&request);
     let path = request.split(' ').nth(1).unwrap_or("/");
     let (headers, body) = pages::answer(path);
+    let (status, body) = match path {
+        "/stock" if repaired.load(Ordering::Relaxed) => ("200 OK", r#"{"count": 3}"#.into()),
+        "/stock" => ("500 Internal Server Error", "The shelf is gone".into()),
+        _ => ("200 OK", body),
+    };
     let answer = format!(
-        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(answer.as_bytes()).await;

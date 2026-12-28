@@ -76,6 +76,18 @@ class LateNewsTest : public SessionCommandTest {
     EXPECT_TRUE(Has(emitted_, text)) << text;
   }
 
+  // A page asks something, and the browser says no.
+  void AskInADialog(const std::string& text) {
+    SayInTools({{"method", "Page.javascriptDialogOpening"},
+                {"params", {{"type", "confirm"}, {"message", text}}}});
+    SayInTools({{"method", "Page.javascriptDialogClosed"},
+                {"params", {{"result", false}}}});
+    Run();
+  }
+  void SayInTools(const Json& message) {
+    engine->sessions.at(0)->tools.at(1).back()->OnToolsMessage(message.dump());
+  }
+
   size_t TimesAsked() const {
     const auto& calls = engine->sessions.at(0)->calls;
     return static_cast<size_t>(
@@ -183,6 +195,27 @@ TEST_F(LateNewsTest, KeepsLateFilesPrivate) {
   EXPECT_TRUE(Page()->OnDownload(1, "e", {"menu", "text/plain", "http://a/"}));
   Run();
   ExpectPublic("menu");
+}
+
+// These come on a way of their own, so they can be behind everything else.
+TEST_F(LateNewsTest, KeepsLateDialogsPrivate) {
+  FakeEngineSession& page = *engine->sessions.at(0);
+  page.refuses_tools = false;
+  Lift();
+  const std::vector<std::string> asked = page.tools_commands.at(1);
+  DescribeAgain();
+  AskInADialog(kSecret);
+  ExpectPrivate(kSecret);
+  for (const std::string& command : asked) {
+    if (command.find("Runtime.evaluate") != std::string::npos) {
+      SayInTools(
+          {{"id", Json::parse(command).at("id")}, {"result", Json::object()}});
+    }
+  }
+  Run();
+  AskInADialog("Buy it?");
+  ExpectPublic("Buy it?");
+  ExpectPublic("dialog.answered");
 }
 
 TEST_F(LateNewsTest, TakesNoLateCopy) {
@@ -388,6 +421,8 @@ TEST_F(LateNewsTest, APersonMayGoBackLast) {
 // It is what the person hands back.
 TEST_F(LateNewsTest, APageThatArrivesAfterwardsComesOnTop) {
   VisitPrivatePages();
+  // While it loads, the browser passes nothing on to the page's tools.
+  engine->sessions.at(0)->refuses_tools = false;
   CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://welcome/"}});
   Tell("http://bank/2", true, true);
   Lift();
@@ -447,13 +482,19 @@ TEST_F(LateNewsTest, ATabWithoutAPageHasNoHistory) {
 }
 
 TEST_F(LateNewsTest, OpensTheToolsAgainIfTheyAreGone) {
-  engine->sessions.at(0)->CloseTools(1);
+  FakeEngineSession& browser = *engine->sessions.at(0);
+  browser.refuses_tools = false;  // Those of the next tab never say anything.
+  CallAs(kPerson, "tab.open", {{"session", session_}});
+  Engine().OnViewReady(2);
+  Engine().OnNavigationState(2, {"http://bank/", false, false, false});
   Run();
-  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 1U);
+  browser.CloseTools(2);
+  Run();
+  EXPECT_EQ(browser.tools[2].size(), 1U);
   Lift();
-  DescribeAgain();
-  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 2U);
-  EXPECT_EQ(Ask("page.read", InTab()).code(), "");
+  CatchUp();
+  EXPECT_EQ(browser.tools[2].size(), 2U);
+  EXPECT_EQ(browser.history.resets, 2) << "one for each tab";
 }
 
 // They may answer nothing, and stay open.
@@ -466,7 +507,7 @@ TEST_F(LateNewsTest, OpensTheToolsAnewIfTheyDoNotAnswer) {
   Pass(milliseconds(500));
   EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 1U) << "it has time";
   Pass(milliseconds(1000));
-  EXPECT_FALSE(engine->sessions.at(0)->open_tools.contains(1));
+  EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 2U) << "these are new";
   InBrowser().answers = true;
   Pass(milliseconds(2000));
   EXPECT_EQ(engine->sessions.at(0)->tools[1].size(), 2U);
@@ -624,6 +665,7 @@ TEST_F(LateNewsTest, ANewBlindfoldEndsTheWait) {
   EXPECT_EQ(Asked("back"), 1) << "agents may act under a blindfold";
   Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
   Pass(milliseconds(250));
+  Pass(milliseconds(1000));  // The tools do not say whether there was a dialog.
   EXPECT_TRUE(back.value().contains("not_told")) << back.value();
   // Nothing is lost of what the first one hid.
   InBrowser().answers = true;

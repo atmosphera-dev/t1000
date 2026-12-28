@@ -27,6 +27,7 @@ struct CommandCase {
   PageUse page_use;
   Json parameters;        // "TAB", "SESSION" and "POPUP" stand for the test's.
   std::string code = "";  // Of the call without any blindfold or help.
+  bool sees_too = false;  // It acts, but a blindfold keeps agents from it.
 };
 
 void PrintTo(const CommandCase& command, std::ostream* out) {
@@ -40,6 +41,7 @@ const std::vector<CommandCase> kCommands = {
     {"clipboard.read", PageUse::kSee, {{"session", "SESSION"}}},
     {"clipboard.write", PageUse::kAct, {{"session", "SESSION"}, {"text", "x"}}},
     {"command.list", PageUse::kNone, Json::object()},
+    {"console.read", PageUse::kSee, {{"tab", "TAB"}}},
     {"download.list", PageUse::kSee, {{"session", "SESSION"}}},
     {"download.read", PageUse::kSee, {{"session", "SESSION"}, {"download", 1}}},
     {"download.remove",
@@ -62,6 +64,11 @@ const std::vector<CommandCase> kCommands = {
      PageUse::kNone,
      {{"session", "SESSION"}},
      "no-help-request"},
+    {"network.list", PageUse::kSee, {{"tab", "TAB"}}},
+    {"network.read",
+     PageUse::kSee,
+     {{"tab", "TAB"}, {"request", "r1"}},
+     "unknown-request"},
     {"page.act",
      PageUse::kAct,
      {{"tab", "TAB"}, {"ref", "e1"}, {"action", "press"}, {"read", true}}},
@@ -73,6 +80,12 @@ const std::vector<CommandCase> kCommands = {
      {{"tab", "TAB"}, {"x", 1}, {"y", 1}, {"to_x", 2}, {"to_y", 2}}},
     {"page.press", PageUse::kAct, {{"tab", "TAB"}, {"keys", "Enter"}}},
     {"page.read", PageUse::kSee, {{"tab", "TAB"}}},
+    // The page of these tests has no developer tools.
+    {"page.run",
+     PageUse::kAct,
+     {{"tab", "TAB"}, {"script", "1"}},
+     "refused",
+     true},
     {"page.screenshot", PageUse::kSee, {{"tab", "TAB"}}},
     {"page.scroll", PageUse::kAct, {{"tab", "TAB"}, {"down", 9}}},
     {"page.type", PageUse::kAct, {{"tab", "TAB"}, {"text", "x"}}},
@@ -228,6 +241,8 @@ TEST_P(SessionGuardTest, TellsNothingUnderABlindfold) {
   EXPECT_FALSE(HasSecret(answer));
   EXPECT_FALSE(EmittedSecret(before));
   if (GetParam().page_use == PageUse::kSee) {
+    EXPECT_EQ(answer.code(), "blindfolded");
+  } else if (GetParam().sees_too) {
     EXPECT_EQ(answer.code(), "blindfolded");
   } else if (GetParam().page_use == PageUse::kAct) {
     EXPECT_TRUE(answer.value().contains("not_told"));

@@ -10,13 +10,21 @@
 #include <set>
 #include <utility>
 
+#include "devtools/arrivals.h"
 #include "devtools/channel.h"
+#include "devtools/console.h"
+#include "devtools/dialogs.h"
+#include "devtools/listening.h"
+#include "devtools/network.h"
+#include "devtools/page_loads.h"
+#include "devtools/tools_event.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
 #include "session/address_document.h"
+#include "session/blindfold_times.h"
 #include "session/crash_reports.h"
 #include "session/ids.h"
 #include "session/private_history.h"
@@ -58,6 +66,7 @@ struct Follower {
 // description only says when it was sent, so it has to be one that was asked
 // for: it belongs to a newer geometry.
 struct Aftermath {
+  uint64_t number = 0;  // Grows with each one.
   TaskQueue::TimePoint lifted;
   uint64_t geometry = 0;  // Then.
   bool described = false;
@@ -67,7 +76,8 @@ struct Aftermath {
   // because an address may have been left out for one that comes behind the
   // first answer.
   int caught_up = 0;
-  uint64_t catch_up = 0;  // The number of the answer to wait for.
+  uint64_t catch_up = 0;         // The number of the answer to wait for.
+  bool tools_caught_up = false;  // The same for the developer tools.
   // Requests after this one are from after the blindfold.
   uint64_t last_request = 0;
   bool has_new_title = false;  // Agents have not been told of it.
@@ -105,6 +115,11 @@ struct Stopping {
   StopDone done;
   uint64_t last_request = 0;  // Those after it may load on.
   std::optional<TaskQueue::TaskId> timer;
+};
+
+struct RunningScript {
+  std::function<void(const RunScriptResult&)> done;  // Null once it is over.
+  std::function<void()> give_up;                     // Null until it begins.
 };
 
 // What went wrong with the page of a tab.
@@ -172,6 +187,18 @@ struct Tab {
   std::optional<Aftermath> aftermath;
   std::optional<LatePopups> late_popups;
   std::shared_ptr<ToolsChannel> tools;
+  std::shared_ptr<InputArrivals> arrivals;  // By these tools.
+  DialogReader dialogs;
+  PageLoads page_loads;
+  std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
+  std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
+  std::shared_ptr<NetworkLog> network;   // These are the same.
+  std::shared_ptr<PageListening> listening;
+  // Its page was there while a blindfold was on.
+  bool is_private = false;
+  // The first of the tabs that have opened each other. Their pages may be able
+  // to look into each other.
+  EngineViewId family = 0;
   CrashReports crashes;
   // After a blindfold, until it is confirmed that nobody can go back to what
   // the tab showed under it. There is an |aftermath| as long.
@@ -186,7 +213,9 @@ struct Popup {
   std::string handle;
   std::string url;
   EngineViewId opener = 0;
-  uint64_t period = 0;  // In which the page opened it.
+  EngineViewId family = 0;  // That of its opener.
+  uint64_t period = 0;      // In which the page opened it.
+  double offered_ms = 0;    // Since 1970.
 };
 
 struct Session {
@@ -211,6 +240,7 @@ struct Session {
   std::optional<TaskQueue::TaskId> idle_timer;
   std::optional<TaskQueue::TaskId> close_timer;
   std::vector<CloseDone> closers;
+  BlindfoldTimes blindfolds;
 };
 
 EngineSessionOptions ForEngine(const SessionOptions& options) {
@@ -454,11 +484,18 @@ class SessionManager::State final : public SessionActions,
   }
 
   void MovePage(const std::string& handle,
+                const std::string& caller,
                 PageMove move,
                 NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done, move);
     if (!tab) {
       return;
+    }
+    const bool is_reload =
+        move == PageMove::kReload || move == PageMove::kReloadWithoutCache;
+    if (is_reload && IsInputOfAgent(caller) && tab->is_private &&
+        !tab->url.empty()) {
+      return LoadWithoutReferrer(*session, *tab, move, std::move(done));
     }
     // While something is going on, only the engine knows what comes of it.
     const bool is_certain = !tab->navigation_is_behind &&
@@ -484,6 +521,60 @@ class SessionManager::State final : public SessionActions,
     request.done = std::move(done);
     request.move = move;
     SendRequest(*session, *tab, ask, std::move(request));
+  }
+
+  // Whether the tab still has this page, and nobody has asked for another.
+  static bool StaysOn(const Tab& tab, uint64_t document) {
+    const bool is_leaving =
+        tab.navigation.is_loading && !tab.navigation_is_behind;
+    return tab.requests.empty() && !is_leaving && IsStillThere(tab, document);
+  }
+
+  // The browser keeps the referrer when it reloads a page, but not when it goes
+  // to its address.
+  void LoadWithoutReferrer(Session& session,
+                           Tab& tab,
+                           PageMove move,
+                           NavigationDone done) {
+    const size_t end = std::min(tab.url.find('#'), tab.url.size());
+    const std::string fragment = tab.url.substr(end);
+    // With the fragment, it would stay on the page that is there.
+    const AskForPage ask = [url = tab.url.substr(0, end)](EngineSession& engine,
+                                                          EngineViewId view) {
+      return engine.Navigate(view, url);
+    };
+    Request request;
+    request.move = move;
+    request.done = std::move(done);
+    if (!fragment.empty() || move == PageMove::kReloadWithoutCache) {
+      // Only then can it be reloaded as it was asked for. If somebody has gone
+      // elsewhere by then, that is not for their page.
+      request.done = [this, weak = weak_from_this(), handle = tab.handle, move,
+                      fragment, done = std::move(request.done)](
+                         const NavigationResult& result) {
+        const auto state = weak.lock();
+        const Tab* const same = state ? FindTab(handle).second : nullptr;
+        if (result.outcome != NavigationOutcome::kLoaded || !same ||
+            !StaysOn(*same, result.document)) {
+          return done(result);
+        }
+        const std::string script =
+            fragment.empty()
+                ? "0"
+                : "if (location.href === " + ToText(same->url) +
+                      ") location.replace(" + ToText(fragment) + ")";
+        same->tools->Call(
+            "Runtime.evaluate", {{"expression", script}},
+            [call = Within(kLongestTelling, [this, handle, move, result, done] {
+               const Tab* const later = FindTab(handle).second;
+               if (!later || !StaysOn(*later, result.document)) {
+                 return done(result);
+               }
+               MovePage(handle, "", move, done);
+             })](const ToolsAnswer&) { call(); });
+      };
+    }
+    SendRequest(session, tab, ask, std::move(request));
   }
 
   void StopLoading(const std::string& handle, StopDone done) override {
@@ -517,6 +608,103 @@ class SessionManager::State final : public SessionActions,
                    });
   }
 
+  void RunScript(
+      const std::string& handle,
+      const std::string& caller,
+      const RunScriptOptions& options,
+      const std::function<void(const RunScriptResult&)>& done) override {
+    const auto [session, tab] = FindTab(handle);
+    RunScriptResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    session->last_use = core_->Now();
+    if (LatestPage(*tab) == 0) {
+      result.error = RunScriptResult::Error::kNoPage;
+    } else if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
+      result.error = RunScriptResult::Error::kPrivatePage;
+    }
+    ScriptOrder order;
+    order.script = options.script;
+    order.most_characters = options.most_characters;
+    order.limit = options.limit;
+    if (!result.error && !options.ref.empty()) {
+      const RefResult found = Resolve(*tab, options.ref);
+      result.page_error = ErrorOf(found.state);
+      if (!result.page_error) {
+        order.element = PathTo(tab->page, found.place);
+      }
+    }
+    if (result.error || result.page_error) {
+      return Report(done, result);
+    }
+    const auto running = std::make_shared<RunningScript>();
+    running->done = done;
+    const uint64_t id = NewId();
+    if (IsInputOfAgent(caller)) {
+      tab->scripts_of_agents[id] = running;
+    }
+    const auto run = [this, self = shared_from_this(), tools = tab->tools,
+                      order, handle, id, running,
+                      document = CurrentDocument(*tab)] {
+      const auto [now, same] = FindTab(handle);
+      if (same && same->scripts_of_agents.contains(id) &&
+          IsNearPrivatePage(*now, *same)) {
+        EndScriptsOfAgents(*same, RunScriptResult::Error::kPrivatePage);
+      }
+      if (!running->done) {
+        return;  // It has been ended.
+      }
+      if (same && !IsStillThere(*same, document)) {
+        // It was meant for the page before this one.
+        same->scripts_of_agents.erase(id);
+        RunScriptResult gone;
+        gone.script.outcome = ScriptResult::Outcome::kPageGone;
+        return Report(std::exchange(running->done, nullptr), gone);
+      }
+      running->give_up = t1000::RunScript(
+          core_, tools, order,
+          [this, self, handle, id, running](const ScriptResult& script) {
+            if (Tab* const tab_now = FindTab(handle).second) {
+              tab_now->scripts_of_agents.erase(id);
+            }
+            RunScriptResult answer;
+            answer.script = script;
+            // Behind the news.
+            Report(std::exchange(running->done, nullptr), answer);
+          });
+    };
+    const auto start = Within(kLongestTelling, run);
+    if (!tab->arrivals->WhenThere(start)) {
+      start();
+    }
+  }
+
+  // A script belongs to the time in which it was accepted, and to a page that
+  // agents may look into.
+  void EndScriptsOfAgents(Tab& tab, RunScriptResult::Error reason) {
+    for (const auto& [id, running] : std::exchange(tab.scripts_of_agents, {})) {
+      RunScriptResult result;
+      result.error = reason;
+      result.has_begun = !!running->give_up;
+      if (running->give_up) {
+        running->give_up();
+      }
+      Report(std::exchange(running->done, nullptr), result);
+    }
+  }
+
+  // See IsNearPrivatePage().
+  void BecomePrivate(Session& session, Tab& tab) {
+    tab.is_private = true;
+    for (auto& [view, other] : session.tabs) {
+      if (other.family == tab.family) {
+        EndScriptsOfAgents(other, RunScriptResult::Error::kPrivatePage);
+      }
+    }
+  }
+
   void AgentActs(const std::string& handle) override {
     const auto [session, tab] = FindTab(handle);
     if (tab) {
@@ -545,7 +733,9 @@ class SessionManager::State final : public SessionActions,
 
   void BlindfoldBegan(const std::string& handle) {
     if (Session* const session = FindSession(handle)) {
+      session->blindfolds.Begin(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
+        EndScriptsOfAgents(tab, RunScriptResult::Error::kBlindfold);
         if (tab.state != LifeState::kClosing) {
           EndHistoryWaiters(tab);  // They will hear of the blindfold instead.
         }
@@ -585,6 +775,7 @@ class SessionManager::State final : public SessionActions,
 
   void BlindfoldEnded(const std::string& handle) {
     if (Session* const session = FindSession(handle)) {
+      session->blindfolds.End(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
         BeginAftermath(*session, tab);
       }
@@ -604,6 +795,153 @@ class SessionManager::State final : public SessionActions,
         },
         [this, done](PageError error) {
           Report(done, ReadPageResult{error, "", 0});
+        });
+  }
+
+  void ReadConsole(const std::string& handle,
+                   const ConsoleQuery& query,
+                   const std::function<void(const ReadConsoleResult&)>& done) {
+    Listen(
+        handle,
+        [this, query, done](Tab& tab) {
+          Report(done, ReadConsoleResult{std::nullopt, tab.console->Read(query),
+                                         tab.listening->has_stopped()});
+        },
+        [this, done](PageError error) {
+          Report(done, ReadConsoleResult{error, {}, false});
+        });
+  }
+
+  void ListRequests(
+      const std::string& handle,
+      const NetworkQuery& query,
+      const std::function<void(const ListRequestsResult&)>& done) {
+    Listen(
+        handle,
+        [this, query, done](Tab& tab) {
+          Report(done,
+                 ListRequestsResult{std::nullopt, tab.network->List(query),
+                                    tab.listening->has_stopped()});
+        },
+        [this, done](PageError error) {
+          Report(done, ListRequestsResult{error, {}, false});
+        });
+  }
+
+  void ReadRequest(const std::string& handle,
+                   const std::string& request,
+                   RequestPart part,
+                   bool has_private,
+                   const std::function<void(const ReadRequestResult&)>& done) {
+    Listen(
+        handle,
+        [this, handle, request, part, has_private, done](Tab& tab) {
+          ReadRequestResult result = FindRequest(tab, request, has_private);
+          if (!result.problem) {
+            result.problem = WhyNoBody(result.request, part);
+          }
+          if (result.problem || part == RequestPart::kHeaders) {
+            return Report(done, result);
+          }
+          AskForBody(tab, part, result, has_private, done);
+        },
+        [this, done](PageError error) {
+          ReadRequestResult result;
+          result.error = error;
+          Report(done, result);
+        });
+  }
+
+  // Nothing if it can be asked for.
+  static std::optional<ReadRequestResult::Problem> WhyNoBody(
+      const NetworkRequest& request,
+      RequestPart part) {
+    using Problem = ReadRequestResult::Problem;
+    if (part == RequestPart::kHeaders) {
+      return std::nullopt;
+    }
+    if (request.is_redirect || request.kind == "websocket") {
+      return Problem::kNoBody;
+    }
+    return part == RequestPart::kReceivedBody && request.is_pending
+               ? std::optional(Problem::kNotComplete)
+               : std::nullopt;
+  }
+
+  static ReadRequestResult FindRequest(const Tab& tab,
+                                       const std::string& request,
+                                       bool has_private) {
+    ReadRequestResult result;
+    if (const auto found = tab.network->Find(request, has_private)) {
+      result.request = *found;
+    } else {
+      result.problem = ReadRequestResult::Problem::kUnknown;
+    }
+    return result;
+  }
+
+  void AskForBody(const Tab& tab,
+                  RequestPart part,
+                  const ReadRequestResult& so_far,
+                  bool has_private,
+                  const std::function<void(const ReadRequestResult&)>& done) {
+    const bool is_sent = part == RequestPart::kSentBody;
+    tab.tools->Call(
+        is_sent ? "Network.getRequestPostData" : "Network.getResponseBody",
+        {{"requestId", so_far.request.tools_id}},
+        [this, self = shared_from_this(), handle = tab.handle,
+         name = so_far.request.handle, is_sent, has_private,
+         done](const ToolsAnswer& answer) {
+          const Tab* const same = FindTab(handle).second;
+          ReadRequestResult result;
+          if (!same) {
+            result.error = PageError::kClosed;
+            return Report(done, result);
+          }
+          // There may be a blindfold by now.
+          result = FindRequest(*same, name, has_private);
+          if (result.problem) {
+            return Report(done, result);
+          }
+          const auto body = answer.result.find(is_sent ? "postData" : "body");
+          if (body == answer.result.end() || !body->is_string()) {
+            result.problem = ReadRequestResult::Problem::kNoBody;
+            return Report(done, result);
+          }
+          result.body = *body;
+          result.is_base64 = answer.result.value("base64Encoded", false);
+          Report(done, result);
+        });
+  }
+
+  // Calls |read| when the tools listen, and have told everything that the page
+  // has said and asked for until now. Or |refuse|.
+  void Listen(const std::string& handle,
+              const std::function<void(Tab&)>& read,
+              const std::function<void(PageError)>& refuse) {
+    const auto [session, tab] = FindTab(handle);
+    if (const auto error = WhyNoPage(handle, tab)) {
+      return refuse(*error);
+    }
+    session->last_use = core_->Now();
+    // The first time, the browser has a lot to hand over.
+    const bool is_first = !tab->listening || !tab->listening->is_on();
+    const TaskQueue::Duration limit =
+        is_first ? std::chrono::seconds(10) : kLongestTelling;
+    // All that comes before the answer to a script.
+    const auto heard =
+        Within(limit, [this, self = shared_from_this(), handle, read, refuse] {
+          Tab* const same = FindTab(handle).second;
+          same ? read(*same) : refuse(PageError::kClosed);
+        });
+    // It waits in the tab, so it must not keep this alive.
+    StartListening(
+        *session, *tab, [this, weak = weak_from_this(), handle, heard] {
+          const auto state = weak.lock();
+          if (Tab* const same = state ? FindTab(handle).second : nullptr) {
+            same->tools->Call("Runtime.evaluate", {{"expression", "0"}},
+                              [heard](const ToolsAnswer&) { heard(); });
+          }
         });
   }
 
@@ -672,8 +1010,10 @@ class SessionManager::State final : public SessionActions,
     if (const auto* const failed = std::get_if<InputResult>(&made)) {
       return Report(done, *failed);
     }
-    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
-      auto steps = MakeSteps(std::get<std::vector<Input>>(made));
+    const InputDone told = OnceDealtWith(handle, caller, done);
+    QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
+      const auto& inputs = std::get<std::vector<Input>>(made);
+      auto steps = MakeSteps(inputs);
       for (InputStep& step : steps) {
         if (only_if.check) {
           step = OnlyWhile(only_if.check, std::move(step));
@@ -682,6 +1022,12 @@ class SessionManager::State final : public SessionActions,
           step = OnlyWhile(IsOn(session.handle, tab.view, *only_if.document),
                            std::move(step));
         }
+      }
+      if (IsInputOfAgent(caller) &&
+          std::any_of(inputs.begin(), inputs.end(), InputArrivals::KindOf)) {
+        steps.insert(steps.begin(),
+                     {UntilActionsAreDone(session.handle, tab.view),
+                      UntilWatched(session.handle, tab.view)});
       }
       return steps;
     });
@@ -695,8 +1041,12 @@ class SessionManager::State final : public SessionActions,
       return Report(done, InputResult{InputError::kBadInput,
                                       "the value is too long or not UTF-8"});
     }
-    QueueInput(handle, caller, done, [&](Session& session, Tab& tab) {
-      return StepsFor(session.handle, tab.view, operation);
+    const InputDone told = OnceDealtWith(handle, caller, done);
+    QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
+      std::vector<InputStep> steps =
+          StepsFor(session.handle, tab.view, operation);
+      steps.insert(steps.begin(), UntilInputIsThere(session.handle, tab.view));
+      return steps;
     });
   }
 
@@ -891,6 +1241,11 @@ class SessionManager::State final : public SessionActions,
   }
 
  private:
+  // How long an answer may wait for what else there is to tell. A page that is
+  // busy, or has crashed, cannot say.
+  static constexpr TaskQueue::Duration kLongestTelling =
+      std::chrono::seconds(1);
+
   // The engine's events for one session. Finds it by handle, so events that
   // come too late go nowhere.
   class Events final : public EngineSessionEvents {
@@ -983,6 +1338,9 @@ class SessionManager::State final : public SessionActions,
     void OnInputDone(EngineViewId view,
                      uint64_t input,
                      const std::string& outcome) override {
+      ForTab(view, [&](State&, Session&, Tab& tab) {
+        tab.arrivals->Receipt(input, outcome == kInputAccepted);
+      });
       ForSession([&](State&, Session& session) {
         session.input->Receipt(view, input, outcome);
       });
@@ -1110,8 +1468,10 @@ class SessionManager::State final : public SessionActions,
                   uint64_t geometry,
                   const Input& input) override {
       session().files->OnActed(view, IsInputOfPerson(caller));
-      return session().engine->SendInput(
+      const uint64_t number = session().engine->SendInput(
           view, caller.empty() ? "t1000" : caller, document, geometry, input);
+      session().tabs.at(view).arrivals->Sent(number, document, input);
+      return number;
     }
 
    private:
@@ -1208,10 +1568,136 @@ class SessionManager::State final : public SessionActions,
     };
   }
 
-  // Alloy brings what is done to an element and keys to the page on different
-  // ways, and accepts both before they are there. So keys could arrive before
-  // the focus. This step waits until the page says that it is there. Some pages
-  // put it elsewhere, so it does not wait for long, and is no reason to fail.
+  // Input from now on is noted, so that UntilInputIsThere() can wait for it.
+  // Only that of agents: nobody else does the next thing within milliseconds.
+  InputStep UntilWatched(const std::string& session, EngineViewId view) {
+    static constexpr TaskQueue::Duration kLongest =
+        std::chrono::milliseconds(500);
+    return [this, session, view]() -> StepResult {
+      Session& now = sessions_.at(session);
+      Tab& tab = now.tabs.at(view);
+      const std::shared_ptr<InputArrivals> arrivals = tab.arrivals;
+      if (!arrivals->Watch(CurrentDocument(tab), Waking(now, view))) {
+        return NothingToDo();
+      }
+      return AskAgain{InputError::kNoAnswer, kLongest, false,
+                      [arrivals] { arrivals->GiveUpWatching(); }};
+    };
+  }
+
+  // For what an agent does: |done| hears of it once the page has dealt with it.
+  // So what comes of it at once, like a dialog, is told before. Those who show
+  // a session to a person do not need that.
+  InputDone OnceDealtWith(const std::string& handle,
+                          const std::string& caller,
+                          const InputDone& done) {
+    if (!IsInputOfAgent(caller)) {
+      return done;
+    }
+    return [this, weak = weak_from_this(), handle,
+            done](const InputResult& result) {
+      const auto state = weak.lock();
+      Tab* const tab = state ? FindTab(handle).second : nullptr;
+      if (result.error || !tab) {
+        return done(result);
+      }
+      tab->arrivals->WhenDealtWith(
+          Within(kLongestTelling, [this, done, result] {
+            Report(done, result);  // Behind the news, which are posted, too.
+          }));
+    };
+  }
+
+  // The answer to a request comes on another way than what the page's dialogs
+  // tell. This one comes behind them, however busy the page is.
+  NavigationDone OnceToolsHaveTold(const Tab& tab, NavigationDone done) {
+    return [this, weak = weak_from_this(), handle = tab.handle,
+            done = std::move(done)](const NavigationResult& result) {
+      const auto state = weak.lock();
+      Tab* const same = state ? FindTab(handle).second : nullptr;
+      if (result.outcome != NavigationOutcome::kLoaded || !same) {
+        return done(result);
+      }
+      same->tools->Call(
+          "Page.getNavigationHistory", Json::object(),
+          [call = Within(kLongestTelling, [this, done, result] {
+             Report(done, result);  // Behind the news, which are posted, too.
+           })](const ToolsAnswer&) { call(); });
+    };
+  }
+
+  // Runs |action| when the result is called for the first time, or by itself
+  // after |limit|. But not after the end of this.
+  std::function<void()> Within(TaskQueue::Duration limit,
+                               std::function<void()> action) {
+    struct Once {
+      std::function<void()> action;
+      std::optional<TaskQueue::TaskId> timer;
+    };
+    const auto once = std::make_shared<Once>(Once{std::move(action), {}});
+    const auto run = [core = core_, weak = weak_from_this(), once] {
+      const auto state = weak.lock();
+      if (once->timer) {
+        core->Cancel(*std::exchange(once->timer, std::nullopt));
+      }
+      const auto call = std::exchange(once->action, nullptr);
+      if (call && state) {
+        call();
+      }
+    };
+    once->timer = core_->PostDelayed(limit, run);
+    return run;
+  }
+
+  // The page gets keys and clicks on one way, and what is done to an element on
+  // another. So whoever goes one of them waits for what went the other before.
+  InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
+    return UntilTold(session, view, &InputArrivals::WhenThere);
+  }
+  InputStep UntilActionsAreDone(const std::string& session, EngineViewId view) {
+    return UntilTold(session, view, &InputArrivals::WhenActionsAreDone);
+  }
+
+  // Waits until |ask| calls back, if it says that it will, but not for long.
+  InputStep UntilTold(const std::string& session,
+                      EngineViewId view,
+                      bool (InputArrivals::*ask)(std::function<void()>)) {
+    static constexpr TaskQueue::Duration kLongest = std::chrono::seconds(2);
+    enum class Wait { kNotBegun, kRuns, kOver };
+    const auto wait = std::make_shared<Wait>(Wait::kNotBegun);
+    return [this, session, view, ask, wait]() -> StepResult {
+      Session& now = sessions_.at(session);
+      if (*wait == Wait::kNotBegun) {
+        InputArrivals& arrivals = *now.tabs.at(view).arrivals;
+        const bool waits = (arrivals.*ask)([wait, wake = Waking(now, view)] {
+          *wait = Wait::kOver;
+          wake();
+        });
+        *wait = waits ? Wait::kRuns : Wait::kOver;
+      }
+      if (*wait == Wait::kOver) {
+        return NothingToDo();
+      }
+      return AskAgain{InputError::kNoAnswer, kLongest, false,
+                      [wait] { *wait = Wait::kOver; }};
+    };
+  }
+
+  // Lets the input queue ask its step again.
+  static std::function<void()> Waking(const Session& session,
+                                      EngineViewId view) {
+    return [weak = std::weak_ptr(session.input), view] {
+      if (const auto input = weak.lock()) {
+        input->Changed(view);
+      }
+    };
+  }
+
+  // The same for keys after the focus, also in frames of other sites and for
+  // those who do not wait for UntilActionsAreDone(). This step waits until the
+  // description of the page says that the focus is there; it may still be the
+  // one of before. Some pages put it elsewhere, so it does not wait for long,
+  // and is no reason to fail.
   InputStep UntilKeysGoThere(const std::string& session,
                              EngineViewId view,
                              const ElementOperation& operation) {
@@ -1250,7 +1736,8 @@ class SessionManager::State final : public SessionActions,
         return {act, UntilKeysGoThere(session, view, operation)};
       case ElementAction::kSelectText: {
         std::vector<InputStep> steps = {
-            act, UntilKeysGoThere(session, view, operation)};
+            act, UntilActionsAreDone(session, view),
+            UntilKeysGoThere(session, view, operation)};
         if (!operation.range) {
           const std::vector<InputStep> keys = MakeSteps(
               MakeKeyInput(*ParseKeys("Control+a"), KeyStroke::kPress));
@@ -1419,6 +1906,7 @@ class SessionManager::State final : public SessionActions,
                    const AskForPage& ask,
                    Request request) {
     session.last_use = core_->Now();
+    request.done = OnceToolsHaveTold(tab, std::move(request.done));
     const uint64_t id = ask(*session.engine, tab.view);
     if (id == 0) {
       // A move needs only a view that is there.
@@ -1702,9 +2190,11 @@ class SessionManager::State final : public SessionActions,
     popup.handle = NewPopupHandle();
     popup.url = url;
     popup.opener = tab.view;
+    popup.family = tab.family;
     const uint64_t period = PeriodOf(session, tab);
     popup.period =
         tab.late_popups && !IsBlindfolded(period) ? period - 1 : period;
+    popup.offered_ms = SystemTimeMs();
     popups_[popup.handle] = {session.handle, id};
     SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
     event.tab = tab.handle;
@@ -1747,6 +2237,7 @@ class SessionManager::State final : public SessionActions,
     Tab& tab = session.tabs[view];
     tab.handle = handle;
     tab.view = view;
+    tab.family = popup.family == 0 ? view : popup.family;
     tab.feed = std::move(feed);
     tab.opened = std::move(done);
     tab.asked_url = popup.url;
@@ -1754,9 +2245,12 @@ class SessionManager::State final : public SessionActions,
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
     StartTools(session, tab);
-    if (IsBlindfolded(popup.period) &&
+    const bool waited_under_blindfold =
+        popup.offered_ms > 0 &&
+        session.blindfolds.Overlap(popup.offered_ms, SystemTimeMs());
+    if ((IsBlindfolded(popup.period) || waited_under_blindfold) &&
         !IsBlindfolded(PeriodOf(session.handle))) {
-      // Its page is from under the blindfold.
+      // Its page is from under the blindfold, or was there under it.
       BeginAftermath(session, tab);
     }
   }
@@ -1781,8 +2275,17 @@ class SessionManager::State final : public SessionActions,
       }
     };
     ToolsListener listener;
-    listener.event = [this, in_tab](const std::string& method, const Json&) {
-      in_tab([&](const Session& now, Tab& same) {
+    listener.event = [this, in_tab](const std::string& method,
+                                    const Json& parameters) {
+      in_tab([&](Session& now, Tab& same) {
+        if (const auto dialog = same.dialogs.Hear(method, parameters)) {
+          TellOfDialog(now, same, *dialog);
+        }
+        if (same.listening) {
+          same.listening->OnEvent({method, parameters,
+                                   IsBlindfolded(PeriodOf(now, same)),
+                                   SystemTimeMs()});
+        }
         if (method == "Inspector.targetCrashed") {
           const uint64_t period = PeriodOf(now, same);
           NoteTrouble(same, kNavigationCrashed, period);
@@ -1790,8 +2293,21 @@ class SessionManager::State final : public SessionActions,
         } else if (method == "Inspector.targetReloadedAfterCrash") {
           same.crashes.Forget();
         }
+        if (const auto kind = same.page_loads.Hear(method, parameters)) {
+          PageLoadedAnew(now, same, *kind);
+        }
       });
     };
+    listener.lost = [this, in_tab](uint64_t count) {
+      in_tab([this, count](const Session& now, Tab& same) {
+        if (same.console &&
+            !IsFromBlindfold(now.handle, same.handle, SystemTimeMs())) {
+          same.console->Lose(count);
+          same.network->Lose(count);
+        }
+      });
+    };
+    tab.arrivals = std::make_shared<InputArrivals>(tab.tools);
     listener.ended = [this, in_tab] {
       in_tab([&](const Session& now, Tab& same) { ToolsEnded(now, same); });
     };
@@ -1807,9 +2323,128 @@ class SessionManager::State final : public SessionActions,
         });
   }
 
+  // Calls |done| when the tools listen to what the page says, or cannot.
+  void StartListening(const Session& session,
+                      Tab& tab,
+                      std::function<void()> done) {
+    if (!tab.listening) {
+      MakeListening(session, tab);
+    }
+    tab.listening->Start(tab.tools, std::move(done));
+  }
+
+  void MakeListening(const Session& session, Tab& tab) {
+    // Whether there was a blindfold between these, see BlindfoldTimes.
+    const auto had_blindfold = [this, weak = weak_from_this(),
+                                name = session.handle](double from_ms,
+                                                       double to_ms) {
+      const auto state = weak.lock();
+      const Session* const same = state ? FindSession(name) : nullptr;
+      return !same || same->blindfolds.Overlap(from_ms, to_ms);
+    };
+    tab.console =
+        std::make_shared<PageConsole>([had_blindfold](double time_ms) {
+          return had_blindfold(time_ms, time_ms);
+        });
+    tab.network = std::make_shared<NetworkLog>(
+        NetworkLog::Surroundings{had_blindfold, [] { return SystemTimeMs(); }});
+    PageListening::Surroundings surroundings;
+    surroundings.start = [console =
+                              tab.console](const std::string& main_frame) {
+      console->SetMainFrame(main_frame);
+    };
+    surroundings.hear = [console = tab.console,
+                         network = tab.network](const ToolsEvent& event) {
+      console->Hear(event);
+      network->Hear(event);
+    };
+    surroundings.lose = [console = tab.console,
+                         network = tab.network](uint64_t count) {
+      console->Lose(count);
+      network->Lose(count);
+    };
+    surroundings.had_blindfold_since = [had_blindfold](double time_ms) {
+      return !had_blindfold(time_ms, time_ms) &&
+             had_blindfold(time_ms, SystemTimeMs());
+    };
+    tab.listening = std::make_shared<PageListening>(std::move(surroundings));
+  }
+
+  // Whether what a page tells now, from |time_ms|, is from under a blindfold.
+  bool IsFromBlindfold(const std::string& session_handle,
+                       const std::string& handle,
+                       double time_ms) {
+    const auto [session, tab] = FindTab(handle);
+    return !tab || session->handle != session_handle ||
+           IsBlindfolded(PeriodOf(*session, *tab)) ||
+           session->blindfolds.Cover(time_ms);
+  }
+
+  // Milliseconds since 1970, as pages tell the time.
+  static double SystemTimeMs() {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  }
+
+  // The tab has another document. A new one ends the time in which agents may
+  // not look into it. One that is loaded again does not: it still knows which
+  // page led to it.
+  void PageLoadedAnew(Session& session, Tab& tab, PageLoads::Kind kind) {
+    // From before the end of the blindfold, or maybe so.
+    const bool is_late = tab.aftermath && !tab.aftermath->tools_caught_up;
+    if (kind == PageLoads::Kind::kHistory && session.blindfolds.Overlap(0, 0)) {
+      BecomePrivate(session, tab);  // It may have been there under one.
+    } else if (kind == PageLoads::Kind::kNew && !is_late) {
+      tab.is_private = false;
+    }
+  }
+
+  static bool IsNearPrivatePage(const Session& session, const Tab& tab) {
+    return std::any_of(
+        session.tabs.begin(), session.tabs.end(), [&tab](const auto& other) {
+          return other.second.family == tab.family && other.second.is_private;
+        });
+  }
+
+  // In the numbers of the page's description, frame by frame.
+  static ElementPath PathTo(const PageTree& tree, NodePlace place) {
+    ElementPath path;
+    while (place) {
+      const int32_t node = place.node->id;
+      NodePlace root = place;
+      NodePlace above = tree.ParentOf(root);
+      while (above && above.frame == place.frame) {
+        root = above;
+        above = tree.ParentOf(root);
+      }
+      path.steps.insert(path.steps.begin(), {root.node->id, node});
+      place = above;
+    }
+    return path;
+  }
+
+  void TellOfDialog(const Session& session,
+                    const Tab& tab,
+                    const AnsweredDialog& dialog) {
+    PageNotice notice{"dialog.answered",
+                      tab.handle,
+                      {{"kind", dialog.kind},
+                       {"text", dialog.text},
+                       {"answer", dialog.answer}},
+                      PeriodOf(session, tab)};
+    if (dialog.is_last) {
+      notice.details["more"] = "No more dialogs of this page are told.";
+    }
+    AnnounceNotice(session.handle, std::move(notice));
+  }
+
   // One message of more than 64 MiB is enough for Alloy to give up on them. If
   // they never said anything, a new start would not help either.
   void ToolsEnded(const Session& session, Tab& tab) {
+    if (tab.listening) {
+      tab.listening->OnToolsEnded();
+    }
     if (tab.state != LifeState::kClosing && tab.tools->has_heard()) {
       StartTools(session, tab);
     }
@@ -1871,7 +2506,9 @@ class SessionManager::State final : public SessionActions,
     if (tab.state == LifeState::kClosing || is_empty) {
       return;
     }
+    BecomePrivate(session, tab);
     Aftermath& after = tab.aftermath.emplace();
+    after.number = NewId();
     after.lifted = core_->Now();
     after.geometry = std::max(tab.geometry, tab.page.geometry());
     after.last_request = tab.latest_request;
@@ -1903,6 +2540,7 @@ class SessionManager::State final : public SessionActions,
     Aftermath& after = *tab.aftermath;
     ++after.asked;
     session.engine->CatchUp(tab.view, after.catch_up);
+    AskToolsToCatchUp(tab);
     ClearPrivateHistory(session, tab);
     after.timer =
         StartTimer(after.patience, session.handle,
@@ -1994,6 +2632,27 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  // What the page's process told before the script comes before the answer.
+  void AskToolsToCatchUp(const Tab& tab) {
+    if (tab.aftermath->tools_caught_up) {
+      return;
+    }
+    tab.tools->Call(
+        "Runtime.evaluate", {{"expression", "0"}},
+        [this, weak = weak_from_this(), handle = tab.handle,
+         number = tab.aftermath->number](const ToolsAnswer&) {
+          const auto state = weak.lock();
+          const auto [found, same] =
+              state ? FindTab(handle) : std::pair<Session*, Tab*>();
+          if (same && same->aftermath && same->aftermath->number == number) {
+            same->aftermath->tools_caught_up = true;
+            if (EndAftermath(*found, *same)) {
+              ShowWhatIsCertain(*found, *same);
+            }
+          }
+        });
+  }
+
   // After EndAftermath(), if no description has brought that about.
   void ShowWhatIsCertain(Session& session, Tab& tab) {
     WakeReaders(session, tab);
@@ -2047,11 +2706,14 @@ class SessionManager::State final : public SessionActions,
   // If it is certain now that the tab tells only of the time after the
   // blindfold.
   bool EndAftermath(const Session& session, Tab& tab) {
-    // Alloy draws nothing of a page when the next one is on its way. What comes
-    // with the pictures is not late by more than the time until the second try.
-    const bool draws = !tab.navigation.is_loading || tab.aftermath->asked < 2;
-    if (!tab.aftermath->described || (draws && !tab.aftermath->drawn) ||
-        tab.aftermath->caught_up < 2 || tab.has_private_history) {
+    // When the next page is on its way, Alloy draws nothing of this one, and
+    // its tools get no answer. What comes on these ways is not late by more
+    // than the time until the second try.
+    const bool answers = !tab.navigation.is_loading || tab.aftermath->asked < 2;
+    if (!tab.aftermath->described || tab.aftermath->caught_up < 2 ||
+        tab.has_private_history ||
+        (answers &&
+         !(tab.aftermath->drawn && tab.aftermath->tools_caught_up))) {
       return false;
     }
     if (!tab.aftermath->drawn) {
@@ -2824,6 +3486,36 @@ void SessionManager::ReadPage(const std::string& tab,
                               std::function<void(const ReadPageResult&)> done) {
   core_->Post([state = state_, tab, options, done = std::move(done)] {
     state->ReadPage(tab, options, done);
+  });
+}
+
+void SessionManager::ReadConsole(
+    const std::string& tab,
+    const ConsoleQuery& query,
+    std::function<void(const ReadConsoleResult&)> done) {
+  core_->Post([state = state_, tab, query, done = std::move(done)] {
+    state->ReadConsole(tab, query, done);
+  });
+}
+
+void SessionManager::ListRequests(
+    const std::string& tab,
+    const NetworkQuery& query,
+    std::function<void(const ListRequestsResult&)> done) {
+  core_->Post([state = state_, tab, query, done = std::move(done)] {
+    state->ListRequests(tab, query, done);
+  });
+}
+
+void SessionManager::ReadRequest(
+    const std::string& tab,
+    const std::string& request,
+    RequestPart part,
+    bool has_private,
+    std::function<void(const ReadRequestResult&)> done) {
+  core_->Post([state = state_, tab, request, part, has_private,
+               done = std::move(done)] {
+    state->ReadRequest(tab, request, part, has_private, done);
   });
 }
 

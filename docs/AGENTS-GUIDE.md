@@ -75,6 +75,10 @@ A ref means the same element until that is gone from the page. A result says tha
 the browser has done something, not that the page has reacted to it: use `wait`
 where that takes time.
 
+What an agent has typed and clicked is in the page before its next `page_act` begins.
+T1000 cannot make sure of that in a frame from another site: there, look with
+`page_read` or `wait` whether the text has arrived.
+
 ## The tools
 
 | Tool | What it does |
@@ -89,6 +93,9 @@ where that takes time.
 | `page_act` | Uses an element: press, set-value, select-text, expand, hover and more |
 | `page_click`, `page_drag`, `page_scroll` | The mouse, at a position |
 | `page_type`, `page_press` | The keyboard |
+| `page_run` | Runs JavaScript in the page |
+| `console_read` | What the page has said in its console, and errors that nobody caught |
+| `network_list`, `network_read` | What the page has loaded, with status, headers and content |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
 | `events_read` | What happened in a session, from any point on |
 | `download_list`, `download_read`, `download_remove` | Files the pages have downloaded |
@@ -103,10 +110,54 @@ Results have the `url` of the tab when it is not the one this agent knows: after
 redirect or a link, or when somebody else has used the tab.
 
 Results also have `events`: what happened in the session since this agent's last
-call, such as a download, a file picker, a crash or a person's input. T1000 tells
+call, such as a download, a file picker, a dialog, a crash or a person's input. T1000 tells
 agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
 HTTP are told apart only by the name of their client, so two with the same name share
 these.
+
+## Testing a page
+
+`page_run` runs JavaScript in the page and returns the result as JSON. An expression
+like `document.querySelectorAll("li").length` returns its value; statements need a
+`return`, and `await` works in both. With a `ref` the script has that element as
+`element`. If the script fails, the error says where.
+If a blindfold begins before a script has ended, the call ends at once and nothing of
+the result is told. But the script itself cannot be stopped: one that waits for
+something goes on, and can still change the page.
+
+`console_read` lists the messages and errors of the page, also those from before the
+first call. A page that writes thousands of messages gets slower from then on. After
+you have changed the page, `tab_reload` and read again. With `after` you get only what
+is new.
+
+`network_list` shows what the page loads, `network_read` the headers and the content of
+one request. T1000 hears of requests only from the first call of one of these tools on,
+so `tab_reload` after that shows the page from its start. A request with a status that
+stays `pending` has an answer which the page's script has not read to its end. Requests that were under way
+while a blindfold was on are not shown to agents.
+After a blindfold agents get `...` for the values of the headers `Cookie`, `Set-Cookie`,
+`Authorization` and `Proxy-Authorization`, and for the `Referer` of a page: a person may
+have logged in under it, and the header of a Basic login holds the password they typed.
+T1000 does not know of a login that an application sends in a header of its own, such as
+`X-Auth-Token`; that one is shown.
+
+An object that a page has logged before a blindfold is only called `object` if the
+console is read for the first time after it.
+
+None of these tools reaches into frames from another site. Scripts do not reach into a
+page that was open while a blindfold was on: load it again first, with `tab_reload`. If
+another tab has opened that page, or it has opened others, load all of them again. A
+script that was left in a page **before** the blindfold goes on
+running and can see what a person types there. So before you ask a person for something
+private, open the page in a new tab in which no scripts were run.
+
+## Dialogs of a page
+
+Nobody can answer a page's `alert`, `confirm` or `prompt` yet: the browser closes
+them at once. **`confirm` and `prompt` always get "Cancel"**, so what a page does
+after "OK" cannot be tried this way. Whoever leaves a page that asks whether to leave
+it, leaves it. The event `dialog.answered` has the text and the answer. It is in the
+result of the call that led to the dialog, if that came at once.
 
 ## Help from a person
 

@@ -1,0 +1,792 @@
+// SPDX-FileCopyrightText: 2026 Alex Indigo
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "commands/testing_commands.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "session/blindfold_times.h"
+#include "session_command_test.h"
+
+namespace t1000 {
+namespace {
+
+class TestingCommandsTest : public SessionCommandTest {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo("Shop", {Make(2, "button", "Buy")});
+    page().refuses_tools = false;
+  }
+
+  FakeEngineSession& page() { return *engine->sessions.at(0); }
+
+  CallAnswer Run(const std::string& script,
+                 const Caller& caller = kAgent,
+                 const std::string& ref = "") {
+    Json parameters = {{"tab", tab_}, {"script", script}};
+    if (!ref.empty()) {
+      parameters["ref"] = ref;
+    }
+    return CallAs(caller, "page.run", parameters);
+  }
+
+  // Answers the latest command to the developer tools.
+  void Answer(const Json& result) {
+    const Json asked = Json::parse(page().tools_commands.at(1).back());
+    Say({{"id", asked["id"]}, {"result", result}});
+  }
+  void Say(const Json& message) {
+    page().tools.at(1).back()->OnToolsMessage(message.dump());
+    SessionCommandTest::Run();
+  }
+  // The tab gets another document. |type| is how, see PageLoads.
+  void Arrive(const std::string& type) {
+    const std::string load = "L" + std::to_string(++loads_);
+    Say({{"method", "Page.frameStartedNavigating"},
+         {"params", {{"loaderId", load}, {"navigationType", type}}}});
+    Say({{"method", "Page.frameNavigated"},
+         {"params",
+          {{"type", "Navigation"},
+           {"frame", {{"id", "F"}, {"loaderId", load}}}}}});
+  }
+  // Nothing from under a blindfold is on its way any more.
+  void AnswerAllTools() {
+    const std::vector<std::string> asked = page().tools_commands.at(1);
+    for (const std::string& command : asked) {
+      Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
+    }
+  }
+  // The answers to a script that returns 3.
+  void ReturnThree() {
+    Answer(Json::object());
+    Answer({{"result", {{"value", {{"json", "3"}, {"length", 1}}}}}});
+  }
+  Json LatestCommand() {
+    return Json::parse(page().tools_commands.at(1).back());
+  }
+  std::string LatestMethod() { return LatestCommand()["method"]; }
+
+  int loads_ = 0;
+};
+
+TEST_F(TestingCommandsTest, RunsAScript) {
+  const CallAnswer answer = Run("1 + 2");
+  ReturnThree();
+  EXPECT_EQ(answer.code(), "");
+  EXPECT_EQ(answer.value()["value"], 3);
+}
+
+TEST_F(TestingCommandsTest, KnowsTheElementsOfThePage) {
+  Ask("page.read", {{"tab", tab_}});
+  Run("element.id", kAgent, "e1");
+  EXPECT_EQ(LatestMethod(), "Runtime.evaluate");
+  Answer({{"result", {{"objectId", "D"}}}});
+  Answer({{"node", {{"backendNodeId", 1}}}});
+  EXPECT_EQ(LatestMethod(), "DOM.resolveNode");
+  EXPECT_EQ(Json::parse(
+                page().tools_commands.at(1).back())["params"]["backendNodeId"],
+            2);
+  EXPECT_EQ(Run("element.id", kAgent, "e9").code(), "unknown-reference");
+}
+
+TEST_F(TestingCommandsTest, NeedsAPage) {
+  const CallAnswer tab = Ask("tab.open", {{"session", session_}});
+  Engine().OnViewReady(2);
+  SessionCommandTest::Run();
+  EXPECT_EQ(
+      Ask("page.run", {{"tab", tab.value()["tab"]}, {"script", "1"}}).code(),
+      "no-page");
+}
+
+TEST_F(TestingCommandsTest, KeepsOutOfAPageThatHasSeenABlindfold) {
+  Blindfold(true, kPerson);
+  EXPECT_EQ(Run("1").code(), "blindfolded");
+  Blindfold(false, kPerson);
+  EXPECT_EQ(Run("1").code(), "private-page");
+  const CallAnswer by_person = Run("1", kPerson);
+  EXPECT_NE(by_person.code(), "private-page");
+  // From before the end of the blindfold.
+  Arrive("differentDocument");
+  EXPECT_EQ(Run("1").code(), "private-page");
+  AnswerAllTools();
+  // Only a frame of the page.
+  Say({{"method", "Page.frameNavigated"},
+       {"params", {{"frame", {{"id", "G"}, {"parentId", "F"}}}}}});
+  EXPECT_EQ(Run("1").code(), "private-page");
+  // It still knows who led to it.
+  Arrive("reload");
+  EXPECT_EQ(Run("1").code(), "private-page");
+  Arrive("differentDocument");
+  const CallAnswer answer = Run("1 + 2");
+  ReturnThree();
+  EXPECT_EQ(answer.value()["value"], 3);
+  Arrive("reload");
+  EXPECT_NE(Run("1").code(), "private-page");
+  // So does one that somebody goes back to.
+  Arrive("historyDifferentDocument");
+  EXPECT_EQ(Run("1").code(), "private-page");
+}
+
+TEST_F(TestingCommandsTest, AnAgentReloadsAPrivatePageWithoutItsReferrer) {
+  page().events()->OnNavigationState(1, {"http://a/#top", false, false, false});
+  SessionCommandTest::Run();
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  const auto latest = [this] { return page().calls.back(); };
+  CallAs(kPerson, "tab.reload", {{"tab", tab_}});
+  EXPECT_EQ(latest(), "reload");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+
+  const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
+  EXPECT_EQ(latest(), "go http://a/");
+  Arrive("differentDocument");
+  Engine().OnNavigationState(1, {"http://a/", false, false, false});
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+  Pass(std::chrono::milliseconds(300));  // For the state of the browser.
+  // The rest of the address gets there without another load. Then it is
+  // reloaded as such.
+  EXPECT_EQ(LatestCommand()["params"]["expression"],
+            "if (location.href === \"http://a/\") location.replace(\"#top\")");
+  Answer(Json::object());
+  EXPECT_EQ(latest(), "reload");
+  EXPECT_EQ(answer.code(), "none");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  SessionCommandTest::Run();
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(answer.value()["status"], 200);
+
+  Ask("tab.reload", {{"tab", tab_}});
+  EXPECT_EQ(latest(), "reload") << "it is not private any more";
+}
+
+// The second step of a reload is for the page of the first one.
+TEST_F(TestingCommandsTest, AReloadLeavesAloneWhatSomebodyElseHasOpened) {
+  const auto latest = [this] { return page().calls.back(); };
+  const auto load = [this](const std::string& url) {
+    Engine().OnNavigationState(1, {url, false, false, false});
+    Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+    SessionCommandTest::Run();
+    Pass(std::chrono::milliseconds(300));
+  };
+  for (const bool has_arrived : {false, true}) {
+    Engine().OnNavigationState(1, {"http://a/#top", false, false, false});
+    SessionCommandTest::Run();
+    Blindfold(true, kPerson);
+    Blindfold(false, kPerson);
+    AnswerAllTools();
+    DescribeAgain();
+    const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
+    EXPECT_EQ(latest(), "go http://a/");
+    load("http://a/");
+    const std::string script = LatestCommand()["params"]["expression"];
+    EXPECT_NE(script.find("location.replace(\"#top\")"), std::string::npos);
+    EXPECT_NE(script.find("\"http://a/\""), std::string::npos)
+        << "only there: " << script;
+    CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+    if (has_arrived) {
+      load("http://b/");
+    }
+    const std::vector<std::string> asked = page().tools_commands.at(1);
+    for (const std::string& command : asked) {
+      if (command.find("location.replace") != std::string::npos) {
+        Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
+      }
+    }
+    Pass(std::chrono::seconds(2));
+    EXPECT_EQ(latest(), "go http://b/");
+    EXPECT_NE(answer.code(), "none");
+    if (!has_arrived) {
+      load("http://b/");
+    }
+  }
+}
+
+// A script belongs to the time in which it was accepted.
+TEST_F(TestingCommandsTest, EndsTheCallOfAScriptWhenABlindfoldBegins) {
+  const CallAnswer answer = Run("await later()");
+  Answer(Json::object());
+  const Json running = LatestCommand();
+  EXPECT_NE(ToText(running).find("await later()"), std::string::npos);
+  EXPECT_EQ(answer.code(), "none");
+  Blindfold(true, kPerson);
+  EXPECT_EQ(answer.code(), "blindfolded");
+  EXPECT_NE(answer.error().message.find("may still be running"),
+            std::string::npos);
+  Say({{"id", running["id"]},
+       {"result",
+        {{"result", {{"value", {{"json", "\"secret\""}, {"length", 8}}}}}}}});
+  EXPECT_EQ(answer.code(), "blindfolded");
+}
+
+TEST_F(TestingCommandsTest, ABlindfoldThatIsOverHidesAScriptToo) {
+  const CallAnswer answer = Run("await later()");
+  Answer(Json::object());
+  const Json running = LatestCommand();
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  Say({{"id", running["id"]},
+       {"result",
+        {{"result", {{"value", {{"json", "\"secret\""}, {"length", 8}}}}}}}});
+  EXPECT_EQ(answer.code(), "blindfolded");
+}
+
+TEST_F(TestingCommandsTest, ABlindfoldLeavesTheScriptsOfPeopleAlone) {
+  const CallAnswer answer = Run("1 + 2", kPerson);
+  Answer(Json::object());
+  const Json running = LatestCommand();
+  Blindfold(true, kPerson);
+  Say({{"id", running["id"]},
+       {"result", {{"result", {{"value", {{"json", "3"}, {"length", 1}}}}}}}});
+  EXPECT_EQ(answer.value()["value"], 3);
+}
+
+TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  const Json waiting = LatestCommand();
+  ASSERT_NE(ToText(waiting).find("t1000Input.wait"), std::string::npos);
+  const CallAnswer answer = Run("steal()");
+  EXPECT_EQ(LatestCommand(), waiting) << "it waits for the text";
+  Blindfold(true, kPerson);
+  EXPECT_EQ(answer.code(), "blindfolded");
+  EXPECT_NE(answer.error().message.find("was not run"), std::string::npos);
+  Say({{"id", waiting["id"]}, {"result", Json::object()}});
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("steal()"), std::string::npos) << command;
+  }
+}
+
+// It waits for what was typed before. That may lead to another page.
+TEST_F(TestingCommandsTest, RunsNoScriptInThePageAfterItsOwn) {
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
+  const Json asked = LatestCommand();
+  const CallAnswer waiting = Run("buy()");
+  EXPECT_EQ(waiting.code(), "none");
+  Load("Next");
+  Say({{"id", asked["id"]}, {"error", {{"message", "it is gone"}}}});
+  EXPECT_EQ(waiting.code(), "page-changed");
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("buy()"), std::string::npos) << command;
+  }
+}
+
+// Without a blindfold just then: the browser brings a page back that has seen
+// one.
+TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  Arrive("differentDocument");
+  const CallAnswer running = Run("await later()");
+  Answer(Json::object());
+  EXPECT_EQ(running.code(), "none");
+  Arrive("historyDifferentDocument");
+  EXPECT_EQ(running.code(), "private-page");
+
+  // One that still waits for what was typed before.
+  Arrive("differentDocument");
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
+  const CallAnswer waiting = Run("steal()");
+  EXPECT_EQ(waiting.code(), "none");
+  Arrive("historyDifferentDocument");
+  EXPECT_EQ(waiting.code(), "private-page");
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("steal()"), std::string::npos) << command;
+  }
+}
+
+// Its page may have drawn before anybody decided about it.
+TEST_F(TestingCommandsTest, KeepsOutOfAPopupThatWaitedUnderABlindfold) {
+  Engine().OnPopupOffered(1, 7, "http://a/help");
+  SessionCommandTest::Run();
+  const Json events =
+      Ask("events.read", {{"session", session_}, {"after", 0}}).value();
+  const std::string popup = events["list"].back()["popup"];
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  Arrive("differentDocument");  // Its opener is not private any more.
+  EXPECT_NE(Run("1").code(), "private-page");
+  const CallAnswer accepted =
+      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Engine().OnNavigationComplete(2, 0, 9, 200);
+  SessionCommandTest::Run();
+  CatchUp();
+  const Json other = {{"tab", accepted.value()["tab"]}, {"script", "1"}};
+  EXPECT_EQ(Ask("page.run", other).code(), "private-page");
+}
+
+TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  // What comes sooner counts as from under the blindfold.
+  std::this_thread::sleep_for(std::chrono::milliseconds(
+      static_cast<int>(2 * BlindfoldTimes::kMarginMs)));
+  Engine().OnPopupOffered(1, 7, "http://a/help");
+  SessionCommandTest::Run();
+  const Json events =
+      Ask("events.read", {{"session", session_}, {"after", 0}}).value();
+  const std::string popup = events["list"].back()["popup"];
+  const CallAnswer accepted =
+      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Engine().OnNavigationComplete(2, 0, 9, 200);
+  SessionCommandTest::Run();
+  const Json other = {{"tab", accepted.value()["tab"]}, {"script", "opener"}};
+  EXPECT_EQ(Ask("page.run", other).code(), "private-page");
+}
+
+class ConsoleCommandTest : public TestingCommandsTest {
+ protected:
+  static double NowMs() {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  }
+  void Log(const std::string& text) {
+    Say({{"method", "Runtime.consoleAPICalled"},
+         {"params",
+          {{"type", "log"},
+           {"timestamp", NowMs() + shift_},
+           {"args", {{{"type", "string"}, {"value", text}}}}}}});
+  }
+  // Answers all commands to the developer tools that have no answer yet.
+  void AnswerAll() {
+    for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
+      const Json asked = Json::parse(page().tools_commands.at(1)[answered_]);
+      Say({{"id", asked["id"]},
+           {"result", {{"frameTree", {{"frame", {{"id", "F"}}}}}}}});
+    }
+  }
+  std::string Texts(const CallAnswer& answer) {
+    std::string texts;
+    for (const Json& message : answer.value()["messages"]) {
+      texts += message["text"].get<std::string>() + " ";
+    }
+    return texts;
+  }
+  CallAnswer Read(const Caller& caller = kAgent) {
+    const CallAnswer answer = CallAs(caller, "console.read", {{"tab", tab_}});
+    AnswerAll();
+    return answer;
+  }
+  size_t TimesAsked(const std::string& method) {
+    size_t count = 0;
+    for (const std::string& command : page().tools_commands.at(1)) {
+      count += Json::parse(command)["method"] == method ? 1 : 0;
+    }
+    return count;
+  }
+
+  size_t answered_ = 0;
+  double shift_ = 0;  // Of the time of the messages.
+};
+
+TEST_F(ConsoleCommandTest, ListensFromTheFirstCallOn) {
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 0u);
+  const CallAnswer first = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  const CallAnswer second = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  Log("from before");
+  EXPECT_EQ(first.code(), "none");
+  AnswerAll();
+  EXPECT_EQ(Texts(first), "from before ");
+  EXPECT_EQ(Texts(second), "from before ");
+  Log("later");
+  EXPECT_EQ(Texts(Read()), "from before later ");
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 1u);
+  EXPECT_EQ(TimesAsked("Log.enable"), 1u);
+}
+
+TEST_F(ConsoleCommandTest, KeepsPrivateMessagesFromAgents) {
+  Read();
+  shift_ = -60000;
+  Log("before");
+  shift_ = 0;
+  Blindfold(true, kPerson);
+  Log("secret");
+  Blindfold(false, kPerson);
+  Log("late secret");
+  AnswerAll();
+  DescribeAgain();
+  shift_ = 60000;
+  Log("after");
+  const CallAnswer told = Read();
+  EXPECT_EQ(Texts(told), "before after ");
+  EXPECT_EQ(told.value()["last"], 2);
+  EXPECT_EQ(Texts(Read(kPerson)), "before secret late secret after ");
+}
+
+// The browser would show them as they are now, with what a person has typed.
+TEST_F(ConsoleCommandTest, DoesNotLookIntoObjectsFromBeforeABlindfold) {
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  const CallAnswer answer = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  const auto log_object = [this](const std::string& id) {
+    Say({{"method", "Runtime.consoleAPICalled"},
+         {"params",
+          {{"type", "log"},
+           {"timestamp", NowMs() + shift_},
+           {"args",
+            {{{"type", "string"}, {"value", id}},
+             {{"type", "object"},
+              {"objectId", id},
+              {"description", "Object"}}}}}}});
+  };
+  shift_ = -60000;
+  log_object("before");
+  shift_ = 60000;
+  log_object("after");
+  std::vector<std::string> asked;
+  for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
+    const Json command = Json::parse(page().tools_commands.at(1)[answered_]);
+    if (command["method"] == "Runtime.callFunctionOn") {
+      asked.push_back(command["params"]["objectId"]);
+    }
+    Say({{"id", command["id"]},
+         {"result",
+          {{"frameTree", {{"frame", {{"id", "F"}}}}},
+           {"result",
+            {{"preview",
+              {{"type", "object"},
+               {"properties",
+                {{{"name", "card"},
+                  {"type", "string"},
+                  {"value", "4711"}}}}}}}}}}});
+  }
+  EXPECT_EQ(asked, std::vector<std::string>{"after"});
+  EXPECT_EQ(Texts(answer), "before object after {card: \"4711\"} ");
+}
+
+// While the tools start, what they tell waits. It may be over by then.
+TEST_F(ConsoleCommandTest, WhatWaitedSinceABlindfoldStaysPrivate) {
+  CallAs(kAgent, "console.read", {{"tab", tab_}});
+  Blindfold(true, kPerson);
+  shift_ = 60000;  // The clock of the page is wrong.
+  Log("secret");
+  Blindfold(false, kPerson);
+  const auto answer = [this](bool is_last) {
+    const std::vector<std::string> commands = page().tools_commands.at(1);
+    for (const std::string& command : commands) {
+      const Json asked = Json::parse(command);
+      if ((asked["method"] == "Log.enable") == is_last) {
+        Say({{"id", asked["id"]},
+             {"result", {{"frameTree", {{"frame", {{"id", "F"}}}}}}}});
+      }
+    }
+  };
+  answer(false);
+  DescribeAgain();
+  Log("public");
+  answer(true);
+  answered_ = page().tools_commands.at(1).size() - 1;
+  EXPECT_EQ(Texts(Read()), "public ");
+  EXPECT_EQ(Texts(Read(kPerson)), "secret public ");
+}
+
+TEST_F(ConsoleCommandTest, StopsWhereAPageBreaksTheTools) {
+  Read();
+  Log("before");
+  page().CloseTools(1);
+  SessionCommandTest::Run();
+  answered_ = page().tools_commands.at(1).size() - 1;  // Those of new tools.
+  const CallAnswer stopped = Read();
+  EXPECT_EQ(Texts(stopped), "before ");
+  EXPECT_TRUE(stopped.value().contains("note"));
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 1u);
+  Say({{"method", "Page.frameNavigated"},
+       {"params", {{"frame", {{"id", "F"}}}}}});
+  const CallAnswer next = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  Log("next");
+  AnswerAll();
+  EXPECT_EQ(Texts(next), "next ");
+  EXPECT_FALSE(next.value().contains("note"));
+  EXPECT_EQ(TimesAsked("Runtime.enable"), 2u);
+}
+
+class NetworkCommandTest : public ConsoleCommandTest {
+ protected:
+  void SetUp() override {
+    ConsoleCommandTest::SetUp();
+    ListAs(kAgent);
+  }
+
+  void Load(const std::string& id, const std::string& method = "GET") {
+    Say({{"method", "Network.requestWillBeSent"},
+         {"params",
+          {{"requestId", id},
+           {"type", "Fetch"},
+           {"request", {{"url", "http://a/" + id}, {"method", method}}}}}});
+    Say({{"method", "Network.responseReceived"},
+         {"params", {{"requestId", id}, {"response", {{"status", 200}}}}}});
+    Say({{"method", "Network.loadingFinished"},
+         {"params", {{"requestId", id}}}});
+  }
+  CallAnswer ListAs(const Caller& caller) {
+    const CallAnswer answer = CallAs(caller, "network.list", {{"tab", tab_}});
+    AnswerAll();
+    return answer;
+  }
+  std::string Urls(const CallAnswer& answer) {
+    std::string urls;
+    for (const Json& request : answer.value()["requests"]) {
+      urls += request["url"].get<std::string>().substr(9) + " ";
+    }
+    return urls;
+  }
+  // Up to the question for a body.
+  CallAnswer Read(const std::string& request, const std::string& part) {
+    const CallAnswer answer = Ask(
+        "network.read", {{"tab", tab_}, {"request", request}, {"part", part}});
+    Say({{"id", Json::parse(page().tools_commands.at(1).back())["id"]},
+         {"result", Json::object()}});
+    answered_ = page().tools_commands.at(1).size();
+    return answer;
+  }
+};
+
+TEST_F(NetworkCommandTest, ListsAndReadsRequests) {
+  EXPECT_EQ(TimesAsked("Network.enable"), 1u);
+  Load("one");
+  const CallAnswer list = ListAs(kAgent);
+  EXPECT_EQ(Urls(list), "one ");
+  EXPECT_TRUE(list.value().contains("note")) << "it began too late";
+  const CallAnswer headers = Read("r1", "headers");
+  EXPECT_EQ(headers.value()["status"], 200);
+  const CallAnswer received = Read("r1", "received");
+  EXPECT_EQ(LatestMethod(), "Network.getResponseBody");
+  Answer({{"body", "hello"}, {"base64Encoded", false}});
+  EXPECT_EQ(received.value()["text"], "hello");
+  const CallAnswer sent = Read("r1", "sent");
+  EXPECT_EQ(LatestMethod(), "Network.getRequestPostData");
+  Answer({{"postData", "a=1"}});
+  EXPECT_EQ(sent.value()["text"], "a=1");
+  const CallAnswer gone = Read("r1", "received");
+  Say({{"id", Json::parse(page().tools_commands.at(1).back())["id"]},
+       {"error", {{"message", "No resource"}}}});
+  EXPECT_EQ(gone.code(), "no-body");
+  EXPECT_EQ(Read("r9", "headers").code(), "unknown-request");
+}
+
+TEST_F(NetworkCommandTest, KeepsPrivateRequestsFromAgents) {
+  Load("before");
+  // What is too close to a blindfold counts as private.
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  Blindfold(true, kPerson);
+  Load("secret");
+  Blindfold(false, kPerson);
+  Load("late-secret");
+  AnswerAll();
+  DescribeAgain();
+  EXPECT_EQ(Urls(ListAs(kPerson)), "before secret late-secret ");
+  EXPECT_EQ(Urls(ListAs(kAgent)), "before ");
+  EXPECT_EQ(Read("p1", "headers").code(), "unknown-request");
+}
+
+// A body is asked for later than its request.
+TEST_F(NetworkCommandTest, TellsNothingIfABlindfoldStartsBeforeTheBody) {
+  Load("one");
+  const CallAnswer received = Read("r1", "received");
+  const Json asked = Json::parse(page().tools_commands.at(1).back());
+  EXPECT_EQ(asked["method"], "Network.getResponseBody");
+  Blindfold(true, kPerson);
+  Say({{"id", asked["id"]},
+       {"result", {{"body", "secret"}, {"base64Encoded", false}}}});
+  EXPECT_EQ(received.code(), "blindfolded");
+}
+
+TEST_F(NetworkCommandTest, TellsNothingIfABlindfoldCameAndWentMeanwhile) {
+  Load("one");
+  const size_t before = page().tools_commands.at(1).size();
+  const CallAnswer list = CallAs(kAgent, "network.list", {{"tab", tab_}});
+  const CallAnswer said = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  const CallAnswer received = Read("r1", "received");
+  const Json asked = LatestCommand();
+  EXPECT_EQ(asked["method"], "Network.getResponseBody");
+  answered_ = before;  // The other two still wait.
+  EXPECT_EQ(list.code(), "none");
+  Blindfold(true, kPerson);
+  Load("secret");
+  Blindfold(false, kPerson);
+  Say({{"id", asked["id"]},
+       {"result", {{"body", "secret"}, {"base64Encoded", false}}}});
+  AnswerAll();
+  DescribeAgain();
+  EXPECT_EQ(received.code(), "blindfolded");
+  EXPECT_EQ(list.code(), "blindfolded");
+  EXPECT_EQ(said.code(), "blindfolded");
+}
+
+TEST(DescribeRequestTest, TellsWhatIsKnown) {
+  NetworkRequest request;
+  request.handle = "r1";
+  request.method = "GET";
+  request.url = "http://a/" + std::string(600, 'x');
+  request.kind = "fetch";
+  ListRequestsResult list;
+  list.network.requests = {request};
+  list.network.last = 4;
+  list.network.is_complete = true;
+  Json value = DescribeRequests(list).value;
+  EXPECT_EQ(value["requests"][0]["url"].get<std::string>().size(), 503u);
+  EXPECT_EQ(value["requests"][0]["pending"], true);
+  EXPECT_FALSE(value["requests"][0].contains("status"));
+  EXPECT_FALSE(value.contains("note"));
+  EXPECT_EQ(value["last"], 4);
+
+  request.is_pending = false;
+  request.status = 200;
+  request.milliseconds = 12.6;
+  request.from_cache = true;
+  request.sent = {{"a", "1"}};
+  ReadRequestResult read;
+  read.request = request;
+  value = DescribeRequest(read, RequestPart::kHeaders, 10).value;
+  EXPECT_EQ(value["ms"], 13);
+  EXPECT_EQ(value["from_cache"], true);
+  EXPECT_EQ(value["sent"], Json({{"a", "1"}}));
+  EXPECT_EQ(value["url"], request.url);
+}
+
+TEST(DescribeRequestTest, CutsABody) {
+  ReadRequestResult read;
+  read.body = "123456789\u00e4";
+  const auto describe = [&](size_t characters) {
+    return DescribeRequest(read, RequestPart::kReceivedBody, characters);
+  };
+  EXPECT_EQ(describe(11).value, Json({{"text", read.body}}));
+  EXPECT_EQ(describe(10).value,
+            Json({{"text", "123456789"}, {"cut", true}, {"characters", 11}}));
+  read.is_base64 = true;
+  EXPECT_EQ(describe(11).value, Json({{"base64", read.body}}));
+  EXPECT_EQ(describe(10).error->code, "too-large");
+  using Problem = ReadRequestResult::Problem;
+  read.problem = Problem::kNotComplete;
+  EXPECT_EQ(describe(10).error->code, "not-complete");
+  read.problem = Problem::kNoBody;
+  EXPECT_EQ(describe(10).error->code, "no-body");
+}
+
+TEST(DescribeConsoleTest, TellsWhatThereIs) {
+  ReadConsoleResult result;
+  ConsoleMessage message;
+  message.number = 3;
+  message.level = ConsoleLevel::kError;
+  message.text = "no";
+  message.url = "http://a/app.js";
+  message.line = 10;
+  message.column = 5;
+  message.count = 2;
+  result.console.messages = {message, {}};
+  result.console.last = 7;
+  EXPECT_EQ(DescribeConsole(result).value,
+            Json::parse(R"({"last": 7, "messages": [
+                {"number": 3, "level": "error", "text": "no", "count": 2,
+                 "at": "http://a/app.js:10:5"},
+                {"number": 0, "level": "info", "text": ""}]})"));
+  result.console.messages.clear();
+  result.console.left_out = 4;
+  result.console.lost = 5;
+  result.has_stopped = true;
+  const Json value = DescribeConsole(result).value;
+  EXPECT_EQ(value["left_out"], 4);
+  EXPECT_EQ(value["lost"], 5);
+  EXPECT_TRUE(value.contains("note"));
+  result.error = PageError::kClosed;
+  EXPECT_EQ(DescribeConsole(result).error->code, "closed");
+}
+
+ScriptResult With(ScriptResult::Outcome outcome,
+                  const std::string& error = "") {
+  ScriptResult result;
+  result.outcome = outcome;
+  result.error = error;
+  return result;
+}
+
+CommandResult Describe(const ScriptResult& script) {
+  RunScriptResult result;
+  result.script = script;
+  return DescribeRun(result);
+}
+
+TEST(DescribeRunTest, TellsWhatWasReturned) {
+  ScriptResult script;
+  script.value = Json({{"a", 1}});
+  EXPECT_EQ(Describe(script).value, Json({{"value", {{"a", 1}}}}));
+  const CommandResult nothing = Describe({});
+  EXPECT_TRUE(nothing.value["value"].is_null());
+  EXPECT_TRUE(nothing.value.contains("note"));
+  script = {};
+  script.cut = "[1,";
+  script.characters = 700;
+  const CommandResult cut = Describe(script);
+  EXPECT_EQ(cut.value["text"], "[1,");
+  EXPECT_EQ(cut.value["cut"], true);
+  EXPECT_EQ(cut.value["characters"], 700);
+}
+
+TEST(DescribeRunTest, TellsWhatWentWrong) {
+  using Outcome = ScriptResult::Outcome;
+  ScriptResult thrown = With(Outcome::kThrew, "TypeError: no");
+  thrown.line = 2;
+  thrown.column = 5;
+  thrown.stack = "at script:2:5";
+  const CommandResult failed = Describe(thrown);
+  EXPECT_EQ(failed.error->code, "script-failed");
+  EXPECT_EQ(failed.error->message,
+            "TypeError: no (line 2, column 5 of the script)");
+  EXPECT_EQ(failed.error->details,
+            Json({{"line", 2}, {"column", 5}, {"stack", "at script:2:5"}}));
+  const auto code = [](Outcome outcome) {
+    return Describe(With(outcome)).error->code;
+  };
+  EXPECT_EQ(code(Outcome::kNotJson), "not-json");
+  EXPECT_EQ(code(Outcome::kTooLong), "timeout");
+  EXPECT_EQ(code(Outcome::kStuck), "page-stuck");
+  EXPECT_EQ(code(Outcome::kPageGone), "page-changed");
+  EXPECT_EQ(code(Outcome::kRefused), "refused");
+  EXPECT_EQ(code(Outcome::kNoElement), "stale-reference");
+  EXPECT_EQ(code(Outcome::kOutOfReach), "out-of-reach");
+  EXPECT_EQ(code(Outcome::kEnded), "closed");
+}
+
+}  // namespace
+}  // namespace t1000

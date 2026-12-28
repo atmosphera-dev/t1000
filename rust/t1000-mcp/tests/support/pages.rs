@@ -56,6 +56,15 @@ const OPENER: &str = "<!doctype html><title>Opener</title>
 const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
 <script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
 
+/// Needs "/stock", see [`super::Pages::repair`]. Its last line catches nothing, so its
+/// error stays one even if a test catches that of `stock`.
+const STOCK: &str = "<!doctype html><title>Stock</title><p id=left></p>
+<script>const stock = fetch('/stock').then(async answer => {
+if (!answer.ok) throw new Error('no stock');
+return left.textContent = (await answer.json()).count;
+});
+stock.then(() => {});</script>";
+
 /// The headers and the body of the answer.
 pub fn answer(path: &str) -> (&'static str, String) {
     let html = "Content-Type: text/html; charset=utf-8\r\n";
@@ -76,6 +85,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
             return (headers, SECRET.to_owned());
         }
         "/paste" => PASTE.to_owned(),
+        "/stock-page" => STOCK.to_owned(),
         "/ticker" => TICKER.to_owned(),
         "/report.csv" => {
             let headers = "Content-Type: text/csv\r\n\

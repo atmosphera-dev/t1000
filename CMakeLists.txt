@@ -100,12 +100,23 @@ add_library(t1000_core STATIC
   src/commands/session_guard.cc
   src/commands/session_problems.cc
   src/commands/session_services.cc
+  src/commands/testing_commands.cc
   src/commands/wait_commands.cc
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/devtools/arrivals.cc
   src/devtools/channel.cc
+  src/devtools/console.cc
+  src/devtools/dialogs.cc
+  src/devtools/element.cc
+  src/devtools/fields.cc
   src/devtools/inbox.cc
+  src/devtools/listening.cc
+  src/devtools/network.cc
+  src/devtools/page_loads.cc
+  src/devtools/remote_value.cc
+  src/devtools/script.cc
   src/engine/session_clock.cc
   src/engine/stream_start.cc
   src/engine/view_geometry.cc
@@ -142,6 +153,7 @@ add_library(t1000_core STATIC
   src/serve/forcible_engine.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
+  src/session/blindfold_times.cc
   src/session/crash_reports.cc
   src/session/private_history.cc
   src/session/ids.cc

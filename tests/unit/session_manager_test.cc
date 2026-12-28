@@ -23,6 +23,7 @@ namespace {
 const Caller kPerson{"Ann", CallerKind::kPerson};
 
 using std::chrono::hours;
+using std::chrono::milliseconds;
 using std::chrono::seconds;
 using Calls = std::vector<std::string>;
 
@@ -173,7 +174,7 @@ class SessionManagerTest : public testing::Test {
   Answer<NavigationResult> Move(const std::string& tab, PageMove move) {
     Answer<NavigationResult> answer;
     manager_->Do([&](SessionActions& actions) {
-      actions.MovePage(tab, move, answer.Function());
+      actions.MovePage(tab, "", move, answer.Function());
     });
     Run();
     return answer;
@@ -924,7 +925,9 @@ TEST_F(SessionManagerTest, TellsOnceOfACrashThatBothReport) {
 }
 
 TEST_F(SessionManagerTest, OpensTheToolsAgainIfTheyBreak) {
-  const std::string tab = OpenTab(OpenSession());
+  const std::string session = OpenSession();
+  fake(0).refuses_tools = false;
+  const std::string tab = OpenTab(session);
   const std::string enable = R"({"id":1,"method":"Page.enable","params":{}})";
   EXPECT_EQ(fake(0).tools_commands[1], (Calls{enable}));
   SayInTools(0, 1, "Page.any");
@@ -2093,6 +2096,29 @@ TEST_F(SessionManagerTest, DestroyingItLetsGoOfItsSessions) {
   Pass(hours(9));  // Its timers do nothing.
 }
 
+// The answer to a load waits for the developer tools, but not longer than that.
+TEST_F(SessionManagerTest, NothingWaitsForToolsAfterItsEnd) {
+  const std::string tab = OpenTab(OpenSession());
+  fake(0).history.answers = false;
+  const auto loaded = GoTo(tab);
+  Complete(0, 1, 1, 1, 200);
+  Pass(milliseconds(300));
+  EXPECT_FALSE(loaded);
+  engine_->sessions.clear();
+  manager_.reset();
+  Pass(seconds(5));
+}
+
+TEST_F(SessionManagerTest, ToolsThatDoNotStartKeepNothingAlive) {
+  const std::string tab = OpenTab(OpenSession());
+  fake(0).refuses_tools = false;  // They do not answer either.
+  manager_->ReadConsole(tab, {}, [](const ReadConsoleResult&) {});
+  Run();
+  manager_.reset();
+  Pass(seconds(20));
+  EXPECT_EQ(engine_->sessions.at(0).use_count(), 1);
+}
+
 // Pictures.
 
 TEST_F(SessionManagerTest, GivesTheLatestPicture) {
@@ -2430,6 +2456,41 @@ class PageInputTest : public PageReadingTest {
     return answer;
   }
 
+  Answer<InputResult> SendAsAgent(const TabInput& input) {
+    Answer<InputResult> answer;
+    manager_->SendInput(tab_, "agent one", input, answer.Function());
+    Run();
+    return answer;
+  }
+
+  // Answers the latest command to the developer tools that has |part| in it.
+  void AnswerTools(const std::string& part, const Json& result) {
+    const auto& commands = fake(0).tools_commands[1];
+    const auto asked = std::find_if(
+        commands.rbegin(), commands.rend(), [&part](const std::string& text) {
+          return text.find(part) != std::string::npos;
+        });
+    ASSERT_NE(asked, commands.rend()) << part;
+    fake(0).tools[1].back()->OnToolsMessage(
+        Json{{"id", Json::parse(*asked)["id"]}, {"result", result}}.dump());
+    Run();
+  }
+
+  // The listeners for what arrives are there, and |counts| has.
+  void StartWatching(const std::vector<int>& counts) {
+    AnswerTools("getFrameTree", {{"frameTree", {{"frame", {{"id", "F"}}}}}});
+    AnswerTools("createIsolatedWorld", {{"executionContextId", 5}});
+    AnswerTools("globalThis", Value(counts));
+  }
+
+  // The page has dealt with everything so far.
+  void FinishScript() { AnswerTools(R"("expression":"0")", Json::object()); }
+
+  // As a script returns it.
+  static Json Value(const std::vector<int>& counts) {
+    return {{"result", {{"value", counts}}}};
+  }
+
   static Element Placed(Element element, const PageRect& bounds) {
     element.node.bounds = bounds;
     return element;
@@ -2452,6 +2513,141 @@ TEST_F(PageInputTest, ClicksOnceThePageIsDrawn) {
             (Calls{"move 5,6", "down 5,6 left x1 l", "up 5,6 left x1"}));
   ASSERT_TRUE(answer);
   EXPECT_FALSE(answer->error);
+}
+
+TEST_F(PageInputTest, PressesOnceThePageHasWhatWasTyped) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  fake(0).refuses_tools = false;
+  const auto typed = SendAsAgent(TypeText{"abc"});
+  Reply();  // To the focus.
+  EXPECT_EQ(fake(0).inputs.size(), 1u);
+  StartWatching({0, 0, 0, 0, 0});
+  EXPECT_EQ(AcceptAll(), Calls{"text abc"});
+
+  const auto pressed = Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll(), Calls{"text abc"});
+  EXPECT_FALSE(typed);
+  AnswerTools("wait(", Value({0, 0, 0, 0, 1}));
+  EXPECT_EQ(AcceptAll(), (Calls{"text abc", "default main/2"}));
+  EXPECT_FALSE(pressed->error);
+  EXPECT_FALSE(typed);
+  FinishScript();
+  EXPECT_FALSE(typed->error);
+  // Nothing is on its way any more.
+  Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll().size(), 3u);
+}
+
+TEST_F(PageInputTest, DoesNotWaitForeverForThePageToSayWhatItHas) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  fake(0).refuses_tools = false;
+  const auto typed = SendAsAgent(TypeText{"abc"});
+  Reply();
+  EXPECT_EQ(fake(0).inputs.size(), 1u);
+  Pass(seconds(1));
+  EXPECT_EQ(AcceptAll(), Calls{"text abc"});
+  EXPECT_FALSE(typed);
+  Pass(seconds(1));
+  EXPECT_FALSE(typed->error);
+  // The next ones do not wait for it again, until there is a late answer.
+  SendAsAgent(TypeText{"def"});
+  EXPECT_EQ(AcceptAll().size(), 2u);
+  StartWatching({0, 0, 0, 0, 2});
+  SendAsAgent(TypeText{"ghi"});
+  EXPECT_EQ(AcceptAll().size(), 3u);
+  const auto pressed = Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll().size(), 3u);
+  Pass(seconds(2));
+  EXPECT_EQ(AcceptAll().back(), "default main/2");
+  EXPECT_FALSE(pressed->error);
+}
+
+TEST_F(PageInputTest, TypesOncePressingIsDone) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  SendAsAgent(TypeText{"abc"});  // The tools refuse to watch this page.
+  Act(ElementAction::kPress);
+  const Calls before = AcceptAll();
+  fake(0).refuses_tools = false;
+  const auto typed = SendAsAgent(TypeText{"def"});
+  EXPECT_EQ(AcceptAll(), before);
+  FinishScript();
+  EXPECT_EQ(AcceptAll().back(), "text def");
+  FinishScript();
+  EXPECT_FALSE(typed->error);
+}
+
+TEST_F(PageInputTest, TellsOfADialogBeforeItAnswers) {
+  std::string log;
+  manager_->AddNoticeObserver([&log](const std::string&,
+                                     const PageNotice& notice) {
+    log += notice.kind + " " + notice.details.at("kind") + " " +
+           notice.details.at("text") + " " + notice.details.at("answer") + ", ";
+  });
+  const auto ask = [this](const std::string& text) {
+    const auto say = [this](const Json& message) {
+      fake(0).tools[1].back()->OnToolsMessage(message.dump());
+    };
+    say({{"method", "Page.javascriptDialogOpening"},
+         {"params", {{"type", "confirm"}, {"message", text}}}});
+    say({{"method", "Page.javascriptDialogClosed"},
+         {"params", {{"result", false}}}});
+  };
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  fake(0).refuses_tools = false;
+  manager_->ActOnElement(tab_, "agent one",
+                         {"e1", ElementAction::kPress, "", {}},
+                         [&log](const InputResult&) { log += "pressed, "; });
+  Run();
+  AcceptAll();
+  EXPECT_EQ(log, "");
+  ask("Sure?");
+  FinishScript();
+  EXPECT_EQ(log, "dialog.answered confirm Sure? cancel, pressed, ");
+  log.clear();
+
+  fake(0).history.answers = false;
+  manager_->GoToUrl(tab_, "http://a/",
+                    [&log](const NavigationResult&) { log += "loaded, "; });
+  Run();
+  Complete(0, 1, 2, 2, 200);
+  Pass(milliseconds(300));  // It has not told its address.
+  EXPECT_EQ(log, "");
+  ask("Leave?");
+  AnswerTools("getNavigationHistory", Json::object());
+  EXPECT_EQ(log, "dialog.answered confirm Leave? cancel, loaded, ");
+}
+
+TEST_F(PageInputTest, AnswersEvenIfThePageIsTooBusyToSayAnything) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  fake(0).refuses_tools = false;
+  Answer<InputResult> pressed;
+  manager_->ActOnElement(tab_, "agent one",
+                         {"e1", ElementAction::kPress, "", {}},
+                         pressed.Function());
+  Run();
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  Pass(milliseconds(900));
+  EXPECT_FALSE(pressed);
+  Pass(milliseconds(200));
+  ASSERT_TRUE(pressed);
+  EXPECT_FALSE(pressed->error);
+}
+
+TEST_F(PageInputTest, APersonDoesNotWaitForTheTools) {
+  LoadWith({Make(2, "button", "Save")});
+  Read();
+  fake(0).refuses_tools = false;
+  const size_t before = fake(0).tools_commands[1].size();
+  SendTo(tab_, TypeText{"abc"});
+  EXPECT_EQ(AcceptAll(), Calls{"text abc"});
+  Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll(), (Calls{"text abc", "default main/2"}));
+  EXPECT_EQ(fake(0).tools_commands[1].size(), before);
 }
 
 TEST_F(PageInputTest, SaysThatThePageHasNotDrawnAnything) {

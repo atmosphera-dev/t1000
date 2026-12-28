@@ -34,7 +34,10 @@ class SessionActions {
   virtual void GoToUrl(const std::string& tab,
                        const std::string& url,
                        std::function<void(const NavigationResult&)> done) = 0;
+  // A reload by an agent does not tell the page again who led to it, if that
+  // may be from under a blindfold.
   virtual void MovePage(const std::string& tab,
+                        const std::string& caller,
                         PageMove move,
                         std::function<void(const NavigationResult&)> done) = 0;
   // Stops whatever is loading, also what others have asked for, and completes
@@ -67,6 +70,12 @@ class SessionActions {
       const std::string& caller,
       const ElementOperation& operation,
       const std::function<void(const InputResult&)>& done) = 0;
+  // Runs once the page has got the input that |caller| sent before.
+  virtual void RunScript(
+      const std::string& tab,
+      const std::string& caller,
+      const RunScriptOptions& options,
+      const std::function<void(const RunScriptResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.
   virtual void AgentActs(const std::string& tab) = 0;
@@ -159,6 +168,23 @@ class SessionManager {
   void ReadPage(const std::string& tab,
                 const ReadPageOptions& options,
                 std::function<void(const ReadPageResult&)> done);
+
+  // What the page has said in its console. The first call for a tab turns on
+  // what is needed for that; it costs time in a page that says a lot.
+  void ReadConsole(const std::string& tab,
+                   const ConsoleQuery& query,
+                   std::function<void(const ReadConsoleResult&)> done);
+
+  // What the page has loaded, from the first call on. The same goes for this.
+  void ListRequests(const std::string& tab,
+                    const NetworkQuery& query,
+                    std::function<void(const ListRequestsResult&)> done);
+  // One of these, by its handle.
+  void ReadRequest(const std::string& tab,
+                   const std::string& request,
+                   RequestPart part,
+                   bool has_private,
+                   std::function<void(const ReadRequestResult&)> done);
 
   // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,

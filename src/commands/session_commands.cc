@@ -344,8 +344,11 @@ CommandDefinition MoveCommand(const SessionServices& services,
                                        const CommandDone& reply) {
     Act(services, call, reply,
         [tab = call.parameters["tab"], move = choose(call.parameters),
-         done = AnswerWhenLoaded(services, call, reply)](
-            SessionActions& actions) { actions.MovePage(tab, move, done); });
+         caller = InputCaller(call.caller),
+         done =
+             AnswerWhenLoaded(services, call, reply)](SessionActions& actions) {
+          actions.MovePage(tab, caller, move, done);
+        });
   };
   return command;
 }

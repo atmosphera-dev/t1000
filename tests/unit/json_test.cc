@@ -27,6 +27,23 @@ TEST(ParseJsonTest, RefusesNulBytesAndNumbersThatAreTooBig) {
   EXPECT_EQ(ParseJson("\"\\u0000\""), Json(std::string(1, '\0')));
 }
 
+TEST(ParseJsonTest, RefusesWhatIsNestedTooDeeply) {
+  const auto nested = [](size_t depth) {
+    return std::string(depth, '[') + std::string(depth, ']');
+  };
+  EXPECT_TRUE(ParseJson(nested(kMostJsonDepth)));
+  EXPECT_FALSE(ParseJson(nested(kMostJsonDepth + 1)));
+  EXPECT_FALSE(ParseJson(nested(5'000'000)));
+  // Neither what is in a text nor what comes after another counts.
+  const std::string text = std::string(5000, '[') + "\\\"{\\\\";
+  EXPECT_TRUE(ParseJson("[\"" + text + "\", {\"" + text + "\": [[]]}]"));
+  std::string wide = "[[]";
+  for (int i = 0; i < 5000; ++i) {
+    wide += ",[{}]";
+  }
+  EXPECT_TRUE(ParseJson(wide + "]"));
+}
+
 TEST(ParseJsonTest, TakesOneValueOnly) {
   EXPECT_EQ(ParseJson("{\"a\": [1, null]}"), Json({{"a", {1, nullptr}}}));
   EXPECT_EQ(ParseJson("null"), Json());

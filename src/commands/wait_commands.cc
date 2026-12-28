@@ -165,9 +165,9 @@ CommandDefinition ReadEventsCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "events.read";
   command.description =
-      "Lists what happened in a session: pages loaded, crashes, downloads, "
-      "file "
-      "pickers, what people did. New events come with the results of other "
+      "Lists what happened in a session: pages loaded, crashes, dialogs, "
+      "downloads, file pickers, what people did. New events come with the "
+      "results of other "
       "calls by themselves; use this to see older ones again.";
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
