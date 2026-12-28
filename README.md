@@ -188,14 +188,14 @@ a password.
 ## Record what happens
 
 An agent, or any other program, can record a session: a video with sound, and all steps
-with pictures. [docs/RECORDING.md](docs/RECORDING.md) says how, and what is in it.
+with pictures, errors, requests and dialogs. [docs/RECORDING.md](docs/RECORDING.md) says how, and what is in it.
 
 ## Write a plugin
 
 A plugin is a shared library. [include/t1000/plugin.h](include/t1000/plugin.h)
-describes the interface, and is all a plugin in C needs. `pictures.h`, `sound.h` and `page_log.h`
-beside it are for plugins that want to know what tabs show and play. The interface is
-version 0: it may change with every release.
+describes the interface, and is all a plugin in C needs. `pictures.h`, `sound.h` and
+`page_log.h` beside it are for plugins that want to know what tabs show and play, and what
+their pages say and load. The interface is version 0: it may change with every release.
 
 | Language | Use | Example |
 |---|---|---|
