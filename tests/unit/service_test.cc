@@ -183,8 +183,10 @@ TEST(SessionOptionsFromTest, TakesTheConfiguredValues) {
   Config config;
   config.idle_timeout = std::chrono::minutes(7);
   config.max_sessions = 3;
+  config.certificates = {{"nas.example", AddressScope::kAny, ""}};
   const SessionManagerOptions options = SessionOptionsFrom(config);
   EXPECT_EQ(options.idle_timeout, std::chrono::minutes(7));
+  EXPECT_EQ(options.certificates, config.certificates);
   EXPECT_EQ(options.max_sessions, 3u);
 }
 
@@ -208,6 +210,7 @@ TEST_F(ServiceTest, ListsTheCommands) {
   }
   EXPECT_EQ(names, (Lines{"blindfold.off",
                           "blindfold.on",
+                          "certificate.accept",
                           "clipboard.read",
                           "clipboard.write",
                           "command.list",

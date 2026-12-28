@@ -202,6 +202,7 @@ struct Session {
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
   std::shared_ptr<SessionFiles> files;
+  std::shared_ptr<SessionCertificates> certificates;
   std::shared_ptr<InputQueue> input;
   std::map<EngineViewId, Tab> tabs;  // View IDs grow, so this is in order.
   EngineViewId last_view = 0;
@@ -321,6 +322,8 @@ class SessionManager::State final : public SessionActions,
     session.events = std::move(events);
     session.files = MakeFiles(handle);
     session.engine->HandlePageRequests(session.files);
+    session.certificates = std::make_shared<SessionCertificates>(
+        options_.certificates, NoticesOf(handle));
     session.input = std::make_shared<InputQueue>(
         core_, std::make_unique<InputHost>(*this, handle), options_.page_limit);
     session.last_use = core_->Now();
@@ -522,6 +525,21 @@ class SessionManager::State final : public SessionActions,
     if (tab) {
       session->files->OnActed(tab->view, false);
     }
+  }
+
+  std::optional<AcceptCertificateError> AcceptCertificate(
+      const std::string& handle,
+      const Caller& caller,
+      const std::string& host,
+      int port,
+      const std::string& fingerprint) override {
+    Session* const session = FindSession(handle);
+    if (!session || session->state != LifeState::kOpen) {
+      return AcceptCertificateError::kNoSession;
+    }
+    session->last_use = core_->Now();
+    return session->certificates->Accept(caller, host, port, fingerprint,
+                                         PeriodOf(handle));
   }
 
   std::shared_ptr<SessionFiles> FilesOf(const std::string& handle) override {
@@ -956,6 +974,16 @@ class SessionManager::State final : public SessionActions,
         state.NavigationTold(session, tab, navigation);
       });
     }
+    CertificateAnswer OnCertificateQuestion(
+        EngineViewId view,
+        const CertificateQuestion& question) override {
+      CertificateAnswer answer = CertificateAnswer::kRefuseAll;
+      ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        answer = session.certificates->Decide(view, tab.handle, question,
+                                              state.PeriodOf(session, tab));
+      });
+      return answer;
+    }
     void OnCaughtUp(EngineViewId view, uint64_t number) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         state.CaughtUp(session, tab, number);
@@ -1039,6 +1067,15 @@ class SessionManager::State final : public SessionActions,
     const std::string session_;
   };
 
+  // Takes what is to be told of a session.
+  std::function<void(PageNotice)> NoticesOf(const std::string& handle) {
+    return [weak = weak_from_this(), handle](PageNotice notice) {
+      if (const auto state = weak.lock()) {
+        state->AnnounceNotice(handle, std::move(notice));
+      }
+    };
+  }
+
   std::shared_ptr<SessionFiles> MakeFiles(const std::string& handle) {
     SessionFiles::Callbacks callbacks;
     callbacks.period = [weak = weak_from_this(), handle] {
@@ -1056,11 +1093,7 @@ class SessionManager::State final : public SessionActions,
                  ? state->PeriodOf(handle)
                  : state->PeriodOf(*session, tab->second);
     };
-    callbacks.notice = [weak = weak_from_this(), handle](PageNotice notice) {
-      if (const auto state = weak.lock()) {
-        state->AnnounceNotice(handle, std::move(notice));
-      }
-    };
+    callbacks.notice = NoticesOf(handle);
     callbacks.clipboard_changed = [weak = weak_from_this(), handle] {
       const auto state = weak.lock();
       Session* const session = state ? state->FindSession(handle) : nullptr;
@@ -1530,7 +1563,8 @@ class SessionManager::State final : public SessionActions,
         kind, session, tab.handle, asked ? tab.asked_url : tab.url,
         PeriodToTell({tab.announced_url_period, tab.announced_url_period},
                      PeriodOf(session.handle)),
-        asked, tab.announced_document);
+        asked, tab.announced_document,
+        asked ? std::nullopt : session.certificates->AcceptedAt(tab.url));
   }
 
   // Whether the tab still loads what |stop| was meant for. A request that came
@@ -1597,6 +1631,12 @@ class SessionManager::State final : public SessionActions,
     const uint64_t period =
         is_recent ? PeriodOf(session.handle) : PeriodOf(session, tab);
     NoteTrouble(tab, status, period);
+    const auto certificate =
+        IsCertificateError(status)
+            ? session.certificates->LoadFailed(
+                  tab.view, tab.handle, document,
+                  tab.asked_url.empty() ? tab.url : tab.asked_url, period)
+            : std::nullopt;
     const bool is_told =
         status != kNavigationAborted && tab.state == LifeState::kOpen;
     const bool crashed = status == kNavigationCrashed;
@@ -1614,6 +1654,7 @@ class SessionManager::State final : public SessionActions,
       result.move = found->second.move;
       result.status = status;
       result.document = document;
+      result.certificate = certificate;
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
       }
@@ -2512,6 +2553,7 @@ class SessionManager::State final : public SessionActions,
       Report(done, CloseResult{true, session.forced});
     }
     session.files->RemoveTab(tab.view);
+    session.certificates->EndView(tab.view);
     session.input->EndView(tab.view);
     tab.tools->End();
     ended_.emplace(tab.handle, session.handle);
@@ -2637,8 +2679,10 @@ class SessionManager::State final : public SessionActions,
                     const std::string& text,
                     uint64_t period,
                     bool asked = false,
-                    uint64_t document = 0) {
-    SessionNews news{kind, session.handle, tab, text, asked, period, document};
+                    uint64_t document = 0,
+                    std::optional<AcceptedSite> certificate = std::nullopt) {
+    SessionNews news{kind,  session.handle, tab,      text,
+                     asked, period,         document, std::move(certificate)};
     core_->Post([weak = weak_from_this(), news = std::move(news)] {
       if (const auto state = weak.lock()) {
         for (const auto& [id, observer] : state->news_observers_) {
@@ -2708,8 +2752,9 @@ class SessionManager::State final : public SessionActions,
            tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
            DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
-           tab.trouble.crashed, tab.trouble.load_error,
-           IsPrivate(tab.trouble)});
+           tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
+           session.certificates->AcceptedAt(tab.url),
+           session.certificates->RefusedIn(view, LatestPage(tab))});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/alloy_certificates.h"
 #include "engine/alloy_input.h"
 #include "engine/alloy_page_requests.h"
 #include "engine/alloy_page_update.h"
@@ -31,8 +32,9 @@ static_assert(kNavigationCrashed == ALLOY_GUEST_NAVIGATION_RENDERER_CRASHED);
 static_assert(kNavigationAborted == ERR_ABORTED);
 
 constexpr const char* kCapabilityNames[] = {
-    "linux_lock",    "stream",         "media",   "integration",
-    "accessibility", "namespace_lock", "capture", "gpu_pictures",
+    "linux_lock",  "stream",        "media",
+    "integration", "accessibility", "namespace_lock",
+    "capture",     "gpu_pictures",  "certificates",
 };
 
 ProtectionReached CopyProtection(AlloyGuestProtection& protection) {
@@ -683,6 +685,18 @@ class AlloySession final : public EngineSession,
 
   // Alloy tells of the page and of the end of the view on different threads, so
   // these may come after the end. Then nobody wants to know.
+  // Alloy asks for a view only once it has told that it is there.
+  CertificateAnswer CertificateAsked(uint64_t alloy_view,
+                                     const CertificateQuestion& question) {
+    const auto receiver = events();
+    for (const auto& [id, view] : views_) {
+      if (receiver && view.view && view.view->GetId() == alloy_view) {
+        return receiver->OnCertificateQuestion(id, question);
+      }
+    }
+    return CertificateAnswer::kRefuseAll;
+  }
+
   void DropDownMoved(EngineViewId id, const std::optional<ViewRect>& bounds) {
     const auto found = views_.find(id);
     if (found != views_.end()) {
@@ -854,8 +868,19 @@ void SessionBridge::OnPrepared(CefRefPtr<AlloyGuestSession>,
       });
 }
 
-void SessionBridge::OnStateChanged(CefRefPtr<AlloyGuestSession>,
+void SessionBridge::OnStateChanged(CefRefPtr<AlloyGuestSession> guest,
                                    const CefString& state) {
+  if (state == std::string(kEngineStateActive)) {
+    // Now, because nobody can have created a view yet. Without a handler Alloy
+    // refuses everything.
+    guest->SetCertificateHandler(MakeCertificateHandler(
+        [bridge = bridge_](uint64_t view, const CertificateQuestion& question,
+                           const AnswerCertificate& answer) {
+          bridge.Post([view, question, answer](AlloySession& asked) {
+            answer(asked.CertificateAsked(view, question));
+          });
+        }));
+  }
   bridge_.Post([name = state.ToString()](AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnStateChanged(name);

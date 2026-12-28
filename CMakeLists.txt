@@ -83,8 +83,10 @@ add_library(t1000_core STATIC
   src/api/websocket_server.cc
   src/certificates/addresses.cc
   src/certificates/rules.cc
+  src/certificates/session_certificates.cc
   src/commands/acting.cc
   src/commands/base64.cc
+  src/commands/certificate_commands.cc
   src/commands/command.cc
   src/commands/event_bus.cc
   src/commands/event_json.cc
@@ -203,6 +205,7 @@ add_library(t1000_app STATIC
   src/cli/arguments.cc
   src/cli/exit_codes.cc
   src/engine/alloy_engine.cc
+  src/engine/alloy_certificates.cc
   src/engine/alloy_input.cc
   src/engine/alloy_page_requests.cc
   src/engine/alloy_page_update.cc

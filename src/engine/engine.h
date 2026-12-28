@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/certificates.h"
 #include "engine/input.h"
 #include "engine/page_requests.h"
 #include "engine/page_update.h"
@@ -148,6 +149,14 @@ class EngineSessionEvents {
   // The answer to CatchUp(), with its number. There may be none if the page
   // changes or crashes at that moment.
   virtual void OnCaughtUp(EngineViewId, uint64_t /*number*/) {}
+
+  // Something in the view needs a site whose certificate the browser does not
+  // trust, and waits for the answer. Comes before the load of a page fails for
+  // that reason.
+  virtual CertificateAnswer OnCertificateQuestion(EngineViewId,
+                                                  const CertificateQuestion&) {
+    return CertificateAnswer::kRefuseAll;
+  }
 
   // For those who want to know what the page consists of. The first update is
   // complete.

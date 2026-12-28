@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/acting.h"
+#include "commands/certificate_commands.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -90,10 +91,21 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-// Fits only the event of this load, also if others come close to it.
-std::function<bool(const JournalEntry&)> TellsOfLoad(uint64_t load) {
-  return [load](const JournalEntry& entry) {
-    return load != 0 && entry.event.load == load;
+// Fits only the event of this load, also if others come close to it, and the
+// one about the certificate that has ended it.
+std::function<bool(const JournalEntry&)> TellsOfLoad(
+    const NavigationResult& navigation,
+    const std::string& tab) {
+  const std::string refused = navigation.certificate
+                                  ? navigation.certificate->question.fingerprint
+                                  : "";
+  return [load = navigation.load, tab, refused](const JournalEntry& entry) {
+    const auto& details = entry.event.details;
+    const auto fingerprint = details.find("fingerprint");
+    return (load != 0 && entry.event.load == load) ||
+           (entry.event.kind == "certificate.refused" &&
+            entry.event.tab == tab && !refused.empty() &&
+            fingerprint != details.end() && fingerprint->second == refused);
   };
 }
 
@@ -278,23 +290,23 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
     const SessionServices& services,
     const CommandCall& call,
     const CommandDone& reply) {
-  return [services, tab = call.parameters["tab"],
+  return [services, tab = call.parameters["tab"].get<std::string>(),
           read = call.parameters.value("read", false),
           reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
-      result.tells = TellsOfLoad(navigation.load);
+      result.tells = TellsOfLoad(navigation, tab);
       return reply(result);
     }
     ReadSettledPage(
         services, tab,
-        [navigation, reply](const ReadPageResult& page) {
+        [navigation, tab, reply](const ReadPageResult& page) {
           CommandResult result = DescribePage(page);
           // An error says nothing about the load, and the text of another page
           // has another status. The text starts with the title.
           if (!result.error && !page.is_another) {
             result.value["status"] = navigation.status;
-            result.tells = TellsOfLoad(navigation.load);
+            result.tells = TellsOfLoad(navigation, tab);
           }
           reply(result);
         },
@@ -510,6 +522,9 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
       return Succeeded(
           {{"status", navigation.status}, {"title", navigation.title}});
     case NavigationOutcome::kNetworkError:
+      if (navigation.certificate) {
+        return DescribeRefusedCertificate(*navigation.certificate);
+      }
       return Failed("network-error",
                     "The page did not load (Chromium network error " +
                         std::to_string(navigation.status) +
@@ -604,6 +619,8 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
           described["url"] = tab.url;
           described["asked"] = false;
         }
+        has_private |= AddCertificates(tab, !described.value("asked", true),
+                                       is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||
                        tab.asked_url_is_private;
         if (is_person) {
@@ -719,6 +736,7 @@ void ForwardNews(SessionManager& manager,
             event.name = "tab.address";
             event.data["url"] = news.text;
             event.data["asked"] = news.asked;
+            AddAcceptedSite(news.certificate, event.data);
             break;
           case SessionNews::Kind::kTitleChanged:
             event.name = "tab.title";

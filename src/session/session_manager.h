@@ -79,6 +79,13 @@ class SessionActions {
   // the tab ends or a new blindfold begins, so ask again.
   virtual void WaitForCleanHistory(const std::string& tab,
                                    std::function<void(bool in_time)> done) = 0;
+  // See SessionCertificates::Accept().
+  virtual std::optional<AcceptCertificateError> AcceptCertificate(
+      const std::string& session,
+      const Caller& caller,
+      const std::string& host,
+      int port,
+      const std::string& fingerprint) = 0;
   // See SessionManager::GetFiles().
   virtual std::shared_ptr<SessionFiles> FilesOf(const std::string& session) = 0;
 };

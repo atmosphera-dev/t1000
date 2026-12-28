@@ -83,6 +83,7 @@ where that takes time.
 | `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
 | `tab_goto` | Goes to a URL |
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
+| `certificate_accept` | Opens a site whose certificate the browser does not trust. See below |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
 | `page_read` | The page, or one element, as text |
 | `page_screenshot` | A picture of the tab, or of one element |
@@ -107,6 +108,29 @@ call, such as a download, a file picker, a crash or a person's input. T1000 tell
 agents apart by the `t1000-mcp-stdio` each one has started. Agents that connect over
 HTTP are told apart only by the name of their client, so two with the same name share
 these.
+
+## Sites with a certificate of their own
+
+T1000 opens development servers on this machine and `*.home` sites in the local network
+although their certificates are not trusted, and tells of it with the event
+`certificate.accepted`. More such rules can be in the
+[configuration](../README.md#sites-with-a-certificate-of-their-own).
+
+Any other site with such a certificate stays closed. `tab_goto` then ends as
+`certificate-refused` and says what is wrong and which address the name led to. What an
+agent should do:
+
+1. Ask itself whether that is to be expected: a device or a test server that the task is
+   about often has such a certificate, a public site does not. A public name that leads to
+   an address in the local network is a warning sign, and so is another certificate than
+   the one accepted before.
+2. If all is well, call `certificate_accept` with the `host`, `port` and `fingerprint` from
+   the details, then `tab_goto` again. It counts for this certificate at this address, until
+   the session ends.
+3. If in doubt, ask the user, or a person with `help_ask`. They can accept it as well.
+
+A page can also need something from another site with such a certificate. It loads without
+it, and the event `certificate.refused` with `"for": "resource"` tells of it.
 
 ## Help from a person
 

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "certificates/session_certificates.h"
 #include "engine/engine.h"
 #include "feed/tab_feed.h"
 #include "files/session_files.h"
@@ -34,6 +35,8 @@ struct SessionManagerOptions {
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
+  // See DecideAboutCertificate().
+  std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -134,6 +137,8 @@ struct NavigationResult {
   // The same as in the event that tells of this load, and in no other. 0 if
   // there is no such event.
   uint64_t load = 0;
+  // Why there is a network error, if it is about the site's certificate.
+  std::optional<RefusedCertificate> certificate{};
 };
 
 // Reading a page.
@@ -242,6 +247,10 @@ struct TabInfo {
   bool crashed = false;
   int load_error = 0;               // As in NavigationResult, or 0.
   bool trouble_is_private = false;  // That was under a blindfold.
+  // Why the certificate of the page at |url| counts, if it is not trusted.
+  std::optional<AcceptedSite> certificate{};
+  // What this page did not get from other sites.
+  std::vector<RefusedCertificate> refused_certificates{};
 };
 
 struct SessionInfo {
@@ -323,6 +332,7 @@ struct SessionNews {
   bool asked = false;
   uint64_t period = 0;  // As in SessionEvent.
   uint64_t document = 0;
+  std::optional<AcceptedSite> certificate{};  // Unless |asked|. See TabInfo.
 };
 
 using ObserverId = uint64_t;
