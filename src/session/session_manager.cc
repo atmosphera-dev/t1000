@@ -17,6 +17,7 @@
 #include "devtools/listening.h"
 #include "devtools/network.h"
 #include "devtools/page_loads.h"
+#include "devtools/tools_event.h"
 #include "page/bounds.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
@@ -214,6 +215,7 @@ struct Popup {
   EngineViewId opener = 0;
   EngineViewId family = 0;  // That of its opener.
   uint64_t period = 0;      // In which the page opened it.
+  double offered_ms = 0;    // Since 1970.
 };
 
 struct Session {
@@ -521,6 +523,13 @@ class SessionManager::State final : public SessionActions,
     SendRequest(*session, *tab, ask, std::move(request));
   }
 
+  // Whether the tab still has this page, and nobody has asked for another.
+  static bool StaysOn(const Tab& tab, uint64_t document) {
+    const bool is_leaving =
+        tab.navigation.is_loading && !tab.navigation_is_behind;
+    return tab.requests.empty() && !is_leaving && IsStillThere(tab, document);
+  }
+
   // The browser keeps the referrer when it reloads a page, but not when it goes
   // to its address.
   void LoadWithoutReferrer(Session& session,
@@ -538,21 +547,29 @@ class SessionManager::State final : public SessionActions,
     request.move = move;
     request.done = std::move(done);
     if (!fragment.empty() || move == PageMove::kReloadWithoutCache) {
-      // Only then can it be reloaded as it was asked for.
+      // Only then can it be reloaded as it was asked for. If somebody has gone
+      // elsewhere by then, that is not for their page.
       request.done = [this, weak = weak_from_this(), handle = tab.handle, move,
                       fragment, done = std::move(request.done)](
                          const NavigationResult& result) {
         const auto state = weak.lock();
         const Tab* const same = state ? FindTab(handle).second : nullptr;
-        if (result.outcome != NavigationOutcome::kLoaded || !same) {
+        if (result.outcome != NavigationOutcome::kLoaded || !same ||
+            !StaysOn(*same, result.document)) {
           return done(result);
         }
+        const std::string script =
+            fragment.empty()
+                ? "0"
+                : "if (location.href === " + ToText(same->url) +
+                      ") location.replace(" + ToText(fragment) + ")";
         same->tools->Call(
-            "Runtime.evaluate",
-            {{"expression",
-              fragment.empty() ? "0"
-                               : "location.replace(" + ToText(fragment) + ")"}},
-            [call = Within(kLongestTelling, [this, state, handle, move, done] {
+            "Runtime.evaluate", {{"expression", script}},
+            [call = Within(kLongestTelling, [this, handle, move, result, done] {
+               const Tab* const later = FindTab(handle).second;
+               if (!later || !StaysOn(*later, result.document)) {
+                 return done(result);
+               }
                MovePage(handle, "", move, done);
              })](const ToolsAnswer&) { call(); });
       };
@@ -1600,7 +1617,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   // Runs |action| when the result is called for the first time, or by itself
-  // after |limit|.
+  // after |limit|. But not after the end of this.
   std::function<void()> Within(TaskQueue::Duration limit,
                                std::function<void()> action) {
     struct Once {
@@ -1608,11 +1625,13 @@ class SessionManager::State final : public SessionActions,
       std::optional<TaskQueue::TaskId> timer;
     };
     const auto once = std::make_shared<Once>(Once{std::move(action), {}});
-    const auto run = [core = core_, once] {
+    const auto run = [core = core_, weak = weak_from_this(), once] {
+      const auto state = weak.lock();
       if (once->timer) {
         core->Cancel(*std::exchange(once->timer, std::nullopt));
       }
-      if (const auto call = std::exchange(once->action, nullptr)) {
+      const auto call = std::exchange(once->action, nullptr);
+      if (call && state) {
         call();
       }
     };
@@ -2165,6 +2184,7 @@ class SessionManager::State final : public SessionActions,
     const uint64_t period = PeriodOf(session, tab);
     popup.period =
         tab.late_popups && !IsBlindfolded(period) ? period - 1 : period;
+    popup.offered_ms = SystemTimeMs();
     popups_[popup.handle] = {session.handle, id};
     SessionEvent event = EventOf(SessionEvent::Kind::kPopupOffered, session);
     event.tab = tab.handle;
@@ -2215,9 +2235,12 @@ class SessionManager::State final : public SessionActions,
     tabs_[handle] = {session.handle, view};
     session.files->AddTab(view, handle);
     StartTools(session, tab);
-    if (IsBlindfolded(popup.period) &&
+    const bool waited_under_blindfold =
+        popup.offered_ms > 0 &&
+        session.blindfolds.Overlap(popup.offered_ms, SystemTimeMs());
+    if ((IsBlindfolded(popup.period) || waited_under_blindfold) &&
         !IsBlindfolded(PeriodOf(session.handle))) {
-      // Its page is from under the blindfold.
+      // Its page is from under the blindfold, or was there under it.
       BeginAftermath(session, tab);
     }
   }
@@ -2249,7 +2272,9 @@ class SessionManager::State final : public SessionActions,
           TellOfDialog(now, same, *dialog);
         }
         if (same.listening) {
-          same.listening->OnEvent(method, parameters);
+          same.listening->OnEvent({method, parameters,
+                                   IsBlindfolded(PeriodOf(now, same)),
+                                   SystemTimeMs()});
         }
         if (method == "Inspector.targetCrashed") {
           const uint64_t period = PeriodOf(now, same);
@@ -2265,7 +2290,11 @@ class SessionManager::State final : public SessionActions,
     };
     listener.lost = [this, in_tab](uint64_t count) {
       in_tab([this, count](const Session& now, Tab& same) {
-        LoseEvents(now.handle, same.handle, count);
+        if (same.console &&
+            !IsFromBlindfold(now.handle, same.handle, SystemTimeMs())) {
+          same.console->Lose(count);
+          same.network->Lose(count);
+        }
       });
     };
     tab.arrivals = std::make_shared<InputArrivals>(tab.tools);
@@ -2295,54 +2324,40 @@ class SessionManager::State final : public SessionActions,
   }
 
   void MakeListening(const Session& session, Tab& tab) {
-    const auto from_blindfold = [this, weak = weak_from_this(),
-                                 name = session.handle,
-                                 handle = tab.handle](double time_ms) {
-      const auto state = weak.lock();
-      return !state || IsFromBlindfold(name, handle, time_ms);
-    };
-    tab.console = std::make_shared<PageConsole>(from_blindfold);
-    NetworkLog::Surroundings surroundings;
-    surroundings.tells_private = [from_blindfold] {
-      return from_blindfold(SystemTimeMs());
-    };
-    surroundings.had_blindfold = [this, weak = weak_from_this(),
-                                  name = session.handle](double from_ms,
-                                                         double to_ms) {
+    // Whether there was a blindfold between these, see BlindfoldTimes.
+    const auto had_blindfold = [this, weak = weak_from_this(),
+                                name = session.handle](double from_ms,
+                                                       double to_ms) {
       const auto state = weak.lock();
       const Session* const same = state ? FindSession(name) : nullptr;
       return !same || same->blindfolds.Overlap(from_ms, to_ms);
     };
-    surroundings.now_ms = [] { return SystemTimeMs(); };
-    tab.network = std::make_shared<NetworkLog>(std::move(surroundings));
-    tab.listening = std::make_shared<PageListening>(
-        [console = tab.console](const std::string& main_frame) {
-          console->SetMainFrame(main_frame);
-        },
-        [console = tab.console,
-         network = tab.network](const PageListening::Event& event) {
-          console->Hear(event.first, event.second);
-          network->Hear(event.first, event.second);
-        },
-        [this, weak = weak_from_this(), name = session.handle,
-         handle = tab.handle](uint64_t count) {
-          if (const auto state = weak.lock()) {
-            LoseEvents(name, handle, count);
-          }
+    tab.console =
+        std::make_shared<PageConsole>([had_blindfold](double time_ms) {
+          return had_blindfold(time_ms, time_ms);
         });
-  }
-
-  // So many events of the tools were dropped. Agents do not hear of those from
-  // under a blindfold.
-  void LoseEvents(const std::string& session,
-                  const std::string& handle,
-                  uint64_t count) {
-    Tab* const tab = FindTab(handle).second;
-    if (tab && tab->console &&
-        !IsFromBlindfold(session, handle, SystemTimeMs())) {
-      tab->console->Lose(count);
-      tab->network->Lose(count);
-    }
+    tab.network = std::make_shared<NetworkLog>(
+        NetworkLog::Surroundings{had_blindfold, [] { return SystemTimeMs(); }});
+    PageListening::Surroundings surroundings;
+    surroundings.start = [console =
+                              tab.console](const std::string& main_frame) {
+      console->SetMainFrame(main_frame);
+    };
+    surroundings.hear = [console = tab.console,
+                         network = tab.network](const ToolsEvent& event) {
+      console->Hear(event);
+      network->Hear(event);
+    };
+    surroundings.lose = [console = tab.console,
+                         network = tab.network](uint64_t count) {
+      console->Lose(count);
+      network->Lose(count);
+    };
+    surroundings.had_blindfold_since = [had_blindfold](double time_ms) {
+      return !had_blindfold(time_ms, time_ms) &&
+             had_blindfold(time_ms, SystemTimeMs());
+    };
+    tab.listening = std::make_shared<PageListening>(std::move(surroundings));
   }
 
   // Whether what a page tells now, from |time_ms|, is from under a blindfold.

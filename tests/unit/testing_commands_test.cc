@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "session/blindfold_times.h"
 #include "session_command_test.h"
 
 namespace t1000 {
@@ -147,13 +148,14 @@ TEST_F(TestingCommandsTest, AnAgentReloadsAPrivatePageWithoutItsReferrer) {
   const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
   EXPECT_EQ(latest(), "go http://a/");
   Arrive("differentDocument");
+  Engine().OnNavigationState(1, {"http://a/", false, false, false});
   Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
   SessionCommandTest::Run();
   Pass(std::chrono::milliseconds(300));  // For the state of the browser.
   // The rest of the address gets there without another load. Then it is
   // reloaded as such.
   EXPECT_EQ(LatestCommand()["params"]["expression"],
-            "location.replace(\"#top\")");
+            "if (location.href === \"http://a/\") location.replace(\"#top\")");
   Answer(Json::object());
   EXPECT_EQ(latest(), "reload");
   EXPECT_EQ(answer.code(), "none");
@@ -164,6 +166,48 @@ TEST_F(TestingCommandsTest, AnAgentReloadsAPrivatePageWithoutItsReferrer) {
 
   Ask("tab.reload", {{"tab", tab_}});
   EXPECT_EQ(latest(), "reload") << "it is not private any more";
+}
+
+// The second step of a reload is for the page of the first one.
+TEST_F(TestingCommandsTest, AReloadLeavesAloneWhatSomebodyElseHasOpened) {
+  const auto latest = [this] { return page().calls.back(); };
+  const auto load = [this](const std::string& url) {
+    Engine().OnNavigationState(1, {url, false, false, false});
+    Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+    SessionCommandTest::Run();
+    Pass(std::chrono::milliseconds(300));
+  };
+  for (const bool has_arrived : {false, true}) {
+    Engine().OnNavigationState(1, {"http://a/#top", false, false, false});
+    SessionCommandTest::Run();
+    Blindfold(true, kPerson);
+    Blindfold(false, kPerson);
+    AnswerAllTools();
+    DescribeAgain();
+    const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
+    EXPECT_EQ(latest(), "go http://a/");
+    load("http://a/");
+    const std::string script = LatestCommand()["params"]["expression"];
+    EXPECT_NE(script.find("location.replace(\"#top\")"), std::string::npos);
+    EXPECT_NE(script.find("\"http://a/\""), std::string::npos)
+        << "only there: " << script;
+    CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+    if (has_arrived) {
+      load("http://b/");
+    }
+    const std::vector<std::string> asked = page().tools_commands.at(1);
+    for (const std::string& command : asked) {
+      if (command.find("location.replace") != std::string::npos) {
+        Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
+      }
+    }
+    Pass(std::chrono::seconds(2));
+    EXPECT_EQ(latest(), "go http://b/");
+    EXPECT_NE(answer.code(), "none");
+    if (!has_arrived) {
+      load("http://b/");
+    }
+  }
 }
 
 // A script belongs to the time in which it was accepted.
@@ -261,7 +305,8 @@ TEST_F(TestingCommandsTest, EndsAScriptWhenItsPageBecomesPrivate) {
   }
 }
 
-TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
+// Its page may have drawn before anybody decided about it.
+TEST_F(TestingCommandsTest, KeepsOutOfAPopupThatWaitedUnderABlindfold) {
   Engine().OnPopupOffered(1, 7, "http://a/help");
   SessionCommandTest::Run();
   const Json events =
@@ -269,6 +314,33 @@ TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
   const std::string popup = events["list"].back()["popup"];
   Blindfold(true, kPerson);
   Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  Arrive("differentDocument");  // Its opener is not private any more.
+  EXPECT_NE(Run("1").code(), "private-page");
+  const CallAnswer accepted =
+      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  Engine().OnViewReady(2);
+  Engine().OnNavigationComplete(2, 0, 9, 200);
+  SessionCommandTest::Run();
+  CatchUp();
+  const Json other = {{"tab", accepted.value()["tab"]}, {"script", "1"}};
+  EXPECT_EQ(Ask("page.run", other).code(), "private-page");
+}
+
+TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  // What comes sooner counts as from under the blindfold.
+  std::this_thread::sleep_for(std::chrono::milliseconds(
+      static_cast<int>(2 * BlindfoldTimes::kMarginMs)));
+  Engine().OnPopupOffered(1, 7, "http://a/help");
+  SessionCommandTest::Run();
+  const Json events =
+      Ask("events.read", {{"session", session_}, {"after", 0}}).value();
+  const std::string popup = events["list"].back()["popup"];
   const CallAnswer accepted =
       CallAs(kPerson, "popup.accept", {{"popup", popup}});
   Engine().OnViewReady(2);
@@ -280,14 +352,16 @@ TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
 
 class ConsoleCommandTest : public TestingCommandsTest {
  protected:
+  static double NowMs() {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  }
   void Log(const std::string& text) {
-    const double now = std::chrono::duration<double, std::milli>(
-                           std::chrono::system_clock::now().time_since_epoch())
-                           .count();
     Say({{"method", "Runtime.consoleAPICalled"},
          {"params",
           {{"type", "log"},
-           {"timestamp", now + shift_},
+           {"timestamp", NowMs() + shift_},
            {"args", {{{"type", "string"}, {"value", text}}}}}}});
   }
   // Answers all commands to the developer tools that have no answer yet.
@@ -354,6 +428,75 @@ TEST_F(ConsoleCommandTest, KeepsPrivateMessagesFromAgents) {
   EXPECT_EQ(Texts(told), "before after ");
   EXPECT_EQ(told.value()["last"], 2);
   EXPECT_EQ(Texts(Read(kPerson)), "before secret late secret after ");
+}
+
+// The browser would show them as they are now, with what a person has typed.
+TEST_F(ConsoleCommandTest, DoesNotLookIntoObjectsFromBeforeABlindfold) {
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  const CallAnswer answer = CallAs(kAgent, "console.read", {{"tab", tab_}});
+  const auto log_object = [this](const std::string& id) {
+    Say({{"method", "Runtime.consoleAPICalled"},
+         {"params",
+          {{"type", "log"},
+           {"timestamp", NowMs() + shift_},
+           {"args",
+            {{{"type", "string"}, {"value", id}},
+             {{"type", "object"},
+              {"objectId", id},
+              {"description", "Object"}}}}}}});
+  };
+  shift_ = -60000;
+  log_object("before");
+  shift_ = 60000;
+  log_object("after");
+  std::vector<std::string> asked;
+  for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
+    const Json command = Json::parse(page().tools_commands.at(1)[answered_]);
+    if (command["method"] == "Runtime.callFunctionOn") {
+      asked.push_back(command["params"]["objectId"]);
+    }
+    Say({{"id", command["id"]},
+         {"result",
+          {{"frameTree", {{"frame", {{"id", "F"}}}}},
+           {"result",
+            {{"preview",
+              {{"type", "object"},
+               {"properties",
+                {{{"name", "card"},
+                  {"type", "string"},
+                  {"value", "4711"}}}}}}}}}}});
+  }
+  EXPECT_EQ(asked, std::vector<std::string>{"after"});
+  EXPECT_EQ(Texts(answer), "before object after {card: \"4711\"} ");
+}
+
+// While the tools start, what they tell waits. It may be over by then.
+TEST_F(ConsoleCommandTest, WhatWaitedSinceABlindfoldStaysPrivate) {
+  CallAs(kAgent, "console.read", {{"tab", tab_}});
+  Blindfold(true, kPerson);
+  shift_ = 60000;  // The clock of the page is wrong.
+  Log("secret");
+  Blindfold(false, kPerson);
+  const auto answer = [this](bool is_last) {
+    const std::vector<std::string> commands = page().tools_commands.at(1);
+    for (const std::string& command : commands) {
+      const Json asked = Json::parse(command);
+      if ((asked["method"] == "Log.enable") == is_last) {
+        Say({{"id", asked["id"]},
+             {"result", {{"frameTree", {{"frame", {{"id", "F"}}}}}}}});
+      }
+    }
+  };
+  answer(false);
+  DescribeAgain();
+  Log("public");
+  answer(true);
+  answered_ = page().tools_commands.at(1).size() - 1;
+  EXPECT_EQ(Texts(Read()), "public ");
+  EXPECT_EQ(Texts(Read(kPerson)), "secret public ");
 }
 
 TEST_F(ConsoleCommandTest, StopsWhereAPageBreaksTheTools) {

@@ -45,16 +45,18 @@ void TakePlace(const Json& object, ConsoleMessage& message) {
 
 }  // namespace
 
-PageConsole::PageConsole(IsPrivate is_private)
-    : is_private_(std::move(is_private)) {}
+PageConsole::PageConsole(HadBlindfold had_blindfold)
+    : had_blindfold_(std::move(had_blindfold)) {}
 
-void PageConsole::Hear(const std::string& method, const Json& parameters) {
+void PageConsole::Hear(const ToolsEvent& event) {
+  const std::string& method = event.method;
+  const Json& parameters = event.parameters;
   if (method == "Runtime.consoleAPICalled") {
-    HearCall(parameters);
+    HearCall(event);
   } else if (method == "Runtime.exceptionThrown") {
-    HearError(parameters);
+    HearError(event);
   } else if (method == "Log.entryAdded") {
-    HearEntry(parameters);
+    HearEntry(event);
   } else if (method == "Runtime.executionContextCreated") {
     const Json& data = Inside(parameters, {"context", "auxData"});
     if (FlagOf(data, "isDefault") && TextOf(data, "frameId") == main_frame_ &&
@@ -101,13 +103,15 @@ ConsoleAnswer PageConsole::Read(const ConsoleQuery& query) const {
   return answer;
 }
 
-void PageConsole::Add(ConsoleMessage message, double time_ms) {
+void PageConsole::Add(ConsoleMessage message,
+                      double time_ms,
+                      const ToolsEvent& event) {
   if (message.text.size() > kMostText) {
     message.text.resize(kMostText);
     message.text.resize(ValidUtf8Size(message.text));
     message.text += "...";
   }
-  const bool is_private = is_private_(time_ms);
+  const bool is_private = event.is_private || had_blindfold_(time_ms);
   message.number = ++last_;
   const uint64_t public_number = is_private ? 0 : ++last_public_;
   Key key{page_,        is_private,     message.level, message.url,
@@ -146,7 +150,8 @@ void PageConsole::DropOldest(bool is_private) {
   entries_.erase(oldest);
 }
 
-void PageConsole::HearCall(const Json& parameters) {
+void PageConsole::HearCall(const ToolsEvent& event) {
+  const Json& parameters = event.parameters;
   const std::string type = TextOf(parameters, "type");
   if (type == "clear" || type == "endGroup") {
     return;
@@ -156,10 +161,11 @@ void PageConsole::HearCall(const Json& parameters) {
   message.text = (type == "assert" ? "Assertion failed: " : "") +
                  DescribeArguments(ListOf(parameters, "args"));
   TakePlace(parameters, message);
-  Add(std::move(message), NumberOf(parameters, "timestamp"));
+  Add(std::move(message), NumberOf(parameters, "timestamp"), event);
 }
 
-void PageConsole::HearError(const Json& parameters) {
+void PageConsole::HearError(const ToolsEvent& event) {
+  const Json& parameters = event.parameters;
   const Json& details = ObjectOf(parameters, "exceptionDetails");
   ConsoleMessage message;
   message.level = ConsoleLevel::kError;
@@ -173,17 +179,17 @@ void PageConsole::HearError(const Json& parameters) {
   message.line = FromOne(details, "lineNumber");
   message.column = FromOne(details, "columnNumber");
   TakePlace(details, message);
-  Add(std::move(message), NumberOf(parameters, "timestamp"));
+  Add(std::move(message), NumberOf(parameters, "timestamp"), event);
 }
 
-void PageConsole::HearEntry(const Json& parameters) {
-  const Json& entry = ObjectOf(parameters, "entry");
+void PageConsole::HearEntry(const ToolsEvent& event) {
+  const Json& entry = ObjectOf(event.parameters, "entry");
   ConsoleMessage message;
   message.level = LevelOfEntry(TextOf(entry, "level"));
   message.text = TextOf(entry, "text");
   message.url = TextOf(entry, "url");
   message.line = FromOne(entry, "lineNumber");
-  Add(std::move(message), NumberOf(entry, "timestamp"));
+  Add(std::move(message), NumberOf(entry, "timestamp"), event);
 }
 
 void PageConsole::StartPage() {

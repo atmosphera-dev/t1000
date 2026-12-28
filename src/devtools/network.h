@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/json.h"
+#include "devtools/tools_event.h"
 
 namespace t1000 {
 
@@ -67,8 +68,6 @@ class NetworkLog {
   static constexpr size_t kMostRequests = 1000;
 
   struct Surroundings {
-    // Whether what the tools tell now may be from under a blindfold.
-    std::function<bool()> tells_private;
     // Whether there was a blindfold between these, or a part of one, in
     // milliseconds since 1970. 0 for the first: at any time at all.
     std::function<bool(double from_ms, double to_ms)> had_blindfold;
@@ -76,7 +75,7 @@ class NetworkLog {
   };
   explicit NetworkLog(Surroundings surroundings);
 
-  void Hear(const std::string& method, const Json& parameters);
+  void Hear(const ToolsEvent& event);
   void Lose(uint64_t count) { lost_ += count; }
 
   NetworkAnswer List(const NetworkQuery& query) const;
@@ -118,18 +117,19 @@ class NetworkLog {
 
   Entry* Latest(const Json& parameters);
   Entry* FindEntry(uint64_t order);
-  void HearExtra(const Json& parameters, bool is_sent);
+  void HearExtra(const ToolsEvent& event, bool is_sent);
   // Gives the headers in |chain| to its requests.
   void Spread(const Chain& chain);
   void DropOldest();
+  bool IsPrivate(const ToolsEvent& event) const;
   bool IsPrivate(const Entry& entry) const;
   // As somebody may see it.
   NetworkRequest Show(const Entry& entry, bool has_private) const;
 
-  void Begin(const Json& parameters);
-  void TakeStart(Entry& entry, const Json& parameters) const;
+  void Begin(const ToolsEvent& event);
+  static void TakeStart(Entry& entry, const ToolsEvent& event);
   void HearResponse(Entry& entry, const Json& response);
-  void Complete(Entry& entry, const Json& parameters);
+  static void Complete(Entry& entry, const ToolsEvent& event);
   void PageLoaded(const Json& parameters);
 
   const Surroundings surroundings_;

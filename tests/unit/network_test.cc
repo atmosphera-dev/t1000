@@ -14,6 +14,9 @@ using Strings = std::vector<std::string>;
 
 class NetworkLogTest : public testing::Test {
  protected:
+  void Hear(const std::string& method, const Json& parameters) {
+    log_.Hear({method, parameters, tells_private_, now_ms_});
+  }
   // A request with this ID of the tools, for "http://a/" and the ID.
   void Send(const std::string& id,
             const std::string& type = "Script",
@@ -27,21 +30,20 @@ class NetworkLogTest : public testing::Test {
                          {"method", "GET"},
                          {"headers", {{"X-One", "1"}}}}}};
     parameters.update(more, /*merge_objects=*/true);
-    log_.Hear("Network.requestWillBeSent", parameters);
+    Hear("Network.requestWillBeSent", parameters);
   }
   void Respond(const std::string& id,
                int status = 200,
                const Json& headers = Json::object()) {
-    log_.Hear("Network.responseReceived", {{"requestId", id},
-                                           {"response",
-                                            {{"status", status},
-                                             {"mimeType", "text/plain"},
-                                             {"headers", headers}}}});
+    Hear("Network.responseReceived", {{"requestId", id},
+                                      {"response",
+                                       {{"status", status},
+                                        {"mimeType", "text/plain"},
+                                        {"headers", headers}}}});
   }
   void Finish(const std::string& id) {
-    log_.Hear(
-        "Network.loadingFinished",
-        {{"requestId", id}, {"timestamp", 10.5}, {"encodedDataLength", 7}});
+    Hear("Network.loadingFinished",
+         {{"requestId", id}, {"timestamp", 10.5}, {"encodedDataLength", 7}});
   }
   void Load(const std::string& id) {
     Send(id);
@@ -49,8 +51,8 @@ class NetworkLogTest : public testing::Test {
     Finish(id);
   }
   void Navigate(const std::string& loader) {
-    log_.Hear("Page.frameNavigated",
-              {{"frame", {{"id", "F"}, {"loaderId", loader}}}});
+    Hear("Page.frameNavigated",
+         {{"frame", {{"id", "F"}, {"loaderId", loader}}}});
   }
 
   Strings Handles(const NetworkQuery& query = {}) const {
@@ -70,8 +72,7 @@ class NetworkLogTest : public testing::Test {
   bool tells_private_ = false;
   double blindfold_from_ = 0;  // 0: there was none.
   double blindfold_to_ = 0;
-  NetworkLog log_{{[this] { return tells_private_; },
-                   [this](double from, double to) {
+  NetworkLog log_{{[this](double from, double to) {
                      return blindfold_from_ > 0 &&
                             (from <= 0 ||
                              (to > blindfold_from_ && from < blindfold_to_));
@@ -106,7 +107,7 @@ TEST_F(NetworkLogTest, TellsWhyOneFailed) {
     Send(id);
     Json parameters = {{"requestId", id}, {"timestamp", 11}};
     parameters.update(more);
-    log_.Hear("Network.loadingFailed", parameters);
+    Hear("Network.loadingFailed", parameters);
     return log_.List({}).requests.back().error;
   };
   EXPECT_EQ(fail("a", {{"errorText", "net::ERR_FAILED"}}), "net::ERR_FAILED");
@@ -121,8 +122,7 @@ TEST_F(NetworkLogTest, FindsWhatIsAskedFor) {
   Send("two.png", "Image");
   Respond("two.png", 500);
   Send("three", "Fetch");
-  log_.Hear("Network.loadingFailed",
-            {{"requestId", "three"}, {"errorText", "no"}});
+  Hear("Network.loadingFailed", {{"requestId", "three"}, {"errorText", "no"}});
   Send("data", "Image", {{"request", {{"url", "data:image/png,x"}}}});
   EXPECT_EQ(Handles(), (Strings{"r1", "r2", "r3"}));
   NetworkQuery query;
@@ -178,7 +178,7 @@ TEST_F(NetworkLogTest, GivesEachRedirectItsOwnHeaders) {
     if (way == "responseReceived") {
       parameters["statusCode"] = 200;
     }
-    log_.Hear("Network." + way + "ExtraInfo", parameters);
+    Hear("Network." + way + "ExtraInfo", parameters);
   };
   extra("requestWillBeSent", "sent 1");
   Send("a");
@@ -206,8 +206,8 @@ TEST_F(NetworkLogTest, GivesEachRedirectItsOwnHeaders) {
 
 TEST_F(NetworkLogTest, LateHeadersStillFindTheirRedirect) {
   const auto extra = [this](const std::string& way, const std::string& value) {
-    log_.Hear("Network." + way + "ExtraInfo",
-              {{"requestId", "a"}, {"headers", {{"X", value}}}});
+    Hear("Network." + way + "ExtraInfo",
+         {{"requestId", "a"}, {"headers", {{"X", value}}}});
   };
   Send("a");
   Send("a", "Script",
@@ -235,11 +235,10 @@ TEST_F(NetworkLogTest, LateHeadersStillFindTheirRedirect) {
 // The browser does not give the answer to the page, but there was one.
 TEST_F(NetworkLogTest, KnowsTheStatusOfAnAnswerThatCorsForbids) {
   Send("a", "Fetch");
-  log_.Hear(
-      "Network.responseReceivedExtraInfo",
-      {{"requestId", "a"}, {"statusCode", 403}, {"headers", {{"X", "1"}}}});
-  log_.Hear("Network.loadingFailed",
-            {{"requestId", "a"}, {"errorText", "net::ERR_FAILED"}});
+  Hear("Network.responseReceivedExtraInfo",
+       {{"requestId", "a"}, {"statusCode", 403}, {"headers", {{"X", "1"}}}});
+  Hear("Network.loadingFailed",
+       {{"requestId", "a"}, {"errorText", "net::ERR_FAILED"}});
   const NetworkRequest request = log_.List({}).requests.at(0);
   EXPECT_EQ(request.status, 403);
   EXPECT_EQ(request.error, "net::ERR_FAILED");
@@ -256,8 +255,8 @@ TEST_F(NetworkLogTest, BeginsAnewWithEachPage) {
   EXPECT_TRUE(answer.is_complete);
   EXPECT_EQ(Handles(), (Strings{"r2", "r3", "r4"}));
   EXPECT_EQ(answer.last, 4u);
-  log_.Hear("Page.frameNavigated",
-            {{"frame", {{"id", "G"}, {"parentId", "F"}, {"loaderId", "x"}}}});
+  Hear("Page.frameNavigated",
+       {{"frame", {{"id", "G"}, {"parentId", "F"}, {"loaderId", "x"}}}});
   EXPECT_EQ(Handles().size(), 3u);
   // One whose request nobody has heard.
   Navigate("unknown");
@@ -266,15 +265,14 @@ TEST_F(NetworkLogTest, BeginsAnewWithEachPage) {
 }
 
 TEST_F(NetworkLogTest, TakesTheHeadersThatWereReallySent) {
-  log_.Hear("Network.requestWillBeSentExtraInfo",
-            {{"requestId", "early"}, {"headers", {{"Cookie", "a=1"}}}});
+  Hear("Network.requestWillBeSentExtraInfo",
+       {{"requestId", "early"}, {"headers", {{"Cookie", "a=1"}}}});
   Send("early");
   Send("late");
-  log_.Hear("Network.requestWillBeSentExtraInfo",
-            {{"requestId", "late"}, {"headers", {{"Cookie", "a=2"}}}});
-  log_.Hear(
-      "Network.responseReceivedExtraInfo",
-      {{"requestId", "late"}, {"headers", {{"Set-Cookie", "b=3; Secure"}}}});
+  Hear("Network.requestWillBeSentExtraInfo",
+       {{"requestId", "late"}, {"headers", {{"Cookie", "a=2"}}}});
+  Hear("Network.responseReceivedExtraInfo",
+       {{"requestId", "late"}, {"headers", {{"Set-Cookie", "b=3; Secure"}}}});
   Respond("late", 200, {{"Other", "x"}});
   const auto requests = log_.List({}).requests;
   EXPECT_EQ(requests[0].sent, (Headers{{"cookie", "a=1"}}));
@@ -358,22 +356,22 @@ TEST_F(NetworkLogTest, KeepsTheNewest) {
 }
 
 TEST_F(NetworkLogTest, KnowsWebSockets) {
-  log_.Hear("Network.webSocketCreated",
-            {{"requestId", "w"}, {"url", "ws://a/live"}});
-  log_.Hear("Network.webSocketWillSendHandshakeRequest",
-            {{"requestId", "w"},
-             {"timestamp", 10},
-             {"wallTime", 1},
-             {"request", {{"headers", {{"Origin", "http://a"}}}}}});
-  log_.Hear("Network.webSocketHandshakeResponseReceived",
-            {{"requestId", "w"}, {"response", {{"status", 101}}}});
+  Hear("Network.webSocketCreated",
+       {{"requestId", "w"}, {"url", "ws://a/live"}});
+  Hear("Network.webSocketWillSendHandshakeRequest",
+       {{"requestId", "w"},
+        {"timestamp", 10},
+        {"wallTime", 1},
+        {"request", {{"headers", {{"Origin", "http://a"}}}}}});
+  Hear("Network.webSocketHandshakeResponseReceived",
+       {{"requestId", "w"}, {"response", {{"status", 101}}}});
   const NetworkRequest request = log_.List({}).requests.at(0);
   EXPECT_EQ(request.kind, "websocket");
   EXPECT_EQ(request.url, "ws://a/live");
   EXPECT_EQ(request.status, 101);
   EXPECT_TRUE(request.is_pending);
   EXPECT_EQ(request.sent, (Headers{{"origin", "http://a"}}));
-  log_.Hear("Network.webSocketClosed", {{"requestId", "w"}, {"timestamp", 12}});
+  Hear("Network.webSocketClosed", {{"requestId", "w"}, {"timestamp", 12}});
   const auto requests = log_.List({}).requests;
   ASSERT_EQ(requests.size(), 1u);
   EXPECT_DOUBLE_EQ(requests[0].milliseconds.value_or(0), 2000);
@@ -385,8 +383,8 @@ TEST_F(NetworkLogTest, StandsStrangeEvents) {
         "Network.loadingFinished", "Network.loadingFailed",
         "Network.requestWillBeSentExtraInfo", "Page.frameNavigated",
         "Other.thing"}) {
-    log_.Hear(method, Json::object());
-    log_.Hear(method, {{"requestId", 5}, {"request", 5}, {"response", 5}});
+    Hear(method, Json::object());
+    Hear(method, {{"requestId", 5}, {"request", 5}, {"response", 5}});
   }
   EXPECT_LE(Handles().size(), 2u);
 }

@@ -239,7 +239,7 @@ TEST(NastyMessagesTest, TheConsoleStandsThem) {
     auto console = std::make_shared<PageConsole>([](double) { return false; });
     console->SetMainFrame("F");
     return [console](const std::string& method, const Json& parameters) {
-      console->Hear(method, parameters);
+      console->Hear({method, parameters, false, 1000});
       for (const ConsoleMessage& message : console->Read({}).messages) {
         EXPECT_GE(message.line, 0);
         EXPECT_GE(message.column, 0);
@@ -251,10 +251,9 @@ TEST(NastyMessagesTest, TheConsoleStandsThem) {
 TEST(NastyMessagesTest, TheNetworkStandsThem) {
   TellNastyPages<HearEvent>([] {
     auto log = std::make_shared<NetworkLog>(NetworkLog::Surroundings{
-        [] { return false; }, [](double from, double) { return from <= 0; },
-        [] { return 1e6; }});
+        [](double from, double) { return from <= 0; }, [] { return 1e6; }});
     return [log](const std::string& method, const Json& parameters) {
-      log->Hear(method, parameters);
+      log->Hear({method, parameters, false, 1000});
       log->List({});
     };
   });
@@ -273,13 +272,14 @@ TEST(NastyMessagesTest, DialogsAndLoadsStandThem) {
 TEST(NastyMessagesTest, WhatListensStandsThem) {
   TellNastyPages<HearEvent>([] {
     auto tools = std::make_shared<FakeTools>();
-    auto listening = std::make_shared<PageListening>(
-        [](const std::string&) {}, [](const PageListening::Event&) {},
-        [](uint64_t) {});
+    auto listening =
+        std::make_shared<PageListening>(PageListening::Surroundings{
+            [](const std::string&) {}, [](const ToolsEvent&) {},
+            [](uint64_t) {}, [](double time) { return time > 1e200; }});
     listening->Start(tools->channel, [] {});
     return
         [tools, listening](const std::string& method, const Json& parameters) {
-          listening->OnEvent(method, parameters);
+          listening->OnEvent({method, parameters, false, 1000});
           if (method == "Network.webSocketHandshakeResponseReceived") {
             for (int i = 0; i < 20 && !tools->IsIdle(); ++i) {
               tools->Answer(Json::object());

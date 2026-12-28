@@ -13,9 +13,9 @@ namespace {
 
 constexpr const char* kOldObjects = "t1000-old";  // Their group.
 
-bool IsMainFrameNavigated(const std::string& method, const Json& parameters) {
-  return method == "Page.frameNavigated" &&
-         !ObjectOf(parameters, "frame").contains("parentId");
+bool IsMainFrameNavigated(const ToolsEvent& event) {
+  return event.method == "Page.frameNavigated" &&
+         !ObjectOf(event.parameters, "frame").contains("parentId");
 }
 
 // Whether |value| is an object of which only the name is known.
@@ -27,14 +27,8 @@ bool LacksContent(const Json& value) {
 
 }  // namespace
 
-PageListening::PageListening(std::function<void(const std::string&)> start,
-                             std::function<void(const Event&)> hear,
-                             std::function<void(uint64_t)> lose,
-                             size_t most_bytes)
-    : start_(std::move(start)),
-      hear_(std::move(hear)),
-      lose_(std::move(lose)),
-      most_bytes_(most_bytes) {}
+PageListening::PageListening(Surroundings surroundings, size_t most_bytes)
+    : surroundings_(std::move(surroundings)), most_bytes_(most_bytes) {}
 
 void PageListening::Start(const std::shared_ptr<ToolsChannel>& channel,
                           std::function<void()> done) {
@@ -53,7 +47,7 @@ void PageListening::Start(const std::shared_ptr<ToolsChannel>& channel,
         if (const auto alive = weak.lock()) {
           alive->main_frame_ =
               AsText(Inside(answer.result, {"frameTree", "frame", "id"}));
-          alive->start_(alive->main_frame_);
+          alive->surroundings_.start(alive->main_frame_);
         }
       });
   channel_->Call("Runtime.enable", Json::object(), nullptr);
@@ -81,16 +75,16 @@ void PageListening::Start(const std::shared_ptr<ToolsChannel>& channel,
                  });
 }
 
-void PageListening::OnEvent(const std::string& method, const Json& parameters) {
+void PageListening::OnEvent(ToolsEvent event) {
   if (state_ == State::kStarting) {
-    return Hold({method, parameters});
+    return Hold(std::move(event));
   }
-  const bool is_new_page = IsMainFrameNavigated(method, parameters);
+  const bool is_new_page = IsMainFrameNavigated(event);
   if (state_ == State::kBroken && is_new_page) {
     state_ = State::kOff;
   }
   if (state_ == State::kOn || is_new_page) {
-    hear_({method, parameters});
+    surroundings_.hear(event);
   }
 }
 
@@ -101,8 +95,8 @@ void PageListening::OnToolsEnded() {
   }
 }
 
-void PageListening::Hold(Event event) {
-  const size_t bytes = event.first.size() + ToText(event.second).size();
+void PageListening::Hold(ToolsEvent event) {
+  const size_t bytes = event.method.size() + ToText(event.parameters).size();
   held_[++last_held_] = {std::move(event), bytes, 0};
   held_bytes_ += bytes;
   auto oldest = held_.begin();
@@ -112,32 +106,53 @@ void PageListening::Hold(Event event) {
       continue;
     }
     held_bytes_ -= oldest->second.bytes;
-    const uint64_t lost = oldest->second.lost + 1;
+    const uint64_t lost =
+        oldest->second.lost + (oldest->second.event.is_private ? 0 : 1);
     oldest = held_.erase(oldest);
     oldest->second.lost += lost;
   }
 }
 
 // Without these, what comes after them would count for the page before.
-bool PageListening::TellsOfNewPage(const Event& event) const {
-  const auto& [method, parameters] = event;
-  const Json& data = Inside(parameters, {"context", "auxData"});
-  return IsMainFrameNavigated(method, parameters) ||
-         (method == "Runtime.executionContextCreated" &&
+bool PageListening::TellsOfNewPage(const ToolsEvent& event) const {
+  const Json& data = Inside(event.parameters, {"context", "auxData"});
+  return IsMainFrameNavigated(event) ||
+         (event.method == "Runtime.executionContextCreated" &&
           FlagOf(data, "isDefault") &&
           (main_frame_.empty() || TextOf(data, "frameId") == main_frame_));
 }
 
+void PageListening::TakePreview(ToolsEvent& event,
+                                size_t place,
+                                const Json& preview) const {
+  Json& argument = event.parameters["args"][place];
+  if (surroundings_.had_blindfold_since(
+          NumberOf(event.parameters, "timestamp"))) {
+    argument = {{"type", "object"}};
+  } else if (!preview.is_null()) {
+    argument["preview"] = preview;
+  }
+}
+
 void PageListening::AskForObjects() {
   size_t left = kMostObjects;
-  for (const auto& [number, held] : held_) {
-    if (held.event.first != "Runtime.consoleAPICalled") {
+  for (auto& [number, held] : held_) {
+    if (held.event.method != "Runtime.consoleAPICalled") {
       continue;
     }
-    const Json& arguments = ListOf(held.event.second, "args");
-    for (size_t j = 0; j < arguments.size() && left > 0; ++j) {
+    const bool is_too_old = surroundings_.had_blindfold_since(
+        NumberOf(held.event.parameters, "timestamp"));
+    const Json& arguments = ListOf(held.event.parameters, "args");
+    for (size_t j = 0; j < arguments.size(); ++j) {
       if (!LacksContent(arguments[j])) {
         continue;
+      }
+      if (is_too_old) {
+        TakePreview(held.event, j, Json());
+        continue;
+      }
+      if (left == 0) {
+        break;
       }
       --left;
       ++asked_;
@@ -155,8 +170,8 @@ void PageListening::AskForObjects() {
             }
             const Json& preview = Inside(answer.result, {"result", "preview"});
             const auto found = alive->held_.find(number);
-            if (found != alive->held_.end() && !preview.is_null()) {
-              found->second.event.second["args"][j]["preview"] = preview;
+            if (found != alive->held_.end()) {
+              alive->TakePreview(found->second.event, j, preview);
             }
             if (--alive->asked_ == 0) {
               alive->PassOn();
@@ -178,9 +193,9 @@ void PageListening::PassOn() {
   held_bytes_ = 0;
   for (const auto& [number, held] : std::exchange(held_, {})) {
     if (held.lost > 0) {
-      lose_(held.lost);
+      surroundings_.lose(held.lost);
     }
-    hear_(held.event);
+    surroundings_.hear(held.event);
   }
 }
 

@@ -2096,6 +2096,19 @@ TEST_F(SessionManagerTest, DestroyingItLetsGoOfItsSessions) {
   Pass(hours(9));  // Its timers do nothing.
 }
 
+// The answer to a load waits for the developer tools, but not longer than that.
+TEST_F(SessionManagerTest, NothingWaitsForToolsAfterItsEnd) {
+  const std::string tab = OpenTab(OpenSession());
+  fake(0).history.answers = false;
+  const auto loaded = GoTo(tab);
+  Complete(0, 1, 1, 1, 200);
+  Pass(milliseconds(300));
+  EXPECT_FALSE(loaded);
+  engine_->sessions.clear();
+  manager_.reset();
+  Pass(seconds(5));
+}
+
 // Pictures.
 
 TEST_F(SessionManagerTest, GivesTheLatestPicture) {

@@ -148,6 +148,13 @@ target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
 
+# With the address sanitizer, GCC takes the empty value of a std::optional for
+# one that is used: a false alarm that its manual warns of.
+if(T1000_SANITIZE MATCHES "address" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(unit/tab_feed_test.cc PROPERTIES
+    COMPILE_OPTIONS -Wno-error=maybe-uninitialized)
+endif()
+
 if(T1000_RECORDER)
   add_subdirectory(recorder)
 endif()
