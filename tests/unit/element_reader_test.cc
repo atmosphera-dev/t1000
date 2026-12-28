@@ -94,6 +94,8 @@ TEST_F(ElementReaderTest, ReadsOneAfterTheOther) {
   ReadAll("<b>");
   ASSERT_EQ(done_.size(), 2u);
   EXPECT_EQ(done_[1].html, "<b>");
+  tools_.channel->End();
+  tools_.queue->RunDue();
 }
 
 TEST_F(ElementReaderTest, WhoeverHearsOfOneMayOrderTheNext) {

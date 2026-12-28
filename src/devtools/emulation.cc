@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "devtools/emulation.h"
 
-#include <regex>
+#include <algorithm>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -68,8 +69,27 @@ std::vector<Command> CommandsFor(const Emulation& wanted) {
 }  // namespace
 
 bool IsLanguage(const std::string& text) {
-  static const std::regex kLanguage("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}");
-  return std::regex_match(text, kLanguage);
+  constexpr int kMostParts = 4;
+  const auto is_letter = [](char one) {
+    return (one >= 'a' && one <= 'z') || (one >= 'A' && one <= 'Z');
+  };
+  int parts = 0;
+  size_t start = 0;
+  while (start <= text.size()) {
+    const size_t end = std::min(text.find('-', start), text.size());
+    const std::string_view part =
+        std::string_view(text).substr(start, end - start);
+    const bool is_first = parts == 0;
+    const bool is_well = std::all_of(part.begin(), part.end(), [&](char one) {
+      return is_letter(one) || (!is_first && one >= '0' && one <= '9');
+    });
+    if (!is_well || part.size() < 2 || part.size() > (is_first ? 3 : 8) ||
+        ++parts > kMostParts) {
+      return false;
+    }
+    start = end + 1;
+  }
+  return true;
 }
 
 void Emulate(const std::shared_ptr<ToolsChannel>& channel,

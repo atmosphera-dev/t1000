@@ -308,6 +308,8 @@ void AnswerNastily(
       // A script that takes too long has another moment to say so.
       tools.Pass(std::chrono::minutes(1));
       tools.Pass(std::chrono::minutes(1));
+      tools.channel->End();  // Whoever still waits hears so.
+      tools.queue->RunDue();
     });
   }
 }

@@ -93,7 +93,8 @@ TEST(IsLanguageTest, KnowsTheForm) {
     EXPECT_TRUE(IsLanguage(language)) << language;
   }
   for (const char* other :
-       {"", "d", "german", "de_DE", "de-", "de, en", "de\r\nX: 1"}) {
+       {"", "d", "german", "de_DE", "de-", "-de", "d1", "de--DE", "de, en",
+        "de-D", "de-123456789", "de-aa-bb-cc-dd", "de\r\nX: 1"}) {
     EXPECT_FALSE(IsLanguage(other)) << other;
   }
 }
