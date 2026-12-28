@@ -302,7 +302,7 @@ TEST_F(InputArrivalsTest, ThePageHasDealtWithItAfterItHasArrived) {
 
 TEST_F(InputArrivalsTest, TellsWhatAClickHasHit) {
   const auto aim = [this] {
-    return arrivals_->Aim(7, {{{1, 20}}}, [this](bool aims) {
+    return arrivals_->Aim(7, {{{1, 20}}}, 2, [this](bool aims) {
       log_.push_back(aims ? "aims" : "does not aim");
     });
   };
@@ -318,6 +318,7 @@ TEST_F(InputArrivalsTest, TellsWhatAClickHasHit) {
   Answer({{"object", {{"objectId", "button"}}}});
   EXPECT_EQ(Asked()["params"]["objectId"], "button");
   EXPECT_EQ(Asked()["params"]["arguments"][0]["value"], 7);
+  EXPECT_EQ(Asked()["params"]["arguments"][1]["value"], 2);
   Answer({{"result", {{"value", true}}}});
   EXPECT_EQ(Method(), "Runtime.releaseObjectGroup");
   Answer(Json::object());
@@ -363,7 +364,7 @@ TEST_F(InputArrivalsTest, TellsWhatAClickHasHit) {
 
 TEST_F(InputArrivalsTest, DoesNotAimAtWhatIsGone) {
   Start();
-  ASSERT_TRUE(arrivals_->Aim(7, {{{1, 20}}}, [this](bool aims) {
+  ASSERT_TRUE(arrivals_->Aim(7, {{{1, 20}}}, 2, [this](bool aims) {
     log_.push_back(aims ? "aims" : "does not aim");
   }));
   Refuse();

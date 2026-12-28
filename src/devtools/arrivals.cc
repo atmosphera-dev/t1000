@@ -33,8 +33,8 @@ constexpr const char* kInstall = R"js((() => {
   // What the mouse hits when somebody has aimed at an element.
   const noted = new Map();
   let aimed = null;
-  const aim = (element, number) => {
-    aimed = {element, hits: {clicks: []}};
+  const aim = (element, number, presses) => {
+    aimed = {element, presses, hits: {clicks: []}};
     noted.set(number, aimed);
   };
   const hits = number => {
@@ -62,10 +62,16 @@ constexpr const char* kInstall = R"js((() => {
         (text && ` "${text}"`);
   };
   const noteHit = event => {
+    // Whatever presses the button after that is not about this any more.
+    if (event.type === 'pointerdown' && --aimed.presses < 0) {
+      aimed = null;
+      return;
+    }
     const target = event.composedPath()[0];
     const hit = {meant: isIn(target, aimed.element), name: nameOf(target)};
     if (event.type === 'pointerdown') {
-      aimed.hits = {down: hit, clicks: []};
+      aimed.hits.down = hit;
+      delete aimed.hits.up;
     } else if (event.type === 'pointerup') {
       aimed.hits.up = hit;
     } else {
@@ -423,6 +429,7 @@ bool InputArrivals::WhenThere(std::function<void()> done) {
 
 bool InputArrivals::Aim(uint64_t number,
                         ElementPath path,
+                        int presses,
                         std::function<void(bool)> done) {
   if (state_ != State::kWatching) {
     return false;
@@ -436,17 +443,18 @@ bool InputArrivals::Aim(uint64_t number,
   };
   FindElement(
       channel_, std::move(path), group,
-      [channel = channel_, number, finish](const ElementInTools& found) {
+      [channel = channel_, number, presses,
+       finish](const ElementInTools& found) {
         if (found.state != ElementInTools::State::kFound) {
           return finish(false);
         }
         channel->Call(
             "Runtime.callFunctionOn",
             {{"functionDeclaration",
-              "function(number) { t1000Input.aim(this, number); return true; "
-              "}"},
+              "function(number, presses) { t1000Input.aim(this, number, "
+              "presses); return true; }"},
              {"objectId", found.object},
-             {"arguments", Json::array({{{"value", number}}})},
+             {"arguments", {{{"value", number}}, {{"value", presses}}}},
              {"returnByValue", true}},
             [finish](const ToolsAnswer& answer) {
               finish(ValueOf(answer) == true);

@@ -1898,8 +1898,10 @@ class SessionManager::State final : public SessionActions,
         Report(done, *answer);  // Behind the news, which are posted, too.
       });
       tab->arrivals->WhenDealtWith(
-          [arrivals = tab->arrivals, aimed, answer, report] {
-            if (!aimed || *aimed == 0) {
+          // It waits in there, so it must not keep that alive.
+          [where = std::weak_ptr(tab->arrivals), aimed, answer, report] {
+            const auto arrivals = where.lock();
+            if (!arrivals || !aimed || *aimed == 0) {
               return report();
             }
             arrivals->AskForHits(
@@ -1984,20 +1986,21 @@ class SessionManager::State final : public SessionActions,
   InputStep UntilAimed(const std::string& session,
                        EngineViewId view,
                        const std::string& ref,
+                       int presses,
                        const std::shared_ptr<uint64_t>& aimed) {
     return UntilTold(session, view,
-                     [this, session, view, ref, aimed](
+                     [this, session, view, ref, presses, aimed](
                          InputArrivals& arrivals, std::function<void()> done) {
                        const Tab& tab = sessions_.at(session).tabs.at(view);
                        const RefResult found = Resolve(tab, ref);
                        const uint64_t number = NewId();
                        return found.state == RefState::kFound &&
-                              arrivals.Aim(number,
-                                           PathTo(tab.page, found.place),
-                                           [aimed, number, done](bool aims) {
-                                             *aimed = aims ? number : 0;
-                                             done();
-                                           });
+                              arrivals.Aim(
+                                  number, PathTo(tab.page, found.place),
+                                  presses, [aimed, number, done](bool aims) {
+                                    *aimed = aims ? number : 0;
+                                    done();
+                                  });
                      });
   }
 
@@ -2117,7 +2120,7 @@ class SessionManager::State final : public SessionActions,
                        : operation.action == ElementAction::kClick ? 1
                                                                    : 2;
     if (aimed && clicks > 0) {
-      steps.push_back(UntilAimed(session, view, operation.ref, aimed));
+      steps.push_back(UntilAimed(session, view, operation.ref, clicks, aimed));
     }
     Motions motions = MakeClick(MouseButton::kLeft, clicks);
     motions.insert(motions.begin(), GoTo{{}, 1, target});

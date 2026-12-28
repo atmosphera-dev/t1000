@@ -70,9 +70,13 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   void WhenDealtWith(std::function<void()> done);
 
   // From now on the page notes what the mouse hits, compared with the element
-  // at |path|, under this |number|. Calls |done| when it does so, or cannot.
-  // False if nobody is listening there.
-  bool Aim(uint64_t number, ElementPath path, std::function<void(bool)> done);
+  // at |path|, under this |number|, but not more than so many |presses| of a
+  // button. Calls |done| when it does so, or cannot. False if nobody is
+  // listening there.
+  bool Aim(uint64_t number,
+           ElementPath path,
+           int presses,
+           std::function<void(bool)> done);
   // Calls |done| with what the page has noted, or nothing if it does not
   // answer or is no longer there.
   void AskForHits(uint64_t number,
