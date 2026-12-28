@@ -17,6 +17,9 @@ function newTab(tab) {
     cursor: "default", // A CSS name for the mouse pointer.
     crashed: false,
     loadError: null, // Chromium's number.
+    // Why the certificate of the page at |url| counts although it is not trusted, as
+    // {rule} or {by, by_kind}, or null.
+    acceptedBy: null,
   };
 }
 
@@ -67,6 +70,7 @@ export function readSessions({ sessions }, caller) {
       cursor: readCursor(tab.cursor ?? "default"),
       crashed: tab.crashed ?? false,
       loadError: tab.load_error ?? null,
+      acceptedBy: tab.certificate_by ?? null,
     })),
   }));
 }
@@ -88,6 +92,7 @@ const TAB_CHANGES = {
     url: data.url,
     asked: data.asked,
     document: data.document ?? null,
+    acceptedBy: data.certificate_by ?? null,
     ...(hasJustAsked(data) && { crashed: false, loadError: null }),
   }),
   "tab.title": ({ title }) => ({ title }),

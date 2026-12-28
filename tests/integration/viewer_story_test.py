@@ -9,9 +9,11 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import threading
 import unittest
 
 from api_test import T1000Error
+from certificates_test import SecureServer, make_certificate
 from check_test import HANG_SECONDS
 from chromium import Chromium
 from viewer_page_test import free_port
@@ -705,6 +707,31 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertEqual(self.text("#elsewhere"), "")
         self.assert_no_errors()
         self.assert_stops(service)
+
+
+class CertificateStoryTest(ViewerStoryTestCase):
+    def test_a_person_sees_that_a_certificate_is_not_trusted(self):
+        file, _ = make_certificate(self.home / "certificate", "localhost")
+        secure = SecureServer(file)
+        threading.Thread(target=secure.serve_forever, daemon=True).start()
+        self.addCleanup(secure.server_close)
+        self.addCleanup(secure.shutdown)
+        note = "Certificate not trusted, accepted by the rule localhost"
+        self.serve_viewer()
+        agent, _, tab = self.visit("/review", "shop")
+        self.open_viewer()
+        self.until("isSeen('#address')")
+        self.assertFalse(self.seen("#address .certificate"))
+        agent.call("tab.goto", tab=tab, url=secure.url("localhost"))
+        self.until("isSeen('#address .certificate')")
+        self.assertEqual(self.text("#address .certificate"), note)
+        self.assert_no_errors()
+        self.open_viewer()  # Another one, which has missed that.
+        self.until("isSeen('#address .certificate')")
+        self.assertEqual(self.text("#address .certificate"), note)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
+        self.until("!isSeen('#address .certificate')")
+        self.assert_no_errors()
 
 
 class LayoutTest(ViewerStoryTestCase):

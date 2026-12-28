@@ -9,6 +9,7 @@ import {
   AddressView,
   addressLines,
   addressTitle,
+  certificateNote,
   wholeAddress,
 } from "./address_view.js";
 import {
@@ -160,6 +161,7 @@ function showAddress(state) {
   addressView.render(
     addressTitle(tab, isChanging),
     tab?.url ? linesOf(tab.url) : [],
+    certificateNote(tab, isChanging),
     isChanging,
   );
 }
