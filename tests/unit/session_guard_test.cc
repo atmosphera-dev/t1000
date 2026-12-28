@@ -90,6 +90,7 @@ const std::vector<CommandCase> kCommands = {
     {"page.drag",
      PageUse::kAct,
      {{"tab", "TAB"}, {"x", 1}, {"y", 1}, {"to_x", 2}, {"to_y", 2}}},
+    {"page.move", PageUse::kAct, {{"tab", "TAB"}, {"x", 1}, {"y", 1}}},
     {"page.press", PageUse::kAct, {{"tab", "TAB"}, {"keys", "Enter"}}},
     {"page.read", PageUse::kSee, {{"tab", "TAB"}}},
     // The page of these tests has no developer tools.

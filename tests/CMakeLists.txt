@@ -56,10 +56,12 @@ add_executable(t1000_core_tests
   unit/byte_store_test.cc
   unit/certificate_commands_test.cc
   unit/certificate_rules_test.cc
+  unit/click_note_test.cc
   unit/compose_test.cc
   unit/config_test.cc
   unit/console_test.cc
   unit/crash_reports_test.cc
+  unit/pointer_test.cc
   unit/private_history_test.cc
   unit/crop_test.cc
   unit/delivery_queue_test.cc
@@ -322,17 +324,19 @@ T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
-add_test(NAME integration.viewer
-  COMMAND "${Python3_EXECUTABLE}" -B
-    "${CMAKE_CURRENT_SOURCE_DIR}/integration/viewer_test.py" -v)
-set_tests_properties(integration.viewer PROPERTIES
-  LABELS integration
-  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+foreach(name viewer pointer)
+  add_test(NAME integration.${name}
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/integration/${name}_test.py" -v)
+  set_tests_properties(integration.${name} PROPERTIES
+    LABELS integration
+    ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
 T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
 T1000_RUST=$<BOOL:${T1000_RUST}>;\
 T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
-  RUN_SERIAL ON
-  TIMEOUT 900)
+    RUN_SERIAL ON
+    TIMEOUT 900)
+endforeach()
 
 if(T1000_CHROMIUM)
   # The modules in a page of the test's own, and the viewer itself.

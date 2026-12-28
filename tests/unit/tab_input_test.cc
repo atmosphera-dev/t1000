@@ -15,22 +15,22 @@ namespace {
 using Texts = std::vector<std::string>;
 
 Texts Made(const TabInput& input) {
-  const auto made = MakeInputs(input);
+  const auto made = MakeMotions(input);
   if (const auto* const failed = std::get_if<InputResult>(&made)) {
     EXPECT_EQ(failed->error, InputError::kBadInput);
     EXPECT_NE(failed->detail, "");
     return {"bad"};
   }
-  return Describe(std::get<std::vector<Input>>(made));
+  return Describe(std::get<Motions>(made));
 }
 
 TEST(TabInputTest, HoldsKeysAroundAClick) {
   ClickAt click;
   click.point = {1, 2};
   click.held = "Control+Shift";
-  EXPECT_EQ(Made(click),
-            (Texts{"key down 17", "key down 16", "move 1,2", "down 1,2 left x1",
-                   "up 1,2 left x1", "key up 16", "key up 17"}));
+  EXPECT_EQ(Made(click), (Texts{"key down 17", "key down 16", "go to 1,2",
+                                "rest", "down left x1", "rest", "up left x1",
+                                "key up 16", "key up 17"}));
 }
 
 TEST(TabInputTest, RefusesAClickThatIsNone) {
@@ -48,10 +48,14 @@ TEST(TabInputTest, RefusesAClickThatIsNone) {
 
 TEST(TabInputTest, MakesTheOtherGestures) {
   EXPECT_EQ(Made(PointAt{{1, 2}}), Texts{"move 1,2"});
-  EXPECT_EQ(Made(DragFromTo{{0, 0}, {10, 0}}).size(), 13u);
+  EXPECT_EQ(Made(DragFromTo{{0, 0}, {10, 0}}).size(), 6u);
   EXPECT_EQ(
       Made(TurnWheel{{1, 2}, 0, 100, "Shift"}),
-      (Texts{"key down 16", "move 1,2", "wheel 1,2 by 0,100", "key up 16"}));
+      (Texts{"key down 16", "go to 1,2", "wheel 1,2 by 0,100", "key up 16"}));
+  EXPECT_EQ(Made(MoveAlong{{{1, 2}, {3, 4}}, "Shift"}),
+            (Texts{"key down 16", "go to 1,2", "go to 3,4", "key up 16"}));
+  EXPECT_EQ(Made(TurnWheel{{1, 2}, 0, 100, "", true}),
+            (Texts{"move 1,2", "wheel 1,2 by 0,100"}));
   EXPECT_EQ(Made(HoldButton{{1, 2}, MouseButton::kMiddle, true}),
             (Texts{"move 1,2", "down 1,2 middle x1"}));
   EXPECT_EQ(Made(HoldButton{{1, 2}, MouseButton::kMiddle, false}),

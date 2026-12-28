@@ -83,6 +83,21 @@ bool ReadSwitch(const Json& json, const std::string& key) {
   return json;
 }
 
+void ReadInput(const Json& json, Config& config) {
+  RequireObject(json, "input");
+  RequireKnownKeys(json, "input.", {"pointer"});
+  if (json.contains("pointer")) {
+    const auto style =
+        json["pointer"].is_string()
+            ? FindPointerStyle(json["pointer"].get<std::string>())
+            : std::nullopt;
+    if (!style) {
+      throw ConfigError("input.pointer must be \"direct\" or \"natural\"");
+    }
+    config.pointer = *style;
+  }
+}
+
 // What the MCP server and the WebSocket both have. |prefix| is where |json| is,
 // like "mcp.".
 void RequireNetworkSettings(const Json& json, const std::string& prefix) {
@@ -254,12 +269,15 @@ PluginFile ReadPlugin(const Json& json,
 
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
-  RequireKnownKeys(
-      json, "",
-      {"sessions", "mcp", "api", "recorder", "certificates", "plugins"});
+  RequireKnownKeys(json, "",
+                   {"sessions", "input", "mcp", "api", "recorder",
+                    "certificates", "plugins"});
   Config config;
   if (json.contains("sessions")) {
     ReadSessions(json["sessions"], config);
+  }
+  if (json.contains("input")) {
+    ReadInput(json["input"], config);
   }
   if (json.contains("mcp")) {
     config.mcp = ReadMcp(json["mcp"], directory);

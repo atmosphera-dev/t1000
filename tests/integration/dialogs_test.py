@@ -20,6 +20,26 @@ PAGE = """<!doctype html><title>Dialogs</title>
 </script>"""
 
 
+# "Down" asks when the button goes down, and "Over" when the mouse comes in. "log" has what
+# happened. "Cover" lies over "Under".
+MOUSE = """<!doctype html><title>Mouse</title><style>
+* { margin: 0 } body { height: 700px }
+button { position: absolute; left: 100px; width: 200px; height: 30px }
+</style>
+<button style="top: 100px" id=down>Down</button><button style="top: 200px" id=over>Over</button>
+<button style="top: 300px" id=far>Far</button><button style="top: 400px" id=under>Under</button>
+<div style="position: absolute; top: 390px; left: 90px; width: 220px; height: 50px"
+ id=cover>Cover</div><script>
+const log = [];
+for (const kind of ["mousedown", "mouseup", "click", "dblclick"])
+  down.addEventListener(kind, () => log.push(kind));
+down.addEventListener("mousedown", () => alert("Down"));
+over.addEventListener("mouseenter", () => { log.push("over"); alert("Over") }, {once: true});
+far.onmouseenter = () => log.push("far");
+cover.onclick = () => alert("Cover");
+</script>"""
+
+
 class DialogsTest(ApiTestCase):
     def setUp(self):
         super().setUp()
@@ -35,10 +55,10 @@ class DialogsTest(ApiTestCase):
     def on_tab(self, command, **parameters):
         return self.client.call(command, tab=self.tab, **parameters)
 
-    def press(self, button):
+    def press(self, button, action="press"):
         text = self.on_tab("page.read")["text"]
         ref = re.search(rf'button "{button}" \[ref=(e\d+)\]', text)[1]
-        return self.on_tab("page.act", ref=ref, action="press")
+        return self.on_tab("page.act", ref=ref, action=action)
 
     def assert_said(self, answer):
         self.on_tab("wait", until="element", text=f"Said: {answer}")
@@ -65,6 +85,38 @@ class DialogsTest(ApiTestCase):
             self.assert_said(said)
         self.assert_fails("no-dialog", self.on_tab, "dialog.answer", accept=True)
         self.assert_stops(self.service)
+
+    def test_the_mouse_stops_at_a_dialog(self):
+        self.server.pages["/mouse"] = MOUSE
+        self.show("/mouse")
+
+        def answer_and_log():
+            self.assert_fails("dialog-open", self.on_tab, "page.move", x=5, y=5)
+            self.on_tab("dialog.answer", accept=True)
+            self.on_tab("page.move", x=500, y=5)  # Behind what still went up.
+            return self.on_tab("page.run", script="log.splice(0)")["value"]
+
+        for use in (lambda: self.on_tab("page.click", x=200, y=115),
+                    lambda: self.on_tab("page.click", x=200, y=115, count=2),
+                    lambda: self.press("Down", "click"),
+                    lambda: self.press("Down", "double-click")):
+            self.assert_dialog(use(), "alert", "Down")
+            log = answer_and_log()
+            self.assertEqual(log[:2], ["mousedown", "mouseup"], log)
+            self.assertEqual((log.count("mousedown"), log.count("dblclick")), (1, 0), log)
+
+        way = [{"x": x, "y": 215} for x in (1200, 5, 1200)] + [{"x": 200, "y": 315}]
+        self.assert_dialog(self.on_tab("page.move", path=way), "alert", "Over")
+        self.assertEqual(answer_and_log(), ["over"])
+
+        # The next clicks say again what they have hit.
+        note = self.press("Far", "click")["note"]
+        self.assertIn("The browser has done this", note)
+        self.assert_dialog(self.press("Under", "click"), "alert", "Cover")
+        self.on_tab("dialog.answer", accept=True)
+        self.on_tab("page.run", script="cover.onclick = null")
+        note = self.press("Under", "click")["note"]
+        self.assertTrue(note.startswith('<div id="cover"> "Cover" got the click'), note)
 
     def test_one_dialog_after_the_other(self):
         self.show()

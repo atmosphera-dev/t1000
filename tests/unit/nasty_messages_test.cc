@@ -359,8 +359,8 @@ TEST(NastyMessagesTest, ScriptsStandThem) {
 TEST(NastyMessagesTest, WaitingForInputStandsThem) {
   AnswerNastily({{{"frameTree", {{"frame", {{"id", "F"}}}}}},
                  {{"executionContextId", 5}},
-                 {{"result", {{"value", {0, 0, 0, 0, 0}}}}},
-                 {{"result", {{"value", {1, 0, 0, 0, 0}}}}}},
+                 {{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}},
+                 {{"result", {{"value", {1, 0, 0, 0, 0, 0}}}}}},
                 [](FakeTools& tools) {
                   auto arrivals =
                       std::make_shared<InputArrivals>(tools.channel);
@@ -375,6 +375,17 @@ TEST(NastyMessagesTest, WaitingForInputStandsThem) {
                   });
                   return arrivals;
                 });
+}
+
+TEST(NastyMessagesTest, WhatAClickHasHitStandsThem) {
+  const Json hit = {{"meant", true}, {"name", "<button>"}};
+  const Json hits = {
+      {"down", hit}, {"up", hit}, {"clicks", Json::array({hit, hit})}};
+  AnswerNastily({{{"result", {{"value", hits}}}}}, [](FakeTools& tools) {
+    auto arrivals = std::make_shared<InputArrivals>(tools.channel);
+    arrivals->AskForHits(7, [](const std::optional<ClickHits>&) {});
+    return arrivals;
+  });
 }
 
 // The page has thrown these itself, as something with a "stack".

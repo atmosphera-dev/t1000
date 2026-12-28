@@ -12,7 +12,7 @@ use support::{
     wait_for_video,
 };
 
-const TOOLS: [&str; 41] = [
+const TOOLS: [&str; 42] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
@@ -34,6 +34,7 @@ const TOOLS: [&str; 41] = [
     "page_act",
     "page_click",
     "page_drag",
+    "page_move",
     "page_press",
     "page_read",
     "page_run",
@@ -97,9 +98,10 @@ async fn an_agent_opens_a_page() {
     assert_eq!(list["sessions"][0]["protected"], true);
     let opened = agent.result("session_open", json!({})).await;
     let other = json!({"session": opened["session"]});
+    assert!(opened["seed"].as_u64() > Some(0));
     assert_eq!(
         opened,
-        json!({"session": opened["session"], "protected": true})
+        json!({"session": opened["session"], "seed": opened["seed"], "protected": true})
     );
     agent.result("session_close", other).await;
 

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,32 @@ TEST_F(DialogCommandsTest, TheCallThatLedToItAnswersAtOnce) {
   Finish();
   EXPECT_EQ(answer.value(), Json({{"answer", "ok"}}));
   EXPECT_EQ(DialogFor(kAgent), Json());
+}
+
+TEST_F(DialogCommandsTest, SoDoesEveryUseOfTheMouse) {
+  const Json by_ref = {{"tab", tab_}, {"ref", "e1"}};
+  const auto act = [&](const char* action) {
+    Json parameters = by_ref;
+    parameters["action"] = action;
+    return Ask("page.act", parameters);
+  };
+  Ask("page.read", InTab());
+  const auto uses = {
+      std::function([&] { return Ask("page.move", Click()); }),
+      std::function([&] { return act("click"); }),
+      std::function([&] { return act("double-click"); }),
+      std::function([&] { return act("hover"); }),
+  };
+  for (const auto& use : uses) {
+    const CallAnswer running = use();
+    EXPECT_FALSE(running);
+    OpenDialogOf(DialogKind::kAlert, "Stop");
+    ASSERT_EQ(running.code(), "");
+    EXPECT_EQ(running.value()["dialog"]["text"], "Stop");
+    EXPECT_EQ(use().code(), "dialog-open");
+    Answer(true);
+    Finish();
+  }
 }
 
 TEST_F(DialogCommandsTest, SoDoesALoad) {

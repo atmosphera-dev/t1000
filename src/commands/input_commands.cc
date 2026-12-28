@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "commands/acting.h"
+#include "commands/click_note.h"
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -54,6 +55,7 @@ constexpr NamedAction kActions[] = {
     {"decrement", ElementAction::kDecrement},
     {"scroll-into-view", ElementAction::kScrollIntoView},
     {"hover", ElementAction::kHover},
+    {"click", ElementAction::kClick},
     {"double-click", ElementAction::kDoubleClick},
 };
 
@@ -102,6 +104,29 @@ CommandDone WithMore(const CommandDone& reply, const Json& more) {
   };
 }
 
+// How long the hand rested each time, so that one can see what a run did.
+Json PausesOf(const InputResult& result) {
+  if (result.rests.empty()) {
+    return Json::object();
+  }
+  Json pauses = Json::array();
+  for (const TaskQueue::Duration rest : result.rests) {
+    pauses.push_back(
+        std::chrono::duration_cast<std::chrono::milliseconds>(rest).count());
+  }
+  return {{"pauses_ms", std::move(pauses)}};
+}
+
+// What there is to say about how the mouse was used.
+Json AboutMouse(const InputResult& result) {
+  Json about = PausesOf(result);
+  const auto note = result.hits ? NoteOnClick(*result.hits) : std::nullopt;
+  if (note) {
+    about["note"] = *note;
+  }
+  return about;
+}
+
 void ReplyToInput(const SessionServices& services,
                   const CommandCall& call,
                   const CommandDone& reply) {
@@ -144,12 +169,13 @@ CommandDefinition InputCommand(const char* name,
                                     {EventName(call.command),
                                      call.parameters["tab"], DetailsOf(call)});
            }
+           const CommandDone answer = WithMore(reply, AboutMouse(result));
            if (!look) {
-             return ReplyToInput(services, call, reply);
+             return ReplyToInput(services, call, answer);
            }
            look(services, call, before,
-                [services, call, reply](const Json& more) {
-                  ReplyToInput(services, call, WithMore(reply, more));
+                [services, call, answer](const Json& more) {
+                  ReplyToInput(services, call, WithMore(answer, more));
                 });
          });
   };
@@ -206,7 +232,10 @@ MouseButton ButtonFrom(const Json& parameters) {
 
 CommandDefinition ActCommand(const SessionServices& services) {
   Json action = TextProperty(
-      "\"press\" clicks a button, link or checkbox, or chooses an option. "
+      "\"press\" uses a button, link or checkbox, or chooses an option, "
+      "without the mouse: take it to get on. \"click\" goes there with the "
+      "mouse and clicks on whatever is there then: take it to test what people "
+      "meet. "
       "\"set-value\" replaces what a field holds. \"select-text\" selects all "
       "of it.");
   action["enum"] = ActionNames();
@@ -261,6 +290,57 @@ CommandDefinition ClickCommand(const SessionServices& services) {
                        given.value("count", 1),
                        given.value("held", "")};
       }));
+}
+
+// |given| has either a position or a path, and the path is not empty.
+bool SaysWhereTo(const Json& given) {
+  const bool has_x = given.contains("x");
+  const bool has_path = given.contains("path");
+  return has_x == given.contains("y") && has_x != has_path &&
+         !(has_path && given["path"].empty());
+}
+
+TabInput MoveFrom(const Json& given) {
+  MoveAlong move;
+  move.held = given.value("held", "");
+  if (given.contains("x")) {
+    move.path = {{given["x"], given["y"]}};
+    return move;
+  }
+  for (const Json& point : given["path"]) {
+    move.path.push_back({point["x"], point["y"]});
+  }
+  return move;
+}
+
+CommandDefinition MoveCommand(const SessionServices& services) {
+  const auto point = [] {
+    return Json({{"x", PositionProperty("From the left")},
+                 {"y", PositionProperty("From the top")}});
+  };
+  Json properties = point();
+  properties["path"] = ListProperty(
+      "Instead of x and y: places to pass one after the other, for a way that "
+      "matters.",
+      ObjectSchema(point(), {"x", "y"}));
+  properties["held"] = HeldProperty();
+  return InputCommand(
+      "page.move",
+      "Moves the mouse to a position, as seen in page.screenshot, without a "
+      "click. The page sees the whole way from where the mouse was. For what "
+      "follows the mouse: maps, charts, drawings, and menus that close when it "
+      "leaves them. To point at an element, use page.act with \"hover\".",
+      services, std::move(properties), Json::array(),
+      [](const SessionServices& given, const CommandCall& call,
+         const CommandDone& reply, const InputDone& done) {
+        if (!SaysWhereTo(call.parameters)) {
+          return reply(AlwaysVisible(
+              Failed("bad-parameters",
+                     "Give either x and y, or a path of at least one "
+                     "point.")));
+        }
+        Sending(MoveFrom)(given, call, reply, done);
+      });
 }
 
 CommandDefinition TypeCommand(const SessionServices& services) {
@@ -479,8 +559,8 @@ CommandResult DescribeInput(const InputResult& result) {
 void RegisterInputCommands(CommandRegistry& registry,
                            const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
-       {ActCommand, ClickCommand, TypeCommand, PressCommand, ScrollCommand,
-        DragCommand}) {
+       {ActCommand, ClickCommand, MoveCommand, TypeCommand, PressCommand,
+        ScrollCommand, DragCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }
