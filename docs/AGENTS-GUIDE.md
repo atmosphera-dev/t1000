@@ -217,11 +217,13 @@ like the edge of a menu.
 
 Some servers want a user name and a password before they show anything, without a form.
 `tab_goto` then ends with `login-needed`, which says who wants them: `origin`, the server,
-and `realm`, what it calls the place. `login_answer` gives them to that server and nobody
-else, and loads the page again; it needs the `login` from the error. If a link led there,
-the event `login.needed` says the same. If the tab has gone elsewhere since, nothing is
-sent. If the login belongs to a person, ask with `help_ask`: their password is not told to
-agents, neither in events nor in the headers that `network_read` shows.
+and `realm`, what it calls the place. `login_answer` gives them to that server and loads
+the page again; it needs the `login` from the error. With `unencrypted`, others in the
+network can read the password on its way, so use such a server only if that does not
+matter. If a link led there, the event `login.needed` says the same. If the tab has gone
+elsewhere since, nothing is sent. If the login belongs to a person, ask with `help_ask`:
+the viewer has a box for it, and what they enter is not told to agents, neither in events
+nor in the headers that `network_read` shows.
 
 ## Dialogs of a page
 

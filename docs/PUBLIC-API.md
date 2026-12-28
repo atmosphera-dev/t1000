@@ -195,7 +195,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
-| `login.answer` | `tab`, `login`, `user`, `password`, `read`? | As `tab.goto`. For a tab whose page has ended with `login-needed`. `login` is the one named there, in `login.needed` or in `session.list`; it is over when the tab goes elsewhere. Only the server that it is about gets the answer. The password is `"..."` in events |
+| `login.answer` | `tab`, `login`, `user`, `password`, `read`? | As `tab.goto`. For a tab whose page has ended with `login-needed`. `login` is the one named there, in `login.needed` or in `session.list`; it is over when the tab goes elsewhere. Only the server that it is about gets the answer. The user name and the password are `"..."` in events |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.emulate` | `tab`, `color_scheme`? (`light` or `dark`), `reduced_motion`?, `touch`?, `network`? (`slow` or `offline`), `language`? | `emulates`: what the tab pretends from now on. Replaces what was there before; with only `tab` it ends. It also ends when the client leaves that has asked for it |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
@@ -272,8 +272,8 @@ sites and did not get: `scheme`, `host`, `port`, `address`, `fingerprint`, `prob
 `public_name_at_local_address`, as described under "Certificates".
 A session is `protected` if it cannot write to the files of this machine. The texts of
 `session.protection` describe in full how it is locked in and what is not covered.
-A tab whose page waits for a login has `login`, with `login`, `origin` and `realm` as in
-`login.needed`.
+A tab whose page waits for a login has `login`, with `login`, `origin`, `realm` and
+`unencrypted` as in `login.needed`.
 A tab that pretends something has `emulates`: the parameters of `tab.emulate`, and `by`,
 who wanted it.
 
@@ -445,8 +445,9 @@ connection gets no events.
 | `dialog.ended` | As `dialog.opened`. Nobody has answered: the page went away |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |
-| `login.needed` | `session`, `tab`, `login`, `origin`, `realm`: a server wants a user name and a password by HTTP before it shows the page. Until then the tab only has an error page of the browser. T1000 has loaded the page a second time to learn who that is |
-| `input.login` | `session`, `tab`, `by`, `by_kind`, `origin`: a person has logged in there with `login.answer`, and the server has taken it. Without the user name and the password |
+| `login.needed` | `session`, `tab`, `login`, `origin`, `realm`, `unencrypted`?: a server wants a user name and a password by HTTP before it shows the page. Until then the tab only has an error page of the browser. T1000 has loaded the page a second time to learn who that is. `realm` is what the server calls the place, shortened if that is long. `unencrypted` is `true` if others in the network can read what is sent there |
+| `login.ended` | `session`, `tab`, `login`: nobody can answer that one any more, because the tab has the page or goes elsewhere |
+| `input.login` | `session`, `tab`, `by`, `by_kind`, `origin`: a person has logged in there with `login.answer`: the browser has given it to the server, and that has shown the page. Without the user name and the password |
 | `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and for `help.` the number of the `request`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
@@ -753,9 +754,9 @@ Commands have more codes. Those of the commands above:
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
 | `certificate.accept` | `unknown-certificate`, `cannot-accept` |
 | `dialog.answer` | `no-dialog`, `other-dialog`, `dialog-open` |
-| `tab.goto` | `certificate-refused`, `network-error` (`details.status` is Chromium's number), `login-needed` (`details` has `login`, `origin` and `realm`), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
+| `tab.goto` | `certificate-refused`, `network-error` (`details.status` is Chromium's number), `login-needed` (`details` as in `login.needed`; without them if the tab has gone on before T1000 knew), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
 | `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
-| `login.answer` | As `tab.goto`, and `no-login`, `login-changed` and `wrong-login` (`details` has `login`, `origin` and `realm` of the one that the tab waits for now), `login-running`, `login-interrupted` (`details.sent`: whether the server got it), `refused` |
+| `login.answer` | As `tab.goto`, and `no-login`, `login-changed` and `wrong-login` (`details` as in `login.needed`, about the one that the tab waits for now; with `login-changed` also `sent`: whether the server got the answer), `login-running`, `login-interrupted` (`details.sent`), `refused`. If the tab goes elsewhere meanwhile, that ends it with `login-interrupted` |
 | `tab.stop` | `no-answer` |
 
 ## The end

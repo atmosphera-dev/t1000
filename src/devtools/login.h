@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -23,13 +24,25 @@ struct Credentials {
 // Who wants a user name and a password by HTTP, and for what.
 struct LoginChallenge {
   std::string origin;  // See OriginOf().
-  std::string realm;   // Whatever the server calls it. The start of a long one.
+  std::string realm;   // Whatever the server calls it, however long that is.
 
   bool operator==(const LoginChallenge&) const = default;
 };
 
 // "https://a.b:8443" of "https://a.b:8443/c?d". Empty if there is none.
 std::string OriginOf(const std::string& url);
+
+// The start of |realm|, for people.
+std::string ShownRealm(const std::string& realm);
+
+// Whether others in the network can read what is sent to |origin|.
+bool IsReadableByOthers(const std::string& origin);
+
+// "login", "origin", "realm", and "unencrypted" if that is "true": see
+// IsReadableByOthers(). Errors, events and lists all have it in this form.
+std::map<std::string, std::string> DescribeLogin(
+    const std::string& login,
+    const LoginChallenge& challenge);
 
 // Listens while a page is loaded whose server wants a login, and may give it. A
 // guest has no other way to do so, or to learn who asks: without this the load
@@ -40,8 +53,6 @@ std::string OriginOf(const std::string& url);
 // on the core thread only.
 class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
  public:
-  static constexpr size_t kMostRealm = 200;  // Bytes.
-
   struct Answer {
     LoginChallenge to;  // Nobody else gets it.
     Credentials credentials;
@@ -57,12 +68,15 @@ class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
   void Start(std::function<void(bool works)> load);
   // All events of the tools go through here until the end.
   void OnEvent(const std::string& method, const Json& parameters);
-  // The page has loaded, or not.
+  // The page has loaded, or somebody has asked for another. Nobody gets the
+  // answer after this.
   void Finish();
 
-  bool has_answer() const { return answer_.has_value(); }
-  // Whether anybody got it.
-  bool has_sent() const { return !answered_.empty(); }
+  // Whether a server may have got it.
+  bool has_sent() const { return !sent_.empty(); }
+  // Whether the browser has given it to the server of the page itself, and
+  // that has not asked again.
+  bool is_taken() const { return is_page_answered_ && !open_; }
   // Whether the server did not take it.
   bool was_wrong() const { return was_wrong_; }
   // What the page itself did not get an answer to, at last.
@@ -74,7 +88,10 @@ class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
   const std::shared_ptr<ToolsChannel> channel_;
   std::optional<Answer> answer_;
   std::string main_frame_;
-  std::set<std::string> answered_;  // Requests that got the answer.
+  std::set<std::string> answered_;  // Requests, each only once.
+  std::set<std::string> sent_;      // Those that the browser did not refuse.
+  bool is_page_answered_ = false;
+  bool is_over_ = false;
   bool was_wrong_ = false;
   std::optional<LoginChallenge> open_;
 };

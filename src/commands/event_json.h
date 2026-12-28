@@ -4,6 +4,7 @@
 #define T1000_COMMANDS_EVENT_JSON_H_
 
 #include <cstddef>
+#include <map>
 #include <vector>
 
 #include "commands/json.h"
@@ -11,6 +12,9 @@
 #include "session/journal.h"
 
 namespace t1000 {
+
+// Each of |details| as what it is: most are texts.
+Json DetailsJson(const std::map<std::string, std::string>& details);
 
 // {"number", "event", "tab" if it is about one, and the details}.
 Json EventJson(const JournalEntry& entry);

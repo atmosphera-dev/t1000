@@ -511,9 +511,7 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
 }
 
 Json LoginJson(const WantedLogin& wanted) {
-  return {{"login", wanted.login},
-          {"origin", wanted.challenge.origin},
-          {"realm", wanted.challenge.realm}};
+  return DetailsJson(DescribeLogin(wanted.login, wanted.challenge));
 }
 
 // As "http://a, which calls it \"Shop\"".
@@ -521,13 +519,20 @@ std::string NameOf(const LoginChallenge& challenge) {
   return challenge.origin +
          (challenge.realm.empty()
               ? ""
-              : ", which calls it \"" + challenge.realm + "\"");
+              : ", which calls it \"" + ShownRealm(challenge.realm) + "\"");
+}
+
+// For the end of a message, if there is something to say.
+std::string WarnOfReaders(const std::optional<WantedLogin>& wanted) {
+  return wanted && IsReadableByOthers(wanted->challenge.origin)
+             ? " This connection is not encrypted: others in the network can "
+               "read the password."
+             : "";
 }
 
 CommandResult DescribeLoginProblem(const AnswerLoginResult& result) {
   using Error = AnswerLoginResult::Error;
-  const Json wanted =
-      result.wanted ? LoginJson(*result.wanted) : Json::object();
+  Json wanted = result.wanted ? LoginJson(*result.wanted) : Json::object();
   const std::string who =
       result.wanted ? NameOf(result.wanted->challenge) : "nobody";
   switch (*result.error) {
@@ -539,21 +544,25 @@ CommandResult DescribeLoginProblem(const AnswerLoginResult& result) {
                     "filled in with page.act.");
     case Error::kIsBusy:
       return Failed("login-running",
-                    "Somebody is logging in there just now. Wait until the "
-                    "page has loaded, then look at it.");
+                    "Somebody is logging in there just now, or T1000 finds "
+                    "out who wants a login. Wait until the page has loaded, "
+                    "then look at it.");
     case Error::kChanged:
+      wanted["sent"] = result.was_sent;
       return Failed(
           "login-changed",
-          (result.was_sent ? "That login was taken, but the page now leads to "
-                             "another one: "
+          (result.was_sent ? "The server got that login, but the page now "
+                             "wants another one: "
                            : "This login is over, and nobody got anything. The "
                              "tab now waits for another one: ") +
-              who + ". If that is right, answer it.",
-          wanted);
+              who + ". If that is right, answer it." +
+              WarnOfReaders(result.wanted),
+          std::move(wanted));
     case Error::kWrong:
       return Failed("wrong-login",
                     "This user name and password are not right for " + who +
-                        ". Check them and try again.",
+                        ". Check them and try again." +
+                        WarnOfReaders(result.wanted),
                     wanted);
     case Error::kInterrupted:
       return Failed("login-interrupted",
@@ -580,17 +589,17 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
       "shows a page, and loads the page again. For a tab whose page has ended "
       "with login-needed. Only the server named there gets them, and the "
       "browser remembers them until the session ends.";
-  command.schema =
-      ObjectSchema({{"tab", TabProperty()},
-                    {"login", TextProperty("Which one, as login-needed or the "
-                                           "event login.needed has named it.")},
-                    {"user", TextProperty("The user name.")},
-                    {"password", TextProperty("The password. It is not shown "
-                                              "to anybody and not recorded.")},
-                    {"read", ReadProperty()}},
-                   {"tab", "login", "user", "password"});
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"login", TextProperty("Which one, as login-needed or the "
+                              "event login.needed has named it.")},
+       {"user", TextProperty("The user name. It is kept secret as well.")},
+       {"password", TextProperty("The password. It is not shown "
+                                 "to anybody and not recorded.")},
+       {"read", ReadProperty()}},
+      {"tab", "login", "user", "password"});
   command.page_use = PageUse::kAct;
-  command.secrets = {"password"};
+  command.secrets = {"user", "password"};
   command.handler = [services](const CommandCall& call,
                                const CommandDone& reply) {
     const auto loaded = AnswerWhenLoaded(services, call, reply);
@@ -670,7 +679,8 @@ CommandResult DescribeNeededLogin(const NavigationResult& navigation) {
                 "shown, for " +
                     NameOf(navigation.login->challenge) +
                     ". Give them with login.answer. If they belong to a "
-                    "person, let that person do it: ask with help.ask.",
+                    "person, let that person do it: ask with help.ask." +
+                    WarnOfReaders(navigation.login),
                 std::move(details));
 }
 

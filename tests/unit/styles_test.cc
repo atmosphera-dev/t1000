@@ -289,6 +289,13 @@ TEST_F(FindStylesTest, LogicalNamesSetTheSameAsPhysicalOnes) {
   EXPECT_TRUE(left("margin-block-start", directions("vertical-lr", "ltr")));
   EXPECT_FALSE(left("margin-inline-start", directions("vertical-lr", "ltr")));
 
+  // What the page has made up is no such name.
+  const Json own = {
+      {"matchedCSSRules",
+       List({Rule("p", {Property("--a-width", "1px", 1),
+                        Property("--a-inline-size", "2px", 2)})})}};
+  EXPECT_NE(Find(own, {"--a-width"}, ltr).at(0).find("1px"), std::string::npos);
+
   // They keep their names in the list.
   const Json size = {
       {"matchedCSSRules",

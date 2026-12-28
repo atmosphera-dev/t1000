@@ -309,6 +309,9 @@ class Directions {
   // "margin-left" for "margin-inline-start" and the like, and other names as
   // they are. Both set the same, so both have to be in one place.
   std::string Physical(const std::string& name) const {
+    if (name.starts_with("--")) {
+      return name;  // The page has made it up.
+    }
     if (name == "inline-size" || name.ends_with("-inline-size")) {
       return Ending(name, "inline-size", is_vertical_ ? "height" : "width");
     }

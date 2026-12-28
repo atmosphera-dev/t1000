@@ -76,10 +76,23 @@ std::optional<ElementBox> ReadBox(const Json& result) {
 ElementReader::ElementReader(std::shared_ptr<ToolsChannel> channel)
     : channel_(std::move(channel)) {}
 
-void ElementReader::Read(const DetailsQuery& query, Done done) {
+ElementReader::JobId ElementReader::Read(const DetailsQuery& query, Done done) {
+  const JobId id = ++last_job_;
   jobs_.push_back(
-      {query, std::move(done), {}, channel_->NewObjectGroup(), "", {}});
+      {id, query, std::move(done), {}, channel_->NewObjectGroup(), "", {}});
   if (jobs_.size() == 1) {
+    StartNext();
+  }
+  return id;
+}
+
+void ElementReader::Forget(JobId job) {
+  if (jobs_.empty() || jobs_.front().id != job) {
+    std::erase_if(jobs_, [job](const Job& one) { return one.id == job; });
+    return;
+  }
+  TakeFirst(/*has_enabled=*/true);  // Perhaps.
+  if (!jobs_.empty()) {
     StartNext();
   }
 }
@@ -98,7 +111,11 @@ void ElementReader::OnEvent(const std::string& method, const Json& parameters) {
 void ElementReader::StartNext() {
   sheets_.clear();
   FindElement(channel_, jobs_.front().query.path, jobs_.front().group,
-              [self = shared_from_this()](const ElementInTools& found) {
+              [self = shared_from_this(),
+               id = jobs_.front().id](const ElementInTools& found) {
+                if (self->jobs_.empty() || self->jobs_.front().id != id) {
+                  return;
+                }
                 Job& job = self->jobs_.front();
                 job.details.state = found.state;
                 job.object = found.object;
@@ -156,16 +173,11 @@ void ElementReader::ReadStylesOf(const Json& node) {
 }
 
 void ElementReader::Finish() {
-  Job job = std::move(jobs_.front());
+  const bool is_found = jobs_.front().details.state == State::kFound;
+  Job job = TakeFirst(is_found && !channel_->has_ended());
   if (channel_->has_ended()) {
     job.details.state = State::kEnded;
   }
-  if (job.details.state == State::kFound) {
-    Ask("CSS.disable", Json::object(), nullptr);
-    Ask("DOM.disable", Json::object(), nullptr);
-  }
-  Ask("Runtime.releaseObjectGroup", {{"objectGroup", job.group}}, nullptr);
-  jobs_.pop_front();
   const bool has_more = !jobs_.empty();
   job.done(job.details);  // It may order the next one, which starts by itself.
   if (has_more) {
@@ -173,14 +185,27 @@ void ElementReader::Finish() {
   }
 }
 
+ElementReader::Job ElementReader::TakeFirst(bool has_enabled) {
+  if (has_enabled) {
+    Ask("CSS.disable", Json::object(), nullptr);
+    Ask("DOM.disable", Json::object(), nullptr);
+  }
+  Ask("Runtime.releaseObjectGroup", {{"objectGroup", jobs_.front().group}},
+      nullptr);
+  Job job = std::move(jobs_.front());
+  jobs_.pop_front();
+  return job;
+}
+
 void ElementReader::Ask(const std::string& method, Json parameters, Next next) {
-  channel_->Call(method, std::move(parameters),
-                 [self = shared_from_this(),
-                  next = std::move(next)](const ToolsAnswer& answer) {
-                   if (next) {
-                     next(answer.result);
-                   }
-                 });
+  channel_->Call(
+      method, std::move(parameters),
+      [self = shared_from_this(), id = jobs_.front().id,
+       next = std::move(next)](const ToolsAnswer& answer) {
+        if (next && !self->jobs_.empty() && self->jobs_.front().id == id) {
+          next(answer.result);
+        }
+      });
 }
 
 }  // namespace t1000

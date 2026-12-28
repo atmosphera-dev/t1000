@@ -42,9 +42,11 @@ enum class EmulationProblem {
 bool IsLanguage(const std::string& text);
 
 // Makes the page pretend |wanted|, and nothing else. Calls |done| once the page
-// does. If there is a problem, only a part of it may be in force.
+// does. If there is a problem, only a part of it may be in force. |in_force|
+// has what the page pretends, and is kept so by each answer of the browser.
 void Emulate(const std::shared_ptr<ToolsChannel>& channel,
              const Emulation& wanted,
+             const std::shared_ptr<Emulation>& in_force,
              std::function<void(EmulationProblem)> done);
 
 }  // namespace t1000

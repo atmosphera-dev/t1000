@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,19 +34,27 @@ class LoginAttemptTest : public testing::Test {
     tools_.Answer(Json::object());
     EXPECT_TRUE(works_);
   }
+  static Json Asked(const LoginChallenge& challenge,
+                    const std::string& type = "Document",
+                    const std::string& request = "R",
+                    const std::string& frame = "F",
+                    const std::string& source = "Server") {
+    return {{"requestId", request},
+            {"resourceType", type},
+            {"frameId", frame},
+            {"authChallenge",
+             {{"origin", challenge.origin},
+              {"realm", challenge.realm},
+              {"source", source}}}};
+  }
   // What it says to a server that asks.
   Json Ask(const LoginChallenge& challenge,
            const std::string& type = "Document",
            const std::string& request = "R",
            const std::string& frame = "F",
            const std::string& source = "Server") {
-    attempt_->OnEvent("Fetch.authRequired", {{"requestId", request},
-                                             {"resourceType", type},
-                                             {"frameId", frame},
-                                             {"authChallenge",
-                                              {{"origin", challenge.origin},
-                                               {"realm", challenge.realm},
-                                               {"source", source}}}});
+    attempt_->OnEvent("Fetch.authRequired",
+                      Asked(challenge, type, request, frame, source));
     EXPECT_EQ(tools_.Method(), "Fetch.continueWithAuth");
     EXPECT_EQ(tools_.Parameters()["requestId"], request);
     const Json response = tools_.Parameters()["authChallengeResponse"];
@@ -119,12 +128,44 @@ TEST_F(LoginAttemptTest, TellsNoProxy) {
 
 TEST_F(LoginAttemptTest, FindsOutWhoAsks) {
   Start(false);
-  EXPECT_FALSE(attempt_->has_answer());
+
   EXPECT_EQ(Ask(kShop), refused_);
   EXPECT_EQ(attempt_->open(), kShop);
   EXPECT_EQ(Ask({"http://a:80/", std::string(1000, 'x')}), refused_);
   EXPECT_EQ(attempt_->open()->origin, "http://a");
-  EXPECT_EQ(attempt_->open()->realm.size(), LoginAttempt::kMostRealm);
+  EXPECT_EQ(attempt_->open()->realm.size(), 1000u) << "or it is another one";
+}
+
+TEST_F(LoginAttemptTest, IsTakenOnlyByTheServerOfThePage) {
+  Start();
+  EXPECT_EQ(Ask(kShop, "Image", "picture"), given_);
+  EXPECT_TRUE(attempt_->has_sent());
+  EXPECT_FALSE(attempt_->is_taken()) << "the page has not asked";
+  EXPECT_EQ(Ask(kShop), given_);
+  EXPECT_TRUE(attempt_->is_taken());
+  EXPECT_EQ(Ask(kOffice, "Document", "S"), refused_);
+  EXPECT_FALSE(attempt_->is_taken()) << "it wants something else as well";
+}
+
+TEST_F(LoginAttemptTest, KnowsWhatTheBrowserDidNotTake) {
+  Start();
+  attempt_->OnEvent("Fetch.authRequired", Asked(kShop));
+  EXPECT_TRUE(attempt_->has_sent()) << "it may have been";
+  EXPECT_FALSE(attempt_->is_taken());
+  tools_.Refuse();
+  EXPECT_FALSE(attempt_->has_sent());
+  EXPECT_FALSE(attempt_->is_taken());
+}
+
+TEST_F(LoginAttemptTest, GivesNothingAfterItsEnd) {
+  Start();
+  attempt_->Finish();
+  EXPECT_EQ(tools_.Method(), "Fetch.disable");
+  tools_.Answer(Json::object());
+  attempt_->OnEvent("Fetch.authRequired", Asked(kShop));
+  attempt_->Finish();
+  EXPECT_TRUE(tools_.IsIdle());
+  EXPECT_FALSE(attempt_->has_sent());
 }
 
 TEST_F(LoginAttemptTest, LetsEverythingElseGoOn) {
@@ -135,6 +176,33 @@ TEST_F(LoginAttemptTest, LetsEverythingElseGoOn) {
   tools_.Answer(Json::object());
   attempt_->OnEvent("Other.thing", Json::object());
   EXPECT_TRUE(tools_.IsIdle());
+}
+
+TEST(IsReadableByOthersTest, KnowsWhatLeavesTheMachineInPlainText) {
+  for (const char* origin :
+       {"http://a.lan", "http://10.0.0.2:8080", "http://[fd00::1]",
+        "http://localhost.evil.com", "http://127.0.0.1.evil.com:80"}) {
+    EXPECT_TRUE(IsReadableByOthers(origin)) << origin;
+  }
+  for (const char* origin :
+       {"https://a.lan", "http://localhost", "http://localhost:8080",
+        "http://a.localhost:1", "http://127.0.0.1:80", "http://127.1.2.3",
+        "http://[::1]", "http://[::1]:8080", ""}) {
+    EXPECT_FALSE(IsReadableByOthers(origin)) << origin;
+  }
+}
+
+TEST(DescribeLoginTest, ShortensWhatServersSay) {
+  using Details = std::map<std::string, std::string>;
+  const std::string start(199, 'x');
+  EXPECT_EQ(DescribeLogin("l-1", {"http://a", start + "\xc3\xa4 and more"}),
+            (Details{{"login", "l-1"},
+                     {"origin", "http://a"},
+                     {"realm", start},
+                     {"unencrypted", "true"}}));
+  EXPECT_EQ(
+      DescribeLogin("l-1", {"https://a", "Shop"}),
+      (Details{{"login", "l-1"}, {"origin", "https://a"}, {"realm", "Shop"}}));
 }
 
 TEST(OriginOfTest, FindsTheServer) {

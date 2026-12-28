@@ -113,7 +113,8 @@ TEST_F(LoginTest, GivesNothingToAnotherOne) {
   const WantedLogin again = Meet("/login-elsewhere/a");
   const AnswerLoginResult through = LogIn(again.login, "hunter2");
   EXPECT_EQ(through.error, Error::kChanged);
-  EXPECT_TRUE(through.was_sent && through.was_accepted);
+  EXPECT_TRUE(through.was_sent);
+  EXPECT_FALSE(through.was_accepted) << "the page has not come";
   ASSERT_TRUE(through.wanted);
   EXPECT_EQ(through.wanted->challenge.realm, "Shop");
   EXPECT_FALSE(LogIn(through.wanted->login, "hunter2").error);

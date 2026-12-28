@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -57,12 +58,18 @@ class ElementReader final : public std::enable_shared_from_this<ElementReader> {
   ElementReader(const ElementReader&) = delete;
   ElementReader& operator=(const ElementReader&) = delete;
 
-  void Read(const DetailsQuery& query, Done done);
+  using JobId = uint64_t;
+
+  JobId Read(const DetailsQuery& query, Done done);
+  // Whoever asked does not want the answer any more. The page may never give
+  // one, and the next job must not wait for that.
+  void Forget(JobId job);
   // All events of the tools go through here.
   void OnEvent(const std::string& method, const Json& parameters);
 
  private:
   struct Job {
+    JobId id;
     DetailsQuery query;
     Done done;
     ElementDetails details;
@@ -77,10 +84,14 @@ class ElementReader final : public std::enable_shared_from_this<ElementReader> {
   void ReadStyles();
   void ReadStylesOf(const Json& node);
   void Finish();
-  // Calls |next| with the result, or with an empty object if there is none.
+  // The first job is over. Its |done| is not called here.
+  Job TakeFirst(bool has_enabled);
+  // Calls |next| with the result, or with an empty object if there is none. But
+  // not after the end of the job.
   void Ask(const std::string& method, Json parameters, Next next);
 
   const std::shared_ptr<ToolsChannel> channel_;
+  JobId last_job_ = 0;
   std::deque<Job> jobs_;  // The first one is running.
   StyleSheets sheets_;
 };

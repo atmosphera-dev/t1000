@@ -17,11 +17,11 @@ using State = ElementInTools::State;
 
 class ElementReaderTest : public testing::Test {
  protected:
-  void Read(int node = 12) {
+  ElementReader::JobId Read(int node = 12) {
     DetailsQuery query;
     query.path = {{{1, node}}};
     query.most_characters = 10;
-    reader_->Read(query, [this](const ElementDetails& details) {
+    return reader_->Read(query, [this](const ElementDetails& details) {
       done_.push_back(details);
     });
   }
@@ -135,6 +135,25 @@ TEST_F(ElementReaderTest, SaysThatThereIsNone) {
   tools_.queue->RunDue();
   ASSERT_EQ(done_.size(), 2u);
   EXPECT_EQ(done_[1].state, State::kEnded);
+}
+
+// The page may never answer.
+TEST_F(ElementReaderTest, GoesOnAfterOneThatNobodyWaitsForAnyMore) {
+  const auto first = Read(1);
+  const auto second = Read(2);
+  Read(3);
+  reader_->Forget(second);
+  reader_->Forget(first);
+  // Too late.
+  Expect("Runtime.evaluate", {{"result", {{"objectId", "OLD"}}}});
+  Expect("CSS.disable", Json::object());
+  Expect("DOM.disable", Json::object());
+  Expect("Runtime.releaseObjectGroup", Json::object());
+  EXPECT_EQ(tools_.Method(), "Runtime.evaluate");
+  while (tools_.Method() == "DOM.describeNode") {
+    tools_.Refuse();  // What the old one has begun comes to nothing.
+  }
+  EXPECT_TRUE(done_.empty());
 }
 
 TEST_F(ElementReaderTest, EndsInTheMiddle) {

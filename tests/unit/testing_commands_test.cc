@@ -474,6 +474,34 @@ TEST_F(EmulateCommandTest, NothingComesBackOfAnAgentThatHasLeft) {
   EXPECT_TRUE(Listed().is_null());
 }
 
+// The browser may end one thing and then not take it back.
+TEST_F(EmulateCommandTest, ShowsWhatIsLeftIfNothingWorks) {
+  Emulate({{"touch", true}, {"network", "slow"}});
+  Ask("tab.emulate", {{"tab", tab_}, {"color_scheme", "dark"}});
+  AnswerAll("Emulation.setEmulatedMedia", 1);  // Touch is off by now.
+  EXPECT_EQ(Listed(),
+            Json({{"touch", true}, {"network", "slow"}, {"by", kAgent.label}}));
+  Ask("tab.emulate", {{"tab", tab_}, {"network", "offline"}});
+  const size_t first = answered_;
+  Json refused = Json::array();
+  for (; answered_ < page().tools_commands.at(1).size(); ++answered_) {
+    const Json asked = Json::parse(page().tools_commands.at(1)[answered_]);
+    const bool is_touch =
+        asked["method"] == "Emulation.setTouchEmulationEnabled";
+    const bool is_back = is_touch && asked["params"]["enabled"] == true;
+    const bool is_media = asked["method"] == "Emulation.setEmulatedMedia";
+    if (is_back || (is_media && refused.empty())) {
+      refused.push_back(asked["method"]);
+      Say({{"id", asked["id"]}, {"error", {{"message", "no"}}}});
+    } else {
+      Say({{"id", asked["id"]}, {"result", Json::object()}});
+    }
+  }
+  EXPECT_GT(answered_, first);
+  EXPECT_EQ(refused.size(), 2u);
+  EXPECT_EQ(Listed(), Json({{"network", "slow"}, {"by", kAgent.label}}));
+}
+
 // Somebody has to see that the tab still pretends something.
 TEST_F(EmulateCommandTest, ShowsWhatTheBrowserDoesNotEnd) {
   Emulate({{"network", "offline"}});
@@ -543,27 +571,44 @@ class LoginCommandTest : public TestingCommandsTest {
     SessionCommandTest::Run();
     Pass(std::chrono::milliseconds(300));
   }
-  void Listen() {
-    const auto& asked = page().tools_commands.at(1);
-    const Json tree = Json::parse(asked.at(asked.size() - 2));
-    ASSERT_EQ(tree["method"], "Page.getFrameTree");
-    ASSERT_EQ(LatestMethod(), "Fetch.enable");
-    const Json enable = LatestCommand();
+  void Listen(const std::string& url = "http://a/in") {
+    const Json tree = LatestOf("Page.getFrameTree");
+    const Json enable = LatestOf("Fetch.enable");
+    ASSERT_NE(enable["id"], listened_) << "nobody asks who that is";
+    listened_ = enable["id"];
     Say({{"id", tree["id"]},
          {"result", {{"frameTree", {{"frame", {{"id", "F"}}}}}}}});
     Say({{"id", enable["id"]}, {"result", Json::object()}});
-    EXPECT_EQ(page().calls.back(), "go http://a/in");
+    EXPECT_EQ(page().calls.back(), "go " + url);
   }
-  void Challenge(const std::string& realm) {
+  Json LatestOf(const std::string& method) {
+    Json latest = Json::object();
+    for (const std::string& command : page().tools_commands.at(1)) {
+      const Json asked = Json::parse(command);
+      latest = asked["method"] == method ? asked : latest;
+    }
+    return latest;
+  }
+  // Whatever the tools have not said yet, they do now.
+  void AnswerTools() {
+    const auto asked = page().tools_commands.at(1);
+    for (const std::string& command : asked) {
+      Say({{"id", Json::parse(command)["id"]}, {"result", Json::object()}});
+    }
+  }
+  void Challenge(const std::string& realm,
+                 const std::string& origin = "http://a",
+                 const std::string& type = "Document") {
     Say({{"method", "Fetch.authRequired"},
          {"params",
           {{"requestId", "R" + std::to_string(++challenges_)},
-           {"resourceType", "Document"},
+           {"resourceType", type},
            {"frameId", "F"},
            {"authChallenge",
-            {{"origin", "http://a"},
-             {"realm", realm},
-             {"source", "Server"}}}}}});
+            {{"origin", origin}, {"realm", realm}, {"source", "Server"}}}}}});
+    // The browser has taken what it was told.
+    ASSERT_EQ(LatestMethod(), "Fetch.continueWithAuth");
+    Answer(Json::object());
   }
   CallAnswer LogIn(const Json& login, const Caller& caller = kPerson) {
     return CallAs(caller, "login.answer",
@@ -584,6 +629,7 @@ class LoginCommandTest : public TestingCommandsTest {
   }
 
   int challenges_ = 0;
+  Json listened_;  // The latest "Fetch.enable" that Listen() has answered.
 };
 
 TEST_F(LoginCommandTest, SaysWhoWantsALogin) {
@@ -597,12 +643,19 @@ TEST_F(LoginCommandTest, SaysWhoWantsALogin) {
       Ask("session.list").value()["sessions"][0]["tabs"][0]["login"];
   EXPECT_EQ(shown, Json({{"login", details["login"]},
                          {"origin", "http://a"},
-                         {"realm", "Shop"}}));
+                         {"realm", "Shop"},
+                         {"unencrypted", true}}));
   EXPECT_NE(Journal().find("login.needed"), std::string::npos);
+  EXPECT_EQ(Journal().find("login.ended"), std::string::npos);
   // A blindfold may have changed what there is.
   Blindfold(true, kPerson);
   Blindfold(false, kPerson);
   EXPECT_EQ(LogIn(details["login"]).code(), "no-login");
+  EXPECT_TRUE(std::any_of(
+      people_heard_.begin(), people_heard_.end(), [](const Event& event) {
+        return ToText(event.data).find("login.ended") != std::string::npos ||
+               event.name == "login.ended";
+      }));
 }
 
 // They would be in events for everybody, and in recordings.
@@ -623,6 +676,7 @@ TEST_F(LoginCommandTest, TellsNobodyAPassword) {
     for (const auto& event : *events) {
       const std::string text = ToText(event.data);
       EXPECT_EQ(text.find("hunter2"), std::string::npos) << text;
+      EXPECT_EQ(text.find("\"ann\""), std::string::npos) << text;
       heard |= text.find("login.answer") != std::string::npos;
     }
   }
@@ -670,6 +724,79 @@ TEST_F(LoginCommandTest, SaysIfItIsNotKnownWhetherItWasRight) {
   EXPECT_EQ(sent.code(), "login-interrupted");
   EXPECT_EQ(sent.error().details["sent"], true);
   EXPECT_EQ(Journal().find("input.login"), std::string::npos);
+}
+
+TEST_F(LoginCommandTest, ANewerNavigationEndsItBeforeTheToolsAreReady) {
+  const CallAnswer late = LogIn(Meet().error().details["login"]);
+  const size_t before = page().calls.size();
+  const CallAnswer other =
+      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  EXPECT_EQ(late.code(), "login-interrupted");
+  EXPECT_EQ(late.error().details["sent"], false);
+  AnswerTools();
+  ASSERT_EQ(page().calls.size(), before + 1);
+  EXPECT_EQ(page().calls.back(), "go http://b/");
+  End(kNavigationNeedsLogin);
+  EXPECT_EQ(LatestMethod(), "Fetch.enable") << "it has a discovery of its own";
+  Listen("http://b/");
+  Challenge("Office", "http://b");
+  End(401);
+  EXPECT_EQ(other.code(), "login-needed");
+  EXPECT_EQ(other.error().details["origin"], "http://b");
+  EXPECT_FALSE(HasSent("hunter2"));
+}
+
+// The page that wants the next one comes before all is told of the first.
+TEST_F(LoginCommandTest, FindsTheNextOneBehindTheFirst) {
+  const CallAnswer first = LogIn(Meet().error().details["login"]);
+  Listen();
+  Challenge("Shop");
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  Engine().OnNavigationComplete(1, 0, ++document_, kNavigationNeedsLogin);
+  SessionCommandTest::Run();
+  Engine().OnNavigationState(1, {"http://c/", false, false, false});
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(first.code(), "") << "it has got its page";
+  EXPECT_NE(Journal().find("input.login"), std::string::npos);
+  Listen("http://c/");
+  Challenge("Cellar", "http://c");
+  End(401);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(
+      Ask("session.list").value()["sessions"][0]["tabs"][0]["login"]["origin"],
+      "http://c");
+}
+
+// Only a picture has got it, and nobody knows whether that is right.
+TEST_F(LoginCommandTest, SaysNothingOfALoginThatThePageDidNotNeed) {
+  const CallAnswer answer = LogIn(Meet().error().details["login"]);
+  Listen();
+  Challenge("Shop", "http://a", "Image");
+  End(200);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(answer.code(), "");
+  EXPECT_TRUE(HasSent("hunter2"));
+  EXPECT_EQ(Journal().find("input.login"), std::string::npos);
+}
+
+TEST_F(LoginCommandTest, SaysIfOthersCanReadIt) {
+  const CallAnswer met = Meet();
+  EXPECT_EQ(met.error().details["unencrypted"], true);
+  EXPECT_NE(met.error().message.find("not encrypted"), std::string::npos);
+}
+
+TEST_F(TestingCommandsTest, HidesWhatItReadsIfThePageBecomesPrivate) {
+  Ask("page.read", {{"tab", tab_}});
+  const CallAnswer element =
+      Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});
+  const CallAnswer measures = Ask("page.measure", {{"tab", tab_}});
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  Pass(std::chrono::seconds(10));
+  EXPECT_NE(element.code(), "");
+  EXPECT_NE(element.code(), "no-answer");
+  EXPECT_NE(measures.code(), "");
+  EXPECT_NE(measures.code(), "no-answer");
 }
 
 TEST_F(TestingCommandsTest, WhoeverLooksIntoAPageHearsThatItCloses) {

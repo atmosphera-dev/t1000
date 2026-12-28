@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -18,10 +19,11 @@ namespace {
 class EmulateTest : public testing::Test {
  protected:
   void Start(const Emulation& wanted) {
-    Emulate(tools_.channel, wanted, [this](EmulationProblem problem) {
-      EXPECT_FALSE(problem_) << "told twice";
-      problem_ = problem;
-    });
+    Emulate(tools_.channel, wanted, in_force_,
+            [this](EmulationProblem problem) {
+              EXPECT_FALSE(problem_) << "told twice";
+              problem_ = problem;
+            });
   }
   // Answers everything, and refuses |refused|.
   std::map<std::string, Json> AnswerAll(const std::string& refused = "") {
@@ -36,6 +38,7 @@ class EmulateTest : public testing::Test {
   }
 
   FakeTools tools_;
+  const std::shared_ptr<Emulation> in_force_ = std::make_shared<Emulation>();
   std::optional<EmulationProblem> problem_;
 };
 
@@ -70,6 +73,20 @@ TEST_F(EmulateTest, TakesEverythingBack) {
   EXPECT_EQ(asked["Network.emulateNetworkConditions"]["downloadThroughput"],
             -1);
   EXPECT_EQ(asked["Emulation.setUserAgentOverride"], Json({{"userAgent", ""}}));
+}
+
+TEST_F(EmulateTest, KeepsWhatTheBrowserReallyDoes) {
+  const Emulation all{Emulation::ColorScheme::kDark, true, true,
+                      Emulation::Network::kSlow, "de"};
+  Start(all);
+  AnswerAll();
+  EXPECT_EQ(*in_force_, all);
+  problem_.reset();
+  Start({});
+  AnswerAll("Emulation.setTouchEmulationEnabled");
+  Emulation touch;
+  touch.touch = true;
+  EXPECT_EQ(*in_force_, touch);
 }
 
 TEST_F(EmulateTest, SaysWhatWasWrong) {

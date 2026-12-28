@@ -13,7 +13,12 @@
 namespace t1000 {
 namespace {
 
-using Command = std::pair<std::string, Json>;  // Method and parameters.
+struct Command {
+  std::string method;
+  Json parameters;
+  // Sets in |to| what the browser does after this.
+  void (*apply)(const Emulation& from, Emulation& to);
+};
 
 Json MediaFeatures(const Emulation& wanted) {
   Json features = Json::array();
@@ -53,15 +58,26 @@ std::vector<Command> CommandsFor(const Emulation& wanted) {
     touch["maxTouchPoints"] = 5;
   }
   std::vector<Command> commands = {
-      {"Emulation.setUserAgentOverride", agent},
-      {"Emulation.setEmulatedMedia", {{"features", MediaFeatures(wanted)}}},
-      {"Emulation.setTouchEmulationEnabled", touch},
-      {"Network.emulateNetworkConditions", NetworkConditions(wanted.network)},
+      {"Emulation.setUserAgentOverride", agent,
+       [](const Emulation& from, Emulation& to) {
+         to.language = from.language;
+       }},
+      {"Emulation.setEmulatedMedia",
+       {{"features", MediaFeatures(wanted)}},
+       [](const Emulation& from, Emulation& to) {
+         to.color_scheme = from.color_scheme;
+         to.reduced_motion = from.reduced_motion;
+       }},
+      {"Emulation.setTouchEmulationEnabled", touch,
+       [](const Emulation& from, Emulation& to) { to.touch = from.touch; }},
+      {"Network.emulateNetworkConditions", NetworkConditions(wanted.network),
+       [](const Emulation& from, Emulation& to) { to.network = from.network; }},
   };
   if (wanted.network != Emulation::Network::kAsIs) {
     // Without this it is only for the page itself, not for what that loads.
     // Others may need it as well, so nobody turns it off.
-    commands.insert(commands.begin(), {"Network.enable", NetworkBuffers()});
+    commands.insert(commands.begin(), {"Network.enable", NetworkBuffers(),
+                                       [](const Emulation&, Emulation&) {}});
   }
   return commands;
 }
@@ -97,6 +113,7 @@ bool IsLanguage(const std::string& text) {
 
 void Emulate(const std::shared_ptr<ToolsChannel>& channel,
              const Emulation& wanted,
+             const std::shared_ptr<Emulation>& in_force,
              std::function<void(EmulationProblem)> done) {
   struct Progress {
     size_t left;
@@ -106,18 +123,23 @@ void Emulate(const std::shared_ptr<ToolsChannel>& channel,
   const std::vector<Command> commands = CommandsFor(wanted);
   const auto progress = std::make_shared<Progress>(
       Progress{commands.size(), EmulationProblem::kNone, std::move(done)});
-  for (const auto& [method, parameters] : commands) {
-    channel->Call(method, parameters, [progress](const ToolsAnswer& answer) {
-      if (answer.state != ToolsAnswer::State::kDone &&
-          progress->problem == EmulationProblem::kNone) {
-        progress->problem = answer.state == ToolsAnswer::State::kRefused
-                                ? EmulationProblem::kRefused
-                                : EmulationProblem::kEnded;
-      }
-      if (--progress->left == 0) {
-        progress->done(progress->problem);
-      }
-    });
+  for (const auto& [method, parameters, apply] : commands) {
+    channel->Call(
+        method, parameters,
+        [progress, wanted, in_force, apply](const ToolsAnswer& answer) {
+          if (answer.state == ToolsAnswer::State::kDone) {
+            apply(wanted, *in_force);
+          }
+          if (answer.state != ToolsAnswer::State::kDone &&
+              progress->problem == EmulationProblem::kNone) {
+            progress->problem = answer.state == ToolsAnswer::State::kRefused
+                                    ? EmulationProblem::kRefused
+                                    : EmulationProblem::kEnded;
+          }
+          if (--progress->left == 0) {
+            progress->done(progress->problem);
+          }
+        });
   }
 }
 
