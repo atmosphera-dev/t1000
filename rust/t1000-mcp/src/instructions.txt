@@ -8,4 +8,5 @@ T1000 is a browser for agents. It has no window; a person can watch and help.
 7. When you need a person (captcha, login, a choice that is theirs), call help_ask, then wait with until "help-ended".
 8. If they will type a real password or anything else private, call blindfold_on before help_ask. You see nothing until they give the session back.
 9. Tabs of one session share cookies and logins; sessions share nothing. session_list shows all sessions, also those of other agents.
-10. When a call fails, its message says what to do next. Close your session with session_close when you are done.
+10. If a page does not load because of its certificate, the error says what is wrong. Call certificate_accept only for a device or test server you know, never to get past it on a public site.
+11. When a call fails, its message says what to do next. Close your session with session_close when you are done.

@@ -112,6 +112,13 @@ class SessionManagerTest : public testing::Test {
     });
   }
 
+  void CrashPage(size_t session, EngineViewId view) {
+    if (const auto events = fake(session).events()) {
+      events->OnPageCrashed(view);
+    }
+    Run();
+  }
+
   // As the latest developer tools of the view.
   void SayInTools(size_t session,
                   EngineViewId view,
@@ -893,19 +900,18 @@ TEST_F(SessionManagerTest, TellsOfACrashWithoutARequest) {
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
 }
 
-TEST_F(SessionManagerTest, TheToolsTellOfACrashAtAnyTime) {
+TEST_F(SessionManagerTest, TellsOfTheCrashOfAPageThatStandsStill) {
   const std::string session = OpenSession();
   const std::string tab = OpenTab(session);
-  SayInTools(0, 1, "Inspector.targetCrashed");
+  CrashPage(0, 1);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabCrashed);
   EXPECT_EQ(events_[0].session, session);
   EXPECT_EQ(events_[0].tab, tab);
-  SayInTools(0, 1, "Inspector.targetReloadedAfterCrash");
   const auto next = GoTo(tab);
   Complete(0, 1, 1, 4, 200);
   EXPECT_TRUE(EndedAs(*next, NavigationOutcome::kLoaded));
-  SayInTools(0, 1, "Inspector.targetCrashed");
+  CrashPage(0, 1);
   EXPECT_EQ(events_.size(), 3u);
 }
 
@@ -913,11 +919,11 @@ TEST_F(SessionManagerTest, TellsOnceOfACrashThatBothReport) {
   const std::string tab = OpenTab(OpenSession());
   const auto first = GoTo(tab);
   Complete(0, 1, 1, 3, kNavigationCrashed);
-  SayInTools(0, 1, "Inspector.targetCrashed");
+  CrashPage(0, 1);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].load, first->load);
   const auto second = GoTo(tab);
-  SayInTools(0, 1, "Inspector.targetCrashed");
+  CrashPage(0, 1);
   Complete(0, 1, 2, 4, kNavigationCrashed);
   ASSERT_EQ(events_.size(), 2u);
   EXPECT_EQ(events_[1].load, second->load);
@@ -934,8 +940,7 @@ TEST_F(SessionManagerTest, OpensTheToolsAgainIfTheyBreak) {
   EndTools(0, 1);
   EXPECT_EQ(fake(0).tools[1].size(), 2u);
   EXPECT_EQ(fake(0).tools_commands[1], (Calls{enable, enable}));
-  SayInTools(0, 1, "Inspector.targetCrashed");
-  EXPECT_EQ(events_.size(), 1u);
+  SayInTools(0, 1, "Page.any");
   // These have not said anything, so that would go on forever.
   EndTools(0, 1);
   EndTools(0, 1);
@@ -962,7 +967,7 @@ TEST_F(SessionManagerTest, AClosedTabHasNoTools) {
   CloseTab(tab);
   EndTools(0, 1);
   EndView(0, 1);
-  SayInTools(0, 1, "Inspector.targetCrashed");
+  CrashPage(0, 1);
   EXPECT_EQ(fake(0).tools[1].size(), 1u);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(events_[0].kind, SessionEvent::Kind::kTabEnded);
@@ -1487,6 +1492,35 @@ TEST_F(PageReadingTest, WaitsForFramesOncePerPage) {
   EXPECT_TRUE(Shows(*Read(), "- button \"Buy\""));
 }
 
+TEST_F(PageReadingTest, WaitsForAllOfAFrameInALoadedPage) {
+  Load(1);
+  Element host = Make(3, "iframe", "Ad");
+  host.node.child_frame = "ad";
+  const PageFrame main = MakeFrame("main", Make(1, "rootWebArea", "", {host}));
+  PageFrame start = MakeFrame("ad", Make(1, "rootWebArea", ""), "main");
+  start.loaded = false;
+  Send(WholePage(1, {main, start}));
+  const auto answer = Read();
+  EXPECT_FALSE(answer) << "that is only the start of the frame";
+  Send(PageChange(
+      2,
+      {MakeFrame("ad", Make(1, "rootWebArea", "", {Make(2, "button", "Buy")}),
+                 "main")}));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Buy\""));
+
+  // One that never ends, like one that waits for its server.
+  Load(2);
+  PageUpdate hanging = WholePage(3, {main, start});
+  hanging.document = 2;
+  Send(hanging);
+  const auto late = Read();
+  EXPECT_FALSE(late);
+  Pass(seconds(5));
+  EXPECT_TRUE(late);
+  EXPECT_TRUE(Read()) << "nobody waits for the same page twice";
+}
+
 TEST_F(PageReadingTest, NobodyWaitsLongerThanTheFirstForTheSamePage) {
   Load(1);
   Element host = Make(3, "iframe", "Ad");
@@ -1565,49 +1599,6 @@ TEST_F(PageReadingTest, KeepsReferencesAndTitleAfterADownload) {
   Send(Page(4, 3, "Save"));
   EXPECT_EQ(locate()->error, PageError::kStaleReference);
   EXPECT_TRUE(Shows(*Read(), "Page: \"\""));
-}
-
-TEST_F(PageReadingTest, AsksForANewStartIfTheEngineFallsSilent) {
-  const auto asked = [&] {
-    return std::count(fake(0).calls.begin(), fake(0).calls.end(),
-                      "describe again");
-  };
-  Load(1);
-  Pass(seconds(4));
-  EXPECT_EQ(asked(), 0) << "nobody waits";
-  const auto answer = Read();
-  Pass(seconds(1));
-  Send(WholePage(1, {}));
-  Pass(seconds(1));
-  EXPECT_EQ(asked(), 0) << "it still tells something";
-  Pass(seconds(1));
-  EXPECT_EQ(asked(), 1);
-  EXPECT_FALSE(answer);
-  Send(Page(2, 1, "Save"));
-  ASSERT_TRUE(answer);
-  EXPECT_TRUE(Shows(*answer, "- button \"Save\""));
-  Pass(seconds(10));
-  EXPECT_EQ(asked(), 1);
-}
-
-TEST_F(PageReadingTest, AsksForANewStartForThoseWhoFollowThePageToo) {
-  Load(1);
-  manager_->FollowPage(
-      tab_, [](const PageView&) { return false; }, [](PageError) {});
-  Run();
-  Pass(seconds(2));
-  EXPECT_TRUE(Asked(0, "describe again"));
-}
-
-TEST_F(PageReadingTest, DoesNotAskForANewStartWhileAPageLoads) {
-  Load(1);
-  Send(Page(1, 1, "Old"));
-  GoTo(tab_);
-  Send(WholePage(2, {}));
-  const auto answer = Read();
-  Pass(seconds(5));
-  EXPECT_TRUE(answer);
-  EXPECT_FALSE(Asked(0, "describe again"));
 }
 
 TEST_F(PageReadingTest, DoesNotWaitForAPageThatIsStillLoading) {
@@ -1722,15 +1713,13 @@ TEST_F(PageReadingTest, WhoReadsHearsThatThePageWasStopped) {
   EXPECT_TRUE(Shows(*answer, "- button \"There\""));
 }
 
-TEST_F(PageReadingTest, AsksAboutAStoppedPageIfNothingComes) {
+TEST_F(PageReadingTest, WaitsForWhatIsThereOfAStoppedPage) {
   GoTo(tab_);
   StopLoading(tab_);
   Complete(0, 1, 1, 1, kNavigationAborted);
   Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Half"); });
   const auto answer = Read();
   EXPECT_FALSE(answer);
-  Pass(seconds(2));
-  EXPECT_TRUE(Asked(0, "describe again"));
   PageUpdate half = Page(1, 1, "Buy");
   half.frames[0].loaded = false;
   Send(half);
@@ -2282,25 +2271,6 @@ TEST_F(SessionManagerTest, OffersAPopupAndMakesItATab) {
   CloseTab(opener);
   EXPECT_FALSE(Asked(0, "refuse popup 7"));
   EXPECT_EQ(events_.size(), 1u);
-}
-
-TEST_F(SessionManagerTest, AsksForANewStartIfAPopupDoesNotBecomeReady) {
-  OpenTab(OpenSession());
-  const auto accepted = Accept(OfferPopup(7));
-  Pass(seconds(10));
-  EXPECT_FALSE(Asked(0, "describe again")) << "its page is not there yet";
-  Engine(0, [](auto& events) { events.OnNavigationComplete(2, 0, 1, 200); });
-  Pass(seconds(1));
-  EXPECT_FALSE(Asked(0, "describe again"));
-  Pass(seconds(1));
-  EXPECT_TRUE(Asked(0, "describe again"));
-  EXPECT_FALSE(accepted);
-  Engine(0, [](auto& events) { events.OnViewReady(2); });
-  ASSERT_TRUE(accepted);
-  EXPECT_FALSE(accepted->error);
-  const auto asked = fake(0).calls.size();
-  Pass(seconds(10));
-  EXPECT_EQ(fake(0).calls.size(), asked) << "nobody waits any more";
 }
 
 TEST_F(SessionManagerTest, RefusesAPopup) {

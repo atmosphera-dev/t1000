@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "commands/acting.h"
+#include "commands/certificate_commands.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -90,7 +91,8 @@ std::function<void(const Result&)> Answer(
   };
 }
 
-// Fits only the event of this load, also if others come close to it.
+// Fits only the events of this load, also if others come close to them: its end
+// and the certificate that was refused for it.
 std::function<bool(const JournalEntry&)> TellsOfLoad(uint64_t load) {
   return [load](const JournalEntry& entry) {
     return load != 0 && entry.event.load == load;
@@ -513,6 +515,10 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
       return Succeeded(
           {{"status", navigation.status}, {"title", navigation.title}});
     case NavigationOutcome::kNetworkError:
+      if (IsCertificateError(navigation.status)) {
+        return DescribeRefusedCertificate(navigation.status,
+                                          navigation.certificate);
+      }
       return Failed("network-error",
                     "The page did not load (Chromium network error " +
                         std::to_string(navigation.status) +
@@ -607,6 +613,8 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
           described["url"] = tab.url;
           described["asked"] = false;
         }
+        has_private |= AddCertificates(tab, !described.value("asked", true),
+                                       is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||
                        tab.asked_url_is_private;
         if (is_person) {
@@ -733,11 +741,15 @@ void ForwardNews(SessionManager& manager,
             sharing->Period(news.session) != news.period) {
           event.readers = EventReaders::kPeople;
         }
-        if (news.document == 0) {
+        Event for_people = event;
+        AddPageCertificate(news.certificate, true, for_people.data);
+        AddPageCertificate(news.certificate, false, event.data);
+        if (news.document != 0) {
+          for_people.data["document"] = news.document;
+        }
+        if (for_people.data == event.data) {
           return events->Emit(event);
         }
-        Event for_people = event;
-        for_people.data["document"] = news.document;
         for_people.readers = EventReaders::kPeople;
         events->Emit(for_people);
         if (event.readers == EventReaders::kAll &&

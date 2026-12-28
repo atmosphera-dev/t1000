@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "serve/core_commands.h"
 
+#include "commands/certificate_commands.h"
 #include "commands/file_commands.h"
 #include "commands/help_commands.h"
 #include "commands/input_commands.h"
@@ -21,6 +22,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterSessionCommands(*registry, services);
   RegisterPageCommands(*registry, services);
   RegisterInputCommands(*registry, services);
+  RegisterCertificateCommands(*registry, services);
   RegisterFileCommands(*registry, services);
   RegisterPopupCommands(*registry, services);
   RegisterTestingCommands(*registry, services);

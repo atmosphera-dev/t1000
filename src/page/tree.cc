@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "page/tree.h"
 
+#include <algorithm>
 #include <set>
 
 namespace t1000 {
@@ -153,6 +154,12 @@ bool PageTree::HasAllFrames() const {
     }
   }
   return true;
+}
+
+bool PageTree::HasLoadingFrame() const {
+  return std::any_of(hosts_.begin(), hosts_.end(), [this](const auto& host) {
+    return !frames_.at(host.first)->data.loaded;
+  });
 }
 
 const PageFrame* PageTree::FindFrame(const std::string& frame) const {

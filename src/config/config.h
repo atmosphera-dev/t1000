@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "api/options.h"
+#include "certificates/rules.h"
 #include "plugins/host.h"
 
 namespace t1000 {
@@ -35,6 +36,7 @@ struct Config {
   RecorderConfig recorder;
   ApiOptions api;
   std::vector<PluginFile> plugins;
+  std::vector<CertificateRule> certificates = DefaultCertificateRules();
 };
 
 struct ConfigResult {

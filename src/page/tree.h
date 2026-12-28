@@ -66,6 +66,9 @@ class PageTree {
 
   // Whether the content of every frame that is shown somewhere is here.
   bool HasAllFrames() const;
+  // Whether one of those that are here has not loaded yet. Its description may
+  // have only the start of it.
+  bool HasLoadingFrame() const;
   // Null if there is no such frame.
   const PageFrame* FindFrame(const std::string& frame) const;
 

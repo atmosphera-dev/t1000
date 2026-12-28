@@ -61,6 +61,14 @@ ctest --test-dir build --output-on-failure -L integration
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
 
+`integration.certificates` needs the program `openssl`. Some of its tests go to names that
+have to lead to an address of this machine in the local network, and are skipped if they do
+not. Add them to `/etc/hosts`, with your own address:
+
+```
+192.168.1.20 nas.home bank.t1000-test.com t1000-test.app
+```
+
 Most of T1000 is in the libraries `t1000_core` and `t1000_recorder`, which do not use
 Alloy, so their tests also run under the thread sanitizer. This build contains nothing else and
 needs no Alloy SDK:

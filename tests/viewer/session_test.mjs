@@ -16,6 +16,7 @@ const TAB = {
   cursor: "default",
   crashed: false,
   loadError: null,
+  acceptedBy: null,
 };
 const SESSION = {
   session: "s",
@@ -184,6 +185,23 @@ test("follows tabs", () => {
   assert.deepEqual(loaded.tabs, [
     { ...tab, crashed: false, loadError: null, cursor: "default" },
   ]);
+});
+
+test("knows who has accepted the certificate of a page", () => {
+  const by = { rule: "*.home" };
+  const url = "https://nas.home/";
+  const listing = listed({
+    tabs: [{ tab: "t", url, certificate: "accepted", certificate_by: by }],
+  });
+  assert.deepEqual(readSessions(listing, ME)[0].tabs[0].acceptedBy, by);
+  const go = (more) => ["tab.address", { tab: "t", asked: false, ...more }];
+  const opened = ["tab.opened", { tab: "t" }];
+  const there = go({ url, certificate: "accepted", certificate_by: by });
+  const tab = (...events) => after([opened, ...events])[0].tabs[0];
+  assert.deepEqual(tab(there).acceptedBy, by);
+  const unsure = go({ url, certificate: "accepted" });
+  assert.deepEqual(tab(unsure).acceptedBy, {});
+  assert.equal(tab(there, go({ url: "https://a/" })).acceptedBy, null);
 });
 
 test("knows whether a tab is where somebody asked for", () => {

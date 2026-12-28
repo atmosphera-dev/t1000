@@ -17,6 +17,9 @@ function newTab(tab) {
     cursor: "default", // A CSS name for the mouse pointer.
     crashed: false,
     loadError: null, // Chromium's number.
+    // Why the certificate of the page at |url| counts although it is not trusted, as
+    // {rule} or {by, by_kind}, or {} if that is not certain. null if it is trusted.
+    acceptedBy: null,
   };
 }
 
@@ -67,8 +70,13 @@ export function readSessions({ sessions }, caller) {
       cursor: readCursor(tab.cursor ?? "default"),
       crashed: tab.crashed ?? false,
       loadError: tab.load_error ?? null,
+      acceptedBy: readAcceptance(tab),
     })),
   }));
+}
+
+function readAcceptance({ certificate, certificate_by: by }) {
+  return certificate === "accepted" ? (by ?? {}) : null;
 }
 
 // The page's own image does not come along.
@@ -88,6 +96,7 @@ const TAB_CHANGES = {
     url: data.url,
     asked: data.asked,
     document: data.document ?? null,
+    acceptedBy: readAcceptance(data),
     ...(hasJustAsked(data) && { crashed: false, loadError: null }),
   }),
   "tab.title": ({ title }) => ({ title }),

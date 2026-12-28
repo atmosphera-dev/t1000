@@ -117,6 +117,13 @@ jobs:
           sudo install -m 0644 build/t1000-ci-alloy-guest /etc/apparmor.d/
           sudo apparmor_parser -r /etc/apparmor.d/t1000-ci-alloy-guest
 
+      - name: Give this machine the names that the certificate tests go to
+        run: |
+          address=$(hostname -I | tr ' ' '\n' |
+            grep -m 1 -E '^(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.')
+          echo "$address nas.home bank.t1000-test.com t1000-test.app" |
+            sudo tee -a /etc/hosts
+
       - name: Unit tests
         run: ctest --test-dir build --output-on-failure --no-tests=error -LE integration
 
