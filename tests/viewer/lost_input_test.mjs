@@ -13,6 +13,7 @@ test("speaks to people, and not to agents", () => {
   assert.match(text("page-changed"), /^The page changed/);
   assert.match(text("blindfold-changed"), /^Somebody turned/);
   assert.match(text("dialog-open"), /^The page opened a dialog/);
+  assert.match(text("login-needed"), /^The page wanted a login/);
   for (const code of ["unknown-subscription", "no-picture", "closed"]) {
     assert.match(text(code), /^The page was not there/);
   }

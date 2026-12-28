@@ -16,11 +16,9 @@ import {
   paced,
   watchDensity,
 } from "../../viewer/page_view.js";
-import {
-  describeDialog,
-  isTyping,
-  textOfAnswer,
-} from "../../viewer/dialog_view.js";
+import { describeDialog, textOfAnswer } from "../../viewer/dialog_view.js";
+import { describeLogin } from "../../viewer/login_view.js";
+import { Presses, isTyping } from "../../viewer/overlay.js";
 import { readSuffixes } from "../../viewer/suffixes.js";
 import { LIST } from "./suffix_list.mjs";
 
@@ -132,12 +130,43 @@ test("sends what was typed only with a yes to a prompt", () => {
   assert.equal(textOfAnswer({ kind: "prompt" }, true, "Bob"), "Bob");
   assert.equal(textOfAnswer({ kind: "prompt" }, false, "Bob"), null);
   assert.equal(textOfAnswer({ kind: "confirm" }, true, ""), null);
+  // Perhaps the viewer has only the start of it.
+  assert.equal(textOfAnswer({ kind: "prompt" }, true, "Ann...", "Ann..."), null);
+  assert.equal(textOfAnswer({ kind: "prompt" }, true, "", "Ann..."), "");
+});
+
+test("takes a click only for what was there at the press", () => {
+  const presses = new Presses();
+  presses.press("d-1");
+  assert.equal(presses.isMeant("d-1", 1), true);
+  presses.press("d-1");
+  assert.equal(presses.isMeant("d-2", 1), false);
+  assert.equal(presses.isMeant("d-2", 0), true, "by a program");
+  presses.press("d-2");
+  assert.equal(presses.isMeant("d-2", 2), false, "a double-click");
+});
+
+test("says who wants a password, and whether others can read it", () => {
+  const login = { origin: "http://nas.home", realm: "<b>Files</b>" };
+  assert.deepEqual(describeLogin({ ...login, unencrypted: true }), {
+    title: "http://nas.home wants a user name and a password",
+    text: 'It calls this place "<b>Files</b>".',
+    warning:
+      "This connection is not encrypted: others in the network can read the " +
+      "password.",
+  });
+  const other = describeLogin({ ...login, realm: "", unencrypted: false });
+  assert.equal(other.text, "");
+  assert.equal(other.warning, "");
 });
 
 test("knows a key that was meant for the page", () => {
   const press = (key, more) => isTyping({ key, ...more });
   assert.equal(press("a"), true);
   assert.equal(press(" "), true);
+  assert.equal(press("Backspace"), true);
+  assert.equal(press("Delete"), true);
+  assert.equal(press("Backspace", { altKey: true }), false);
   for (const key of ["Tab", "Shift", "Enter", "Escape"]) {
     assert.equal(press(key), false, key);
   }

@@ -21,6 +21,7 @@ import {
 } from "./connection.js";
 import { DialogView } from "./dialog_view.js";
 import { PersonInput } from "./input.js";
+import { LoginView } from "./login_view.js";
 import { LostInput } from "./lost_input.js";
 import { PageView } from "./page_view.js";
 import { TabPictures } from "./pictures.js";
@@ -30,12 +31,15 @@ import {
   chooseEntry,
   describeSituation,
   isAddressChanging,
+  isAnswering,
   labelOf,
   listEntries,
   requestElsewhere,
+  shownLogin,
   takesInput,
   titleOf,
   visibleSessions,
+  wasLoginWrong,
 } from "./situation.js";
 import { StatusView } from "./status_view.js";
 import { readSuffixes } from "./suffixes.js";
@@ -47,6 +51,7 @@ let pictures = null; // Of its tab, or null.
 let watched = null; // That tab.
 let drawn = null; // The number of the page on the screen, or null.
 let problem = null; // Why there are no pictures of a tab, as {tab, message}.
+let cancelledLogin = null; // The handle of one that the person did not answer.
 let suffixes = null; // Null until they are here.
 
 const connection = new Connection({
@@ -67,6 +72,7 @@ const menu = new SessionMenu(byId("menu"), {
 const status = new StatusView(byId("status"), {
   onHelp: () => {
     lostInput.forget(entry.session.session); // It is from before.
+    cancelledLogin = null; // Perhaps the help is about that.
     sessions.take(entry.session.session);
   },
   onGiveBack: () => letAgentSee("help.give-back", "giveBack"),
@@ -99,6 +105,23 @@ const dialogView = new DialogView(byId("dialog"), {
     ),
   onMiss: () => noteLostInput({ subscription: null, code: "dialog-open" }),
   onDone: () => page.focus(),
+});
+const loginView = new LoginView(byId("login"), {
+  onSignIn: (login, user, password) =>
+    sessions.answerLogin(
+      entry.session.session,
+      entry.tab.tab,
+      login,
+      user,
+      password,
+    ),
+  onCancel({ login }) {
+    cancelledLogin = login;
+    render(sessions.state);
+  },
+  onMiss: () => noteLostInput({ subscription: null, code: "login-needed" }),
+  // Not to the page: the rest of a password would go there.
+  onDone: () => status.focus(),
 });
 const input = new PersonInput({
   connection,
@@ -145,7 +168,8 @@ function render(state) {
   });
   const tab = entry?.tab ?? null;
   const situation = describeSituation(state, entry);
-  const isOpen = takesInput(situation, entry);
+  const login = state.isKnown ? shownLogin(tab, cancelledLogin) : null;
+  const isOpen = takesInput(situation, entry, login);
 
   document.title = titleOf(visible);
   byId("elsewhere").textContent = requestElsewhere(
@@ -165,7 +189,12 @@ function render(state) {
   const isFromPage = page.hasKeyboard;
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
   dialogView.render(state.isKnown ? (tab?.dialog ?? null) : null, {
-    isAnswering: state.pending.some(({ method }) => method === "dialog.answer"),
+    isAnswering: isAnswering(state, "dialog.answer", tab),
+    isFromPage,
+  });
+  loginView.render(login, {
+    isAnswering: isAnswering(state, "login.answer", tab),
+    wasWrong: wasLoginWrong(state, tab),
     isFromPage,
   });
   watch(tab?.tab ?? null, entry?.session.session);
@@ -190,7 +219,8 @@ function linesOf(url) {
 }
 
 // What did not work, if it is about what is shown, or "".
-function problemOf({ isKnown, failure }) {
+function problemOf(state) {
+  const { isKnown, failure } = state;
   if (!isKnown || entry === null) {
     return "";
   }
@@ -200,7 +230,9 @@ function problemOf({ isKnown, failure }) {
   }
   return (
     lostInput.textFor(session) ||
-    (failure?.session === session ? failure.message : "")
+    (failure?.session === session && !wasLoginWrong(state, entry.tab)
+      ? failure.message
+      : "")
   );
 }
 

@@ -7,12 +7,15 @@ import {
   chooseEntry,
   describeSituation,
   isAddressChanging,
+  isAnswering,
   labelOf,
   listEntries,
   requestElsewhere,
+  shownLogin,
   takesInput,
   titleOf,
   visibleSessions,
+  wasLoginWrong,
 } from "../../viewer/situation.js";
 
 const TAB = { tab: "t1", title: "Sign in", crashed: false };
@@ -246,6 +249,34 @@ test("knows when the address may not be that of the page", () => {
   assert.equal(isChanging(7, null), false);
   assert.equal(isChanging(7, { document: 7 }, true), true);
   assert.equal(isChanging(7, null, true), true);
+});
+
+test("asks for a login until the person cancels that", () => {
+  const login = { login: "l-1", origin: "http://a", realm: "" };
+  const tab = { ...TAB, login };
+  assert.equal(shownLogin(null, null), null);
+  assert.equal(shownLogin({ ...TAB, login: null }, null), null);
+  assert.equal(shownLogin(tab, null), login);
+  assert.equal(shownLogin(tab, "l-0"), login);
+  assert.equal(shownLogin(tab, "l-1"), null);
+  const [entry] = listEntries([{ ...SESSION, tabs: [tab] }]);
+  const situation = describeSituation(STATE, entry);
+  assert.equal(takesInput(situation, entry, login), false);
+  assert.equal(takesInput(situation, entry, null), true);
+});
+
+test("knows which tab an answer is about", () => {
+  const sent = { method: "login.answer", session: "s1", tab: "t1" };
+  const state = { ...STATE, pending: [sent] };
+  assert.equal(isAnswering(state, "login.answer", TAB), true);
+  assert.equal(isAnswering(state, "dialog.answer", TAB), false);
+  assert.equal(isAnswering(state, "login.answer", { tab: "t2" }), false);
+  const wrong = { ...STATE, failure: { ...sent, code: "wrong-login" } };
+  assert.equal(wasLoginWrong(wrong, TAB), true);
+  assert.equal(wasLoginWrong(wrong, { tab: "t2" }), false);
+  const other = { ...STATE, failure: { ...sent, code: "no-login" } };
+  assert.equal(wasLoginWrong(other, TAB), false);
+  assert.equal(wasLoginWrong(STATE, TAB), false);
 });
 
 test("passes on input only where it belongs", () => {

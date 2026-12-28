@@ -43,7 +43,9 @@ set(viewer_files
   connection.js
   dialog_view.js
   input.js
+  login_view.js
   lost_input.js
+  overlay.js
   page_view.js
   pictures.js
   public_suffix_list.dat

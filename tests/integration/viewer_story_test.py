@@ -757,6 +757,147 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.until_title("The agent is working")
 
 
+    def test_an_answer_is_for_what_the_person_saw(self):
+        self.serve_viewer()
+        agent, _, tab = self.visit("/button", "shop")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.browser.run("document.querySelector('#menu').focus()")
+        first = agent.call("page.run", tab=tab, script="window.said = [confirm('One?'), "
+                           "confirm('Two?'), prompt('Three?', 'x'.repeat(100000))]")["dialog"]
+        self.until("isSeen('#dialog')")
+        self.assertEqual(self.focused(), "menu")
+        # The next dialog comes while the button is down.
+        box = self.box("#dialog .yes")
+        middle = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        self.browser.mouse("mousePressed", *middle, button="left", clickCount=1)
+        agent.call("dialog.answer", tab=tab, dialog=first["dialog"], accept=False)
+        self.until("document.querySelector('#dialog .text').textContent === 'Two?'")
+        self.browser.mouse("mouseReleased", *middle, button="left", clickCount=1)
+        self.assertEqual(self.text("#dialog .text"), "Two?")
+        self.click_on("#dialog .yes")
+        self.until("document.querySelector('#dialog .text').textContent === 'Three?'")
+        self.click_on("#dialog .yes")
+        self.until("!isSeen('#dialog')")
+        self.assertEqual(self.focused(), "menu")
+        said = agent.call("page.run", tab=tab, script="[...said.slice(0, 2), said[2].length]")
+        self.assertEqual(said["value"], [False, True, 100000])
+        self.assert_no_errors()
+
+
+# Says which keys have reached it.
+PRIVATE = """<!doctype html><title>Orders</title><h1>Orders of Ann</h1><p id=keys>no keys</p>
+<script>onkeydown = event => { keys.textContent = `got ${event.key}`; }</script>"""
+# Whether the login box itself has the keyboard, and no button or field in it.
+IN_LOGIN = "document.activeElement.matches('#login > [role=dialog]')"
+FIELDS = "[...document.querySelectorAll('#login input')].map(({ value }) => value)"
+
+
+class LoginStoryTest(ViewerStoryTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.pages["/orders"] = PRIVATE
+        self.server.logins["/orders"] = ("Shop", "ann-larch:hunter2moss")
+
+    def sign_in(self, user, password):
+        self.click_on("#login .user")
+        self.type(user)
+        self.browser.key("Enter", "Enter", "\r")
+        self.type(password)
+        self.browser.key("Enter", "Enter", "\r")
+
+    def test_a_person_signs_in_for_an_agent(self):
+        self.serve_viewer()
+        agent, session, tab = self.visit("/button", "shop")
+        agent.call("events.subscribe", prefixes=[""])
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.assertFalse(self.seen("#login"))
+        self.assert_fails("login-needed", agent.call, "tab.goto", tab=tab,
+                          url=self.server.url("/orders"))
+        agent.call("help.ask", session=session, reason="Sign in to the shop.")
+        self.until("isSeen('#login')")
+        self.assertEqual(self.text("#login h2"),
+                         f"{self.server.url('')} wants a user name and a password")
+        self.assertEqual(self.text("#login .text"), 'It calls this place "Shop".')
+        self.assertEqual(self.text("#login .warning"), "")
+        self.assertEqual(self.browser.run("document.querySelector('#login .password').type"),
+                         "password")
+        self.until_title("The agent asks for help")
+        self.click_on(".help")
+        self.until_title("You are helping")
+
+        self.sign_in("ann-larch", "wrong-moss")
+        self.until("document.querySelector('#login .wrong').textContent.includes('Try again')")
+        self.assertTrue(self.seen("#login"))
+        self.assertEqual(self.browser.run(FIELDS), ["ann-larch", ""])
+        self.assertEqual(self.text(".failure"), "")
+        self.type("hunter2moss")
+        self.click_on("#login .yes")
+        self.until("!isSeen('#login')")
+        # Whoever types on does not type into the page.
+        self.assertNotEqual(self.focused(), "TEXTAREA")
+        self.type("moss")
+        self.assertEqual(self.browser.run(FIELDS), ["", ""])
+        self.until("document.querySelector('#menu').textContent.includes('Orders')")
+        self.assertNotIn("hunter2moss", self.browser.run("document.documentElement.outerHTML"))
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+
+        page = agent.call("page.read", tab=tab)["text"]
+        self.assertIn("Orders of Ann", page)
+        self.assertIn("no keys", page)
+        events = agent.call("events.read", session=session)
+        self.assertIn("input.login", json.dumps(events))
+        known = json.dumps([page, agent.events, events, agent.call("session.list"),
+                            agent.call("help.status", session=session)])
+        self.assertNotIn("moss", known)
+        self.assertNotIn("larch", known)
+        self.assert_no_errors()
+
+    def test_what_was_typed_for_the_page_does_not_get_into_it(self):
+        self.server.pages["/search"] = """<!doctype html><title>search</title>
+<style>* { margin: 0 } input { width: 100vw; height: 100vh; border: 0; background: blue }</style>
+<input oninput="if (value === 'abc') setTimeout(() => location.href = '/orders')">"""
+        self.serve_viewer()
+        self.visit("/search", "shop")
+        self.open_viewer()
+        self.until_title("The agent is working")
+        self.until_drawn(640, 400, (0, 0, 255))
+        self.click_in_page(640, 400)
+        self.type("abc")
+        self.until("isSeen('#login')")
+        self.assertTrue(self.browser.run(IN_LOGIN))
+        self.type("def")
+        self.assertEqual(self.browser.run(FIELDS), ["", ""])
+        self.until_failure("The page wanted a login")
+
+    def test_a_person_may_cancel_and_come_back_to_it(self):
+        self.serve_viewer()
+        agent, session, tab = self.visit("/button", "shop")
+        self.assert_fails("login-needed", agent.call, "tab.goto", tab=tab,
+                          url=self.server.url("/orders"))
+        self.open_viewer()
+        self.until("isSeen('#login')")
+        self.click_on("#login .password")
+        self.type("half")
+        self.click_on("#login .no")
+        self.until("!isSeen('#login')")
+        self.assertEqual(self.browser.run(FIELDS), ["", ""])
+        self.assertFalse(self.browser.run("document.querySelector('#page textarea').disabled"))
+        agent.call("help.ask", session=session, reason="Sign in.")
+        self.until_title("The agent asks for help")
+        self.assertFalse(self.seen("#login"))
+        self.click_on(".help")
+        self.until("isSeen('#login')")
+        # The agent goes elsewhere once it has the page again, and nothing is left.
+        self.click_on(".give-back")
+        self.until_title("The agent is working")
+        agent.call("tab.goto", tab=tab, url=self.server.url("/button"))
+        self.until("!isSeen('#login')")
+        self.assert_no_errors()
+
+
 class CertificateStoryTest(ViewerStoryTestCase):
     def test_a_person_sees_that_a_certificate_is_not_trusted(self):
         file, _ = make_certificate(self.home / "certificate", "localhost")
