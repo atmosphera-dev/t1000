@@ -44,6 +44,9 @@ using FeedDone = std::function<void(const std::shared_ptr<TabFeed>&)>;
 using InputDone = std::function<void(const InputResult&)>;
 using CloseDone = std::function<void(const CloseResult&)>;
 
+// Where a tab goes to leave its page.
+constexpr const char* kEmptyPage = "about:blank";
+
 struct Session;
 struct Tab;
 
@@ -130,6 +133,15 @@ struct Trouble {
   uint64_t error_period = 0;
 };
 
+// The tab is to close, but its page may ask whether to leave it. The engine
+// closes a view without that question, so the view goes elsewhere first.
+struct Leaving {
+  uint64_t request = 0;
+  bool asked = false;  // The page has asked.
+  // A page that hangs does not even ask.
+  std::optional<TaskQueue::TaskId> timer;
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -189,6 +201,10 @@ struct Tab {
   std::optional<OpenDialog> dialog;
   // Who has answered it, and waits until the page has heard that.
   std::vector<std::function<void()>> dialog_answers;
+  // The latest page that got any input. Only such a one is asked before the tab
+  // closes: browsers let no other page object.
+  uint64_t used_document = 0;
+  std::optional<Leaving> leaving;
   PageLoads page_loads;
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
@@ -741,13 +757,13 @@ class SessionManager::State final : public SessionActions,
     if (!dialog.empty() && (!open || open->handle != dialog)) {
       return refuse(open ? DialogError::kOther : DialogError::kNone);
     }
-    if (!open || open->answered ||
+    if (!open || open->answer ||
         !session->engine->AnswerDialog(
             tab->view, open->dialog.id, answer.accept,
             answer.text.value_or(open->dialog.suggestion))) {
       return refuse(DialogError::kNone);
     }
-    tab->dialog->answered = true;
+    tab->dialog->answer = answer.accept;
     AnnounceNotice(session->handle, {"dialog.answered", handle,
                                      DescribeAnswer(*open, answer, caller),
                                      PeriodToTell({open->period, open->period},
@@ -1215,10 +1231,60 @@ class SessionManager::State final : public SessionActions,
       return;
     }
     session->last_use = core_->Now();
-    FinishWork(*session, *tab, OpenTabError::kClosed,
-               NavigationOutcome::kClosed);
-    session->input->EndView(tab->view);
-    session->engine->CloseView(tab->view);
+    if (tab->leaving && !tab->dialog) {
+      return;  // The page is being asked.
+    }
+    if (!MayObject(*tab) || !AskBeforeClosing(*session, *tab)) {
+      CloseNow(*session, *tab);
+    }
+  }
+
+  // Whether the page may have something against it.
+  static bool MayObject(const Tab& tab) {
+    return tab.state == LifeState::kOpen && !tab.dialog &&
+           !tab.trouble.crashed && tab.used_document != 0 &&
+           tab.used_document == CurrentDocument(tab);
+  }
+
+  // False if the engine does not take it.
+  bool AskBeforeClosing(Session& session, Tab& tab) {
+    const uint64_t request = session.engine->Navigate(tab.view, kEmptyPage);
+    if (request == 0) {
+      return false;
+    }
+    tab.leaving = Leaving{request, false, {}};
+    CloseSoon(session, tab);
+    return true;
+  }
+
+  // Unless the page says something. Without a question it is gone within
+  // milliseconds.
+  void CloseSoon(const Session& session, Tab& tab) {
+    StopTimer(tab.leaving->timer);
+    tab.leaving->timer =
+        StartTimer(std::chrono::milliseconds(500), session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found != late.tabs.end() && found->second.leaving) {
+                       state.CloseNow(late, found->second);
+                     }
+                   });
+  }
+
+  void CloseNow(Session& session, Tab& tab) {
+    FinishWork(session, tab, OpenTabError::kClosed, NavigationOutcome::kClosed);
+    session.input->EndView(tab.view);
+    session.engine->CloseView(tab.view);
+  }
+
+  // The tab waited for its page to let it close, and has news of |document|.
+  // Returns whether that was the end of the page, and closes the tab then.
+  bool HasLeft(Session& session, Tab& tab, uint64_t document) {
+    if (!tab.leaving || document == 0 || document == CurrentDocument(tab)) {
+      return false;
+    }
+    CloseNow(session, tab);
+    return true;
   }
 
   void CloseSession(const std::string& handle, CloseDone done) {
@@ -1361,6 +1427,9 @@ class SessionManager::State final : public SessionActions,
                         uint64_t document,
                         const std::string& title) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (state.HasLeft(session, tab, document)) {
+          return;
+        }
         tab.title_document = document;
         tab.address_document.Found(document);
         state.AnnounceDocument(session, tab);
@@ -1384,6 +1453,9 @@ class SessionManager::State final : public SessionActions,
                            const NavigationState& navigation) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         const bool elsewhere = navigation.url != tab.url;
+        if (tab.leaving && elsewhere && navigation.url == kEmptyPage) {
+          return state.CloseNow(session, tab);
+        }
         tab.address_document.Move(elsewhere, navigation.is_loading);
         state.NavigationTold(session, tab, navigation);
       });
@@ -1420,6 +1492,12 @@ class SessionManager::State final : public SessionActions,
                               uint64_t document,
                               int status) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
+        if (tab.leaving && request == tab.leaving->request) {
+          if (status != kNavigationAborted || !tab.leaving->asked) {
+            return state.CloseNow(session, tab);
+          }
+          tab.leaving.reset();  // Somebody wants to stay.
+        }
         state.RequestCompleted(session, tab, request, document, status);
       });
     }
@@ -1581,7 +1659,9 @@ class SessionManager::State final : public SessionActions,
       session().files->OnActed(view, IsInputOfPerson(caller));
       const uint64_t number = session().engine->SendInput(
           view, caller.empty() ? "t1000" : caller, document, geometry, input);
-      session().tabs.at(view).arrivals->Sent(number, document, input);
+      Tab& tab = session().tabs.at(view);
+      tab.arrivals->Sent(number, document, input);
+      tab.used_document = document;
       return number;
     }
 
@@ -2546,7 +2626,7 @@ class SessionManager::State final : public SessionActions,
       DialogEnded(session, tab);
     }
     tab.dialog =
-        OpenDialog{NewDialogHandle(), dialog, PeriodOf(session, tab), false};
+        OpenDialog{NewDialogHandle(), dialog, PeriodOf(session, tab), {}};
     session.input->Suspend(tab.view);
     AnnounceNotice(session.handle,
                    {"dialog.opened", tab.handle, DescribeDialog(*tab.dialog),
@@ -2554,17 +2634,31 @@ class SessionManager::State final : public SessionActions,
     if (dialog_observer_) {
       dialog_observer_(tab.handle, *tab.dialog);
     }
+    if (tab.leaving && dialog.kind == DialogKind::kLeave) {
+      StopTimer(tab.leaving->timer);
+      tab.leaving->asked = true;
+      for (const CloseDone& done : std::exchange(tab.closers, {})) {
+        Report(done, CloseResult{true, false, tab.dialog});
+      }
+    }
   }
 
   void DialogEnded(Session& session, Tab& tab) {
     const OpenDialog over = *std::exchange(tab.dialog, std::nullopt);
-    if (!over.answered) {
+    if (!over.answer) {
       AnnounceNotice(
           session.handle,
           {"dialog.ended", tab.handle, DescribeDialog(over),
            PeriodToTell({over.period, over.period}, PeriodOf(session.handle))});
     }
     ReportDialogAnswers(tab);
+    if (tab.leaving && over.dialog.kind == DialogKind::kLeave) {
+      if (over.answer.value_or(false)) {
+        CloseSoon(session, tab);
+      } else {
+        tab.leaving.reset();  // It stays.
+      }
+    }
     session.input->Resume(tab.view);
   }
 
@@ -3202,6 +3296,10 @@ class SessionManager::State final : public SessionActions,
     }
     ReportLoads(tab);
     ReportDialogAnswers(tab);
+    if (tab.leaving) {
+      StopTimer(tab.leaving->timer);
+      tab.leaving.reset();
+    }
     for (auto& [id, stop] : std::exchange(tab.stops, {})) {
       StopTimer(stop.timer);
       Report(stop.done, StopResult{PageError::kClosed});

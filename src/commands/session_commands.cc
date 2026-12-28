@@ -253,14 +253,21 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   command.name = "tab.close";
   command.description =
       "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error. If a person is helping there, the page they work on is lost, but "
+      "error. If the page asks whether to leave it, the tab stays, and the "
+      "result has that dialog: answer it with dialog.answer, or call this "
+      "once more to close the tab all the same. If a person is helping there, "
+      "the page they work on is lost, but "
       "they still help until they give the session back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
     const std::string tab = call.parameters["tab"];
     manager->CloseTab(
-        tab, [tab, reply = std::move(reply)](const CloseResult& closed) {
+        tab, [tab, caller = call.caller,
+              reply = std::move(reply)](const CloseResult& closed) {
+          if (closed.dialog) {
+            return reply(DescribeObjection(*closed.dialog, caller));
+          }
           CommandResult result = DescribeClosedTab(closed);
           result.tells = [tab](const JournalEntry& entry) {
             return entry.event.kind == "tab.ended" && entry.event.tab == tab;

@@ -185,6 +185,101 @@ TEST_F(DialogCommandsTest, ADialogFromUnderABlindfoldIsForPeople) {
   }
 }
 
+class ClosingTest : public DialogCommandsTest {
+ protected:
+  void SetUp() override {
+    DialogCommandsTest::SetUp();
+    Ask("page.click", Click());  // Somebody has used the page.
+    AcceptInput();
+  }
+  CallAnswer Close(const Caller& caller = kAgent) {
+    return CallAs(caller, "tab.close", InTab());
+  }
+  bool IsClosing() { return Asked("close view") > 0; }
+};
+
+TEST_F(ClosingTest, APageThatNobodyHasUsedIsNotAsked) {
+  GoTo("Another");
+  Close();
+  EXPECT_TRUE(IsClosing());
+  EXPECT_EQ(Asked("go about:blank"), 0);
+}
+
+TEST_F(ClosingTest, ATabClosesOnceItHasLeft) {
+  const CallAnswer closed = Close();
+  EXPECT_EQ(Asked("go about:blank"), 1);
+  EXPECT_FALSE(IsClosing());
+  Engine().OnNavigationState(1, {"about:blank", false, false, true});
+  Run();
+  EXPECT_TRUE(IsClosing());
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(closed.value(), Json({{"forced", false}}));
+}
+
+TEST_F(ClosingTest, ItStaysIfSomebodySaysSo) {
+  const CallAnswer closed = Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  EXPECT_EQ(closed.value()["dialog"]["kind"], "leave");
+  EXPECT_EQ(EventsWith(closed), Names());
+  Pass(std::chrono::hours(1));
+  EXPECT_FALSE(IsClosing());
+  Answer(false);
+  Engine().OnNavigationComplete(1, 2, 0, kNavigationAborted);
+  Finish();
+  EXPECT_FALSE(IsClosing());
+  EXPECT_EQ(Ask("page.read", InTab()).code(), "");
+}
+
+TEST_F(ClosingTest, ItGoesWithAYes) {
+  Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  Answer(true);
+  EndDialog();
+  EXPECT_FALSE(IsClosing());
+  Engine().OnTitleChanged(1, document_ + 1, "about:blank");
+  Run();
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, TheSecondCallDoesNotAsk) {
+  Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  Close();
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, APageThatHangsDoesNotKeepIt) {
+  Close();
+  Pass(std::chrono::milliseconds(499));
+  EXPECT_FALSE(IsClosing());
+  Pass(std::chrono::milliseconds(1));
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, ACrashedPageIsNotAsked) {
+  Engine().OnPageCrashed(1);
+  Close();
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, ASessionNeverAsks) {
+  const CallAnswer closed = Ask("session.close", {{"session", session_}});
+  EXPECT_EQ(Asked("close"), 1);
+  EXPECT_EQ(Asked("go about:blank"), 0);
+  Engine().OnClosed("closed");
+  Run();
+  EXPECT_EQ(closed.code(), "");
+}
+
+TEST_F(ClosingTest, AgentsDoNotHearOfAQuestionUnderABlindfold) {
+  Blindfold(true, kPerson);
+  const CallAnswer closed = Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  EXPECT_TRUE(closed.value().contains("not_told"));
+  EXPECT_FALSE(closed.value().contains("dialog"));
+}
+
 TEST_F(DialogCommandsTest, ATabClosesWithADialogOpen) {
   OpenDialogOf(DialogKind::kAlert, "One");
   const CallAnswer closed = Ask("tab.close", InTab());

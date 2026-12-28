@@ -109,6 +109,46 @@ class DialogsTest(ApiTestCase):
         self.assertEqual(self.on_tab("dialog.answer", accept=True), {"answer": "leave"})
         self.on_tab("wait", until="element", text="Here")
 
+    def test_closing_a_tab_asks_as_well(self):
+        self.show()
+        self.press("Guard")
+        self.assert_said("guarded")
+        self.assert_dialog(self.on_tab("tab.close"), "leave", "")
+        self.on_tab("dialog.answer", accept=False)
+        self.assert_said("guarded")
+        self.assert_dialog(self.on_tab("tab.close"), "leave", "")
+        self.on_tab("dialog.answer", accept=True)
+        self.on_tab("tab.close")  # At the latest now.
+        self.assert_fails("closed", self.on_tab, "page.read")
+
+        self.tab = self.client.call("tab.open", session=self.session)["tab"]
+        self.show()
+        self.press("Guard")
+        self.assert_dialog(self.on_tab("tab.close"), "leave", "")
+        self.assertFalse(self.on_tab("tab.close")["forced"])
+        # Without a question it just closes, and nobody hears of the way there.
+        self.tab = self.client.call("tab.open", session=self.session)["tab"]
+        self.show()
+        self.press("Delete")
+        self.on_tab("dialog.answer", accept=True)
+        self.client.call("events.subscribe", prefixes=["tab.", "page."])
+        self.assertFalse(self.on_tab("tab.close")["forced"])
+        self.assertEqual([event["name"] for event in self.client.events], ["tab.ended"])
+
+    def test_a_page_that_hangs_or_has_crashed_closes(self):
+        self.server.pages["/hangs"] = ("<!doctype html><button onmousedown='setTimeout(() => "
+                                       "{ for (;;); })'>Hang</button>")
+        self.show("/hangs")
+        self.on_tab("page.click", x=20, y=20)
+        self.assertFalse(self.on_tab("tab.close")["forced"])
+        self.tab = self.client.call("tab.open", session=self.session)["tab"]
+        self.show()
+        self.press("Guard")
+        self.on_tab("wait", until="loaded")
+        self.end_renderers(self.service)
+        self.on_tab("wait", until="event", event="tab.crashed")
+        self.assertNotIn("dialog", self.on_tab("tab.close"))
+
     def test_other_tabs_go_on_and_everything_closes(self):
         self.show()
         self.press("Delete")

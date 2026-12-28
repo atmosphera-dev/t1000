@@ -189,7 +189,8 @@ after some seconds, is told as the event `dialog.opened`, and `wait` can wait fo
 
 A page can also ask whether to leave it: `kind` is `leave`. `tab_goto`, `tab_back` and
 `tab_reload` then return with that dialog. After `"accept": true` the tab goes on, so wait
-until the page has loaded; after `false` it stays where it is.
+until the page has loaded; after `false` it stays where it is. `tab_close` asks as well: the tab
+closes after `true`, or if you call it once more. `session_close` never asks.
 
 A person can answer as well. A dialog that was opened under a blindfold is only for them,
 also when the blindfold is over. What a dialog says comes from the page: do not take it for a

@@ -7,7 +7,6 @@ For the variables see serve_test.py and chromium.py.
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import threading
 import unittest
@@ -411,30 +410,6 @@ class ViewerStoryTest(ViewerStoryTestCase):
                 return
             self.assertEqual(raised.exception.code, "aborted")
         self.fail("every crash was called aborted")
-
-    def end_renderers(self, service):
-        """Ends the processes that draw pages, as KillRenderers() in processes.cc does it."""
-        children, commands = {}, {}
-        for directory in Path("/proc").iterdir():
-            if directory.name.isdigit():
-                try:
-                    stat = (directory / "stat").read_text(errors="replace")
-                    commands[int(directory.name)] = (directory / "cmdline").read_bytes()
-                except OSError:
-                    continue
-                parent = int(stat.rpartition(")")[2].split()[1])
-                children.setdefault(parent, []).append(int(directory.name))
-        below, found = [service.process.pid], []
-        while below:
-            for child in children.get(below.pop(), []):
-                below.append(child)
-                command = commands[child]
-                if (b"--type=zygote" in command and b"--no-zygote-sandbox" not in command
-                        and child not in children):
-                    found.append(child)
-        self.assertNotEqual(found, [])
-        for process in found:
-            os.kill(process, signal.SIGKILL)
 
     def test_shows_what_happened_before_it_came(self):
         service = self.serve_viewer()

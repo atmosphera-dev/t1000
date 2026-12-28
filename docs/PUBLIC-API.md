@@ -197,7 +197,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too |
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
-| `tab.close` | `tab` | `forced` |
+| `tab.close` | `tab` | `forced`; or, if the page asks whether to leave it, the `dialog`, and the tab stays. See "Dialogs" |
 | `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
 | `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`; or the next `dialog`. See "Dialogs" |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
@@ -325,6 +325,10 @@ with the `dialog` in their result, all others with the error `dialog-open` and t
 `dialog.answer` returns when the page has dealt with the answer. What the call that led to the
 dialog would have returned is lost: look at the page. Clicks and keys of a person fail as
 `dialog-open`, too, so show the dialog instead of the page.
+
+`tab.close` asks a page that somebody has used, like a browser does. If the page has something
+against it, the tab stays, and closes with a yes to its dialog, or with a second `tab.close`. A page
+that has crashed is not asked, and one that hangs has half a second. `session.close` never asks.
 
 A dialog that was opened under a blindfold is for people, also after it. Agents get `dialog-open`
 without details then.

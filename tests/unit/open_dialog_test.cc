@@ -15,7 +15,7 @@ using Details = std::map<std::string, std::string>;
 OpenDialog Open(DialogKind kind,
                 const std::string& text,
                 const std::string& suggestion = "") {
-  return {"d-1", {7, kind, text, "http://a", suggestion}, 0, false};
+  return {"d-1", {7, kind, text, "http://a", suggestion}, 0, {}};
 }
 
 TEST(OpenDialogTest, NamesWhatSomebodyCanSay) {

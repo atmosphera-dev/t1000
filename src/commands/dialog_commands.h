@@ -15,6 +15,9 @@ namespace t1000 {
 // without PageUse, like "tab.close", are not asked about.
 bool NeedsPage(const CommandCall& call);
 
+// The answer to "tab.close" if the page asks whether to leave it.
+CommandResult DescribeObjection(const OpenDialog& open, const Caller& caller);
+
 void RegisterDialogCommands(CommandRegistry& registry,
                             const SessionServices& services);
 

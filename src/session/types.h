@@ -217,6 +217,9 @@ struct PictureResult {
 struct CloseResult {
   bool known = false;   // There is or was such a thing.
   bool forced = false;  // Pages held up the end of the session for too long.
+  // The page asks whether to leave it, so the tab is still there. Closing it
+  // once more needs no answer.
+  std::optional<OpenDialog> dialog{};
 };
 
 struct StopResult {

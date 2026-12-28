@@ -264,6 +264,8 @@ class SessionManager {
   void ExcludeInput(const std::string& session,
                     const std::function<bool(const std::string&)>& excluded);
 
+  // A tab whose page somebody has used may stay, see CloseResult::dialog.
+  //
   // These end what is still going on there as kClosed at once, and complete
   // when the engine has let go of the tab or session. Closing again is fine,
   // also after the end. Pages may delay it, but a session only up to

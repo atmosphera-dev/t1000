@@ -18,8 +18,8 @@ namespace t1000 {
 struct OpenDialog {
   std::string handle;
   PageDialog dialog;
-  uint64_t period = 0;    // In which it opened, see session/periods.h.
-  bool answered = false;  // The engine has the answer.
+  uint64_t period = 0;           // In which it opened, see session/periods.h.
+  std::optional<bool> answer{};  // What the engine was told to say.
 };
 
 // What somebody says to a dialog.

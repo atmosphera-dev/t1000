@@ -158,6 +158,19 @@ CommandResult DescribeInterruption(const OpenDialog& open,
       open);
 }
 
+CommandResult DescribeObjection(const OpenDialog& open, const Caller& caller) {
+  if (!MayFind(caller, {open.period, open.period})) {
+    return NotTold();
+  }
+  return WithoutItsEvent(
+      Succeeded({{"dialog", DialogJson(open)},
+                 {"note",
+                  "The tab is still open: its page asks whether to leave it. "
+                  "Answer with dialog.answer, or call tab.close once more to "
+                  "close the tab all the same."}}),
+      open);
+}
+
 void RegisterDialogCommands(CommandRegistry& registry,
                             const SessionServices& services) {
   if (registry.Register(AnswerCommand(services))) {

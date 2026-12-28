@@ -2859,6 +2859,7 @@ TEST_F(PageInputTest, EndsWithTheTabAndTheSession) {
   const auto first = SendTo(tab_, ClickAt{{5, 6}});
   const auto second = SendTo(other, ClickAt{{5, 6}});
   CloseTab(tab_);
+  Pass(milliseconds(500));  // The page may ask whether to leave it.
   ASSERT_TRUE(first);
   EXPECT_EQ(first->error, InputError::kClosed);
   EXPECT_EQ(SendTo(tab_, ClickAt{})->error, InputError::kClosed);
