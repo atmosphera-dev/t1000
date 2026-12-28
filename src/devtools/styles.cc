@@ -2,50 +2,174 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "devtools/styles.h"
 
+#include <algorithm>
+#include <compare>
+#include <cstddef>
+#include <memory>
 #include <set>
 #include <utility>
+
+#include "devtools/fields.h"
 
 namespace t1000 {
 namespace {
 
-std::string TextOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_string() ? found->get<std::string>()
-                                                     : "";
-}
-
-bool FlagOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_boolean() && found->get<bool>();
-}
-
-Json ListOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_array() ? *found : Json::array();
-}
-
-Json ObjectOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_object() ? *found : Json::object();
-}
-
-// Whether an element takes this from the one around it if nobody sets it.
+// Whether an element takes this from the one around it if nobody sets it. The
+// tools do not tell, so this is Chromium's list, without what only its own
+// pages use.
 bool IsInheritable(const std::string& name) {
   static const std::set<std::string> kNames = {
-      "border-collapse", "border-spacing", "caption-side", "caret-color",
-      "color",           "cursor",         "direction",    "empty-cells",
-      "hyphens",         "letter-spacing", "line-height",  "orphans",
-      "overflow-wrap",   "pointer-events", "quotes",       "tab-size",
-      "text-align",      "text-indent",    "text-shadow",  "text-transform",
-      "visibility",      "white-space",    "widows",       "word-break",
-      "word-spacing",    "writing-mode",   "color-scheme", "user-select"};
+      "accent-color",
+      "border-collapse",
+      "border-spacing",
+      "caption-side",
+      "caret-color",
+      "clip-rule",
+      "color",
+      "color-interpolation",
+      "color-interpolation-filters",
+      "color-rendering",
+      "color-scheme",
+      "cursor",
+      "direction",
+      "dominant-baseline",
+      "dynamic-range-limit",
+      "empty-cells",
+      "fill",
+      "fill-opacity",
+      "fill-rule",
+      "forced-color-adjust",
+      "hyphenate-character",
+      "hyphenate-limit-chars",
+      "hyphens",
+      "image-orientation",
+      "image-rendering",
+      "interactivity",
+      "letter-spacing",
+      "line-break",
+      "line-height",
+      "marker",
+      "marker-end",
+      "marker-mid",
+      "marker-start",
+      "math-depth",
+      "math-shift",
+      "math-style",
+      "orphans",
+      "overflow-wrap",
+      "paint-order",
+      "pointer-events",
+      "print-color-adjust",
+      "quotes",
+      "ruby-align",
+      "ruby-overhang",
+      "ruby-position",
+      "scrollbar-color",
+      "shape-rendering",
+      "speak",
+      "stroke",
+      "stroke-dasharray",
+      "stroke-dashoffset",
+      "stroke-linecap",
+      "stroke-linejoin",
+      "stroke-miterlimit",
+      "stroke-opacity",
+      "stroke-width",
+      "tab-size",
+      "text-align",
+      "text-align-last",
+      "text-anchor",
+      "text-autospace",
+      "text-box-edge",
+      "text-combine-upright",
+      "text-decoration-skip-ink",
+      "text-emphasis",
+      "text-emphasis-color",
+      "text-emphasis-position",
+      "text-emphasis-style",
+      "text-indent",
+      "text-orientation",
+      "text-rendering",
+      "text-shadow",
+      "text-size-adjust",
+      "text-spacing-trim",
+      "text-transform",
+      "text-underline-offset",
+      "text-underline-position",
+      "text-wrap",
+      "text-wrap-mode",
+      "text-wrap-style",
+      "user-select",
+      "visibility",
+      "white-space",
+      "white-space-collapse",
+      "widows",
+      "word-break",
+      "word-spacing",
+      "word-wrap",
+      "writing-mode",
+      "-webkit-border-horizontal-spacing",
+      "-webkit-border-vertical-spacing",
+      "-webkit-font-smoothing",
+      "-webkit-line-break",
+      "-webkit-locale",
+      "-webkit-print-color-adjust",
+      "-webkit-tap-highlight-color",
+      "-webkit-text-combine",
+      "-webkit-text-fill-color",
+      "-webkit-text-orientation",
+      "-webkit-text-security",
+      "-webkit-text-stroke",
+      "-webkit-text-stroke-color",
+      "-webkit-text-stroke-width",
+      "-webkit-user-modify",
+      "-webkit-writing-mode"};
   return kNames.contains(name) || name == "font" || name.starts_with("font-") ||
          name.starts_with("list-style") || name.starts_with("--");
 }
 
-// The declaration of a property that counts.
-struct Winner {
-  std::string declared;
+// Who makes a declaration, the weakest first.
+enum class Origin {
+  kBrowser,     // Its own rules.
+  kUser,        // Those that were put into every page.
+  kAttributes,  // Like "width" of a picture.
+  kPage,
+  kElement,  // Its "style".
+};
+
+// Where a rule comes from.
+struct Source {
+  Origin origin = Origin::kPage;
+  std::string selector;
+  const StyleSheet* sheet = nullptr;  // Null if it has none, or is not known.
+  int layer = 0;                      // Grows from the weakest one on.
+};
+
+// Of two declarations the one with the greater strength counts.
+struct Strength {
+  int origin = 0;
+  int layer = 0;
+  size_t order = 0;
+
+  auto operator<=>(const Strength&) const = default;
+};
+
+// "!important" turns the order of the origins around, and that of the layers.
+// But what an element has itself beats the rules of its page all the same.
+Strength StrengthOf(const Source& source, bool is_important, size_t order) {
+  // In the order of Origin. Attributes are never important.
+  constexpr int kImportant[] = {9, 8, 5, 6, 7};
+  const int origin = static_cast<int>(source.origin);
+  return is_important ? Strength{kImportant[origin], -source.layer, order}
+                      : Strength{origin, source.layer, order};
+}
+
+struct Declaration {
+  std::string name;
+  std::string value;
+  // What it sets, if it is a shorthand and that is known: "margin-top" and so
+  // on.
+  std::vector<std::string> parts;
   std::string rule;
   std::string at;
   bool is_important = false;
@@ -53,78 +177,189 @@ struct Winner {
   // Not told, but it keeps the element from inheriting something.
   bool is_browser = false;
 };
-using Winners = std::map<std::string, Winner>;
-
-// Where a rule comes from.
-struct Origin {
-  std::string selector;
-  const StyleSheet* sheet = nullptr;  // Null if it has none, or is not known.
-  bool is_browser = false;            // Of the browser itself.
-};
 
 // The line in the file, of a declaration.
-std::string PlaceOf(const Origin& origin, const Json& property) {
-  if (!origin.sheet || origin.sheet->url.empty()) {
+std::string PlaceOf(const Source& source, const Json& property) {
+  if (!source.sheet || source.sheet->url.empty()) {
     return "";
   }
-  const Json::json_pointer line("/range/startLine");
-  if (!property.contains(line) || !property[line].is_number_integer()) {
-    return origin.sheet->url;
+  const Json& line = Inside(property, {"range", "startLine"});
+  if (!line.is_number_integer()) {
+    return source.sheet->url;
   }
-  return origin.sheet->url + ":" +
-         std::to_string(origin.sheet->start_line + property[line].get<int>() +
-                        1);
+  return source.sheet->url + ":" +
+         std::to_string(int64_t{source.sheet->start_line} + AsInt(line) + 1);
 }
 
-// Takes the declarations of |style| that beat those before.
-void Take(const Json& style, const Origin& origin, Winners& winners) {
+// Gives |part|, whose value is only known when the page is drawn, to the
+// shorthand with a "var()" that it is from.
+void AddToShorthand(const std::string& part,
+                    const std::vector<Declaration*>& shorthands) {
+  Declaration* owner = shorthands.size() == 1 ? shorthands[0] : nullptr;
+  for (Declaration* const shorthand : shorthands) {
+    if (part.starts_with(shorthand->name + "-")) {
+      owner = shorthand;
+    }
+  }
+  if (owner) {
+    owner->parts.push_back(part);
+  }
+}
+
+// What |style| declares. After what the page has written, the browser lists all
+// that comes of it, without a text. In its own rules and for attributes there
+// is only that.
+std::vector<std::shared_ptr<Declaration>> ReadDeclarations(
+    const Json& style,
+    const Source& source) {
+  const bool has_texts =
+      source.origin != Origin::kBrowser && source.origin != Origin::kAttributes;
+  std::vector<std::shared_ptr<Declaration>> declarations;
+  std::set<std::string> results;  // Those without a text.
+  std::set<std::string> known;    // Of these, those of which it is clear why.
   for (const Json& property : ListOf(style, "cssProperties")) {
-    // Those without a text are the parts of a shorthand. But in the browser's
-    // own rules none has one.
-    if (!property.is_object() || FlagOf(property, "disabled") ||
+    const std::string name = TextOf(property, "name");
+    if (name.empty() || FlagOf(property, "disabled") ||
         FlagOf(property, "implicit") ||
-        (!origin.is_browser && !property.contains("text")) ||
         (property.contains("parsedOk") && !FlagOf(property, "parsedOk"))) {
       continue;
     }
-    const std::string name = TextOf(property, "name");
-    const bool is_important = FlagOf(property, "important");
-    const auto before = winners.find(name);
-    if (before != winners.end() && before->second.is_important &&
-        !is_important) {
+    if (has_texts && !property.contains("text")) {
+      results.insert(name);
       continue;
     }
-    winners[name] = {TextOf(property, "value"),
-                     origin.selector,
-                     PlaceOf(origin, property),
-                     is_important,
-                     false,
-                     origin.is_browser};
+    auto declaration = std::make_shared<Declaration>();
+    declaration->name = name;
+    declaration->value = TextOf(property, "value");
+    for (const Json& part : ListOf(property, "longhandProperties")) {
+      declaration->parts.push_back(TextOf(part, "name"));
+    }
+    declaration->rule = source.selector;
+    declaration->at = PlaceOf(source, property);
+    declaration->is_important = FlagOf(property, "important");
+    declaration->is_browser = source.origin == Origin::kBrowser;
+    known.insert(name);
+    known.insert(declaration->parts.begin(), declaration->parts.end());
+    declarations.push_back(std::move(declaration));
   }
+  std::vector<Declaration*> shorthands;
+  for (const auto& declaration : declarations) {
+    if (declaration->parts.empty() && !results.contains(declaration->name) &&
+        !declaration->name.starts_with("--")) {
+      shorthands.push_back(declaration.get());
+    }
+  }
+  for (const std::string& result : results) {
+    if (!known.contains(result)) {
+      AddToShorthand(result, shorthands);
+    }
+  }
+  return declarations;
 }
 
-// What the page says about one element. |styles| has its "matchedCSSRules", the
-// weakest first, and its "inlineStyle".
-Winners FindWinners(const Json& styles, const StyleSheets& sheets) {
-  Winners winners;
-  Take(ObjectOf(styles, "attributesStyle"), {"attributes"}, winners);
+// For each property the declaration that counts. That of a shorthand is there
+// under the names of its parts as well.
+class Cascade {
+ public:
+  void Add(const Json& style, const Source& source) {
+    for (const auto& declaration : ReadDeclarations(style, source)) {
+      const Strength strength =
+          StrengthOf(source, declaration->is_important, ++order_);
+      Put(declaration->name, declaration, strength);
+      for (const std::string& part : declaration->parts) {
+        Put(part, declaration, strength);
+      }
+    }
+  }
+
+  // Takes from |around| what nobody has set here.
+  void Inherit(const Cascade& around) {
+    for (const auto& [name, winner] : around.winners_) {
+      if (IsInheritable(name) && winners_.try_emplace(name, winner).second) {
+        winner.declaration->is_inherited = !winner.declaration->is_browser;
+      }
+    }
+  }
+
+  const Declaration* Find(const std::string& name) const {
+    const auto found = winners_.find(name);
+    return found == winners_.end() ? nullptr : found->second.declaration.get();
+  }
+
+  // The names that the page has written and that have an effect.
+  std::vector<std::string> Names() const {
+    std::vector<std::string> names;
+    for (const auto& [name, winner] : winners_) {
+      const Declaration& declaration = *winner.declaration;
+      const bool counts =
+          declaration.parts.empty() ||
+          std::any_of(declaration.parts.begin(), declaration.parts.end(),
+                      [&](const std::string& part) {
+                        return Find(part) == &declaration;
+                      });
+      // Variables show in the values of the others.
+      if (declaration.name == name && counts && !declaration.is_browser &&
+          !name.starts_with("--")) {
+        names.push_back(name);
+      }
+    }
+    return names;
+  }
+
+ private:
+  struct Winner {
+    std::shared_ptr<Declaration> declaration;
+    Strength strength;
+  };
+
+  void Put(const std::string& name,
+           const std::shared_ptr<Declaration>& declaration,
+           const Strength& strength) {
+    Winner& winner = winners_[name];
+    if (!winner.declaration || winner.strength < strength) {
+      winner = {declaration, strength};
+    }
+  }
+
+  std::map<std::string, Winner> winners_;
+  size_t order_ = 0;
+};
+
+std::string LayerOf(const Json& rule) {
+  std::string name;
+  for (const Json& layer : ListOf(rule, "layers")) {
+    name += TextOf(layer, "text") + "\n";
+  }
+  return name;
+}
+
+// What is said about one element. |styles| has its "matchedCSSRules": the
+// weakest layer first, and in each layer the weakest rule.
+Cascade ReadCascade(const Json& styles, const StyleSheets& sheets) {
+  Cascade cascade;
+  cascade.Add(ObjectOf(styles, "attributesStyle"),
+              {Origin::kAttributes, "attributes"});
+  int layer = 0;
+  std::string layer_name;
   for (const Json& match : ListOf(styles, "matchedCSSRules")) {
-    const Json rule = match.is_object() ? ObjectOf(match, "rule") : Json();
-    if (!rule.is_object()) {
+    const Json& rule = ObjectOf(match, "rule");
+    const std::string origin = TextOf(rule, "origin");
+    if (origin == "user-agent") {
+      cascade.Add(ObjectOf(rule, "style"), {Origin::kBrowser, ""});
       continue;
     }
-    if (TextOf(rule, "origin") == "user-agent") {
-      Take(ObjectOf(rule, "style"), {"", nullptr, true}, winners);
-      continue;
+    if (std::string name = LayerOf(rule); name != layer_name) {
+      ++layer;
+      layer_name = std::move(name);
     }
     const auto sheet = sheets.find(TextOf(rule, "styleSheetId"));
-    Take(ObjectOf(rule, "style"),
-         {TextOf(ObjectOf(rule, "selectorList"), "text"),
-          sheet == sheets.end() ? nullptr : &sheet->second},
-         winners);
+    cascade.Add(ObjectOf(rule, "style"),
+                {origin == "injected" ? Origin::kUser : Origin::kPage,
+                 AsText(Inside(rule, {"selectorList", "text"})),
+                 sheet == sheets.end() ? nullptr : &sheet->second, layer});
   }
-  Take(ObjectOf(styles, "inlineStyle"), {"style"}, winners);
-  return winners;
+  cascade.Add(ObjectOf(styles, "inlineStyle"), {Origin::kElement, "style"});
+  return cascade;
 }
 
 std::map<std::string, std::string> ReadComputed(const Json& computed) {
@@ -143,48 +378,27 @@ std::vector<ElementStyle> FindStyles(const Json& matched,
                                      const Json& computed,
                                      const StyleSheets& sheets,
                                      const std::vector<std::string>& wanted) {
-  Winners winners = FindWinners(matched, sheets);
+  Cascade cascade = ReadCascade(matched, sheets);
   // The nearest one first.
   for (const Json& around : ListOf(matched, "inherited")) {
-    if (!around.is_object()) {
-      continue;
-    }
-    for (auto& [name, winner] : FindWinners(around, sheets)) {
-      if (IsInheritable(name)) {
-        winner.is_inherited = !winner.is_browser;
-        winners.try_emplace(name, std::move(winner));
-      }
-    }
+    cascade.Inherit(ReadCascade(around, sheets));
   }
   const auto values = ReadComputed(computed);
   std::vector<ElementStyle> styles;
-  const auto add = [&](const std::string& name) {
-    const auto value = values.find(name);
-    const auto winner = winners.find(name);
+  for (const std::string& name : wanted.empty() ? cascade.Names() : wanted) {
     ElementStyle style;
     style.name = name;
-    if (winner != winners.end()) {
-      style.rule = winner->second.rule;
-      style.at = winner->second.at;
-      style.is_inherited = winner->second.is_inherited;
-      style.value = winner->second.declared;
+    if (const Declaration* const declaration = cascade.Find(name)) {
+      style.rule = declaration->rule;
+      style.at = declaration->at;
+      style.is_inherited = declaration->is_inherited;
+      style.value = declaration->value;
     }
     // A shorthand has only what was declared.
-    if (value != values.end()) {
+    if (const auto value = values.find(name); value != values.end()) {
       style.value = value->second;
     }
     styles.push_back(std::move(style));
-  };
-  if (wanted.empty()) {
-    for (const auto& [name, winner] : winners) {
-      // Variables show in the values of the others.
-      if (!winner.is_browser && !name.starts_with("--")) {
-        add(name);
-      }
-    }
-  }
-  for (const std::string& name : wanted) {
-    add(name);
   }
   return styles;
 }

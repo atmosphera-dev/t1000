@@ -21,6 +21,14 @@ TEST(ShiftScoreTest, IsThatOfTheWorstBurst) {
   // A second of rest ends a burst.
   EXPECT_DOUBLE_EQ(ShiftScore({{100, 0.1, {}}, {1100, 0.2, {}}}), 0.2);
   EXPECT_DOUBLE_EQ(ShiftScore({{100, 0.3, {}}, {3000, 0.2, {}}}), 0.3);
+  // It begins with its first shift, not with the page.
+  EXPECT_DOUBLE_EQ(ShiftScore({{900, 0.1, {}},
+                               {1800, 0.1, {}},
+                               {2700, 0.1, {}},
+                               {3600, 0.1, {}},
+                               {4500, 0.1, {}},
+                               {5400, 0.1, {}}}),
+                   0.6);
   // So does its fifth second, even without any rest.
   std::vector<LayoutShift> shifts;
   for (int i = 0; i < 10; ++i) {
@@ -87,7 +95,7 @@ TEST_F(MeasurePageTest, ReadsWhatThePageKnows) {
   tools_.Answer({{"metrics", Json::parse(R"([
       {"name": "Nodes", "value": 1}, {"name": "JSHeapUsedSize", "value": 4096}
       ])")}});
-  EXPECT_EQ(tools_.Method(), "Performance.disable");
+  EXPECT_TRUE(tools_.IsIdle()) << "somebody else may still need it";
   EXPECT_EQ(state_, State::kDone);
   EXPECT_EQ(measures_.first_byte_ms, 5);
   EXPECT_EQ(measures_.ready_ms, 20.5);

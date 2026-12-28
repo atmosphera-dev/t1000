@@ -26,14 +26,15 @@ class LoginAttemptTest : public testing::Test {
   // What it says to a server that asks.
   Json Ask(const std::string& origin,
            const std::string& type = "Document",
-           const std::string& source = "Server") {
+           const std::string& source = "Server",
+           const std::string& request = "R") {
     attempt_->OnEvent(
         "Fetch.authRequired",
-        {{"requestId", "R"},
+        {{"requestId", request},
          {"resourceType", type},
          {"authChallenge", {{"origin", origin}, {"source", source}}}});
     EXPECT_EQ(tools_.Method(), "Fetch.continueWithAuth");
-    EXPECT_EQ(tools_.Parameters()["requestId"], "R");
+    EXPECT_EQ(tools_.Parameters()["requestId"], request);
     const Json response = tools_.Parameters()["authChallengeResponse"];
     tools_.Answer(Json::object());
     return response;
@@ -47,18 +48,30 @@ class LoginAttemptTest : public testing::Test {
   FakeTools tools_;
   const std::shared_ptr<LoginAttempt> attempt_ =
       std::make_shared<LoginAttempt>(tools_.channel,
-                                     "http://a:80",
+                                     "http://a",
                                      Credentials{"ann", "hunter2"});
 };
 
 TEST_F(LoginAttemptTest, AnswersTheServerOnce) {
   EXPECT_EQ(attempt_->state(), State::kNotAsked);
-  EXPECT_EQ(Ask("http://a:80"), given_);
+  EXPECT_EQ(Ask("http://a"), given_);
   EXPECT_EQ(attempt_->state(), State::kAnswered);
-  EXPECT_EQ(Ask("http://a:80"), refused_);
+  EXPECT_EQ(Ask("http://a"), refused_);
   EXPECT_EQ(attempt_->state(), State::kWrong);
   attempt_->Finish();
   EXPECT_EQ(tools_.Method(), "Fetch.disable");
+}
+
+// They may all ask before the browser remembers the answer to the first.
+TEST_F(LoginAttemptTest, AnswersEachRequestOnce) {
+  EXPECT_EQ(Ask("http://a", "Document", "Server", "page"), given_);
+  EXPECT_EQ(Ask("http://a", "Image", "Server", "picture"), given_);
+  EXPECT_EQ(Ask("http://a", "Document", "Server", "frame"), given_);
+  EXPECT_EQ(attempt_->state(), State::kAnswered);
+  EXPECT_EQ(Ask("http://a", "Image", "Server", "picture"), refused_);
+  EXPECT_EQ(attempt_->state(), State::kAnswered) << "it is only in the page";
+  EXPECT_EQ(Ask("http://a", "Document", "Server", "frame"), refused_);
+  EXPECT_EQ(attempt_->state(), State::kWrong);
 }
 
 TEST_F(LoginAttemptTest, TellsNobodyElse) {
@@ -70,7 +83,7 @@ TEST_F(LoginAttemptTest, TellsNobodyElse) {
 }
 
 TEST_F(LoginAttemptTest, TellsNoProxy) {
-  EXPECT_EQ(Ask("http://a:80", "Document", "Proxy"), refused_);
+  EXPECT_EQ(Ask("http://a", "Document", "Proxy"), refused_);
   EXPECT_EQ(attempt_->state(), State::kElsewhere);
 }
 
@@ -86,6 +99,9 @@ TEST_F(LoginAttemptTest, LetsEverythingElseGoOn) {
 TEST(OriginOfTest, FindsTheServer) {
   EXPECT_EQ(OriginOf("https://A.b:8443/c?d"), "https://a.b:8443");
   EXPECT_EQ(OriginOf("http://a"), "http://a");
+  EXPECT_EQ(OriginOf("http://a:80/b"), "http://a");
+  EXPECT_EQ(OriginOf("https://a:443"), "https://a");
+  EXPECT_EQ(OriginOf("https://a:80"), "https://a:80");
   EXPECT_EQ(OriginOf("http://a?b"), "http://a");
   EXPECT_EQ(OriginOf("http://user:word@a/b"), "http://a");
   EXPECT_EQ(OriginOf("http://a/b@c"), "http://a");

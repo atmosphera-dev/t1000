@@ -133,6 +133,10 @@ struct Trouble {
   uint64_t error_period = 0;
 };
 
+struct EmulationWish {
+  TabEmulation emulation;  // Of nothing, once its caller has left.
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -192,11 +196,14 @@ struct Tab {
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
   std::shared_ptr<ElementReader> elements;  // The same.
+  // Of those who look into the page, see WithinTab().
+  std::map<uint64_t, std::function<void()>> inspections;
   DialogReader dialogs;
   PageLoads page_loads;
-  std::optional<TabEmulation> emulation;
-  uint64_t emulation_number = 0;  // Grows with every change of it.
-  std::string login_url;          // Of a page that wants a login. Else "".
+  // What it pretends, and then the wishes for which there is no answer yet. If
+  // one fails, the last one before it counts again.
+  std::vector<std::shared_ptr<EmulationWish>> emulations;
+  std::string login_url;  // Of a page that wants a login. Else "".
   std::shared_ptr<LoginAttempt> login;  // While one is tried.
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
@@ -771,27 +778,31 @@ class SessionManager::State final : public SessionActions,
           done, EmulateResult{std::nullopt, EmulationProblem::kBadLanguage});
     }
     // At once, so that it also ends if its caller leaves meanwhile.
-    const std::optional<TabEmulation> before = tab->emulation;
-    const uint64_t number = ++tab->emulation_number;
-    tab->emulation.reset();
-    if (wanted != Emulation()) {
-      tab->emulation = TabEmulation{wanted, caller};
-    }
+    const auto wish = std::make_shared<EmulationWish>(
+        EmulationWish{TabEmulation{wanted, caller}});
+    tab->emulations.push_back(wish);
     t1000::Emulate(
         tab->tools, wanted,
-        [this, self = shared_from_this(), handle, before, number,
+        [this, self = shared_from_this(), handle, wish,
          done](EmulationProblem problem) {
           Tab* const same = FindTab(handle).second;
           if (!same) {
             return Report(done, EmulateResult{PageError::kClosed, problem});
           }
-          if (problem == EmulationProblem::kNone ||
-              same->emulation_number != number) {
+          const bool is_latest = same->emulations.back() == wish;
+          if (problem == EmulationProblem::kNone) {
+            // Those before it are over, whatever becomes of later ones.
+            auto& wishes = same->emulations;
+            wishes.erase(wishes.begin(),
+                         std::find(wishes.begin(), wishes.end(), wish));
+            return Report(done, EmulateResult{std::nullopt, problem});
+          }
+          std::erase(same->emulations, wish);
+          if (!is_latest) {
             return Report(done, EmulateResult{std::nullopt, problem});
           }
           // A part of it is in force.
-          same->emulation = before;
-          t1000::Emulate(same->tools, before ? before->what : Emulation(),
+          t1000::Emulate(same->tools, EmulationOf(*same),
                          [this, self, done, problem](EmulationProblem) {
                            Report(done, EmulateResult{std::nullopt, problem});
                          });
@@ -801,13 +812,28 @@ class SessionManager::State final : public SessionActions,
   void EndEmulations(const std::string& caller) {
     for (auto& [handle, session] : sessions_) {
       for (auto& [view, tab] : session.tabs) {
-        if (tab.emulation && tab.emulation->by == caller) {
-          tab.emulation.reset();
-          ++tab.emulation_number;
-          t1000::Emulate(tab.tools, Emulation(), [](EmulationProblem) {});
+        const Emulation before = EmulationOf(tab);
+        for (const auto& wish : tab.emulations) {
+          if (wish->emulation.by == caller) {
+            wish->emulation.what = Emulation();
+          }
+        }
+        if (EmulationOf(tab) != before) {
+          t1000::Emulate(tab.tools, EmulationOf(tab), [](EmulationProblem) {});
         }
       }
     }
+  }
+
+  // What the tab pretends, or is about to.
+  static Emulation EmulationOf(const Tab& tab) {
+    return tab.emulations.empty() ? Emulation()
+                                  : tab.emulations.back()->emulation.what;
+  }
+  static std::optional<TabEmulation> ShownEmulation(const Tab& tab) {
+    return EmulationOf(tab) == Emulation()
+               ? std::nullopt
+               : std::optional(tab.emulations.back()->emulation);
   }
 
   // A script belongs to the time in which it was accepted, and to a page that
@@ -950,9 +976,11 @@ class SessionManager::State final : public SessionActions,
     }
     // Set by the answer, and without it when time is up.
     const auto details = std::make_shared<std::optional<ElementDetails>>();
-    const auto told = Within(std::chrono::seconds(10), [this, details, done] {
+    const auto told = WithinTab(*tab, [this, details, done](bool is_closed) {
       ReadElementResult answer;
-      if (*details) {
+      if (is_closed) {
+        answer.page_error = PageError::kClosed;
+      } else if (*details) {
         answer.element = **details;
       } else {
         answer.error = ReadElementResult::Error::kNoAnswer;
@@ -985,8 +1013,12 @@ class SessionManager::State final : public SessionActions,
     // Until there is an answer.
     result.error = Error::kNoAnswer;
     const auto answer = std::make_shared<MeasurePageResult>(result);
-    const auto told = Within(std::chrono::seconds(10),
-                             [this, answer, done] { Report(done, *answer); });
+    const auto told = WithinTab(*tab, [this, answer, done](bool is_closed) {
+      if (is_closed) {
+        answer->page_error = PageError::kClosed;
+      }
+      Report(done, *answer);
+    });
     t1000::MeasurePage(
         tab->tools,
         [answer, told](ToolsAnswer::State state, const PageMeasures& measures) {
@@ -1851,6 +1883,24 @@ class SessionManager::State final : public SessionActions,
     return run;
   }
 
+  // The same for somebody who looks into the page of |tab|. If that closes
+  // before, |action| runs at once and hears so.
+  std::function<void()> WithinTab(Tab& tab,
+                                  std::function<void(bool is_closed)> action) {
+    const uint64_t id = NewId();
+    const auto run = Within(
+        std::chrono::seconds(10), [this, handle = tab.handle, id, action] {
+          Tab* const same = FindTab(handle).second;
+          const bool is_closed = !same || same->state == LifeState::kClosing;
+          if (same) {
+            same->inspections.erase(id);
+          }
+          action(is_closed);
+        });
+    tab.inspections[id] = run;
+    return run;
+  }
+
   // The page gets keys and clicks on one way, and what is done to an element on
   // another. So whoever goes one of them waits for what went the other before.
   InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
@@ -2532,9 +2582,10 @@ class SessionManager::State final : public SessionActions,
             tools->End();  // They have not even opened.
           }
         });
-    if (tab.emulation) {
+    if (const Emulation pretended = EmulationOf(tab);
+        pretended != Emulation()) {
       // It belonged to the tools before these.
-      t1000::Emulate(tab.tools, tab.emulation->what, [](EmulationProblem) {});
+      t1000::Emulate(tab.tools, pretended, [](EmulationProblem) {});
     }
   }
 
@@ -3336,6 +3387,9 @@ class SessionManager::State final : public SessionActions,
       StopTimer(reader.timer);
       reader.refuse(PageError::kClosed);
     }
+    for (const auto& [id, end] : std::exchange(tab.inspections, {})) {
+      end();
+    }
     StopTimer(tab.follow_timer);
     for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
       EndFollower(follower, PageError::kClosed);
@@ -3590,7 +3644,7 @@ class SessionManager::State final : public SessionActions,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
            DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
            tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
-           tab.emulation});
+           ShownEmulation(tab)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;

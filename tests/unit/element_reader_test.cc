@@ -96,6 +96,30 @@ TEST_F(ElementReaderTest, ReadsOneAfterTheOther) {
   EXPECT_EQ(done_[1].html, "<b>");
 }
 
+TEST_F(ElementReaderTest, WhoeverHearsOfOneMayOrderTheNext) {
+  int told = 0;
+  DetailsQuery query;
+  query.path = {{{1, 12}}};
+  reader_->Read(query, [&](const ElementDetails&) {
+    ++told;
+    Read(13);
+  });
+  Expect("Runtime.evaluate", {{"result", {{"objectId", "D"}}}});
+  Expect("DOM.describeNode", {{"node", {{"backendNodeId", 5}}}});  // Gone.
+  EXPECT_EQ(told, 1);
+  Expect("Runtime.releaseObjectGroup", Json::object());
+  Find();
+  EXPECT_EQ(tools_.Method(), "Runtime.callFunctionOn");
+  tools_.Skip();
+  EXPECT_EQ(tools_.Method(), "DOM.getBoxModel") << "it was started only once";
+  tools_.Skip();
+  EXPECT_TRUE(tools_.IsIdle());
+  tools_.channel->End();
+  tools_.queue->RunDue();
+  EXPECT_EQ(told, 1);
+  EXPECT_EQ(done_.size(), 1u);
+}
+
 TEST_F(ElementReaderTest, SaysThatThereIsNone) {
   Read();
   Read();

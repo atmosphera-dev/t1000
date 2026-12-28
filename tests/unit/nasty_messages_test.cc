@@ -19,7 +19,10 @@
 #include "devtools/console.h"
 #include "devtools/dialogs.h"
 #include "devtools/element.h"
+#include "devtools/element_reader.h"
 #include "devtools/listening.h"
+#include "devtools/login.h"
+#include "devtools/measures.h"
 #include "devtools/network.h"
 #include "devtools/page_loads.h"
 #include "devtools/remote_value.h"
@@ -380,6 +383,86 @@ TEST(NastyMessagesTest, WaitingForInputStandsThem) {
                   });
                   return arrivals;
                 });
+}
+
+TEST(NastyMessagesTest, LookingAtAnElementStandsThem) {
+  const Json styles = Json::parse(R"json({
+      "attributesStyle": {"cssProperties": [{"name": "width", "value": "1"}]},
+      "inlineStyle": {"cssProperties": [
+        {"name": "top", "value": "1", "text": "x", "important": true}]},
+      "inherited": [{"matchedCSSRules": []}],
+      "matchedCSSRules": [{"rule": {"origin": "regular", "styleSheetId": "S",
+        "layers": [{"text": "a"}], "selectorList": {"text": "p"},
+        "style": {"cssProperties": [
+          {"name": "margin", "value": "var(--m)", "text": "x",
+           "range": {"startLine": 1}},
+          {"name": "border", "value": "1", "text": "x",
+           "longhandProperties": [{"name": "border-left"}]},
+          {"name": "margin-left", "value": ""}]}}}]})json");
+  const Json box = {{"model",
+                     {{"margin", {0, 0, 9, 0, 9, 9, 0, 9}},
+                      {"border", {0, 0, 9, 0, 9, 9, 0, 9}},
+                      {"padding", {0, 0, 9, 0, 9, 9, 0, 9}},
+                      {"content", {0, 0, 9, 0, 9, 9, 0, 9}}}}};
+  const Json html = {{"html", "<p>"}, {"length", 3}};
+  AnswerNastily({{{"result", {{"objectId", "D"}}}},
+                 {{"node", {{"backendNodeId", 1}}}},
+                 {{"object", {{"objectId", "E"}}}},
+                 {{"result", {{"value", html}}}},
+                 box,
+                 Json::object(),
+                 Json::object(),
+                 Json::object(),
+                 {{"nodeId", 3}},
+                 styles,
+                 {{"computedStyle", {{{"name", "top"}, {"value", "1px"}}}}}},
+                [](FakeTools& tools) {
+                  auto reader = std::make_shared<ElementReader>(tools.channel);
+                  reader->OnEvent("CSS.styleSheetAdded",
+                                  {{"header",
+                                    {{"styleSheetId", "S"},
+                                     {"sourceURL", "http://a/"},
+                                     {"startLine", 2147483647}}}});
+                  DetailsQuery query;
+                  query.path = {{{1, 2}}};
+                  reader->Read(query, [](const ElementDetails&) {});
+                  return reader;
+                });
+}
+
+TEST(NastyMessagesTest, MeasuringStandsThem) {
+  const Json page = Json::parse(R"json({"firstByte": 5, "ready": 6,
+      "largest": {"at": 1, "element": "p", "url": ""},
+      "shifts": [{"at": 1, "score": 0.1, "elements": ["p"]}], "blocked": 1,
+      "scripts": [{"url": "", "name": "f", "ms": 1}], "elements": 3})json");
+  AnswerNastily({{{"frameTree", {{"frame", {{"id", "F"}}}}}},
+                 {{"executionContextId", 5}},
+                 {{"result", {{"value", page}}}},
+                 Json::object(),
+                 {{"metrics", {{{"name", "JSHeapUsedSize"}, {"value", 1}}}}}},
+                [](FakeTools& tools) -> std::shared_ptr<void> {
+                  MeasurePage(tools.channel,
+                              [](ToolsAnswer::State, const PageMeasures&) {});
+                  return nullptr;
+                });
+}
+
+TEST(NastyMessagesTest, LoggingInStandsThem) {
+  FakeTools tools;
+  const auto attempt = std::make_shared<LoginAttempt>(tools.channel, "http://a",
+                                                      Credentials{"ann", "x"});
+  const Json asked = {
+      {"requestId", "R"},
+      {"resourceType", "Document"},
+      {"authChallenge", {{"origin", "http://a"}, {"source", "Server"}}}};
+  for (const char* method : {"Fetch.authRequired", "Fetch.requestPaused"}) {
+    ForEachNasty(asked, [&](const Json& nasty) {
+      attempt->OnEvent(method, nasty);
+      while (!tools.IsIdle()) {
+        tools.Answer(Json::object());
+      }
+    });
+  }
 }
 
 // The page has thrown these itself, as something with a "stack".

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
 
@@ -52,14 +54,11 @@ std::array<double, 4> Between(const Edges& outer, const Edges& inner) {
 }  // namespace
 
 std::optional<ElementBox> ReadBox(const Json& result) {
-  const auto model = result.find("model");
-  if (model == result.end() || !model->is_object()) {
-    return std::nullopt;
-  }
-  const auto margin = ReadEdges(*model, "margin");
-  const auto border = ReadEdges(*model, "border");
-  const auto padding = ReadEdges(*model, "padding");
-  const auto content = ReadEdges(*model, "content");
+  const Json& model = ObjectOf(result, "model");
+  const auto margin = ReadEdges(model, "margin");
+  const auto border = ReadEdges(model, "border");
+  const auto padding = ReadEdges(model, "padding");
+  const auto content = ReadEdges(model, "content");
   if (!margin || !border || !padding || !content) {
     return std::nullopt;
   }
@@ -89,12 +88,10 @@ void ElementReader::OnEvent(const std::string& method, const Json& parameters) {
   if (jobs_.empty() || method != "CSS.styleSheetAdded") {
     return;
   }
-  const Json header = parameters.value("header", Json::object());
-  if (header.is_object() && header.contains("styleSheetId")) {
-    // The second one is of a sheet that a script has made.
-    std::string url = header.value("sourceURL", "");
-    sheets_[header.value("styleSheetId", "")] = {
-        std::move(url), static_cast<int>(header.value("startLine", 0.0))};
+  const Json& header = ObjectOf(parameters, "header");
+  if (header.contains("styleSheetId")) {
+    sheets_[TextOf(header, "styleSheetId")] = {TextOf(header, "sourceURL"),
+                                               IntOf(header, "startLine")};
   }
 }
 
@@ -121,11 +118,10 @@ void ElementReader::ReadPlain() {
        {"returnByValue", true},
        {"silent", true}},
       [this](const Json& result) {
-        const Json::json_pointer html("/result/value/html");
-        const Json::json_pointer length("/result/value/length");
+        const Json& value = Inside(result, {"result", "value"});
         ElementDetails& details = jobs_.front().details;
-        details.html = result.value(html, "");
-        details.characters = result.value(length, size_t{0});
+        details.html = TextOf(value, "html");
+        details.characters = CountOf(value, "length");
       });
   Ask("DOM.getBoxModel", {{"objectId", jobs_.front().object}},
       [this](const Json& result) {
@@ -143,7 +139,7 @@ void ElementReader::ReadStyles() {
   Ask("CSS.enable", Json::object(), [this](const Json&) {
     Ask("DOM.requestNode", {{"objectId", jobs_.front().object}},
         [this](const Json& result) {
-          ReadStylesOf({{"nodeId", result.value("nodeId", 0)}});
+          ReadStylesOf({{"nodeId", IntOf(result, "nodeId")}});
         });
   });
 }
@@ -170,8 +166,9 @@ void ElementReader::Finish() {
   }
   Ask("Runtime.releaseObjectGroup", {{"objectGroup", job.group}}, nullptr);
   jobs_.pop_front();
-  job.done(job.details);
-  if (!jobs_.empty()) {
+  const bool has_more = !jobs_.empty();
+  job.done(job.details);  // It may order the next one, which starts by itself.
+  if (has_more) {
     StartNext();
   }
 }

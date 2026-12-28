@@ -6,6 +6,8 @@
 #include <map>
 #include <utility>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
 
@@ -34,7 +36,8 @@ constexpr const char* kMeasure = R"js((() => {
         classes.slice(0, 3).map(name => '.' + name).join(''), 150);
   };
   const page = performance.getEntriesByType('navigation')[0];
-  const paint = performance.getEntriesByName('first-contentful-paint')[0];
+  const paint =
+      performance.getEntriesByName('first-contentful-paint', 'paint')[0];
   const largest = entriesOf('largest-contentful-paint').at(-1);
   const frames = entriesOf('long-animation-frame');
   return {
@@ -66,22 +69,6 @@ constexpr const char* kMeasure = R"js((() => {
   };
 })())js";
 
-double NumberOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_number() ? found->get<double>() : 0;
-}
-
-std::string TextOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_string() ? found->get<std::string>()
-                                                     : "";
-}
-
-Json ListOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_array() ? *found : Json::array();
-}
-
 // 0 is what the browser says of something that has not happened yet.
 std::optional<double> TimeOf(const Json& page, const char* name) {
   const double time = NumberOf(page, name);
@@ -104,11 +91,10 @@ PageMeasures ReadMeasures(const Json& page) {
   measures.first_paint_ms = TimeOf(page, "firstPaint");
   measures.ready_ms = TimeOf(page, "ready");
   measures.loaded_ms = TimeOf(page, "loaded");
-  if (const auto largest = page.find("largest");
-      largest != page.end() && largest->is_object()) {
+  if (const Json& largest = Inside(page, {"largest"}); largest.is_object()) {
     measures.largest_paint =
-        LargestPaint{NumberOf(*largest, "at"), TextOf(*largest, "element"),
-                     TextOf(*largest, "url")};
+        LargestPaint{NumberOf(largest, "at"), TextOf(largest, "element"),
+                     TextOf(largest, "url")};
   }
   std::vector<LayoutShift> shifts;
   for (const Json& told : ListOf(page, "shifts")) {
@@ -129,7 +115,7 @@ PageMeasures ReadMeasures(const Json& page) {
   }
   measures.blocked_ms = NumberOf(page, "blocked");
   measures.scripts = BusiestScripts(runs, kMostScripts);
-  measures.elements = static_cast<size_t>(NumberOf(page, "elements"));
+  measures.elements = CountOf(page, "elements");
   return measures;
 }
 
@@ -144,8 +130,7 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
   void Start() {
     Ask("Page.getFrameTree", Json::object(),
         [](Measurer& self, const Json& result) {
-          const Json::json_pointer id("/frameTree/frame/id");
-          self.MakeWorld(result.value(id, ""));
+          self.MakeWorld(AsText(Inside(result, {"frameTree", "frame", "id"})));
         });
   }
 
@@ -156,7 +141,7 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
     Ask("Page.createIsolatedWorld",
         {{"frameId", frame}, {"worldName", kToolsWorld}},
         [](Measurer& self, const Json& result) {
-          self.Measure(result.value("executionContextId", 0));
+          self.Measure(IntOf(result, "executionContextId"));
         });
   }
 
@@ -167,10 +152,7 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
          {"returnByValue", true},
          {"silent", true}},
         [](Measurer& self, const Json& result) {
-          const auto value = result.find("result");
-          const Json page = value != result.end() && value->is_object()
-                                ? value->value("value", Json())
-                                : Json();
+          const Json& page = Inside(result, {"result", "value"});
           if (!page.is_object()) {
             return self.done_(ToolsAnswer::State::kRefused, {});
           }
@@ -180,16 +162,18 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
   }
 
   // "Runtime.getHeapUsage" would be simpler, but guests may not ask for it.
+  // Nobody turns this off again: it costs next to nothing, and somebody else
+  // may measure at the same time.
   void MeasureMemory() {
     Ask("Performance.enable", Json::object(),
         [](Measurer& self, const Json&) { self.ReadMemory(); });
   }
 
+  // The browser lets this overtake other commands.
   void ReadMemory() {
     Ask("Performance.getMetrics", Json::object(),
         [](Measurer& self, const Json& result) {
           self.measures_.script_bytes = MetricOf(result, "JSHeapUsedSize");
-          self.channel_->Call("Performance.disable", Json::object(), nullptr);
           self.done_(ToolsAnswer::State::kDone, self.measures_);
         });
   }
@@ -217,8 +201,8 @@ double ShiftScore(const std::vector<LayoutShift>& shifts) {
   constexpr double kLongestBurst = 5000;
   double worst = 0;
   double score = 0;
-  double start = 0;
-  double last = 0;
+  double start = shifts.empty() ? 0 : shifts.front().at_ms;
+  double last = start;
   for (const LayoutShift& shift : shifts) {
     if (shift.at_ms - last >= kLongestPause ||
         shift.at_ms - start >= kLongestBurst) {

@@ -98,6 +98,33 @@ height:50px;box-sizing:border-box">Buy</button>)html");
   EXPECT_EQ(Style(some, "display").find("none"), std::string::npos);
 }
 
+TEST_F(ElementTest, KnowsTheOrderOfLayersAndTheirShorthands) {
+  Show(R"html(
+<style>
+@layer early, late;
+@layer late { h1 { color: blue !important; background-color: blue } }
+@layer early { h1 { color: red !important; background-color: red } }
+h1 { margin-left: 1px; padding-left: 1px; color: green !important }
+.over { margin: 10px; padding: var(--space); --space: 3px }
+</style>
+<h1 class=over align=center>Shop</h1>)html");
+  const std::string ref = RefsOf("heading \"Shop\"").at(0);
+  const ReadElementResult result =
+      Start(ref, {"color", "background-color", "margin-left", "padding-left",
+                  "text-align"})
+          .Get();
+  EXPECT_EQ(Style(result, "color"), "rgb(255, 0, 0) <- h1 @/shop:5");
+  EXPECT_EQ(Style(result, "background-color"), "rgb(0, 0, 255) <- h1 @/shop:4");
+  EXPECT_EQ(Style(result, "margin-left"), "10px <- .over @/shop:7");
+  EXPECT_EQ(Style(result, "padding-left"), "3px <- .over @/shop:7");
+  EXPECT_NE(Style(result, "text-align").find(" <- attributes"),
+            std::string::npos)
+      << Style(result, "text-align");
+  const ReadElementResult all = Start(ref).Get();
+  EXPECT_EQ(Style(all, "margin"), "10px <- .over @/shop:7");
+  EXPECT_EQ(Style(all, "margin-left"), "none") << "it has no effect";
+}
+
 TEST_F(ElementTest, KnowsFilesFramesAndWhatIsAround) {
   server_.SetPage(
       "/inner",

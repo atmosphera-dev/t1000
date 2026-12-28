@@ -6,14 +6,10 @@
 #include <cctype>
 #include <utility>
 
+#include "devtools/fields.h"
+
 namespace t1000 {
 namespace {
-
-std::string TextOf(const Json& object, const char* name) {
-  const auto found = object.find(name);
-  return found != object.end() && found->is_string() ? found->get<std::string>()
-                                                     : "";
-}
 
 // |text| for the pattern of "Fetch.enable", where some letters stand for
 // others.
@@ -45,6 +41,13 @@ std::string OriginOf(const std::string& url) {
   std::string origin = url.substr(0, start) + host;
   std::transform(origin.begin(), origin.end(), origin.begin(),
                  [](unsigned char letter) { return std::tolower(letter); });
+  // The browser leaves these out.
+  for (const auto& [start_of, port] :
+       {std::pair("http://", ":80"), std::pair("https://", ":443")}) {
+    if (origin.starts_with(start_of) && origin.ends_with(port)) {
+      origin.resize(origin.size() - std::string(port).size());
+    }
+  }
   return host.empty() ? "" : origin;
 }
 
@@ -82,9 +85,9 @@ void LoginAttempt::Finish() {
 }
 
 void LoginAttempt::AnswerServer(const Json& parameters) {
-  const Json challenge = parameters.value("authChallenge", Json::object());
-  const std::string asking =
-      challenge.is_object() ? OriginOf(TextOf(challenge, "origin")) : "";
+  const Json& challenge = ObjectOf(parameters, "authChallenge");
+  const std::string asking = OriginOf(TextOf(challenge, "origin"));
+  const std::string request = TextOf(parameters, "requestId");
   const bool is_page = TextOf(parameters, "resourceType") == "Document";
   Json response = {{"response", "CancelAuth"}};
   if (asking != origin_ || TextOf(challenge, "source") == "Proxy") {
@@ -93,19 +96,21 @@ void LoginAttempt::AnswerServer(const Json& parameters) {
       state_ = State::kElsewhere;
       elsewhere_ = asking;
     }
-  } else if (state_ == State::kNotAsked) {
-    state_ = State::kAnswered;
+  } else if (answered_.insert(request).second) {
+    // Several requests may ask before the browser remembers the answer.
+    if (state_ != State::kWrong) {
+      state_ = State::kAnswered;
+    }
     response = {{"response", "ProvideCredentials"},
                 {"username", credentials_.user},
                 {"password", credentials_.password}};
-    credentials_ = {};
   } else if (is_page) {
     state_ = State::kWrong;
   }
-  channel_->Call("Fetch.continueWithAuth",
-                 {{"requestId", TextOf(parameters, "requestId")},
-                  {"authChallengeResponse", std::move(response)}},
-                 nullptr);
+  channel_->Call(
+      "Fetch.continueWithAuth",
+      {{"requestId", request}, {"authChallengeResponse", std::move(response)}},
+      nullptr);
 }
 
 }  // namespace t1000

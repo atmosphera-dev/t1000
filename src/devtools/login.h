@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "commands/json.h"
@@ -31,7 +32,7 @@ class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
   // What has come of it so far.
   enum class State {
     kNotAsked,   // Nobody has asked for a login.
-    kAnswered,   // And has not asked again.
+    kAnswered,   // And has not asked again for the same request.
     kWrong,      // The server has asked again.
     kElsewhere,  // Another server has asked. It got nothing, see |elsewhere|.
   };
@@ -57,7 +58,8 @@ class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
 
   const std::shared_ptr<ToolsChannel> channel_;
   const std::string origin_;
-  Credentials credentials_;  // Empty once they are of no use any more.
+  Credentials credentials_;         // Empty after the end.
+  std::set<std::string> answered_;  // Requests that got them.
   State state_ = State::kNotAsked;
   std::string elsewhere_;
 };

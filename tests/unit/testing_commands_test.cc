@@ -435,6 +435,39 @@ TEST_F(EmulateCommandTest, KeepsWhatThereWasIfSomethingIsWrong) {
   EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
 }
 
+// A failed wish must not come back as what there was before.
+TEST_F(EmulateCommandTest, TwoThatFailLeaveNothing) {
+  const auto wish = [this](Json parameters) {
+    parameters["tab"] = tab_;
+    return Ask("tab.emulate", parameters);
+  };
+  const CallAnswer one = wish({{"touch", true}});
+  const CallAnswer two = wish({{"color_scheme", "dark"}});
+  AnswerAll("Emulation.setEmulatedMedia");
+  EXPECT_EQ(one.code(), "refused");
+  EXPECT_EQ(two.code(), "refused");
+  EXPECT_TRUE(Listed().is_null());
+  std::string last;
+  for (const std::string& command : page().tools_commands.at(1)) {
+    if (command.find("setTouchEmulationEnabled") != std::string::npos) {
+      last = command;
+    }
+  }
+  EXPECT_NE(last.find("\"enabled\":false"), std::string::npos) << last;
+}
+
+TEST_F(EmulateCommandTest, NothingComesBackOfAnAgentThatHasLeft) {
+  Emulate({{"touch", true}});
+  const CallAnswer other =
+      CallAs({"another", CallerKind::kAgent}, "tab.emulate",
+             {{"tab", tab_}, {"color_scheme", "dark"}});
+  LetGoOf(services, kAgent);
+  EXPECT_FALSE(Listed().is_null());
+  AnswerAll("Emulation.setEmulatedMedia");
+  EXPECT_EQ(other.code(), "refused");
+  EXPECT_TRUE(Listed().is_null());
+}
+
 TEST_F(EmulateCommandTest, EndsAlsoIfItsAgentLeavesMeanwhile) {
   Ask("tab.emulate", {{"tab", tab_}, {"touch", true}});
   LetGoOf(services, kAgent);
@@ -502,6 +535,18 @@ TEST_F(TestingCommandsTest, TellsNobodyAPassword) {
   EXPECT_EQ(ToText(journal).find("hunter2"), std::string::npos) << journal;
 }
 
+TEST_F(TestingCommandsTest, WhoeverLooksIntoAPageHearsThatItCloses) {
+  Ask("page.read", {{"tab", tab_}});
+  const CallAnswer element =
+      Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});
+  const CallAnswer measures = Ask("page.measure", {{"tab", tab_}});
+  EXPECT_EQ(element.code(), "none");
+  EXPECT_EQ(measures.code(), "none");
+  Ask("tab.close", {{"tab", tab_}});
+  EXPECT_EQ(element.code(), "closed");
+  EXPECT_EQ(measures.code(), "closed");
+}
+
 TEST_F(TestingCommandsTest, MeasuresAPage) {
   const CallAnswer answer = Ask("page.measure", {{"tab", tab_}});
   Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
@@ -514,7 +559,9 @@ TEST_F(TestingCommandsTest, MeasuresAPage) {
               {"loaded", 0},
               {"largest", {{"at", 80}, {"element", "img.big"}, {"url", ""}}},
               {"elements", 9}}}}}});
+  EXPECT_EQ(LatestMethod(), "Performance.enable");
   Answer(Json::object());
+  EXPECT_EQ(LatestMethod(), "Performance.getMetrics");
   Answer({{"metrics", {{{"name", "JSHeapUsedSize"}, {"value", 1000}}}}});
   const Json value = answer.value();
   EXPECT_EQ(value["times"], Json({{"first_byte", 12}, {"largest_paint", 80}}));
