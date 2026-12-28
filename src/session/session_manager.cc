@@ -15,6 +15,7 @@
 #include "devtools/console.h"
 #include "devtools/dialogs.h"
 #include "devtools/emulation.h"
+#include "devtools/fields.h"
 #include "devtools/listening.h"
 #include "devtools/login.h"
 #include "devtools/measures.h"
@@ -1141,21 +1142,20 @@ class SessionManager::State final : public SessionActions,
     return result;
   }
 
-  void AskForBody(const Tab& tab,
+  void AskForBody(Tab& tab,
                   RequestPart part,
                   const ReadRequestResult& so_far,
                   bool has_private,
                   const std::function<void(const ReadRequestResult&)>& done) {
     const bool is_sent = part == RequestPart::kSentBody;
-    tab.tools->Call(
-        is_sent ? "Network.getRequestPostData" : "Network.getResponseBody",
-        {{"requestId", so_far.request.tools_id}},
-        [this, self = shared_from_this(), handle = tab.handle,
-         name = so_far.request.handle, is_sent, has_private,
-         done](const ToolsAnswer& answer) {
+    // Of the tools, and nothing if time is up.
+    const auto body = std::make_shared<std::optional<Json>>();
+    const auto told =
+        WithinTab(tab, [this, handle = tab.handle, name = so_far.request.handle,
+                        is_sent, has_private, body, done](bool is_closed) {
           const Tab* const same = FindTab(handle).second;
           ReadRequestResult result;
-          if (!same) {
+          if (!same || is_closed) {
             result.error = PageError::kClosed;
             return Report(done, result);
           }
@@ -1164,14 +1164,24 @@ class SessionManager::State final : public SessionActions,
           if (result.problem) {
             return Report(done, result);
           }
-          const auto body = answer.result.find(is_sent ? "postData" : "body");
-          if (body == answer.result.end() || !body->is_string()) {
+          const Json answer = body->value_or(Json());
+          const Json& text = Inside(answer, {is_sent ? "postData" : "body"});
+          if (!*body) {
+            result.problem = ReadRequestResult::Problem::kNoAnswer;
+          } else if (!text.is_string()) {
             result.problem = ReadRequestResult::Problem::kNoBody;
-            return Report(done, result);
+          } else {
+            result.body = AsText(text);
+            result.is_base64 = FlagOf(answer, "base64Encoded");
           }
-          result.body = *body;
-          result.is_base64 = answer.result.value("base64Encoded", false);
           Report(done, result);
+        });
+    tab.tools->Call(
+        is_sent ? "Network.getRequestPostData" : "Network.getResponseBody",
+        {{"requestId", so_far.request.tools_id}},
+        [body, told](const ToolsAnswer& answer) {
+          *body = answer.result;
+          told();
         });
   }
 
@@ -3024,11 +3034,16 @@ class SessionManager::State final : public SessionActions,
     tab.tools->Call(
         "Runtime.evaluate", {{"expression", "0"}},
         [this, weak = weak_from_this(), handle = tab.handle,
-         number = tab.aftermath->number](const ToolsAnswer&) {
+         number = tab.aftermath->number](const ToolsAnswer& answer) {
           const auto state = weak.lock();
           const auto [found, same] =
               state ? FindTab(handle) : std::pair<Session*, Tab*>();
-          if (same && same->aftermath && same->aftermath->number == number) {
+          // One that comes from the tools, whatever it says, comes behind the
+          // rest. Without one, they are asked again.
+          const bool has_come = answer.state == ToolsAnswer::State::kDone ||
+                                answer.state == ToolsAnswer::State::kRefused;
+          if (has_come && same && same->aftermath &&
+              same->aftermath->number == number) {
             same->aftermath->tools_caught_up = true;
             if (EndAftermath(*found, *same)) {
               ShowWhatIsCertain(*found, *same);

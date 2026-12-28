@@ -632,6 +632,10 @@ CommandResult DescribeRequest(const ReadRequestResult& result,
                   "page's script has not read it to its end; then it stays "
                   "like this.");
   }
+  if (result.problem == Problem::kNoAnswer) {
+    return Failed("no-answer",
+                  "The browser did not answer. Try again in a moment.");
+  }
   if (result.problem == Problem::kNoBody) {
     return Failed("no-body",
                   "Nothing is there: the request had no such part, or the "

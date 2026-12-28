@@ -701,7 +701,7 @@ Commands have more codes. Those of the commands above:
 | `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
 | `page.measure` | `private-page`, `no-answer` |
 | `element.read` | `private-page`, `out-of-reach`, `no-answer` |
-| `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large` |
+| `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
 | `pictures.*`, `input.*` | `only-people`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |

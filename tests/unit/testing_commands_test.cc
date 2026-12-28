@@ -835,6 +835,18 @@ class NetworkCommandTest : public ConsoleCommandTest {
   }
 };
 
+TEST_F(NetworkCommandTest, DoesNotWaitForABodyForEver) {
+  Load("a");
+  const CallAnswer late = Read("r1", "received");
+  EXPECT_EQ(LatestMethod(), "Network.getResponseBody");
+  EXPECT_EQ(late.code(), "none");
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(late.code(), "no-answer");
+  const CallAnswer closed = Read("r1", "received");
+  Ask("tab.close", {{"tab", tab_}});
+  EXPECT_EQ(closed.code(), "closed");
+}
+
 TEST_F(NetworkCommandTest, ListsAndReadsRequests) {
   EXPECT_EQ(TimesAsked("Network.enable"), 1u);
   Load("one");

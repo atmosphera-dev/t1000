@@ -383,6 +383,7 @@ struct ReadRequestResult {
     kUnknown,
     kNotComplete,  // The answer is still on its way.
     kNoBody,       // It has none, or the browser has not kept it.
+    kNoAnswer,     // The browser did not say in time.
   };
   std::optional<PageError> error;
   std::optional<Problem> problem;

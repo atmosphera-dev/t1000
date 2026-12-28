@@ -218,6 +218,18 @@ TEST_F(LateNewsTest, KeepsLateDialogsPrivate) {
   ExpectPublic("dialog.answered");
 }
 
+// Tools that end have not said that there is nothing more.
+TEST_F(LateNewsTest, ToolsThatEndHaveNotCaughtUp) {
+  FakeEngineSession& page = *engine->sessions.at(0);
+  page.refuses_tools = false;
+  Lift();
+  page.CloseTools(1);
+  Run();
+  DescribeAgain();
+  AskInADialog(kSecret);
+  ExpectPrivate(kSecret);
+}
+
 TEST_F(LateNewsTest, TakesNoLateCopy) {
   Lift();
   ClipboardOffer offer;
