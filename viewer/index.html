@@ -57,7 +57,7 @@ The page for people who watch agents and help them. viewer.js fills it.
           <h2>This page has crashed</h2>
           <p>It comes back when somebody opens an address in it.</p>
         </div>
-        <div id="dialog" hidden>
+        <div id="dialog" class="overlay" hidden>
           <div
             role="alertdialog"
             tabindex="-1"
@@ -70,6 +70,37 @@ The page for people who watch agents and help them. viewer.js fills it.
             <div class="buttons">
               <button type="button" class="no"></button>
               <button type="button" class="yes"></button>
+            </div>
+          </div>
+        </div>
+        <div id="login" class="overlay" hidden>
+          <div
+            role="dialog"
+            tabindex="-1"
+            aria-labelledby="login-title"
+            aria-describedby="login-text login-warning"
+          >
+            <h2 id="login-title"></h2>
+            <p class="text" id="login-text"></p>
+            <p class="warning" id="login-warning"></p>
+            <label>
+              User name
+              <input
+                type="text"
+                class="user"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+            </label>
+            <label>
+              Password
+              <input type="password" class="password" autocomplete="off" />
+            </label>
+            <p class="wrong" role="alert"></p>
+            <div class="buttons">
+              <button type="button" class="no">Cancel</button>
+              <button type="button" class="yes">Sign in</button>
             </div>
           </div>
         </div>

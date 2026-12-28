@@ -18,6 +18,7 @@ const TAB = {
   loadError: null,
   acceptedBy: null,
   dialog: null,
+  login: null,
 };
 const SESSION = {
   session: "s",
@@ -238,6 +239,39 @@ test("gets rid of a dialog whose end it has missed", async () => {
   }
 });
 
+test("knows what a server wants until that is over", () => {
+  const wants = { login: "l-1", origin: "http://a", realm: "Shop" };
+  const known = { ...wants, unencrypted: false };
+  const listing = listed({ tabs: [{ tab: "t", login: wants }] });
+  assert.deepEqual(readSessions(listing, ME)[0].tabs[0].login, known);
+  const say = (name, more) => [`login.${name}`, { tab: "t", ...wants, ...more }];
+  const tab = (...events) =>
+    after([["tab.opened", { tab: "t" }], ...events])[0].tabs[0];
+  assert.deepEqual(tab(say("needed")).login, known);
+  const plain = tab(say("needed", { unencrypted: true })).login;
+  assert.equal(plain.unencrypted, true);
+  assert.equal(tab(say("needed"), say("ended")).login, null);
+  const late = [say("needed", { login: "l-2" }), say("ended")];
+  assert.equal(tab(say("needed"), ...late).login.login, "l-2");
+});
+
+test("sends a password once and does not keep it", async () => {
+  const { connection, sessions } = await followed();
+  const login = { login: "l-1" };
+  const answering = sessions.answerLogin("s", "t", login, "ann", "hunter2");
+  assert.deepEqual(connection.sent.at(-1), [
+    "login.answer",
+    { tab: "t", login: "l-1", user: "ann", password: "hunter2" },
+  ]);
+  const [action] = sessions.state.pending;
+  assert.deepEqual(action, { method: "login.answer", session: "s", tab: "t" });
+  assert.doesNotMatch(JSON.stringify(sessions.state), /hunter2|ann/);
+  await connection.refuse("login.answer", "wrong-login");
+  assert.equal(await answering, false);
+  assert.equal(sessions.state.failure.tab, "t");
+  assert.doesNotMatch(JSON.stringify(sessions.state), /hunter2|ann/);
+});
+
 test("knows who has accepted the certificate of a page", () => {
   const by = { rule: "*.home" };
   const url = "https://nas.home/";
@@ -377,6 +411,7 @@ test("asks for everything, and applies what came meanwhile again", async () => {
           "tab.",
           "page.",
           "dialog.",
+          "login.",
           "help.",
           "blindfold.",
         ],

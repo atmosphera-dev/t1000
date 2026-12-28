@@ -8,6 +8,7 @@ import re
 import unittest
 
 import viewer_test
+from serve_test import WITH_RECORDER
 
 # 60 boxes of 20 pixels side by side, from the left edge to 1200, and a log of what the mouse
 # does: "in" for each box it enters, with its number, and "move", "down", "up" and "click" with
@@ -310,6 +311,7 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.assertIn(["move", 892, 594], straight)
         self.assert_stops(service)
 
+    @unittest.skipUnless(WITH_RECORDER, "built without the recorder")
     def test_a_recording_tells_the_pauses(self):
         service = self.serve_api()
         agent = self.connect("agent")

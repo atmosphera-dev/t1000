@@ -74,6 +74,10 @@ Headers WithoutSecrets(Headers headers, bool is_page) {
 
 }  // namespace
 
+Json NetworkBuffers() {
+  return {{"maxTotalBufferSize", 50 << 20}, {"maxResourceBufferSize", 8 << 20}};
+}
+
 const std::vector<std::string>& RequestKinds() {
   static const std::vector<std::string> kKinds = {
       "document", "stylesheet", "image",     "media", "font",
@@ -226,8 +230,9 @@ bool NetworkLog::IsPrivate(const Entry& entry) const {
 NetworkRequest NetworkLog::Show(const Entry& entry, bool has_private) const {
   NetworkRequest request = entry.request;
   request.number = has_private ? entry.order : entry.public_order;
-  if (!has_private && surroundings_.had_blindfold(0, 0)) {
-    const bool is_page = request.kind == "document";
+  const bool had_blindfold = surroundings_.had_blindfold(0, 0);
+  if (!has_private && (had_blindfold || surroundings_.has_login_of_person())) {
+    const bool is_page = had_blindfold && request.kind == "document";
     request.sent = WithoutSecrets(std::move(request.sent), is_page);
     request.received = WithoutSecrets(std::move(request.received), is_page);
   }

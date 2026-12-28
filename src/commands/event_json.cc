@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -11,12 +12,12 @@
 namespace t1000 {
 namespace {
 
-// The details that are numbers. The journal keeps all of them as text.
-bool IsNumber(const std::string& name) {
-  static const std::set<std::string> kNumbers = {"download", "error", "files",
-                                                 "picker",   "port",  "request",
-                                                 "size",     "status"};
-  return kNumbers.contains(name);
+// The details that are numbers, or true. The journal keeps all of them as text.
+bool IsNoText(const std::string& name) {
+  static const std::set<std::string> kOthers = {
+      "download", "error", "files",  "picker",     "port",
+      "request",  "size",  "status", "unencrypted"};
+  return kOthers.contains(name);
 }
 
 bool HasDetail(const JournalEvent& event,
@@ -28,12 +29,17 @@ bool HasDetail(const JournalEvent& event,
 
 }  // namespace
 
-Json EventJson(const JournalEntry& entry) {
+Json DetailsJson(const std::map<std::string, std::string>& details) {
   Json json = Json::object();
-  for (const auto& [name, value] : entry.event.details) {
-    const auto number = IsNumber(name) ? ParseJson(value) : std::nullopt;
-    json[name] = number ? *number : Json(value);
+  for (const auto& [name, value] : details) {
+    const auto other = IsNoText(name) ? ParseJson(value) : std::nullopt;
+    json[name] = other ? *other : Json(value);
   }
+  return json;
+}
+
+Json EventJson(const JournalEntry& entry) {
+  Json json = DetailsJson(entry.event.details);
   json["number"] = entry.number;
   json["event"] = entry.event.kind;
   if (!entry.event.tab.empty()) {

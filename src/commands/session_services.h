@@ -40,8 +40,8 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
                                     std::shared_ptr<SessionManager> manager);
 
 // |caller| has left for good: a request for help that it had taken is open
-// again, and the keys and buttons that it held are released. On the core
-// thread.
+// again, the keys and buttons that it held are released, and what it has let
+// tabs pretend ends. On the core thread.
 void LetGoOf(const SessionServices& services, const Caller& caller);
 
 }  // namespace t1000

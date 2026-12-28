@@ -37,6 +37,12 @@ namespace t1000 {
 //   /held        does not answer until Release()
 //   /half        a page titled "half". What comes after "Not all" waits
 //                for Release()
+//   /login/PATH  a page titled "welcome", for the user ann with the password
+//                hunter2. Others get status 401
+//   /login-elsewhere/a  wants any login for "Gate", and then sends the browser
+//                on to /login/a
+//   /to-login   sends the browser on to /login/a at Url(), also from the other
+//               site
 //   /moved/PATH  sends the browser on to /PATH
 //   /hang        a page that never finishes unloading
 //   /download/SIZE/NAME  a file to download, with FileContent(SIZE)

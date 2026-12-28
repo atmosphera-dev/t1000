@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/testing_commands.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "commands/acting.h"
+#include "commands/emulation_json.h"
 #include "commands/schema.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
@@ -19,6 +23,21 @@ namespace {
 
 constexpr int kMostSeconds = 300;
 constexpr int kMostCharacters = 1000000;
+
+CommandResult PrivatePage() {
+  return Failed("private-page",
+                "This page, or one that it belongs to, was open while a "
+                "blindfold was on, so agents may not look into it with "
+                "scripts. Load it again with tab.reload; if another tab "
+                "opened this one, or this one another, load that again, too.");
+}
+
+CommandResult OutOfReach() {
+  return Failed("out-of-reach",
+                "This element is in a frame from another site, and scripts do "
+                "not reach into it. page.read and page.act do. To test the "
+                "frame's page, open its address in a tab of its own.");
+}
 
 CommandResult DescribeThrown(const ScriptResult& result) {
   Json details = Json::object();
@@ -87,10 +106,7 @@ CommandResult DescribeScript(const ScriptResult& result) {
     case ScriptResult::Outcome::kNoElement:
       return DescribePageError(PageError::kStaleReference);
     case ScriptResult::Outcome::kOutOfReach:
-      return Failed("out-of-reach",
-                    "This element is in a frame from another site, and scripts "
-                    "do not reach into it. page.read and page.act do. To test "
-                    "the frame's page, open its address in a tab of its own.");
+      return OutOfReach();
     case ScriptResult::Outcome::kEnded:
       return Failed("closed",
                     "The tab was closed before the script had ended.");
@@ -160,6 +176,134 @@ CommandDefinition RunCommand(const SessionServices& services) {
                             [reply](const RunScriptResult& result) {
                               reply(DescribeRun(result));
                             });
+        });
+  };
+  return command;
+}
+
+// The names in a text like "color, margin-top".
+std::vector<std::string> NamesIn(const std::string& text) {
+  constexpr const char* kBetween = ", \t\n\r\f;";
+  std::vector<std::string> names;
+  size_t start = text.find_first_not_of(kBetween);
+  while (start != std::string::npos) {
+    const size_t end =
+        std::min(text.find_first_of(kBetween, start), text.size());
+    names.push_back(text.substr(start, end - start));
+    start = text.find_first_not_of(kBetween, end);
+  }
+  return names;
+}
+
+CommandDefinition ElementCommand(const SessionServices& services) {
+  const ReadElementOptions standard;
+  CommandDefinition command;
+  command.name = "element.read";
+  command.description =
+      "Shows how an element is built: its HTML, its place and size, and the "
+      "styles that the page gives it, each with the rule that sets it and "
+      "where that rule is. For finding out why something looks wrong.";
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"ref", TextProperty("The element, as page.read has shown it.")},
+       {"styles",
+        TextProperty("Only these CSS properties, also if the page has not set "
+                     "them, with commas between. Without it: all that the page "
+                     "has set.")},
+       {"characters", CharactersProperty(standard.most_characters)}},
+      {"tab", "ref"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager, standard](
+                        const CommandCall& call, const CommandDone& reply) {
+    const Json& given = call.parameters;
+    ReadElementOptions options;
+    options.ref = given["ref"];
+    options.styles = NamesIn(given.value("styles", ""));
+    options.most_characters =
+        given.value("characters", standard.most_characters);
+    manager->ReadElement(given["tab"], InputCaller(call.caller), options,
+                         [reply](const ReadElementResult& result) {
+                           reply(DescribeElement(result));
+                         });
+  };
+  return command;
+}
+
+CommandDefinition MeasureCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "page.measure";
+  command.description =
+      "Measures how fast a page was there and what it costs: load times, the "
+      "largest picture or text, what jumped around while it loaded, which "
+      "scripts kept it busy, and memory. Load the page anew before it, with "
+      "tab.reload, if somebody has used it already.";
+  command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
+  command.page_use = PageUse::kSee;
+  command.handler = [manager = services.manager](const CommandCall& call,
+                                                 const CommandDone& reply) {
+    manager->MeasurePage(call.parameters["tab"], InputCaller(call.caller),
+                         [reply](const MeasurePageResult& result) {
+                           reply(DescribeMeasures(result));
+                         });
+  };
+  return command;
+}
+
+Emulation EmulationFrom(const Json& given) {
+  using Color = Emulation::ColorScheme;
+  using Network = Emulation::Network;
+  const std::string color = given.value("color_scheme", "");
+  const std::string network = given.value("network", "");
+  Emulation wanted;
+  wanted.color_scheme = color == "dark"    ? Color::kDark
+                        : color == "light" ? Color::kLight
+                                           : Color::kAsIs;
+  wanted.reduced_motion = given.value("reduced_motion", false);
+  wanted.touch = given.value("touch", false);
+  wanted.network = network == "offline" ? Network::kOffline
+                   : network == "slow"  ? Network::kSlow
+                                        : Network::kAsIs;
+  wanted.language = given.value("language", "");
+  return wanted;
+}
+
+CommandDefinition EmulateCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "tab.emulate";
+  command.description =
+      "Lets a tab pretend something about its user or their machine, to see "
+      "how a page takes it: a dark theme, no network, another language. Each "
+      "call replaces the one before, and one with only the tab ends it all. "
+      "For the size of a phone take tab.resize.";
+  Json color = TextProperty("What the user prefers.");
+  color["enum"] = {"light", "dark"};
+  Json network = TextProperty(
+      "\"slow\" is like a phone in a bad place, \"offline\" no network at "
+      "all.");
+  network["enum"] = {"slow", "offline"};
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"color_scheme", std::move(color)},
+       {"reduced_motion", FlagProperty("The user does not want animations.")},
+       {"touch", FlagProperty("There is a touch screen. What you click still "
+                              "comes as clicks of a mouse.")},
+       {"network", std::move(network)},
+       {"language",
+        TextProperty("What the user reads, like de-DE. The page finds it when "
+                     "it asks for that, but dates and numbers stay as they "
+                     "are.")}},
+      {"tab"});
+  command.page_use = PageUse::kAct;
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    Act(services, call, reply,
+        [tab = call.parameters["tab"], caller = InputCaller(call.caller),
+         wanted = EmulationFrom(call.parameters),
+         reply](SessionActions& actions) {
+          actions.Emulate(tab, caller, wanted,
+                          [reply, wanted](const EmulateResult& result) {
+                            reply(DescribeEmulation(result, wanted));
+                          });
         });
   };
   return command;
@@ -356,6 +500,88 @@ CommandDefinition ReadRequestCommand(const SessionServices& services) {
   return command;
 }
 
+Json SidesJson(const std::array<double, 4>& sides) {
+  return {{"top", sides[0]},
+          {"right", sides[1]},
+          {"bottom", sides[2]},
+          {"left", sides[3]}};
+}
+
+Json BoxJson(const ElementBox& box) {
+  Json told = {
+      {"x", box.x}, {"y", box.y}, {"width", box.width}, {"height", box.height}};
+  const auto add = [&told](const char* name,
+                           const std::array<double, 4>& sides) {
+    if (sides != std::array<double, 4>{}) {
+      told[name] = SidesJson(sides);
+    }
+  };
+  add("margin", box.margin);
+  add("border", box.border);
+  add("padding", box.padding);
+  return told;
+}
+
+Json StylesJson(const std::vector<ElementStyle>& styles) {
+  Json told = Json::object();
+  for (const ElementStyle& style : styles) {
+    Json one = {{"value", style.value}};
+    if (!style.rule.empty()) {
+      one["rule"] = style.rule;
+    }
+    if (!style.at.empty()) {
+      one["at"] = style.at;
+    }
+    if (style.is_inherited) {
+      one["inherited"] = true;
+    }
+    told[style.name] = std::move(one);
+  }
+  return told;
+}
+
+CommandResult DescribeNoReading(ReadElementResult::Error error) {
+  if (error == ReadElementResult::Error::kPrivatePage) {
+    return PrivatePage();
+  }
+  return Failed("no-answer",
+                "The page is too busy to answer. Try again in a moment.");
+}
+
+void AddText(Json& to, const char* name, const std::string& text) {
+  if (!text.empty()) {
+    to[name] = text;
+  }
+}
+
+// Scores are small: 0.1 is much.
+double RoundScore(double score) {
+  return std::round(score * 10000) / 10000;
+}
+
+Json ShiftsJson(const PageMeasures& measures) {
+  Json worst = Json::array();
+  for (const LayoutShift& shift : measures.shifts) {
+    worst.push_back({{"score", RoundScore(shift.score)},
+                     {"ms", std::llround(shift.at_ms)},
+                     {"elements", shift.elements}});
+  }
+  return {{"score", RoundScore(measures.shift_score)},
+          {"worst", std::move(worst)}};
+}
+
+Json ScriptsJson(const PageMeasures& measures) {
+  Json busiest = Json::array();
+  for (const BusyScript& script : measures.scripts) {
+    Json told = {{"ms", std::llround(script.ms)}, {"times", script.times}};
+    AddText(told, "name", script.name);
+    AddText(told, "url", script.url);
+    busiest.push_back(std::move(told));
+  }
+  return {{"blocked_ms", std::llround(measures.blocked_ms)},
+          {"busiest", std::move(busiest)}};
+}
+
 }  // namespace
 
 CommandResult DescribeRequests(const ListRequestsResult& result) {
@@ -406,6 +632,10 @@ CommandResult DescribeRequest(const ReadRequestResult& result,
                   "page's script has not read it to its end; then it stays "
                   "like this.");
   }
+  if (result.problem == Problem::kNoAnswer) {
+    return Failed("no-answer",
+                  "The browser did not answer. Try again in a moment.");
+  }
   if (result.problem == Problem::kNoBody) {
     return Failed("no-body",
                   "Nothing is there: the request had no such part, or the "
@@ -431,6 +661,103 @@ CommandResult DescribeRequest(const ReadRequestResult& result,
   if (is_cut) {
     value["cut"] = true;
     value["characters"] = result.body.size();
+  }
+  return Succeeded(std::move(value));
+}
+
+CommandResult DescribeEmulation(const EmulateResult& result,
+                                const Emulation& wanted) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  switch (result.problem) {
+    case EmulationProblem::kNone:
+      break;
+    case EmulationProblem::kBadLanguage:
+      return Failed("bad-parameters",
+                    "This is no name of a language. Write it like de or "
+                    "de-DE.");
+    case EmulationProblem::kRefused:
+      return Failed("refused",
+                    "The browser did not do it. Nothing has "
+                    "changed.");
+    case EmulationProblem::kEnded:
+      return DescribePageError(PageError::kClosed);
+  }
+  Json value = {{"emulates", EmulationJson(wanted)}};
+  if (wanted != Emulation()) {
+    value["note"] =
+        "The page may have looked at this before. Load it again with "
+        "tab.reload to be sure.";
+  }
+  return Succeeded(std::move(value));
+}
+
+CommandResult DescribeMeasures(const MeasurePageResult& result) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  if (result.error) {
+    return DescribeNoReading(*result.error);
+  }
+  const PageMeasures& measures = result.measures;
+  Json times = Json::object();
+  const auto add = [&times](const char* name, std::optional<double> ms) {
+    if (ms) {
+      times[name] = std::llround(*ms);
+    }
+  };
+  add("first_byte", measures.first_byte_ms);
+  add("first_paint", measures.first_paint_ms);
+  add("ready", measures.ready_ms);
+  add("loaded", measures.loaded_ms);
+  Json value = {{"times", nullptr},
+                {"shifts", ShiftsJson(measures)},
+                {"scripts", ScriptsJson(measures)},
+                {"memory", {{"elements", measures.elements}}}};
+  if (const auto& largest = measures.largest_paint) {
+    add("largest_paint", largest->at_ms);
+    value["largest"] = Json::object();
+    AddText(value["largest"], "element", largest->element);
+    AddText(value["largest"], "url", largest->url);
+  }
+  value["times"] = std::move(times);
+  if (measures.script_bytes) {
+    value["memory"]["script_bytes"] = std::llround(*measures.script_bytes);
+  }
+  if (!measures.loaded_ms) {
+    value["note"] = "The page is still loading, so this will change.";
+  }
+  return Succeeded(std::move(value));
+}
+
+CommandResult DescribeElement(const ReadElementResult& result) {
+  if (result.page_error) {
+    return DescribePageError(*result.page_error);
+  }
+  if (result.error) {
+    return DescribeNoReading(*result.error);
+  }
+  switch (result.element.state) {
+    case ElementInTools::State::kGone:
+      return DescribePageError(PageError::kStaleReference);
+    case ElementInTools::State::kOutOfReach:
+      return OutOfReach();
+    case ElementInTools::State::kEnded:
+      return DescribePageError(PageError::kClosed);
+    case ElementInTools::State::kFound:
+      break;
+  }
+  const ElementDetails& element = result.element;
+  Json value = {{"html", element.html}, {"styles", StylesJson(element.styles)}};
+  if (CountUtf16(element.html) < element.characters) {
+    value["cut"] = true;
+    value["characters"] = element.characters;
+  }
+  if (element.box) {
+    value["box"] = BoxJson(*element.box);
+  } else {
+    value["note"] = "It takes no place on the page.";
   }
   return Succeeded(std::move(value));
 }
@@ -478,12 +805,7 @@ CommandResult DescribeRun(const RunScriptResult& result) {
       return Failed("no-page",
                     "The tab has no page yet. Go to one with tab.goto.");
     case RunScriptResult::Error::kPrivatePage:
-      return Failed("private-page",
-                    "This page, or one that it belongs to, was open while a "
-                    "blindfold was on, so agents may not look into it with "
-                    "scripts. Load it again with tab.reload; if another tab "
-                    "opened this one, or this one another, load that again, "
-                    "too.");
+      return PrivatePage();
     case RunScriptResult::Error::kBlindfold:
       return AlwaysVisible(Failed(
           "blindfolded",
@@ -499,7 +821,10 @@ CommandResult DescribeRun(const RunScriptResult& result) {
 
 void RegisterTestingCommands(CommandRegistry& registry,
                              const SessionServices& services) {
-  if (registry.Register(RunCommand(services)) ||
+  if (registry.Register(EmulateCommand(services)) ||
+      registry.Register(RunCommand(services)) ||
+      registry.Register(MeasureCommand(services)) ||
+      registry.Register(ElementCommand(services)) ||
       registry.Register(ConsoleCommand(services)) ||
       registry.Register(ListRequestsCommand(services)) ||
       registry.Register(ReadRequestCommand(services))) {

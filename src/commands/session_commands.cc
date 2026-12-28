@@ -14,6 +14,7 @@
 #include "commands/acting.h"
 #include "commands/certificate_commands.h"
 #include "commands/dialog_commands.h"
+#include "commands/emulation_json.h"
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
 #include "commands/page_commands.h"
@@ -308,7 +309,13 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
           reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
-      result.tells = TellsOfLoad(navigation.load);
+      // If a login is wanted, there was a second load, to learn from whom.
+      result.tells =
+          [first = TellsOfLoad(navigation.load),
+           second = TellsOfLoad(navigation.login ? navigation.login->load : 0)](
+              const JournalEntry& entry) {
+            return first(entry) || second(entry);
+          };
       return reply(result);
     }
     ReadSettledPage(
@@ -503,6 +510,140 @@ CommandResult DescribeOpenTabError(OpenTabError error) {
   std::abort();
 }
 
+Json LoginJson(const WantedLogin& wanted) {
+  return DetailsJson(DescribeLogin(wanted.login, wanted.challenge));
+}
+
+// As "http://a, which calls it \"Shop\"".
+std::string NameOf(const LoginChallenge& challenge) {
+  return challenge.origin +
+         (challenge.realm.empty()
+              ? ""
+              : ", which calls it \"" + ShownRealm(challenge.realm) + "\"");
+}
+
+// For the end of a message, if there is something to say.
+std::string WarnOfReaders(const std::optional<WantedLogin>& wanted) {
+  return wanted && IsReadableByOthers(wanted->challenge.origin)
+             ? " This connection is not encrypted: others in the network can "
+               "read the password."
+             : "";
+}
+
+CommandResult DescribeLoginProblem(const AnswerLoginResult& result) {
+  using Error = AnswerLoginResult::Error;
+  Json wanted = result.wanted ? LoginJson(*result.wanted) : Json::object();
+  const std::string who =
+      result.wanted ? NameOf(result.wanted->challenge) : "nobody";
+  switch (*result.error) {
+    case Error::kNoLogin:
+      return Failed("no-login",
+                    "This tab does not wait for a login any more, or never "
+                    "did. The names in login-needed and in login.needed are "
+                    "good until the tab goes elsewhere. A form on a page is "
+                    "filled in with page.act.");
+    case Error::kIsBusy:
+      return Failed("login-running",
+                    "Somebody is logging in there just now, or T1000 finds "
+                    "out who wants a login. Wait until the page has loaded, "
+                    "then look at it.");
+    case Error::kChanged:
+      wanted["sent"] = result.was_sent;
+      return Failed(
+          "login-changed",
+          (result.was_sent ? "The server got that login, but the page now "
+                             "wants another one: "
+                           : "This login is over, and nobody got anything. The "
+                             "tab now waits for another one: ") +
+              who + ". If that is right, answer it." +
+              WarnOfReaders(result.wanted),
+          std::move(wanted));
+    case Error::kWrong:
+      return Failed("wrong-login",
+                    "This user name and password are not right for " + who +
+                        ". Check them and try again." +
+                        WarnOfReaders(result.wanted),
+                    wanted);
+    case Error::kInterrupted:
+      return Failed("login-interrupted",
+                    result.was_sent
+                        ? "The server got the login, but the page did not load "
+                          "to its end, so it is not known whether it is right. "
+                          "Load the page again with tab.goto."
+                        : "The page was not loaded to its end, and nobody got "
+                          "the login. Load the page again with tab.goto.",
+                    {{"sent", result.was_sent}});
+    case Error::kRefused:
+      return Failed("refused",
+                    "The browser could not log in. Load the page again with "
+                    "tab.goto.");
+  }
+  std::abort();
+}
+
+CommandDefinition AnswerLoginCommand(const SessionServices& services) {
+  CommandDefinition command;
+  command.name = "login.answer";
+  command.description =
+      "Gives a server the user name and the password that it wants before it "
+      "shows a page, and loads the page again. For a tab whose page has ended "
+      "with login-needed. Only the server named there gets them, and the "
+      "browser remembers them until the session ends.";
+  command.schema = ObjectSchema(
+      {{"tab", TabProperty()},
+       {"login", TextProperty("Which one, as login-needed or the "
+                              "event login.needed has named it.")},
+       {"user", TextProperty("The user name. It is kept secret as well.")},
+       {"password", TextProperty("The password. It is not shown "
+                                 "to anybody and not recorded.")},
+       {"read", ReadProperty()}},
+      {"tab", "login", "user", "password"});
+  command.page_use = PageUse::kAct;
+  command.secrets = {"user", "password"};
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
+    const auto loaded = AnswerWhenLoaded(services, call, reply);
+    const uint64_t period = services.sharing->Period(call.session);
+    const Json& given = call.parameters;
+    const std::string tab = given["tab"];
+    const Caller by = call.caller;
+    CommandCall later = call;
+    later.at_end = nullptr;  // As in Act().
+    // Somebody may have been asked for help while the tools got ready.
+    const auto refusal = std::make_shared<std::optional<CommandResult>>();
+    Act(services, call, reply,
+        [loaded, reply, tab, by, period, services, later, refusal,
+         session = call.session, login = given["login"].get<std::string>(),
+         credentials = Credentials{given["user"], given["password"]}](
+            SessionActions& actions) {
+          actions.AnswerLogin(
+              tab, InputCaller(by), login, credentials,
+              [services, later, refusal, &actions] {
+                *refusal = CheckActing(services, later, actions);
+                return !*refusal && (!later.is_open || later.is_open());
+              },
+              [=](const AnswerLoginResult& result) {
+                if (*refusal) {
+                  return reply(**refusal);
+                }
+                if (result.was_accepted && by.kind == CallerKind::kPerson) {
+                  services.sharing->Note(session, period,
+                                         {"input.login",
+                                          tab,
+                                          {{"by", by.label},
+                                           {"by_kind", "person"},
+                                           {"origin", result.origin}}});
+                }
+                if (result.error) {
+                  return reply(DescribeLoginProblem(result));
+                }
+                loaded(result.navigation);
+              });
+        });
+  };
+  return command;
+}
+
 }  // namespace
 
 CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
@@ -533,6 +674,27 @@ CommandResult DescribeStop(const StopResult& stopped) {
                       "tab.stop again.");
 }
 
+CommandResult DescribeNeededLogin(const NavigationResult& navigation) {
+  Json details =
+      navigation.login ? LoginJson(*navigation.login) : Json::object();
+  details["status"] = navigation.status;
+  if (!navigation.login) {
+    return Failed("login-needed",
+                  "A server wants a user name and a password before it shows "
+                  "the page, but the tab has gone on or the server did not say "
+                  "so again. Load the page again with tab.goto.",
+                  std::move(details));
+  }
+  return Failed("login-needed",
+                "A user name and a password are needed before this page is "
+                "shown, for " +
+                    NameOf(navigation.login->challenge) +
+                    ". Give them with login.answer. If they belong to a "
+                    "person, let that person do it: ask with help.ask." +
+                    WarnOfReaders(navigation.login),
+                std::move(details));
+}
+
 CommandResult DescribeNavigation(const NavigationResult& navigation) {
   switch (navigation.outcome) {
     case NavigationOutcome::kLoaded:
@@ -542,6 +704,9 @@ CommandResult DescribeNavigation(const NavigationResult& navigation) {
       if (IsCertificateError(navigation.status)) {
         return DescribeRefusedCertificate(navigation.status,
                                           navigation.certificate);
+      }
+      if (navigation.status == kNavigationNeedsLogin) {
+        return DescribeNeededLogin(navigation);
       }
       return Failed("network-error",
                     "The page did not load (Chromium network error " +
@@ -646,12 +811,19 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
         has_private |= AddCertificates(tab, !described.value("asked", true),
                                        is_person, described);
         has_private |= tab.title_is_private || tab.url_is_private ||
-                       tab.asked_url_is_private;
+                       tab.asked_url_is_private || tab.login_is_private;
+        if (tab.login && (is_person || !tab.login_is_private)) {
+          described["login"] = LoginJson(*tab.login);
+        }
         if (is_person) {
           AddForViewers(tab, described);
           has_private |= tab.cursor_is_private || tab.trouble_is_private ||
                          tab.document != 0;
         }
+      }
+      if (tab.emulation) {
+        described["emulates"] = EmulationJson(tab.emulation->what);
+        described["emulates"]["by"] = NameInInput(tab.emulation->by);
       }
       tabs.push_back(std::move(described));
     }
@@ -693,8 +865,9 @@ void RegisterSessionCommands(CommandRegistry& registry,
                              const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
        {OpenSessionCommand, ListSessionsCommand, ProtectionCommand,
-        CloseSessionCommand, OpenTabCommand, CloseTabCommand, GoToUrlCommand,
-        GoBackCommand, GoForwardCommand, ReloadCommand, StopCommand}) {
+        CloseSessionCommand, OpenTabCommand, CloseTabCommand,
+        AnswerLoginCommand, GoToUrlCommand, GoBackCommand, GoForwardCommand,
+        ReloadCommand, StopCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }

@@ -9,10 +9,7 @@
 #include "commands/session_problems.h"
 
 namespace t1000 {
-namespace {
 
-// The answer if the caller may not act there any more. Otherwise it counts as
-// acting.
 std::optional<CommandResult> CheckActing(const SessionServices& services,
                                          const CommandCall& call,
                                          SessionActions& actions) {
@@ -25,8 +22,6 @@ std::optional<CommandResult> CheckActing(const SessionServices& services,
   }
   return std::nullopt;
 }
-
-}  // namespace
 
 void Act(const SessionServices& services,
          const CommandCall& call,

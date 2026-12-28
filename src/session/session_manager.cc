@@ -13,7 +13,11 @@
 #include "devtools/arrivals.h"
 #include "devtools/channel.h"
 #include "devtools/console.h"
+#include "devtools/emulation.h"
+#include "devtools/fields.h"
 #include "devtools/listening.h"
+#include "devtools/login.h"
+#include "devtools/measures.h"
 #include "devtools/network.h"
 #include "devtools/page_loads.h"
 #include "devtools/tools_event.h"
@@ -105,6 +109,8 @@ struct Request {
   NavigationDone done;
   std::optional<PageMove> move;
   bool stopped = false;
+  bool is_for_login = false;  // See LoginRun.
+  std::string url;            // Empty for a move: only the engine knows it.
 };
 
 // Somebody waits until nothing private is left in the tab's history.
@@ -131,6 +137,30 @@ struct Trouble {
   uint64_t crash_period = 0;
   int load_error = 0;
   uint64_t error_period = 0;
+};
+
+struct LoginOfTab {
+  WantedLogin wanted;
+  std::string url;      // Of the page.
+  uint64_t period = 0;  // In which it was asked for.
+};
+
+// From a page whose server wants a login to who that is, or to the page behind
+// it. It belongs to the navigation that loads the page again for that, and ends
+// with it or with any newer one.
+struct LoginRun {
+  std::shared_ptr<LoginAttempt> attempt;  // Null until the address is known.
+  std::string url;
+  uint64_t request = 0;     // The navigation. 0 until the tools are ready.
+  bool has_loaded = false;  // So only the tools may still have something.
+  // Asked right before the page is loaded: whoever answers may not act there
+  // any more. May be null.
+  std::function<bool()> may_load;
+  std::function<void(const LoginAttempt&, const NavigationResult&)> done;
+};
+
+struct EmulationWish {
+  TabEmulation emulation;  // Of nothing, once its caller has left.
 };
 
 // The tab is to close, but its page may ask whether to leave it. The engine
@@ -200,6 +230,9 @@ struct Tab {
   std::optional<LatePopups> late_popups;
   std::shared_ptr<ToolsChannel> tools;
   std::shared_ptr<InputArrivals> arrivals;  // By these tools.
+  std::shared_ptr<ElementReader> elements;  // The same.
+  // Of those who look into the page, see WithinTab().
+  std::map<uint64_t, std::function<void()>> inspections;
   std::optional<OpenDialog> dialog;
   // Who has answered it, and waits until the page has heard that.
   std::vector<std::function<void()>> dialog_answers;
@@ -211,6 +244,17 @@ struct Tab {
   bool was_used = false;
   std::optional<Leaving> leaving;
   PageLoads page_loads;
+  // What it pretends, and then the wishes for which there is no answer yet. If
+  // one fails, the last one before it counts again.
+  std::vector<std::shared_ptr<EmulationWish>> emulations;
+  // What the browser does by now, whatever was wanted, and who wanted that.
+  // Each new tools of the tab start with none.
+  std::shared_ptr<Emulation> emulation_in_force = std::make_shared<Emulation>();
+  std::string emulation_by;
+  size_t emulations_underway = 0;
+  std::optional<LoginOfTab> login;      // That its page waits for.
+  std::shared_ptr<LoginRun> login_run;  // While somebody works on that.
+  std::vector<std::function<void()>> login_waiters;  // For its end.
   std::map<uint64_t, std::shared_ptr<RunningScript>> scripts_of_agents;
   std::shared_ptr<PageConsole> console;  // Null until somebody asks for it.
   std::shared_ptr<NetworkLog> network;   // These are the same.
@@ -263,6 +307,7 @@ struct Session {
   std::optional<TaskQueue::TaskId> close_timer;
   std::vector<CloseDone> closers;
   BlindfoldTimes blindfolds;
+  bool has_login_of_person = false;
 };
 
 EngineSessionOptions ForEngine(const SessionOptions& options) {
@@ -501,23 +546,34 @@ class SessionManager::State final : public SessionActions,
                const std::string& url,
                NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done);
-    if (!tab) {
-      return;
+    if (tab) {
+      Load(*session, *tab, url, std::move(done), /*is_for_login=*/false);
     }
+  }
+
+  // Whether the engine does it.
+  bool Load(Session& session,
+            Tab& tab,
+            const std::string& url,
+            NavigationDone done,
+            bool is_for_login) {
     const AskForPage ask = [url](EngineSession& engine, EngineViewId view) {
       return engine.Navigate(view, url);
     };
     Request request;
     request.done = std::move(done);
-    if (!SendRequest(*session, *tab, ask, std::move(request))) {
-      return;
+    request.is_for_login = is_for_login;
+    request.url = url;
+    if (!SendRequest(session, tab, ask, std::move(request))) {
+      return false;
     }
-    tab->asked_url = url;
-    tab->asked_url_period = PeriodOf(session->handle);
-    tab->asked_is_over = false;
-    tab->address_document.Ask();
-    tab->trouble = Trouble();
-    AnnounceAddress(*session, *tab);
+    tab.asked_url = url;
+    tab.asked_url_period = PeriodOf(session.handle);
+    tab.asked_is_over = false;
+    tab.address_document.Ask();
+    tab.trouble = Trouble();
+    AnnounceAddress(session, tab);
+    return true;
   }
 
   void MovePage(const std::string& handle,
@@ -621,15 +677,19 @@ class SessionManager::State final : public SessionActions,
     }
     session->last_use = core_->Now();
     // Right after a load the engine has yet to tell that it is over.
-    const bool was_loading =
+    const bool is_loading =
         !tab->requests.empty() ||
         (tab->navigation.is_loading && !tab->navigation_is_behind);
     for (auto& [id, request] : tab->requests) {
       request.stopped = true;
     }
     session->engine->Stop(tab->view);
-    if (!was_loading) {
-      return Report(done, StopResult{std::nullopt, false});
+    const bool was_about_to = HasWaitingLoginRun(*tab);
+    if (was_about_to) {
+      GiveUpLoginRun(*tab, NavigationOutcome::kStopped);
+    }
+    if (!is_loading) {
+      return Report(done, StopResult{std::nullopt, was_about_to});
     }
     const uint64_t id = NewId();
     Stopping& stop = tab->stops[id];
@@ -716,6 +776,295 @@ class SessionManager::State final : public SessionActions,
     if (!tab->arrivals->WhenThere(start)) {
       start();
     }
+  }
+
+  void AnswerLogin(
+      const std::string& handle,
+      const std::string& caller,
+      const std::string& login,
+      const Credentials& credentials,
+      std::function<bool()> may_load,
+      const std::function<void(const AnswerLoginResult&)>& done) override {
+    using Error = AnswerLoginResult::Error;
+    AnswerLoginResult result;
+    const auto [session, tab] =
+        FindOpenTab(handle, [done](const NavigationResult& navigation) {
+          AnswerLoginResult closed;
+          closed.navigation = navigation;
+          done(closed);
+        });
+    if (!tab) {
+      return;
+    }
+    if (tab->login_run || !tab->login || tab->login->wanted.login != login) {
+      result.wanted = ShownLogin(*tab);
+      result.error = tab->login_run ? Error::kIsBusy
+                     : tab->login   ? Error::kChanged
+                                    : Error::kNoLogin;
+      return Report(done, result);
+    }
+    if (IsInputOfPerson(caller)) {
+      session->has_login_of_person = true;
+    }
+    tab->login_run = std::make_shared<LoginRun>();
+    tab->login_run->may_load = std::move(may_load);
+    StartLoginRun(
+        *tab, tab->login->url,
+        LoginAttempt::Answer{tab->login->wanted.challenge, credentials},
+        [this, self = shared_from_this(), handle, done,
+         origin = tab->login->wanted.challenge.origin](
+            const LoginAttempt& attempt, const NavigationResult& navigation) {
+          const Tab* const same = FindTab(handle).second;
+          AnswerLoginResult answer = DescribeAttempt(
+              attempt, navigation, same ? ShownLogin(*same) : std::nullopt);
+          answer.origin = origin;
+          Report(done, answer);
+        });
+  }
+
+  static std::optional<WantedLogin> ShownLogin(const Tab& tab) {
+    return tab.login ? std::optional(tab.login->wanted) : std::nullopt;
+  }
+
+  static AnswerLoginResult DescribeAttempt(const LoginAttempt& attempt,
+                                           const NavigationResult& navigation,
+                                           std::optional<WantedLogin> wanted) {
+    using Error = AnswerLoginResult::Error;
+    AnswerLoginResult result;
+    result.navigation = navigation;
+    result.wanted = std::move(wanted);
+    result.was_sent = attempt.has_sent();
+    const bool has_loaded = navigation.outcome == NavigationOutcome::kLoaded;
+    result.was_accepted = attempt.is_taken() && has_loaded;
+    if (attempt.was_wrong()) {
+      result.error = Error::kWrong;
+    } else if (attempt.open()) {
+      result.error = Error::kChanged;
+    } else if (navigation.status == kNavigationNeedsLogin) {
+      result.error = Error::kRefused;
+    } else if (!has_loaded &&
+               navigation.outcome != NavigationOutcome::kClosed) {
+      result.error = Error::kInterrupted;
+    }
+    return result;
+  }
+
+  // Loads the page of |tab| at |url| again while a LoginAttempt listens. After
+  // that the tab waits for whatever login is still open. Calls |done| in any
+  // case, if there is one.
+  void StartLoginRun(
+      Tab& tab,
+      const std::string& url,
+      std::optional<LoginAttempt::Answer> answer,
+      std::function<void(const LoginAttempt&, const NavigationResult&)> done) {
+    const std::shared_ptr<LoginRun> run = tab.login_run;
+    run->attempt = std::make_shared<LoginAttempt>(tab.tools, std::move(answer));
+    run->url = url;
+    run->done = std::move(done);
+    const NavigationDone loaded = [this, self = shared_from_this(),
+                                   handle = tab.handle,
+                                   run](const NavigationResult& navigation) {
+      LoginRunLoaded(handle, run, navigation);
+    };
+    run->attempt->Start([this, self = shared_from_this(), handle = tab.handle,
+                         run, loaded](bool) {
+      // If it does not work, the load fails like the one before.
+      const auto [session, same] = FindTab(handle);
+      if (!same || same->state != LifeState::kOpen) {
+        return loaded(Unfinished(NavigationOutcome::kClosed));
+      }
+      if (same->login_run != run) {
+        return;
+      }
+      if (run->may_load && !run->may_load()) {
+        return GiveUpLoginRun(*same, NavigationOutcome::kStopped);
+      }
+      if (Load(*session, *same, run->url, loaded, /*is_for_login=*/true)) {
+        run->request = same->latest_request;
+      }
+    });
+  }
+
+  void LoginRunLoaded(const std::string& handle,
+                      const std::shared_ptr<LoginRun>& run,
+                      const NavigationResult& navigation) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->login_run == run) {
+      WaitForLogin(*session, *tab, run->attempt->open(), run->url,
+                   navigation.load);
+      EndLoginRun(*tab);
+    }
+    if (const auto done = std::exchange(run->done, nullptr)) {
+      done(*run->attempt, navigation);
+    }
+  }
+
+  static std::shared_ptr<LoginRun> EndLoginRun(Tab& tab) {
+    const std::shared_ptr<LoginRun> run = std::exchange(tab.login_run, nullptr);
+    if (run && run->attempt) {
+      run->attempt->Finish();
+    }
+    for (const auto& call : std::exchange(tab.login_waiters, {})) {
+      call();
+    }
+    return run;
+  }
+
+  void ForgetLogin(Tab& tab) {
+    if (const auto login = std::exchange(tab.login, std::nullopt)) {
+      AnnounceNotice(tabs_.at(tab.handle).first,
+                     {"login.ended",
+                      tab.handle,
+                      {{"login", login->wanted.login}},
+                      login->period});
+    }
+  }
+
+  // The tab goes elsewhere.
+  void LeaveLogin(Tab& tab) {
+    ForgetLogin(tab);
+    GiveUpLoginRun(tab, NavigationOutcome::kSuperseded);
+  }
+
+  // The login that the tab waits for can still be answered after this.
+  static void GiveUpLoginRun(Tab& tab, NavigationOutcome outcome) {
+    const std::shared_ptr<LoginRun> run = EndLoginRun(tab);
+    if (!run || run->has_loaded) {
+      return;  // What came of that is told as soon as it is known.
+    }
+    if (const auto done = std::exchange(run->done, nullptr)) {
+      done(*run->attempt, Unfinished(outcome));
+    }
+  }
+
+  // Whether something about a login is about to load the page, but has not yet.
+  static bool HasWaitingLoginRun(const Tab& tab) {
+    return tab.login_run && tab.login_run->request == 0;
+  }
+
+  // |challenge| is what the page did not get an answer to, if there is one.
+  void WaitForLogin(const Session& session,
+                    Tab& tab,
+                    const std::optional<LoginChallenge>& challenge,
+                    const std::string& url,
+                    uint64_t load) {
+    if (!challenge) {
+      ForgetLogin(tab);
+      return;
+    }
+    const uint64_t period = PeriodOf(session, tab);
+    if (tab.login && tab.login->wanted.challenge == *challenge) {
+      tab.login->wanted.load = load;
+      tab.login->period = period;
+      return;
+    }
+    ForgetLogin(tab);
+    tab.login = LoginOfTab{{NewLoginHandle(), *challenge, load}, url, period};
+    AnnounceNotice(
+        session.handle,
+        {"login.needed", tab.handle,
+         DescribeLogin(tab.login->wanted.login, *challenge), period, load});
+  }
+
+  void Emulate(const std::string& handle,
+               const std::string& caller,
+               const Emulation& wanted,
+               const std::function<void(const EmulateResult&)>& done) override {
+    const auto [session, tab] = FindTab(handle);
+    if (const auto error = WhyNoPage(handle, tab)) {
+      return Report(done, EmulateResult{error, EmulationProblem::kNone});
+    }
+    session->last_use = core_->Now();
+    if (!wanted.language.empty() && !IsLanguage(wanted.language)) {
+      return Report(
+          done, EmulateResult{std::nullopt, EmulationProblem::kBadLanguage});
+    }
+    // At once, so that it also ends if its caller leaves meanwhile.
+    const auto wish = std::make_shared<EmulationWish>(
+        EmulationWish{TabEmulation{wanted, caller}});
+    tab->emulations.push_back(wish);
+    Pretend(*tab, wish->emulation,
+            [this, handle, wish, done](EmulationProblem problem) {
+              Tab* const same = FindTab(handle).second;
+              if (!same) {
+                return Report(done, EmulateResult{PageError::kClosed, problem});
+              }
+              const auto told = [this, done, problem](EmulationProblem) {
+                Report(done, EmulateResult{std::nullopt, problem});
+              };
+              auto& wishes = same->emulations;
+              const auto place = std::find(wishes.begin(), wishes.end(), wish);
+              if (problem == EmulationProblem::kNone) {
+                if (place != wishes.end()) {
+                  // Those before it are over, whatever becomes of later ones.
+                  wishes.erase(wishes.begin(), place);
+                }
+                return told(problem);
+              }
+              const bool is_latest = !wishes.empty() && wishes.back() == wish;
+              std::erase(wishes, wish);
+              if (!is_latest) {
+                return told(problem);
+              }
+              Pretend(*same, Wanted(*same),
+                      told);  // A part of |wish| is in force.
+            });
+  }
+
+  // Makes the browser pretend that in |tab|. |done| may be null.
+  void Pretend(Tab& tab,
+               const TabEmulation& wanted,
+               std::function<void(EmulationProblem)> done) {
+    ++tab.emulations_underway;
+    t1000::Emulate(
+        tab.tools, wanted.what, tab.emulation_in_force,
+        [this, self = shared_from_this(), handle = tab.handle, by = wanted.by,
+         done = std::move(done)](EmulationProblem problem) {
+          if (Tab* const same = FindTab(handle).second) {
+            --same->emulations_underway;
+            // Of what the browser does not end it stays known who wanted it.
+            if (!by.empty() && *same->emulation_in_force != Emulation()) {
+              same->emulation_by = by;
+            }
+          }
+          if (done) {
+            done(problem);
+          }
+        });
+  }
+
+  void EndEmulations(const std::string& caller) {
+    for (auto& [handle, session] : sessions_) {
+      for (auto& [view, tab] : session.tabs) {
+        const Emulation before = Wanted(tab).what;
+        for (const auto& wish : tab.emulations) {
+          if (wish->emulation.by == caller) {
+            wish->emulation = TabEmulation();
+          }
+        }
+        if (Wanted(tab).what != before) {
+          Pretend(tab, Wanted(tab), nullptr);
+        }
+      }
+    }
+  }
+
+  // What the tab pretends, if the browser does as it is told.
+  static TabEmulation Wanted(const Tab& tab) {
+    return tab.emulations.empty() ? TabEmulation()
+                                  : tab.emulations.back()->emulation;
+  }
+
+  // What it is about to pretend, and else what the browser really does.
+  static std::optional<TabEmulation> ShownEmulation(const Tab& tab) {
+    if (TabEmulation wanted = Wanted(tab);
+        tab.emulations_underway > 0 && wanted.what != Emulation()) {
+      return wanted;
+    }
+    return *tab.emulation_in_force == Emulation()
+               ? std::nullopt
+               : std::optional(
+                     TabEmulation{*tab.emulation_in_force, tab.emulation_by});
   }
 
   // A script belongs to the time in which it was accepted, and to a page that
@@ -889,6 +1238,10 @@ class SessionManager::State final : public SessionActions,
     if (Session* const session = FindSession(handle)) {
       session->blindfolds.End(SystemTimeMs());
       for (auto& [view, tab] : session->tabs) {
+        ForgetLogin(tab);  // Nobody may learn where that was.
+        if (HasWaitingLoginRun(tab)) {
+          GiveUpLoginRun(tab, NavigationOutcome::kSuperseded);
+        }
         BeginAftermath(*session, tab);
       }
     }
@@ -907,6 +1260,100 @@ class SessionManager::State final : public SessionActions,
         },
         [this, done](PageError error) {
           Report(done, ReadPageResult{error, "", 0});
+        });
+  }
+
+  // The tab may have gone back to a private page while something was read.
+  bool IsHiddenFrom(const std::string& caller, const std::string& handle) {
+    const auto [session, tab] = FindTab(handle);
+    return tab && IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab);
+  }
+
+  void ReadElement(const std::string& handle,
+                   const std::string& caller,
+                   const ReadElementOptions& options,
+                   const std::function<void(const ReadElementResult&)>& done) {
+    const auto [session, tab] = FindTab(handle);
+    ReadElementResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    session->last_use = core_->Now();
+    if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
+      result.error = ReadElementResult::Error::kPrivatePage;
+      return Report(done, result);
+    }
+    const RefResult found = Resolve(*tab, options.ref);
+    result.page_error = ErrorOf(found.state);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    // Set by the answer, and without it when time is up.
+    const auto details = std::make_shared<std::optional<ElementDetails>>();
+    const auto job = std::make_shared<ElementReader::JobId>(0);
+    const auto told =
+        WithinTab(*tab, [this, handle, caller, job, reader = tab->elements,
+                         details, done](bool is_closed) {
+          reader->Forget(*job);  // Or those after it would wait for it.
+          ReadElementResult answer;
+          if (is_closed) {
+            answer.page_error = PageError::kClosed;
+          } else if (IsHiddenFrom(caller, handle)) {
+            answer.error = ReadElementResult::Error::kPrivatePage;
+          } else if (*details) {
+            answer.element = **details;
+          } else {
+            answer.error = ReadElementResult::Error::kNoAnswer;
+          }
+          Report(done, answer);
+        });
+    *job = tab->elements->Read({PathTo(tab->page, found.place), options.styles,
+                                options.most_characters},
+                               [details, told](const ElementDetails& element) {
+                                 *details = element;
+                                 told();
+                               });
+  }
+
+  void MeasurePage(const std::string& handle,
+                   const std::string& caller,
+                   const std::function<void(const MeasurePageResult&)>& done) {
+    using Error = ReadElementResult::Error;
+    const auto [session, tab] = FindTab(handle);
+    MeasurePageResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    if (result.page_error) {
+      return Report(done, result);
+    }
+    session->last_use = core_->Now();
+    if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
+      result.error = Error::kPrivatePage;
+      return Report(done, result);
+    }
+    // Until there is an answer.
+    result.error = Error::kNoAnswer;
+    const auto answer = std::make_shared<MeasurePageResult>(result);
+    const auto told =
+        WithinTab(*tab, [this, handle, caller, answer, done](bool is_closed) {
+          if (is_closed) {
+            answer->page_error = PageError::kClosed;
+          } else if (IsHiddenFrom(caller, handle)) {
+            *answer = MeasurePageResult();
+            answer->error = Error::kPrivatePage;
+          }
+          Report(done, *answer);
+        });
+    t1000::MeasurePage(
+        tab->tools,
+        [answer, told](ToolsAnswer::State state, const PageMeasures& measures) {
+          if (state == ToolsAnswer::State::kDone) {
+            answer->error.reset();
+            answer->measures = measures;
+          } else if (state == ToolsAnswer::State::kEnded) {
+            answer->page_error = PageError::kClosed;
+          }
+          told();
         });
   }
 
@@ -992,21 +1439,20 @@ class SessionManager::State final : public SessionActions,
     return result;
   }
 
-  void AskForBody(const Tab& tab,
+  void AskForBody(Tab& tab,
                   RequestPart part,
                   const ReadRequestResult& so_far,
                   bool has_private,
                   const std::function<void(const ReadRequestResult&)>& done) {
     const bool is_sent = part == RequestPart::kSentBody;
-    tab.tools->Call(
-        is_sent ? "Network.getRequestPostData" : "Network.getResponseBody",
-        {{"requestId", so_far.request.tools_id}},
-        [this, self = shared_from_this(), handle = tab.handle,
-         name = so_far.request.handle, is_sent, has_private,
-         done](const ToolsAnswer& answer) {
+    // Of the tools, and nothing if time is up.
+    const auto body = std::make_shared<std::optional<Json>>();
+    const auto told =
+        WithinTab(tab, [this, handle = tab.handle, name = so_far.request.handle,
+                        is_sent, has_private, body, done](bool is_closed) {
           const Tab* const same = FindTab(handle).second;
           ReadRequestResult result;
-          if (!same) {
+          if (!same || is_closed) {
             result.error = PageError::kClosed;
             return Report(done, result);
           }
@@ -1015,14 +1461,24 @@ class SessionManager::State final : public SessionActions,
           if (result.problem) {
             return Report(done, result);
           }
-          const auto body = answer.result.find(is_sent ? "postData" : "body");
-          if (body == answer.result.end() || !body->is_string()) {
+          const Json answer = body->value_or(Json());
+          const Json& text = Inside(answer, {is_sent ? "postData" : "body"});
+          if (!*body) {
+            result.problem = ReadRequestResult::Problem::kNoAnswer;
+          } else if (!text.is_string()) {
             result.problem = ReadRequestResult::Problem::kNoBody;
-            return Report(done, result);
+          } else {
+            result.body = AsText(text);
+            result.is_base64 = FlagOf(answer, "base64Encoded");
           }
-          result.body = *body;
-          result.is_base64 = answer.result.value("base64Encoded", false);
           Report(done, result);
+        });
+    tab.tools->Call(
+        is_sent ? "Network.getRequestPostData" : "Network.getResponseBody",
+        {{"requestId", so_far.request.tools_id}},
+        [body, told](const ToolsAnswer& answer) {
+          *body = answer.result;
+          told();
         });
   }
 
@@ -1844,8 +2300,10 @@ class SessionManager::State final : public SessionActions,
         Report(done, *answer);  // Behind the news, which are posted, too.
       });
       tab->arrivals->WhenDealtWith(
-          [arrivals = tab->arrivals, aimed, answer, report] {
-            if (!aimed || *aimed == 0) {
+          // It waits in there, so it must not keep that alive.
+          [where = std::weak_ptr(tab->arrivals), aimed, answer, report] {
+            const auto arrivals = where.lock();
+            if (!arrivals || !aimed || *aimed == 0) {
               return report();
             }
             arrivals->AskForHits(
@@ -1854,6 +2312,30 @@ class SessionManager::State final : public SessionActions,
                   report();
                 });
           });
+    };
+  }
+
+  // If a server wants a login, |done| hears from whom that is.
+  NavigationDone OnceLoginIsKnown(const Tab& tab, NavigationDone done) {
+    return [this, weak = weak_from_this(), handle = tab.handle,
+            done = std::move(done)](const NavigationResult& result) {
+      const auto state = weak.lock();
+      Tab* const same = state ? FindTab(handle).second : nullptr;
+      if (result.status != kNavigationNeedsLogin || !same) {
+        return done(result);
+      }
+      const auto told =
+          Within(std::chrono::seconds(10), [this, handle, result, done] {
+            NavigationResult with_login = result;
+            const Tab* const later = FindTab(handle).second;
+            with_login.login = later ? ShownLogin(*later) : std::nullopt;
+            done(with_login);
+          });
+      if (same->login_run) {
+        same->login_waiters.push_back(told);
+      } else {
+        told();
+      }
     };
   }
 
@@ -1898,6 +2380,24 @@ class SessionManager::State final : public SessionActions,
     return run;
   }
 
+  // The same for somebody who looks into the page of |tab|. If that closes
+  // before, |action| runs at once and hears so.
+  std::function<void()> WithinTab(Tab& tab,
+                                  std::function<void(bool is_closed)> action) {
+    const uint64_t id = NewId();
+    const auto run = Within(
+        std::chrono::seconds(10), [this, handle = tab.handle, id, action] {
+          Tab* const same = FindTab(handle).second;
+          const bool is_closed = !same || same->state == LifeState::kClosing;
+          if (same) {
+            same->inspections.erase(id);
+          }
+          action(is_closed);
+        });
+    tab.inspections[id] = run;
+    return run;
+  }
+
   // The page gets keys and clicks on one way, and what is done to an element on
   // another. So whoever goes one of them waits for what went the other before.
   InputStep UntilInputIsThere(const std::string& session, EngineViewId view) {
@@ -1912,20 +2412,21 @@ class SessionManager::State final : public SessionActions,
   InputStep UntilAimed(const std::string& session,
                        EngineViewId view,
                        const std::string& ref,
+                       int presses,
                        const std::shared_ptr<uint64_t>& aimed) {
     return UntilTold(session, view,
-                     [this, session, view, ref, aimed](
+                     [this, session, view, ref, presses, aimed](
                          InputArrivals& arrivals, std::function<void()> done) {
                        const Tab& tab = sessions_.at(session).tabs.at(view);
                        const RefResult found = Resolve(tab, ref);
                        const uint64_t number = NewId();
                        return found.state == RefState::kFound &&
-                              arrivals.Aim(number,
-                                           PathTo(tab.page, found.place),
-                                           [aimed, number, done](bool aims) {
-                                             *aimed = aims ? number : 0;
-                                             done();
-                                           });
+                              arrivals.Aim(
+                                  number, PathTo(tab.page, found.place),
+                                  presses, [aimed, number, done](bool aims) {
+                                    *aimed = aims ? number : 0;
+                                    done();
+                                  });
                      });
   }
 
@@ -2045,7 +2546,7 @@ class SessionManager::State final : public SessionActions,
                        : operation.action == ElementAction::kClick ? 1
                                                                    : 2;
     if (aimed && clicks > 0) {
-      steps.push_back(UntilAimed(session, view, operation.ref, aimed));
+      steps.push_back(UntilAimed(session, view, operation.ref, clicks, aimed));
     }
     Motions motions = MakeClick(MouseButton::kLeft, clicks);
     motions.insert(motions.begin(), GoTo{{}, 1, target});
@@ -2185,6 +2686,9 @@ class SessionManager::State final : public SessionActions,
                    const AskForPage& ask,
                    Request request) {
     session.last_use = core_->Now();
+    if (!request.is_for_login) {
+      request.done = OnceLoginIsKnown(tab, std::move(request.done));
+    }
     request.done = OnceToolsHaveTold(tab, std::move(request.done));
     const uint64_t id = ask(*session.engine, tab.view);
     if (id == 0) {
@@ -2194,6 +2698,9 @@ class SessionManager::State final : public SessionActions,
                                      : NavigationOutcome::kRejected,
                         request.move));
       return false;
+    }
+    if (!request.is_for_login) {
+      LeaveLogin(tab);
     }
     tab.latest_request = id;
     tab.requests[id] = std::move(request);
@@ -2231,6 +2738,9 @@ class SessionManager::State final : public SessionActions,
     tab.asked_is_over = false;
     LookAtStops(tab);
     ReportLoads(tab);
+    if (tab.login_run && !tab.login_run->attempt) {
+      StartLoginRun(tab, tab.url, std::nullopt, nullptr);
+    }
     if (!tab.clears_history) {
       ClearPrivateHistory(session, tab);  // It may work now.
     }
@@ -2388,6 +2898,8 @@ class SessionManager::State final : public SessionActions,
                                                load, period)
             : std::nullopt;
     const auto found = tab.requests.find(request);
+    const std::string url =
+        found == tab.requests.end() ? "" : found->second.url;
     if (found != tab.requests.end()) {
       NavigationResult result;
       result.load = load;
@@ -2407,6 +2919,18 @@ class SessionManager::State final : public SessionActions,
         Report(found->second.done, std::move(result));
       }
       tab.requests.erase(found);
+    }
+    // Whatever still loads will end here itself.
+    if (request != 0 && tab.login_run && tab.login_run->request == request) {
+      tab.login_run->has_loaded = true;
+    } else if (is_told && tab.requests.empty()) {
+      LeaveLogin(tab);
+      if (status == kNavigationNeedsLogin) {
+        tab.login_run = std::make_shared<LoginRun>();
+        if (!url.empty()) {
+          StartLoginRun(tab, url, std::nullopt, nullptr);
+        }  // Else the engine tells in a moment where the page has led to.
+      }
     }
     LookAtStops(tab);
     if (is_told && !crashed) {
@@ -2576,6 +3100,10 @@ class SessionManager::State final : public SessionActions,
     listener.event = [this, in_tab](const std::string& method,
                                     const Json& parameters) {
       in_tab([&](Session& now, Tab& same) {
+        same.elements->OnEvent(method, parameters);
+        if (same.login_run && same.login_run->attempt) {
+          same.login_run->attempt->OnEvent(method, parameters);
+        }
         if (same.listening) {
           same.listening->OnEvent({method, parameters,
                                    IsBlindfolded(PeriodOf(now, same)),
@@ -2596,6 +3124,7 @@ class SessionManager::State final : public SessionActions,
       });
     };
     tab.arrivals = std::make_shared<InputArrivals>(tab.tools);
+    tab.elements = std::make_shared<ElementReader>(tab.tools);
     listener.ended = [this, in_tab] {
       in_tab([&](const Session& now, Tab& same) { ToolsEnded(now, same); });
     };
@@ -2609,6 +3138,11 @@ class SessionManager::State final : public SessionActions,
             tools->End();  // They have not even opened.
           }
         });
+    // What there was belonged to the tools before these.
+    tab.emulation_in_force = std::make_shared<Emulation>();
+    if (const TabEmulation wanted = Wanted(tab); wanted.what != Emulation()) {
+      Pretend(tab, wanted, nullptr);
+    }
   }
 
   // Calls |done| when the tools listen to what the page says, or cannot.
@@ -2634,8 +3168,13 @@ class SessionManager::State final : public SessionActions,
         std::make_shared<PageConsole>([had_blindfold](double time_ms) {
           return had_blindfold(time_ms, time_ms);
         });
-    tab.network = std::make_shared<NetworkLog>(
-        NetworkLog::Surroundings{had_blindfold, [] { return SystemTimeMs(); }});
+    tab.network = std::make_shared<NetworkLog>(NetworkLog::Surroundings{
+        had_blindfold, [] { return SystemTimeMs(); },
+        [this, weak = weak_from_this(), name = session.handle] {
+          const auto state = weak.lock();
+          const Session* const same = state ? FindSession(name) : nullptr;
+          return !same || same->has_login_of_person;
+        }});
     PageListening::Surroundings surroundings;
     surroundings.start = [console =
                               tab.console](const std::string& main_frame) {
@@ -2959,11 +3498,16 @@ class SessionManager::State final : public SessionActions,
     tab.tools->Call(
         "Runtime.evaluate", {{"expression", "0"}},
         [this, weak = weak_from_this(), handle = tab.handle,
-         number = tab.aftermath->number](const ToolsAnswer&) {
+         number = tab.aftermath->number](const ToolsAnswer& answer) {
           const auto state = weak.lock();
           const auto [found, same] =
               state ? FindTab(handle) : std::pair<Session*, Tab*>();
-          if (same && same->aftermath && same->aftermath->number == number) {
+          // One that comes from the tools, whatever it says, comes behind the
+          // rest. Without one, they are asked again.
+          const bool has_come = answer.state == ToolsAnswer::State::kDone ||
+                                answer.state == ToolsAnswer::State::kRefused;
+          if (has_come && same && same->aftermath &&
+              same->aftermath->number == number) {
             same->aftermath->tools_caught_up = true;
             if (EndAftermath(*found, *same)) {
               ShowWhatIsCertain(*found, *same);
@@ -3402,6 +3946,9 @@ class SessionManager::State final : public SessionActions,
       StopTimer(reader.timer);
       reader.refuse(PageError::kClosed);
     }
+    for (const auto& [id, end] : std::exchange(tab.inspections, {})) {
+      end();
+    }
     StopTimer(tab.follow_timer);
     for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
       EndFollower(follower, PageError::kClosed);
@@ -3654,14 +4201,26 @@ class SessionManager::State final : public SessionActions,
     info.protection = session.protection;
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back(
-          {tab.handle, tab.state, tab.title,
+          {tab.handle,
+           tab.state,
+           tab.title,
            (!HasTitle(tab) || tab.aftermath) && IsBlindfolded(tab.title_period),
-           tab.url, IsBlindfolded(tab.url_period), tab.asked_url,
+           tab.url,
+           IsBlindfolded(tab.url_period),
+           tab.asked_url,
            !tab.asked_url.empty() && IsBlindfolded(tab.asked_url_period),
-           DocumentOf(tab), tab.cursor, IsBlindfolded(tab.cursor_period),
-           tab.trouble.crashed, tab.trouble.load_error, IsPrivate(tab.trouble),
+           DocumentOf(tab),
+           tab.cursor,
+           IsBlindfolded(tab.cursor_period),
+           tab.trouble.crashed,
+           tab.trouble.load_error,
+           IsPrivate(tab.trouble),
            tab.certificate.Get(),
-           session.certificates->RefusedIn(view, LatestPage(tab)), tab.dialog});
+           session.certificates->RefusedIn(view, LatestPage(tab)),
+           tab.dialog,
+           ShownEmulation(tab),
+           ShownLogin(tab),
+           tab.login && IsBlindfolded(tab.login->period)});
     }
     if (session.watchers.empty()) {
       info.unused = core_->Now() - session.last_use;
@@ -3778,6 +4337,29 @@ void SessionManager::ReadPage(const std::string& tab,
                               std::function<void(const ReadPageResult&)> done) {
   core_->Post([state = state_, tab, options, done = std::move(done)] {
     state->ReadPage(tab, options, done);
+  });
+}
+
+void SessionManager::EndEmulations(const std::string& caller) {
+  state_->EndEmulations(caller);
+}
+
+void SessionManager::MeasurePage(
+    const std::string& tab,
+    const std::string& caller,
+    std::function<void(const MeasurePageResult&)> done) {
+  core_->Post([state = state_, tab, caller, done = std::move(done)] {
+    state->MeasurePage(tab, caller, done);
+  });
+}
+
+void SessionManager::ReadElement(
+    const std::string& tab,
+    const std::string& caller,
+    const ReadElementOptions& options,
+    std::function<void(const ReadElementResult&)> done) {
+  core_->Post([state = state_, tab, caller, options, done = std::move(done)] {
+    state->ReadElement(tab, caller, options, done);
   });
 }
 

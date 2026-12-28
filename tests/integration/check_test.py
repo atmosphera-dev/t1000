@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Indigo
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Runs `t1000 check` with real guests. $T1000 names the program."""
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -91,6 +92,14 @@ class Page(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        realm, login = self.server.logins.get(self.path, ("", ""))
+        given = self.headers.get("Authorization", "").removeprefix("Basic ")
+        if login and login != base64.b64decode(given).decode():
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", f'Basic realm="{realm}"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = self.server.pages.get(self.path, PAGE).encode()
         try:
             self.send_response(404 if self.path == "/missing" else 200)
@@ -113,6 +122,7 @@ class Server(ThreadingHTTPServer):
         self.requests = []
         self.pages = {"/color": COLOR_PAGE, "/asks": ASKING_PAGE}  # All others are PAGE.
         self.redirects = {}  # From one path to another.
+        self.logins = {}  # By path: the realm, and "name:password".
         self.held = threading.Event()
         self.release = threading.Event()
 

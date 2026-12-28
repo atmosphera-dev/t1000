@@ -23,6 +23,11 @@ export function describeLostInput({ code, message }) {
         "The page opened a dialog at that moment, so what you did last did " +
         "not reach it. Answer the dialog, and do again what is missing."
       );
+    case "login-needed":
+      return (
+        "The page wanted a login at that moment, so what you did last did not " +
+        "reach it. Look at it again."
+      );
     case "blindfold-changed":
       return (
         "Somebody turned the blindfold on or off, so what you did last did " +

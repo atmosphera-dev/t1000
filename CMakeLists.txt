@@ -43,7 +43,9 @@ set(viewer_files
   connection.js
   dialog_view.js
   input.js
+  login_view.js
   lost_input.js
+  overlay.js
   page_view.js
   pictures.js
   public_suffix_list.dat
@@ -91,6 +93,7 @@ add_library(t1000_core STATIC
   src/commands/click_note.cc
   src/commands/command.cc
   src/commands/dialog_commands.cc
+  src/commands/emulation_json.cc
   src/commands/event_bus.cc
   src/commands/event_json.cc
   src/commands/file_commands.cc
@@ -117,13 +120,18 @@ add_library(t1000_core STATIC
   src/devtools/channel.cc
   src/devtools/console.cc
   src/devtools/element.cc
+  src/devtools/element_reader.cc
+  src/devtools/emulation.cc
   src/devtools/fields.cc
   src/devtools/inbox.cc
   src/devtools/listening.cc
+  src/devtools/login.cc
+  src/devtools/measures.cc
   src/devtools/network.cc
   src/devtools/page_loads.cc
   src/devtools/remote_value.cc
   src/devtools/script.cc
+  src/devtools/styles.cc
   src/engine/popup_page.cc
   src/engine/session_clock.cc
   src/engine/view_geometry.cc

@@ -47,8 +47,8 @@ pub async fn within<T>(work: impl Future<Output = T>) -> T {
     timeout(PATIENCE, work).await.expect("it is stuck")
 }
 
-/// Serves the pages of [`pages`]. `/held` gets no answer. `/stock` is broken
-/// until [`Pages::repair`].
+/// Serves the pages of [`pages`]. `/held` gets no answer. `/stock` and its style
+/// are broken until [`Pages::repair`].
 pub struct Pages {
     port: u16,
     held: Arc<Notify>,
@@ -116,9 +116,12 @@ async fn answer(mut stream: TcpStream, held: Arc<Notify>, repaired: Arc<AtomicBo
     let request = String::from_utf8_lossy(&request);
     let path = request.split(' ').nth(1).unwrap_or("/");
     let (headers, body) = pages::answer(path);
+    let repaired = repaired.load(Ordering::Relaxed);
     let (status, body) = match path {
-        "/stock" if repaired.load(Ordering::Relaxed) => ("200 OK", r#"{"count": 3}"#.into()),
+        "/stock" if repaired => ("200 OK", r#"{"count": 3}"#.into()),
         "/stock" => ("500 Internal Server Error", "The shelf is gone".into()),
+        "/stock.css" if repaired => ("200 OK", "\nh1 { color: green }".into()),
+        "/stock.css" => ("200 OK", "\nh1 { color: red }".into()),
         _ => ("200 OK", body),
     };
     let answer = format!(
