@@ -155,6 +155,19 @@ TEST(TextReportTest, SaysWhenTheBrowserShowsSomeAdvertisements) {
             "browser has refused to hide all of them");
 }
 
+// The lists may be why it did not start.
+TEST(TextReportTest, TellsOfTheFilterListsWithoutASession) {
+  GuestCheckResult result;
+  result.abi = MakeAbiStatus("aaa", "aaa");
+  result.ad_lists = "no ad blocking: /l is not a directory";
+  result.failure = Failure{FailureReason::kSessionFailed, "Refused."};
+  EXPECT_EQ(TextReport(result),
+            "Alloy build: ok\n"
+            "Advertisements: no ad blocking: /l is not a directory\n"
+            "Result: failed (session-failed)\n"
+            "Refused.\n");
+}
+
 TEST(TextReportTest, NothingStarted) {
   GuestCheckResult result;
   result.failure = Failure{FailureReason::kWrongAlloyBuild, "Both hashes."};

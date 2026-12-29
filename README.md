@@ -103,7 +103,7 @@ Plugins run inside T1000 with all its rights, so only use ones you trust.
 
 With filter lists, T1000 blocks advertisements and trackers, and hides what is left of them, in
 every session. It brings no lists. `adblock.lists` names a directory laid out as
-[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.2/docs/data-directory.md);
+[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.5/docs/data-directory.md);
 without it, T1000 takes `lists` beside its program. If there is none, it blocks nothing and says
 so when it starts. `t1000 check` says it, too.
 

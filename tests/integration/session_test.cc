@@ -142,6 +142,33 @@ TEST_F(SessionTest, KeepsDownloadsOfAnySize) {
   ExpectLoads(tab, "/page/after", "after");
 }
 
+TEST_F(SessionTest, KeepsAllDownloadsThatAPageStartsByItself) {
+  FilesClient client(*manager_);
+  const std::string session = OpenSession();
+  ASSERT_NE(session, "");
+  const std::string tab = OpenTab(session);
+  server_.SetPage("/several", R"html(<!doctype html><title>several</title>
+<script>
+for (const file of ['11/a.txt', '12/b.txt', '13/c.txt']) {
+  const link = document.createElement('a');
+  link.href = '/download/' + file;
+  link.download = '';
+  document.documentElement.append(link);
+  link.click();
+}
+</script>)html");
+  ExpectLoads(tab, "/several", "several");
+  std::map<std::string, std::string> sizes;
+  for (size_t count = 1; count <= 3; ++count) {
+    PageNotice notice = client.notices().Wait("download.ended", count);
+    EXPECT_EQ(notice.tab, tab);
+    EXPECT_EQ(notice.details["state"], "complete");
+    sizes[notice.details["name"]] = notice.details["size"];
+  }
+  EXPECT_EQ(sizes, (std::map<std::string, std::string>{
+                       {"a.txt", "11"}, {"b.txt", "12"}, {"c.txt", "13"}}));
+}
+
 TEST_F(SessionTest, TakesADownloadInATabWithoutAPage) {
   FilesClient client(*manager_);
   const std::string session = OpenSession();

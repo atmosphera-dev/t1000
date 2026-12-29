@@ -2860,6 +2860,35 @@ TEST_F(PageInputTest, ScrollsToWhereItPoints) {
   EXPECT_EQ(t1000::Describe(fake(0).inputs.back().input), "up 10,470 left x2");
 }
 
+TEST_F(PageInputTest, ClicksInAFrameOnceItHasAPlace) {
+  const auto frame = [](std::optional<PageRect> page,
+                        std::optional<PageRect> button) {
+    Element inside = Make(2, "button", "Pay");
+    inside.node.bounds = button;
+    Element root = Make(1, "rootWebArea", "", {inside});
+    root.node.bounds = page;
+    return MakeFrame("inner", root, "main");
+  };
+  Element host = Placed(Make(3, "iframe", "Shop"), {100, 200, 300, 150});
+  host.node.child_frame = "inner";
+  const Element page =
+      Placed(Make(1, "rootWebArea", "", {host}), {0, 0, 800, 600});
+  Load(1);
+  ChangeGeometry(1);
+  Send(WholePage(++sequence_, {MakeFrame("main", page), frame({}, {})}));
+  BringPicture(0, 1);
+  ASSERT_TRUE(Shows(*Read(), "- button \"Pay\" [ref=e1]"));
+  const auto answer = Act(ElementAction::kClick);
+  EXPECT_EQ(AcceptAll(), Calls());
+  EXPECT_FALSE(answer) << "nobody knows yet where it is";
+  Send(PageChange(++sequence_, {frame(PageRect{100, 200, 300, 150},
+                                      PageRect{110, 220, 50, 30})}));
+  EXPECT_EQ(AcceptAll(), Calls({"move 135,235", "down 135,235 left x1 l",
+                                "up 135,235 left x1"}));
+  ASSERT_TRUE(answer);
+  EXPECT_FALSE(answer->error);
+}
+
 TEST_F(PageInputTest, SaysThatAnElementCannotComeIntoView) {
   LoadWith({Placed(Make(2, "button", "Save"), {0, 900, 20, 20})});
   Read();

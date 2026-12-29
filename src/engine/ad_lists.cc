@@ -22,8 +22,8 @@ std::string ProblemWith(const std::filesystem::path& directory) {
     return "cannot be read";
   }
   // Without this it would start and block nothing, and nobody would know why.
-  return std::filesystem::exists(directory / "lists/catalog/list_catalog.json",
-                                 error)
+  return std::filesystem::is_regular_file(
+             directory / "lists/catalog/list_catalog.json", error)
              ? ""
              : "has no lists/catalog/list_catalog.json";
 }

@@ -416,6 +416,34 @@ TEST_F(InputTest, ScrollsThroughBoxesAndFrames) {
   ExpectLog("inside");
 }
 
+// The engine describes only the frames that have changed.
+TEST_F(InputTest, KeepsTheFramesAroundOneThatChanges) {
+  server_.SetPage("/changing", R"html(<!doctype html>
+<button onclick="textContent='Changed'">Change</button>)html");
+  server_.SetPage("/outer", R"html(<!doctype html>
+<button>Middle</button><iframe src=/inner title=Inner></iframe>)html");
+  server_.SetPage("/inner", R"html(<!doctype html>
+<button onclick="top.log('inner')">Deep</button>)html");
+  Show(LoggingPage(R"html(<button>Top</button>
+<iframe src=/changing title=First></iframe>
+<iframe src=/outer title=Second style="height:300px"></iframe>)html"));
+  const std::string before = ReadPage();
+  const std::string change = RefIn(before, "button \"Change\"");
+  const std::string deep = RefIn(before, "button \"Deep\"");
+  ASSERT_NE(deep, "") << before;
+  ExpectOk(Act(change, ElementAction::kPress));
+  std::string expected = before;
+  const std::string name = "button \"Change\"";
+  expected.replace(expected.find(name), name.size(), "button \"Changed\"");
+  // Only it has the focus now.
+  const std::string ref = "[ref=" + change + "]";
+  expected.insert(expected.find(ref) + ref.size(), " [focused]");
+  WaitUntil([&] { return ReadPage() == expected; });
+  EXPECT_EQ(ReadPage(), expected);
+  ExpectOk(Act(deep, ElementAction::kClick));
+  ExpectLog("inner");
+}
+
 TEST_F(InputTest, ChoosesInADropDownListAndKeepsReferences) {
   Show(LoggingPage(R"html(
 <select aria-label=Size oninput="log('input '+value)"

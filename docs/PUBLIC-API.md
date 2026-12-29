@@ -102,7 +102,8 @@ does the same.
 | `params` | An object. Can be left out if it is empty |
 
 T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
-other, but gets no answer, not even an error, and the news for an agent come with its next answer. An `id` of `null` is not allowed. There
+other, but gets no answer, not even an error. The news of a session come to an agent with its next
+answer about that session. An `id` of `null` is not allowed. There
 are no batches.
 
 **Answer**, from T1000, with either `result` or `error`:
@@ -345,6 +346,7 @@ to be accepted twice. Once a page has used it, the browser no longer asks, also 
 other scheme at the same place. Nothing is remembered after that. What was refused under a blindfold, only
 people can accept. So it is if a rule of the configuration names another certificate for the
 site: the details then have `only_people`: `true`, and the event `can_accept`: `only-people`.
+But if `can_accept` is `false`, for example because the address is not known, people cannot either.
 
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
 still says `accepted`.
