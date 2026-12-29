@@ -363,19 +363,64 @@ TEST_F(ClosingTest, AStoppedYesLeavesNothingBehind) {
   Run();
   Close();  // Has half a second of its own.
   Pass(std::chrono::milliseconds(400));
-  EXPECT_FALSE(IsClosing());
+  EXPECT_EQ(Asked("stop"), 0);
   Pass(std::chrono::milliseconds(100));
-  EXPECT_TRUE(IsClosing());
+  EXPECT_EQ(Asked("stop"), 1);
 }
 
-TEST_F(ClosingTest, TheSecondCallDoesNotWaitForTheQuestion) {
-  const CallAnswer first = Close();
+// The engine forgets that a view is to close if a page arrives at that moment.
+// So nobody tells it while the empty page may be on its way.
+TEST_F(ClosingTest, TheSecondCallWaitsForTheEmptyPage) {
+  Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  Answer(true);
+  EndDialog();
   const CallAnswer second = Close();
+  EXPECT_FALSE(IsClosing());
+  Engine().OnNavigationState(1, {"about:blank", false, false, true});
+  Run();
   EXPECT_TRUE(IsClosing());
   Engine().OnViewClosed(1, "closed");
   Run();
-  EXPECT_EQ(first.value(), Json({{"forced", false}}));
   EXPECT_EQ(second.value(), Json({{"forced", false}}));
+}
+
+TEST_F(ClosingTest, TheSecondCallTakesNoNo) {
+  Close();
+  const CallAnswer second = Close();
+  EXPECT_FALSE(IsClosing()) << "the page may be about to go";
+  people_heard_.clear();
+  OpenDialogOf(DialogKind::kLeave, "");
+  EXPECT_TRUE(IsClosing());
+  EXPECT_TRUE(people_heard_.empty()) << "nobody has to answer";
+  EXPECT_FALSE(second);
+}
+
+TEST_F(ClosingTest, TheSecondCallAlsoComesAfterANoThatIsOnItsWay) {
+  Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  Answer(false);
+  Close();
+  EXPECT_FALSE(IsClosing());
+  Engine().OnNavigationComplete(1, 2, 0, kNavigationAborted);
+  Run();
+  EXPECT_TRUE(IsClosing());
+}
+
+// Its page may be replaced at any moment, too.
+TEST_F(DialogCommandsTest, ATabThatLoadsAlsoLeavesBeforeItCloses) {
+  const CallAnswer load =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  const CallAnswer closed = Ask("tab.close", InTab());
+  EXPECT_EQ(load.code(), "closed");
+  EXPECT_EQ(Asked("go about:blank"), 1);
+  EXPECT_EQ(Asked("close view"), 0);
+  Engine().OnNavigationState(1, {"about:blank", false, false, true});
+  Run();
+  EXPECT_EQ(Asked("close view"), 1);
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(closed.value(), Json({{"forced", false}}));
 }
 
 TEST_F(ClosingTest, TheSecondCallDoesNotAsk) {
@@ -388,9 +433,53 @@ TEST_F(ClosingTest, TheSecondCallDoesNotAsk) {
 TEST_F(ClosingTest, APageThatHangsDoesNotKeepIt) {
   Close();
   Pass(std::chrono::milliseconds(499));
+  EXPECT_EQ(Asked("stop"), 0);
+  Pass(std::chrono::milliseconds(1));
+  EXPECT_EQ(Asked("stop"), 1);
+  EXPECT_FALSE(IsClosing()) << "the empty page may still come";
+  Engine().OnNavigationComplete(1, 2, 0, kNavigationAborted);
+  Run();
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, AStoppedYesOfATabThatTakesTooLongCloses) {
+  Close();
+  OpenDialogOf(DialogKind::kLeave, "");
+  Answer(true);
+  EndDialog();
+  Pass(std::chrono::milliseconds(500));
+  Engine().OnNavigationComplete(1, 2, 0, kNavigationAborted);
+  Run();
+  EXPECT_TRUE(IsClosing());
+}
+
+TEST_F(ClosingTest, AnEngineThatDoesNotEvenStopDoesNotKeepIt) {
+  Close();
+  Pass(std::chrono::milliseconds(500));
+  Pass(std::chrono::milliseconds(1499));
   EXPECT_FALSE(IsClosing());
   Pass(std::chrono::milliseconds(1));
   EXPECT_TRUE(IsClosing());
+}
+
+// Whatever goes wrong, whoever asked hears of it.
+TEST_F(ClosingTest, EachCallHasAnAnswerInTime) {
+  const CallAnswer first = Close();
+  Pass(std::chrono::seconds(5));
+  const CallAnswer second = Close();
+  Pass(std::chrono::seconds(5));
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first.value()["still_open"], true);
+  EXPECT_FALSE(first.value().contains("dialog"));
+  EXPECT_NE(first.value().value("note", "").find("session.close"),
+            std::string::npos);
+  EXPECT_FALSE(second);
+  Pass(std::chrono::seconds(5));
+  EXPECT_EQ(second.value()["still_open"], true);
+  const CallAnswer third = Close();
+  Engine().OnViewClosed(1, "closed");  // After all.
+  Run();
+  EXPECT_EQ(third.value(), Json({{"forced", false}}));
 }
 
 TEST_F(ClosingTest, ACrashedPageIsNotAsked) {

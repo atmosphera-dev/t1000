@@ -610,6 +610,7 @@ TEST_F(SessionManagerTest, ClosingATabIsIdempotentAndEndsOnlyThatTab) {
   EXPECT_TRUE(EndedAs(*GoTo(tab), NavigationOutcome::kClosed));
   EXPECT_FALSE(first);
   Complete(0, 1, 1, 0, kNavigationAborted);  // The engine's word comes late.
+  Complete(0, 1, 2, 1, 200);                 // The empty page is there.
   EndView(0, 1);
   EXPECT_TRUE(first->known);
   EXPECT_FALSE(first->forced);

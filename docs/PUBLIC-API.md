@@ -375,7 +375,8 @@ them, but not of a `move`.
 
 `tab.close` asks a page that somebody has used, like a browser does. If the page has something
 against it, the result has `still_open`: `true`, and the tab closes with a yes to its dialog. A second
-`tab.close` always closes it, also while T1000 still waits for the page. A page
+`tab.close` always closes it, also while T1000 still waits for the page. If the browser has not
+closed the tab after 10 seconds, the result has `still_open`: `true` and a `note` instead. A page
 that has crashed is not asked, and one that hangs has half a second. `session.close` never asks.
 
 A dialog that was opened under a blindfold is for people, also after it. Agents get `dialog-open`

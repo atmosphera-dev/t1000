@@ -171,13 +171,17 @@ struct EmulationWish {
   TabEmulation emulation;  // Of nothing, once its caller has left.
 };
 
-// The tab is to close, but its page may ask whether to leave it. The engine
-// closes a view without that question, so the view goes elsewhere first.
+// The tab is to close, but its page goes to an empty one first, for two
+// reasons:
+// - It may ask whether to leave it. The engine closes a view without that.
+// - Alloy forgets that a view is to close if another page arrives while it asks
+//   the one that is there to finish (0.3.1). Then the view never closes, and
+//   there is no way to say it again. So nothing may be on its way by then.
 struct Leaving {
   uint64_t request = 0;
   uint64_t document = 0;  // The page.
   bool asked = false;     // It has asked.
-  // A page that hangs does not even ask.
+  bool stopped = false;   // It has taken too long.
   std::optional<TaskQueue::TaskId> timer;
 };
 
@@ -1755,46 +1759,106 @@ class SessionManager::State final : public SessionActions,
     if (!tab) {
       return Report(done, CloseResult{ended_.contains(handle), false});
     }
-    tab->closers.push_back(std::move(done));
+    tab->closers.push_back(InTime(std::move(done)));
     if (tab->state == LifeState::kClosing) {
       return;
     }
     session->last_use = core_->Now();
-    // Whoever asks for it a second time does not wait for the page.
-    if (tab->leaving || !MayObject(*tab) || !AskBeforeClosing(*session, *tab)) {
+    if (tab->leaving || !tab->was_used || !IsFree(*tab)) {
+      // Whoever asks for it a second time does not wait for an answer.
+      CloseForSure(*session, *tab);
+    } else if (!Leave(*session, *tab)) {
       CloseNow(*session, *tab);
     }
   }
 
-  // Whether the page may have something against it.
-  static bool MayObject(const Tab& tab) {
-    return tab.state == LifeState::kOpen && !tab.dialog &&
-           !tab.trouble.crashed && tab.was_used;
+  // |done|, which hears at the latest after some time that the tab is still
+  // there. Every call has its own time, which depends on nothing else.
+  CloseDone InTime(CloseDone done) {
+    CloseResult still_there{true, false};
+    still_there.is_stuck = true;
+    const auto result = std::make_shared<CloseResult>(still_there);
+    const auto report =
+        Within(std::chrono::seconds(10),
+               [done = std::move(done), result] { done(*result); });
+    return [result, report](const CloseResult& closed) {
+      *result = closed;
+      report();
+    };
+  }
+
+  // Whether the page waits to hear if somebody wants to leave it. Then nothing
+  // else happens in the view.
+  static bool IsAsking(const Tab& tab) {
+    return tab.dialog && tab.dialog->dialog.kind == DialogKind::kLeave &&
+           !tab.dialog->answer;
+  }
+
+  // Whether the page can say something and go elsewhere.
+  static bool IsFree(const Tab& tab) {
+    return tab.state == LifeState::kOpen && !tab.dialog && !tab.trouble.crashed;
+  }
+
+  // The tab is of no more use to anybody, whatever its page says. The engine
+  // closes it as soon as nothing is on its way there, see Leaving.
+  void CloseForSure(Session& session, Tab& tab) {
+    const bool may_change =
+        IsFree(tab) && (!tab.requests.empty() || tab.navigation.is_loading);
+    const bool is_asking = IsAsking(tab);
+    auto leaving = std::exchange(tab.leaving, std::nullopt);
+    FinishWork(session, tab, OpenTabError::kClosed, NavigationOutcome::kClosed);
+    session.input->EndView(tab.view);
+    tab.leaving = std::move(leaving);
+    if (is_asking || !(tab.leaving || (may_change && Leave(session, tab)))) {
+      CloseNow(session, tab);
+    }
   }
 
   // False if the engine does not take it.
-  bool AskBeforeClosing(Session& session, Tab& tab) {
+  bool Leave(Session& session, Tab& tab) {
     const uint64_t request = session.engine->Navigate(tab.view, kEmptyPage);
     if (request == 0) {
       return false;
     }
-    tab.leaving = Leaving{request, CurrentDocument(tab), false, {}};
-    CloseSoon(session, tab);
+    tab.leaving.emplace();
+    tab.leaving->request = request;
+    tab.leaving->document = CurrentDocument(tab);
+    LimitLeaving(session, tab);
     return true;
   }
 
-  // Unless the page says something. Without a question it is gone within
-  // milliseconds.
-  void CloseSoon(const Session& session, Tab& tab) {
+  // A page that hangs does not even ask. All others are gone within
+  // milliseconds, or ask.
+  void LimitLeaving(const Session& session, Tab& tab) {
     StopTimer(tab.leaving->timer);
-    tab.leaving->timer =
-        StartTimer(std::chrono::milliseconds(500), session.handle,
-                   [view = tab.view](State& state, Session& late) {
-                     const auto found = late.tabs.find(view);
-                     if (found != late.tabs.end() && found->second.leaving) {
-                       state.CloseNow(late, found->second);
-                     }
-                   });
+    tab.leaving->timer = StartTimer(
+        std::chrono::milliseconds(tab.leaving->stopped ? 1500 : 500),
+        session.handle, [view = tab.view](State& state, Session& late) {
+          const auto found = late.tabs.find(view);
+          if (found != late.tabs.end() && found->second.leaving) {
+            state.LeavingTakesLong(late, found->second);
+          }
+        });
+  }
+
+  void LeavingTakesLong(Session& session, Tab& tab) {
+    if (tab.leaving->stopped) {
+      return CloseNow(session, tab);
+    }
+    // The request ends at once if the empty page is not on its way yet.
+    tab.leaving->stopped = true;
+    session.engine->Stop(tab.view);
+    LimitLeaving(session, tab);
+    CloseForSure(session, tab);
+  }
+
+  // The request to leave the page has ended without another one.
+  void HasNotLeft(Session& session, Tab& tab) {
+    if (tab.leaving->asked && tab.state == LifeState::kOpen) {
+      StopLeaving(tab);  // Somebody wants that.
+    } else {
+      CloseNow(session, tab);
+    }
   }
 
   // The tab stays, or somebody closes it for good.
@@ -1805,6 +1869,7 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  // Nothing is on its way to the tab.
   void CloseNow(Session& session, Tab& tab) {
     FinishWork(session, tab, OpenTabError::kClosed, NavigationOutcome::kClosed);
     session.input->EndView(tab.view);
@@ -1819,15 +1884,11 @@ class SessionManager::State final : public SessionActions,
                Tab& tab,
                uint64_t document,
                const std::string& title) {
-    if (tab.state == LifeState::kClosing) {
-      return true;
+    if (tab.leaving && document > tab.leaving->document &&
+        title == kEmptyPage) {
+      CloseNow(session, tab);
     }
-    if (!tab.leaving || document <= tab.leaving->document ||
-        title != kEmptyPage) {
-      return false;
-    }
-    CloseNow(session, tab);
-    return true;
+    return tab.state == LifeState::kClosing;
   }
 
   void CloseSession(const std::string& handle, CloseDone done) {
@@ -1995,12 +2056,12 @@ class SessionManager::State final : public SessionActions,
     void OnNavigationState(EngineViewId view,
                            const NavigationState& navigation) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
-        if (tab.state == LifeState::kClosing) {
-          return;
-        }
         const bool elsewhere = navigation.url != tab.url;
         if (tab.leaving && elsewhere && navigation.url == kEmptyPage) {
           return state.CloseNow(session, tab);
+        }
+        if (tab.state == LifeState::kClosing) {
+          return;
         }
         tab.address_document.Move(elsewhere, navigation.is_loading);
         state.NavigationTold(session, tab, navigation);
@@ -2039,10 +2100,13 @@ class SessionManager::State final : public SessionActions,
                               int status) override {
       ForTab(view, [&](State& state, Session& session, Tab& tab) {
         if (tab.leaving && request == tab.leaving->request) {
-          if (status != kNavigationAborted || !tab.leaving->asked) {
+          if (status != kNavigationAborted) {
             return state.CloseNow(session, tab);
           }
-          state.StopLeaving(tab);  // Somebody wants to stay.
+          state.HasNotLeft(session, tab);
+          if (tab.state == LifeState::kClosing) {
+            return;
+          }
         }
         state.RequestCompleted(session, tab, request, document, status);
       });
@@ -2423,9 +2487,12 @@ class SessionManager::State final : public SessionActions,
       std::optional<TaskQueue::TaskId> timer;
     };
     const auto once = std::make_shared<Once>(Once{std::move(action), {}});
-    const auto run = [core = core_, weak = weak_from_this(), once] {
+    // The queue has this until its time comes, so it must not keep that alive.
+    const auto run = [queue = std::weak_ptr(core_), weak = weak_from_this(),
+                      once] {
       const auto state = weak.lock();
-      if (once->timer) {
+      const auto core = queue.lock();
+      if (core && once->timer) {
         core->Cancel(*std::exchange(once->timer, std::nullopt));
       }
       const auto call = std::exchange(once->action, nullptr);
@@ -3374,6 +3441,10 @@ class SessionManager::State final : public SessionActions,
   }
 
   void DialogOpened(Session& session, Tab& tab, const PageDialog& dialog) {
+    if (tab.state == LifeState::kClosing) {
+      // Nobody answers any more. The page waits, so nothing is on its way.
+      return CloseNow(session, tab);
+    }
     if (tab.dialog) {  // There is one at a time.
       DialogEnded(session, tab);
     }
@@ -3407,9 +3478,9 @@ class SessionManager::State final : public SessionActions,
     ReportDialogAnswers(tab);
     if (tab.leaving && over.dialog.kind == DialogKind::kLeave) {
       if (over.answer.value_or(false)) {
-        CloseSoon(session, tab);
+        LimitLeaving(session, tab);
       } else {
-        StopLeaving(tab);  // It stays.
+        HasNotLeft(session, tab);
       }
     }
     session.input->Resume(tab.view);
