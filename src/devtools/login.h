@@ -58,7 +58,7 @@ class LoginAttempt final : public std::enable_shared_from_this<LoginAttempt> {
     Credentials credentials;
     // Asked right before that: whoever answers may not act any more. May be
     // null.
-    std::function<bool()> may_give = {};
+    std::function<bool()> may_act = {};
   };
 
   // Without an |answer|, this only finds out who asks.

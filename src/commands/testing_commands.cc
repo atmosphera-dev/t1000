@@ -157,9 +157,10 @@ CommandDefinition RunCommand(const SessionServices& services) {
     if (given.contains("seconds")) {
       options.limit = std::chrono::seconds(given["seconds"].get<int>());
     }
+    const LateAction late(services, call, reply);
     Act(services, call, reply,
         [sharing = services.sharing, session = call.session, tab = given["tab"],
-         by = call.caller, options, reply,
+         by = call.caller, options, reply, late,
          period =
              services.sharing->Period(call.session)](SessionActions& actions) {
           // It does not only act, it looks, too. And what it leaves in the page
@@ -173,8 +174,9 @@ CommandDefinition RunCommand(const SessionServices& services) {
             return reply(BlindfoldChanged());
           }
           actions.RunScript(tab, InputCaller(by), options,
-                            [reply](const RunScriptResult& result) {
-                              reply(DescribeRun(result));
+                            late.AskAgain(actions),
+                            [late](const RunScriptResult& result) {
+                              late.reply()(DescribeRun(result));
                             });
         });
   };
@@ -815,6 +817,8 @@ CommandResult DescribeRun(const RunScriptResult& result) {
                     "The tab has no page yet. Go to one with tab.goto.");
     case RunScriptResult::Error::kPrivatePage:
       return PrivatePage();
+    case RunScriptResult::Error::kRefused:  // LateAction says why.
+      return Failed("cancelled", "The script was not run.");
     case RunScriptResult::Error::kBlindfold:
       return AlwaysVisible(Failed(
           "blindfolded",

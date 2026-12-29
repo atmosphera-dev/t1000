@@ -35,10 +35,12 @@ class SessionActions {
                        const std::string& url,
                        std::function<void(const NavigationResult&)> done) = 0;
   // A reload by an agent does not tell the page again who led to it, if that
-  // may be from under a blindfold.
+  // may be from under a blindfold. That can take two steps; |may_act| is for
+  // the second one.
   virtual void MovePage(const std::string& tab,
                         const std::string& caller,
                         PageMove move,
+                        MayAct may_act,
                         std::function<void(const NavigationResult&)> done) = 0;
   // Stops whatever is loading, also what others have asked for, and completes
   // when the page has stopped.
@@ -70,11 +72,13 @@ class SessionActions {
       const std::string& caller,
       const ElementOperation& operation,
       const std::function<void(const InputResult&)>& done) = 0;
-  // Runs once the page has got the input that |caller| sent before.
+  // Runs once the page has got the input that |caller| sent before, unless
+  // |may_act| says no by then.
   virtual void RunScript(
       const std::string& tab,
       const std::string& caller,
       const RunScriptOptions& options,
+      MayAct may_act,
       const std::function<void(const RunScriptResult&)>& done) = 0;
   // From now on the tab pretends this, also for the pages after this one. If
   // that is nothing, it stops. It also stops when |caller| goes away, see
@@ -85,14 +89,13 @@ class SessionActions {
       const Emulation& wanted,
       const std::function<void(const EmulateResult&)>& done) = 0;
   // Loads the page again whose server wants this |login|, see WantedLogin, and
-  // gives it to nobody else. |may_load| is asked right before that, as some
-  // time may pass until then; if it says no, nothing happens. It may be null.
+  // gives it to nobody else. |may_act| is for both.
   virtual void AnswerLogin(
       const std::string& tab,
       const std::string& caller,
       const std::string& login,
       const Credentials& credentials,
-      std::function<bool()> may_load,
+      MayAct may_act,
       const std::function<void(const AnswerLoginResult&)>& done) = 0;
   // An agent is about to do something that the tab's page can answer by reading
   // the clipboard, see SessionFiles. Does nothing if there is no such tab.

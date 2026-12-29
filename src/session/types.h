@@ -167,6 +167,14 @@ struct NavigationResult {
   std::optional<WantedLogin> login{};
 };
 
+// Whether somebody may still do in a session what they have asked for. For work
+// that begins only some time after that: whoever starts it asks right before,
+// and does nothing if the answer is no. Null: always.
+using MayAct = std::function<bool()>;
+inline bool IsRefused(const MayAct& may_act) {
+  return may_act && !may_act();
+}
+
 // Reading a page.
 
 struct ReadPageOptions : SnapshotOptions {
@@ -329,6 +337,7 @@ struct RunScriptResult {
     // A blindfold has begun since an agent asked for this. What a script finds
     // meanwhile, and what comes of it, is never told.
     kBlindfold,
+    kRefused,  // It was not run, see MayAct.
   };
   std::optional<PageError> page_error;
   std::optional<Error> error;

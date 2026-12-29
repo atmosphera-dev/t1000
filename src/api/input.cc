@@ -254,6 +254,14 @@ bool IsMissed(const LiveAction& action) {
   return !As<PointAt>(action) && !std::holds_alternative<NoInput>(action);
 }
 
+// For what was not done because of |problem| with something before it.
+CommandResult BehindFailed(CommandResult problem) {
+  problem.error->message =
+      "This was not done, because input that was sent before it failed: " +
+      problem.error->message;
+  return problem;
+}
+
 ApiMessage InputFailed(uint64_t subscription,
                        const CommandError& error,
                        int lost) {
@@ -686,19 +694,31 @@ void LiveInput::Done(const Item& item, const InputResult& result) {
 void LiveInput::Fail(const Item& item,
                      const CommandResult& problem,
                      bool drops_others) {
-  int lost = item.done ? 0 : item.messages;
-  if (item.done) {
-    item.done(problem);
-  }
-  bool is_missed = IsMissed(item.action);
+  // For each subscription. If the page or the tab has gone, nobody misses what
+  // is only a move there.
+  struct Lost {
+    int messages = 0;
+    bool is_missed = false;
+    bool is_elsewhere = false;  // The problem is that of another tab.
+  };
+  std::map<uint64_t, Lost> lost;
+  const bool is_page_away = !drops_others || problem.error->code == "closed" ||
+                            problem.error->code == "dialog-open";
+  const auto lose = [&](const Item& one) {
+    if (one.done) {
+      return one.done(problem);
+    }
+    Lost& there = lost[one.subscription];
+    there.messages += one.messages;
+    there.is_elsewhere = one.tab != item.tab;
+    there.is_missed |=
+        !is_page_away || there.is_elsewhere || IsMissed(one.action);
+  };
+  lose(item);
   if (drops_others) {
     for (const Item& other : waiting_) {
       if (!other.task) {
-        lost += other.done ? 0 : other.messages;
-        is_missed |= !other.done && IsMissed(other.action);
-        if (other.done) {
-          other.done(problem);
-        }
+        lose(other);
       }
     }
     std::erase_if(waiting_, [](const Item& other) { return !other.task; });
@@ -707,19 +727,18 @@ void LiveInput::Fail(const Item& item,
     LetGo();  // Or it would stay down, and nobody would let go of it again.
   }
   RefuseTasks(problem);
-  // Then nobody misses a move of the mouse.
-  const bool is_page_away = !drops_others || problem.error->code == "closed" ||
-                            problem.error->code == "dialog-open";
-  if (lost > 0 && (is_missed || !is_page_away)) {
-    send_(InputFailed(item.subscription, *problem.error, lost));
+  for (const auto& [subscription, there] : lost) {
+    if (there.is_missed) {
+      send_(InputFailed(
+          subscription,
+          there.is_elsewhere ? *BehindFailed(problem).error : *problem.error,
+          there.messages));
+    }
   }
 }
 
 void LiveInput::RefuseTasks(const CommandResult& problem) {
-  CommandResult refusal = problem;
-  refusal.error->message =
-      "This was not done, because input that was sent before it failed: " +
-      problem.error->message;
+  const CommandResult refusal = BehindFailed(problem);
   for (const Item& item : waiting_) {
     if (item.task && item.done) {
       item.done(refusal);

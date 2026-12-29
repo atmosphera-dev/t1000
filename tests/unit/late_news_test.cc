@@ -557,6 +557,33 @@ TEST_F(LateNewsTest, KeepsPopupsPrivateUntilTheNextPageIsThere) {
   ExpectPublic("http://a/help");
 }
 
+// The one before may have left that open, and a picture settles it for both.
+TEST_F(LateNewsTest, ASecondBlindfoldEndsWhatIsLeftOfTheFirst) {
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://slow/"}});
+  Tell("http://a/", false, true);
+  Lift();
+  for (int i = 0; i < 2; ++i) {
+    Pass(milliseconds(1));
+    Engine().OnViewGeometry(1, ++geometry_);
+    Show(elements_);
+    CatchUp();
+    Pass(milliseconds(250));
+  }
+  ASSERT_EQ(Ask("page.read", InTab()).code(), "") << "without a picture";
+  Tell("http://a/", false);
+  Blindfold(true, kPerson);
+  Pass(milliseconds(1000));
+  // Drawn under the second one, after the first.
+  ++document_;
+  Draw(1280, 800);
+  --document_;
+  Lift();
+  DescribeAgain();
+  Engine().OnPopupOffered(1, 9, "http://a/help");
+  Run();
+  ExpectPublic("http://a/help");
+}
+
 TEST_F(LateNewsTest, ACallCancelledRightAfterTheWaitDoesNothing) {
   InBrowser().answers = false;
   Lift();
