@@ -287,7 +287,7 @@ class EngineSession {
   virtual void RequestPage(EngineViewId view) = 0;
   // Makes the engine describe and draw the page anew, for those who need to
   // know that something is from after this. The view changes its generation,
-  // but not its size. An open drop-down list may not be drawn again.
+  // but not its size. So is an open drop-down list.
   virtual void DescribeAgain(EngineViewId view) = 0;
   // Asks the view to answer behind everything it has told by then, except for
   // the page, its pictures and sound. A state in OnNavigationState() may be

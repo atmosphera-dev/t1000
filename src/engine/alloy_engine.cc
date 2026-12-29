@@ -535,7 +535,7 @@ class AlloySession final : public EngineSession,
   }
 
   // Alloy describes and draws a page anew when the view gets a size, even if
-  // that is the one it has. An open list is not drawn again (0.3.1).
+  // that is the one it has. An open list as well.
   void DescribeAgain(EngineViewId view) override {
     const auto found = views_.find(view);
     if (found != views_.end() && found->second.view && !found->second.closing &&
