@@ -41,8 +41,8 @@ void PageLogBatch::Add(const ConsoleMessage& message, int64_t time_us) {
       is_important ? important_ : messages_.size() - important_;
   if (count >= kMostMessages) {
     const auto lost = static_cast<uint64_t>(message.count);
-    LoseAt(time_us).messages += lost;
-    lost_.errors += is_important ? lost : 0;
+    LostAt(time_us).messages += lost;
+    LostAt(time_us).errors += is_important ? lost : 0;
     return;
   }
   important_ += is_important ? 1 : 0;
@@ -57,18 +57,29 @@ void PageLogBatch::Add(const NetworkRequest& request, int64_t time_us) {
     return;
   }
   if (requests_.size() >= kMostRequests) {
-    if (!request.is_pending) {  // Or it comes again.
-      ++LoseAt(time_us).requests;
-      lost_.failed += HasFailed(request) ? 1 : 0;
+    if (request.is_pending && waiting_requests_.size() < kMostRequests) {
+      waiting_requests_.emplace(request.handle, time_us);
+    } else {
+      waiting_requests_.erase(request.handle);
+      ++LostAt(time_us).requests;
+      LostAt(time_us).failed += HasFailed(request) ? 1 : 0;
     }
     return;
   }
+  waiting_requests_.erase(request.handle);
   request_places_[request.handle] = requests_.size();
   requests_.push_back({request, time_us});
 }
 
+void PageLogBatch::Finish() {
+  for (const auto& [handle, time_us] : std::exchange(waiting_requests_, {})) {
+    ++LostAt(time_us).requests;
+  }
+}
+
 Json PageLogBatch::Take() {
-  const PageLogBatch taken = std::exchange(*this, PageLogBatch());
+  PageLogBatch taken = std::exchange(*this, PageLogBatch());
+  waiting_requests_.swap(taken.waiting_requests_);
   Json log = Json::object();
   for (const Message& each : taken.messages_) {
     Json message = MessageJson(each.message);
@@ -83,25 +94,28 @@ Json PageLogBatch::Take() {
   for (const Listening& each : taken.listening_) {
     log["listening"].push_back({{"on", each.is_on}, {"time_us", each.time_us}});
   }
-  for (const auto& [name, count] :
-       {std::pair("messages", taken.lost_.messages),
-        std::pair("errors", taken.lost_.errors),
-        std::pair("requests", taken.lost_.requests),
-        std::pair("failed", taken.lost_.failed),
-        std::pair("unknown", taken.lost_.unknown)}) {
-    if (count > 0) {
-      log["lost"][name] = count;
-      log["lost"]["time_us"] = taken.lost_.time_us;
+  for (const auto& [part, lost] : taken.lost_) {
+    Json entry = {{"time_us", lost.time_us}};
+    for (const auto& [name, count] : {std::pair("messages", lost.messages),
+                                      std::pair("errors", lost.errors),
+                                      std::pair("requests", lost.requests),
+                                      std::pair("failed", lost.failed),
+                                      std::pair("unknown", lost.unknown)}) {
+      if (count > 0) {
+        entry[name] = count;
+      }
     }
+    log["lost"].push_back(std::move(entry));
   }
   return log;
 }
 
-PageLogBatch::Lost& PageLogBatch::LoseAt(int64_t time_us) {
-  if (lost_ == Lost()) {
-    lost_.time_us = time_us;
+PageLogBatch::Lost& PageLogBatch::LostAt(int64_t time_us) {
+  const auto [found, is_new] = lost_.try_emplace(time_us / kLostTogetherUs);
+  if (is_new) {
+    found->second.time_us = time_us;
   }
-  return lost_;
+  return found->second;
 }
 
 LogFollower::LogFollower(const SessionServices& services,
@@ -158,6 +172,7 @@ void LogFollower::End() {
   if (timer_) {
     core_->Cancel(*timer_);
   }
+  batch_.Finish();
   if (!batch_.empty()) {
     give_(batch_.Take());
   }

@@ -210,14 +210,15 @@ TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
   EXPECT_FALSE(listening_->has_stopped());
   Start();
   TurnOn();
-  const double on_ms = since_ms_;
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  const double before_last_ms = SystemMs();
   Say("Log.entryAdded");
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   const double before_end_ms = SystemMs();
   listening_->OnToolsEnded();
   EXPECT_TRUE(listening_->has_stopped());
   // What it heard last is where the gap begins.
-  EXPECT_GE(since_ms_, on_ms);
+  EXPECT_GE(since_ms_, before_last_ms);
   EXPECT_LT(since_ms_, before_end_ms);
   log_.clear();
   Start("no use");
@@ -232,6 +233,18 @@ TEST_F(PageListeningTest, WaitsForTheNextPageAfterABreak) {
   TurnOn();
   EXPECT_EQ(log_, (Strings{"no use", "Page.frameNavigated", "in F", "ready"}));
   EXPECT_EQ(changes_, "on off on ");
+}
+
+TEST_F(PageListeningTest, DoesNotSayWhenItHeardSomethingPrivate) {
+  Start();
+  TurnOn();
+  Say("Log.entryAdded");
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  const double before_private_ms = SystemMs();
+  tells_private_ = true;
+  Say("Log.entryAdded");
+  listening_->OnToolsEnded();
+  EXPECT_LT(since_ms_, before_private_ms);
 }
 
 TEST_F(PageListeningTest, ABreakWhileItStartsLosesNothing) {

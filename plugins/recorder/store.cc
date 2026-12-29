@@ -166,9 +166,12 @@ void Recording::AddEvent(int64_t time_us, const std::string& type, Json data) {
   }
 }
 
-bool Recording::AddLog(const std::string& kind, int64_t time_us, Json data) {
+bool Recording::AddLog(const std::string& kind,
+                       int64_t time_us,
+                       Json data,
+                       bool must) {
   // It may come long after its time, so this says nothing about the end.
-  return !history_ || history_->AddLog(kind, time_us, std::move(data));
+  return !history_ || history_->AddLog(kind, time_us, std::move(data), must);
 }
 
 void Recording::AddListening(int64_t time_us, Json entry) {

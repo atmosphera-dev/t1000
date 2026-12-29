@@ -54,11 +54,12 @@ extern "C" {
  *             a page has said something of more than 64 MiB. T1000 tries again
  *             with the next page. Only this tells a tab that is silent from one
  *             that is not heard. That a tab closes is no news here.
- *   lost      {messages, errors, requests, failed, unknown, time_us}: how much
- *             is missing here, because it came faster than anybody could take
- *             it, and when that began. The "errors", with warnings, are among
- *             the messages, and the "failed" ones among the requests. Nobody
- *             knows what the "unknown" ones were.
+ *   lost      A list of {messages, errors, requests, failed, unknown, time_us}:
+ *             how much is missing here, because it came faster than anybody
+ *             could take it. Each is for a tenth of a second from "time_us" on.
+ *             The "errors", with warnings, are among the messages, and the
+ *             "failed" ones among the requests. Nobody knows what the "unknown"
+ *             ones were.
  *
  * All times are in microseconds on the clock CLOCK_MONOTONIC. If the page is
  * already there, the messages it has written before may come as well.

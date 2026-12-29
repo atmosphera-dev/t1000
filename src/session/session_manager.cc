@@ -1529,7 +1529,7 @@ class SessionManager::State final : public SessionActions,
     const bool is_known = tab->listening && (tab->listening->is_on() ||
                                              tab->listening->has_stopped());
     StartListening(*session, *tab, [] {});
-    if (is_known) {  // Or else it hears of the change.
+    if (is_known && !abandoned_) {  // Or else it hears of the change.
       listening(tab->listening->is_on(), SystemTimeMs());
     }
   }

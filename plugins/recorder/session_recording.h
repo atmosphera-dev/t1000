@@ -107,6 +107,7 @@ class SessionRecording {
     // Its page. Empty if they are not known.
     std::string url;
     std::string title;
+    int64_t title_us = 0;  // When T1000 told of it.
   };
   struct OpenCall {
     StartedCall call;

@@ -199,29 +199,41 @@ Findings FindAll(const Compared& compared) {
   return all;
 }
 
-// What T1000 has to listen to.
-enum class Heard { kConsole, kRequests };
+enum class Part { kConsole, kRequests, kDialogs };
 
-// Why a recording or step may lack errors, or failed requests, that there were.
-std::vector<std::string> WhyMissing(const Compared& compared, Heard heard) {
+// Why a recording or step may lack something that there was. |only_bad|: errors
+// and warnings, or failed requests.
+std::vector<std::string> WhyMissing(const Compared& compared,
+                                    Part part,
+                                    bool only_bad) {
   const HistoryReader& history = *compared.history;
   const RecordingIndex& index = history.index();
-  const bool is_console = heard == Heard::kConsole;
-  if (!(is_console ? index.has_console : index.has_network)) {
-    return {std::string("It was recorded without the ") +
-            (is_console ? "console." : "requests.")};
-  }
-  std::vector<std::string> why;
   const StepLog log =
       compared.step ? history.ReadLog(*compared.step) : history.missing();
+  std::vector<std::string> why;
+  if (log.had_blindfold) {
+    why.emplace_back("A blindfold hid a part of it.");
+  }
+  if (part == Part::kDialogs) {
+    return why;  // T1000 always knows of those.
+  }
+  const bool is_console = part == Part::kConsole;
+  if (!(is_console ? index.has_console : index.has_network)) {
+    why.push_back(std::string("It was recorded without the ") +
+                  (is_console ? "console." : "requests."));
+    return why;
+  }
   for (const Gap& gap : log.gaps) {
     why.push_back(DescribeGap(gap, index.start_us) + ".");
   }
   const uint64_t left_out =
-      is_console ? log.left_out_errors : log.left_out_failed;
+      is_console ? (only_bad ? log.left_out_errors : log.left_out_messages)
+                 : (only_bad ? log.left_out_failed : log.left_out_requests);
   if (left_out > 0) {
-    why.push_back("There were " + std::to_string(left_out) + " more " +
-                  (is_console ? "errors and warnings" : "failed requests") +
+    const char* const what =
+        is_console ? (only_bad ? "errors and warnings" : "messages")
+                   : (only_bad ? "failed requests" : "requests");
+    why.push_back("There were " + std::to_string(left_out) + " more " + what +
                   " than fit in.");
   }
   if (log.lost > 0) {
@@ -251,7 +263,7 @@ void AddWhatIsNew(Json& answer, const Compared& first, const Compared& second) {
   Json unsure = Json::object();
   Json missing = Json::array();
   const auto add = [&](const char* name, const auto& old, auto& now,
-                       std::optional<Heard> heard) {
+                       Part part) {
     std::set<std::string> known;
     for (const auto& [identity, entry] : old) {
       known.insert(identity);
@@ -262,24 +274,15 @@ void AddWhatIsNew(Json& answer, const Compared& first, const Compared& second) {
         entries.push_back(std::move(entry));
       }
     }
-    std::vector<std::string> why;
-    if (heard) {
-      why = WhyMissing(first, *heard);
-      AddSentences(missing, "First: ", why);
-      AddSentences(missing, "Second: ", WhyMissing(second, *heard));
-    }
+    const std::vector<std::string> why = WhyMissing(first, part, true);
+    AddSentences(missing, "First: ", why);
+    AddSentences(missing, "Second: ", WhyMissing(second, part, true));
     AddEntries(why.empty() ? fresh : unsure, name, std::move(entries), 0,
                IsAlwaysImportant, second.history->index().start_us);
   };
-  add("console", before.console, after.console, Heard::kConsole);
-  add("requests", before.requests, after.requests, Heard::kRequests);
-  add("dialogs", before.dialogs, after.dialogs, std::nullopt);
-  for (const auto& [name, compared] :
-       {std::pair("First: ", &first), std::pair("Second: ", &second)}) {
-    if (!compared->step && compared->history->had_blindfold()) {
-      AddSentences(missing, name, {"A blindfold hid a part of it."});
-    }
-  }
+  add("console", before.console, after.console, Part::kConsole);
+  add("requests", before.requests, after.requests, Part::kRequests);
+  add("dialogs", before.dialogs, after.dialogs, Part::kDialogs);
   answer["new"] = std::move(fresh);
   if (!unsure.empty()) {
     answer["cannot_tell"] = std::move(unsure);
@@ -440,10 +443,12 @@ Json SearchLog(const HistoryReader& history, const LogFilter& filter) {
     }
   }
   Json missing = Json::array();
-  for (const auto& [what, heard] : {std::pair("console", Heard::kConsole),
-                                    std::pair("request", Heard::kRequests)}) {
+  for (const auto& [what, part] : {std::pair("console", Part::kConsole),
+                                   std::pair("request", Part::kRequests),
+                                   std::pair("dialog", Part::kDialogs)}) {
     if (filter.what.empty() || filter.what == what) {
-      AddSentences(missing, "", WhyMissing({&history, {}}, heard));
+      AddSentences(missing, "",
+                   WhyMissing({&history, {}}, part, filter.failed_only));
     }
   }
   if (!missing.empty()) {

@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <future>
@@ -249,6 +250,57 @@ TEST_F(PluginPicturesTest, GivesSound) {
             T1000_E_NOT_RUNNING);
 }
 
+// What the core still does for a plugin that did not start comes after its end.
+TEST_F(PluginPicturesTest, APluginThatFailsToStartMayGoAtOnce) {
+  ScriptedPlugin broken;
+  ScriptedEntry<2>::plugin = &broken;
+  std::atomic<int> told = 0;
+  broken.start = [&] {
+    // Not through the C++ wrapper: that waits for the last call to free what it
+    // needs, which never comes.
+    const auto api = [&](const char* name) {
+      return broken.api->get_api(broken.host, Borrow(name));
+    };
+    uint64_t follower = 0;
+    EXPECT_EQ(static_cast<const t1000_pictures_api*>(api(T1000_PICTURES))
+                  ->follow(
+                      broken.host, Borrow(tab_),
+                      [](void* user_data, const t1000_picture_notice*) {
+                        ++*static_cast<std::atomic<int>*>(user_data);
+                      },
+                      &told, &follower),
+              T1000_OK);
+    EXPECT_EQ(static_cast<const t1000_sound_api*>(api(T1000_SOUND))
+                  ->listen(
+                      broken.host, Borrow(tab_),
+                      [](void* user_data, const t1000_sound*) {
+                        ++*static_cast<std::atomic<int>*>(user_data);
+                      },
+                      &told, &follower),
+              T1000_OK);
+    EXPECT_EQ(static_cast<const t1000_page_log_api*>(api(T1000_PAGE_LOG))
+                  ->follow(
+                      broken.host, Borrow(tab_),
+                      [](void* user_data, t1000_string) {
+                        ++*static_cast<std::atomic<int>*>(user_data);
+                      },
+                      &told, &follower),
+              T1000_OK);
+    return T1000_E_FAILED;
+  };
+  // Nothing of that is done before the plugin has gone.
+  std::promise<void> gone;
+  core_.queue()->Post([wait = gone.get_future().share()] { wait.wait(); });
+  EXPECT_NE(Plugin(
+                ScriptedEntry<2>::kEntry, "{}", registry_,
+                [](const std::string&) {}, MakePictureSource(services_))
+                .Start(),
+            std::nullopt);
+  gone.set_value();
+  OnCore([] {});
+  EXPECT_EQ(told, 0);
+}
+
 TEST_F(PluginPicturesTest, GivesThePageLog) {
   const auto logs = plugin::PageLogs::Of({plugin_.host, plugin_.api});
   ASSERT_TRUE(logs);
@@ -296,6 +348,7 @@ TEST_F(PluginPicturesTest, GivesThePageLog) {
   say("two");
   std::this_thread::sleep_for(2 * LogFollower::kGather);
   say("three");
+  OnCore([] {});
   go_on.set_value();
   EXPECT_TRUE(journal_.WaitFor("two three "));
   logs->Unfollow(follower);
