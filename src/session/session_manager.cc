@@ -158,12 +158,11 @@ struct LoginRun {
   // The load that has failed, if this finds out why. Those who asked for that
   // hear only what was found here, never what another run has found.
   uint64_t for_load = 0;
+  std::optional<uint64_t> period;  // In which that was asked for, if it was.
   std::shared_ptr<std::optional<WantedLogin>> found =
       std::make_shared<std::optional<WantedLogin>>();
   std::vector<std::function<void()>> waiters;  // For its end.
-  // Asked right before the page is loaded: whoever answers may not act there
-  // any more. May be null.
-  std::function<bool()> may_load;
+  MayAct may_act;  // Asked right before the page is loaded.
   std::function<void(const LoginRun&, const NavigationResult&)> done;
 };
 
@@ -596,6 +595,7 @@ class SessionManager::State final : public SessionActions,
   void MovePage(const std::string& handle,
                 const std::string& caller,
                 PageMove move,
+                MayAct may_act,
                 NavigationDone done) override {
     const auto [session, tab] = FindOpenTab(handle, done, move);
     if (!tab) {
@@ -605,7 +605,8 @@ class SessionManager::State final : public SessionActions,
         move == PageMove::kReload || move == PageMove::kReloadWithoutCache;
     if (is_reload && IsInputOfAgent(caller) && tab->is_private &&
         !tab->url.empty()) {
-      return LoadWithoutReferrer(*session, *tab, move, std::move(done));
+      return LoadWithoutReferrer(*session, *tab, move, std::move(may_act),
+                                 std::move(done));
     }
     // While something is going on, only the engine knows what comes of it.
     const bool is_certain = !tab->navigation_is_behind &&
@@ -645,6 +646,7 @@ class SessionManager::State final : public SessionActions,
   void LoadWithoutReferrer(Session& session,
                            Tab& tab,
                            PageMove move,
+                           MayAct may_act,
                            NavigationDone done) {
     const size_t end = std::min(tab.url.find('#'), tab.url.size());
     const std::string fragment = tab.url.substr(end);
@@ -660,12 +662,13 @@ class SessionManager::State final : public SessionActions,
       // Only then can it be reloaded as it was asked for. If somebody has gone
       // elsewhere by then, that is not for their page.
       request.done = [this, weak = weak_from_this(), handle = tab.handle, move,
-                      fragment, done = std::move(request.done)](
+                      fragment, may_act = std::move(may_act),
+                      done = std::move(request.done)](
                          const NavigationResult& result) {
         const auto state = weak.lock();
         const Tab* const same = state ? FindTab(handle).second : nullptr;
         if (result.outcome != NavigationOutcome::kLoaded || !same ||
-            !StaysOn(*same, result.document)) {
+            !StaysOn(*same, result.document) || IsRefused(may_act)) {
           return done(result);
         }
         const std::string script =
@@ -675,13 +678,15 @@ class SessionManager::State final : public SessionActions,
                       ") location.replace(" + ToText(fragment) + ")";
         same->tools->Call(
             "Runtime.evaluate", {{"expression", script}},
-            [call = Within(kLongestTelling, [this, handle, move, result, done] {
-               const Tab* const later = FindTab(handle).second;
-               if (!later || !StaysOn(*later, result.document)) {
-                 return done(result);
-               }
-               MovePage(handle, "", move, done);
-             })](const ToolsAnswer&) { call(); });
+            [call = Within(kLongestTelling,
+                           [this, handle, move, may_act, result, done] {
+                             const Tab* const later = FindTab(handle).second;
+                             if (!later || !StaysOn(*later, result.document) ||
+                                 IsRefused(may_act)) {
+                               return done(result);
+                             }
+                             MovePage(handle, "", move, nullptr, done);
+                           })](const ToolsAnswer&) { call(); });
       };
     }
     SendRequest(session, tab, ask, std::move(request));
@@ -726,6 +731,7 @@ class SessionManager::State final : public SessionActions,
       const std::string& handle,
       const std::string& caller,
       const RunScriptOptions& options,
+      MayAct may_act,
       const std::function<void(const RunScriptResult&)>& done) override {
     const auto [session, tab] = FindTab(handle);
     RunScriptResult result;
@@ -760,7 +766,7 @@ class SessionManager::State final : public SessionActions,
       tab->scripts_of_agents[id] = running;
     }
     const auto run = [this, self = shared_from_this(), tools = tab->tools,
-                      order, handle, id, running,
+                      order, handle, id, running, may_act = std::move(may_act),
                       document = CurrentDocument(*tab)] {
       const auto [now, same] = FindTab(handle);
       if (same && same->scripts_of_agents.contains(id) &&
@@ -776,6 +782,14 @@ class SessionManager::State final : public SessionActions,
         RunScriptResult gone;
         gone.script.outcome = ScriptResult::Outcome::kPageGone;
         return Report(std::exchange(running->done, nullptr), gone);
+      }
+      if (IsRefused(may_act)) {
+        if (same) {
+          same->scripts_of_agents.erase(id);
+        }
+        RunScriptResult refused;
+        refused.error = RunScriptResult::Error::kRefused;
+        return Report(std::exchange(running->done, nullptr), refused);
       }
       running->give_up = t1000::RunScript(
           core_, tools, order,
@@ -800,7 +814,7 @@ class SessionManager::State final : public SessionActions,
       const std::string& caller,
       const std::string& login,
       const Credentials& credentials,
-      std::function<bool()> may_load,
+      MayAct may_act,
       const std::function<void(const AnswerLoginResult&)>& done) override {
     using Error = AnswerLoginResult::Error;
     AnswerLoginResult result;
@@ -824,10 +838,10 @@ class SessionManager::State final : public SessionActions,
       session->has_login_of_person = true;
     }
     tab->login_run = std::make_shared<LoginRun>();
-    tab->login_run->may_load = std::move(may_load);
+    tab->login_run->may_act = std::move(may_act);
     StartLoginRun(*tab, tab->login->url,
                   LoginAttempt::Answer{tab->login->wanted.challenge,
-                                       credentials, tab->login_run->may_load},
+                                       credentials, tab->login_run->may_act},
                   [this, self = shared_from_this(), done,
                    origin = tab->login->wanted.challenge.origin](
                       const LoginRun& run, const NavigationResult& navigation) {
@@ -889,7 +903,7 @@ class SessionManager::State final : public SessionActions,
           if (same->login_run != run) {
             return;
           }
-          if (run->may_load && !run->may_load()) {
+          if (IsRefused(run->may_act)) {
             return GiveUpLoginRun(*same, NavigationOutcome::kStopped);
           }
           if (Load(*session, *same, run->url, loaded, /*is_for_login=*/true)) {
@@ -1166,8 +1180,9 @@ class SessionManager::State final : public SessionActions,
           if (!same) {
             return Report(done, result);
           }
-          same->arrivals->WhenDealtWith(Within(
-              kLongestTelling, [this, done, result] { Report(done, result); }));
+          const auto told = Within(
+              kLongestTelling, [this, done, result] { Report(done, result); });
+          same->arrivals->WhenDealtWith([told](bool) { told(); });
         }));
   }
 
@@ -2416,8 +2431,13 @@ class SessionManager::State final : public SessionActions,
       });
       tab->arrivals->WhenDealtWith(
           // It waits in there, so it must not keep that alive.
-          [where = std::weak_ptr(tab->arrivals), aimed, answer, report] {
-            answer->is_unconfirmed = false;
+          [this, weak, handle, where = std::weak_ptr(tab->arrivals), aimed,
+           answer, report](bool has_dealt) {
+            // A tab that has closed because of it has dealt with it, too.
+            const auto alive = weak.lock();
+            const Tab* const same = alive ? FindTab(handle).second : nullptr;
+            answer->is_unconfirmed =
+                !has_dealt && same && same->state == LifeState::kOpen;
             const auto arrivals = where.lock();
             if (!arrivals || !aimed || *aimed == 0) {
               return report();
@@ -2864,7 +2884,8 @@ class SessionManager::State final : public SessionActions,
     LookAtStops(tab);
     ReportLoads(tab);
     if (tab.login_run && !tab.login_run->attempt) {
-      if (IsFromPastBlindfold(session, tab.url_period)) {
+      if (IsFromPastBlindfold(session,
+                              tab.login_run->period.value_or(tab.url_period))) {
         EndLoginRun(tab);
       } else {
         StartLoginRun(tab, tab.url, std::nullopt, nullptr);
@@ -3029,6 +3050,9 @@ class SessionManager::State final : public SessionActions,
     const auto found = tab.requests.find(request);
     const std::string url =
         found == tab.requests.end() ? "" : found->second.url;
+    const auto asked_period = found == tab.requests.end()
+                                  ? std::nullopt
+                                  : std::optional(found->second.period);
     // Then nobody wants the page to load once more to find out who asks.
     const bool is_unwanted =
         found != tab.requests.end() &&
@@ -3062,6 +3086,7 @@ class SessionManager::State final : public SessionActions,
       if (status == kNavigationNeedsLogin && !is_unwanted) {
         tab.login_run = std::make_shared<LoginRun>();
         tab.login_run->for_load = load;
+        tab.login_run->period = asked_period;
         if (!url.empty()) {
           StartLoginRun(tab, url, std::nullopt, nullptr);
         }  // Else the engine tells in a moment where the page has led to.
@@ -3315,7 +3340,7 @@ class SessionManager::State final : public SessionActions,
           return had_blindfold(time_ms, time_ms);
         });
     tab.network = std::make_shared<NetworkLog>(NetworkLog::Surroundings{
-        had_blindfold, [] { return SystemTimeMs(); },
+        had_blindfold, options_.system_time_ms,
         [this, weak = weak_from_this(), name = session.handle] {
           const auto state = weak.lock();
           const Session* const same = state ? FindSession(name) : nullptr;
@@ -3375,10 +3400,11 @@ class SessionManager::State final : public SessionActions,
         follower.listening(is_on, from_ms);
       });
     };
-    surroundings.had_blindfold_since = [had_blindfold](double time_ms) {
-      return !had_blindfold(time_ms, time_ms) &&
-             had_blindfold(time_ms, SystemTimeMs());
-    };
+    surroundings.had_blindfold_since =
+        [had_blindfold, now = options_.system_time_ms](double time_ms) {
+          return !had_blindfold(time_ms, time_ms) &&
+                 had_blindfold(time_ms, now());
+        };
     tab.listening = std::make_shared<PageListening>(std::move(surroundings));
   }
 
@@ -3393,11 +3419,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   // Milliseconds since 1970, as pages tell the time.
-  static double SystemTimeMs() {
-    return std::chrono::duration<double, std::milli>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-  }
+  double SystemTimeMs() const { return options_.system_time_ms(); }
 
   // The tab has another document. A new one ends the time in which agents may
   // not look into it. One that is loaded again does not: it still knows which
@@ -3779,8 +3801,8 @@ class SessionManager::State final : public SessionActions,
          !(tab.aftermath->drawn && tab.aftermath->tools_caught_up))) {
       return false;
     }
+    LeaveLatePopups(tab);  // Of the blindfold before.
     if (!tab.aftermath->drawn) {
-      LeaveLatePopups(tab);  // Of the blindfold before.
       tab.late_popups = LatePopups{
           tab.aftermath->lifted, std::exchange(tab.aftermath->pictures, 0), {}};
     }

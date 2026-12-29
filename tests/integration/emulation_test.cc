@@ -36,7 +36,7 @@ class EmulationTest : public SessionTest {
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
       RunScriptOptions options;
       options.script = script;
-      actions.RunScript(tab_, kAgent, options, done);
+      actions.RunScript(tab_, kAgent, options, nullptr, done);
     });
     const ScriptResult ran = result.Get().script;
     return ran.value ? ran.value->dump() : "none: " + ran.error;

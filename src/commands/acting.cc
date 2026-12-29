@@ -9,7 +9,10 @@
 #include "commands/session_problems.h"
 
 namespace t1000 {
+namespace {
 
+// The answer if the caller may not act there any more. Otherwise it counts as
+// acting.
 std::optional<CommandResult> CheckActing(const SessionServices& services,
                                          const CommandCall& call,
                                          SessionActions& actions) {
@@ -22,6 +25,8 @@ std::optional<CommandResult> CheckActing(const SessionServices& services,
   }
   return std::nullopt;
 }
+
+}  // namespace
 
 void Act(const SessionServices& services,
          const CommandCall& call,
@@ -52,6 +57,28 @@ void Act(const SessionServices& services,
       Act(services, call, reply, act, tab_of);
     });
   });
+}
+
+LateAction::LateAction(const SessionServices& services,
+                       const CommandCall& call,
+                       CommandDone reply)
+    : services_(services),
+      call_(call),
+      reply_([refusal = refusal_,
+              reply = std::move(reply)](const CommandResult& result) {
+        reply(*refusal ? **refusal : result);
+      }) {
+  call_.at_end = nullptr;  // As in Act().
+}
+
+MayAct LateAction::AskAgain(SessionActions& actions) const {
+  return [services = services_, call = call_, refusal = refusal_, &actions] {
+    if (call.is_open && !call.is_open()) {
+      return false;  // Nobody waits for an answer.
+    }
+    *refusal = CheckActing(services, call, actions);
+    return !*refusal;
+  };
 }
 
 }  // namespace t1000

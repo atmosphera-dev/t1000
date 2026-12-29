@@ -67,7 +67,7 @@ class NetworkTest : public SessionTest {
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
       RunScriptOptions options;
       options.script = script;
-      actions.RunScript(tab_, kPerson, options, done);
+      actions.RunScript(tab_, kPerson, options, nullptr, done);
     });
     const RunScriptResult ran = result.Get();
     EXPECT_EQ(ran.script.outcome, ScriptResult::Outcome::kDone)

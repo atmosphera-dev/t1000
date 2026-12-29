@@ -281,7 +281,9 @@ TEST_F(InputArrivalsTest, AScriptTellsThatActionsAreDone) {
 TEST_F(InputArrivalsTest, ThePageHasDealtWithItAfterItHasArrived) {
   Start();
   const auto when_dealt_with = [this] {
-    arrivals_->WhenDealtWith([this] { log_.push_back("dealt with"); });
+    arrivals_->WhenDealtWith([this](bool has_dealt) {
+      log_.push_back(has_dealt ? "dealt with" : "nobody knows");
+    });
   };
   Send(1, TextInput{"a"});
   Send(2, ElementInput());
@@ -298,6 +300,23 @@ TEST_F(InputArrivalsTest, ThePageHasDealtWithItAfterItHasArrived) {
   when_dealt_with();
   EXPECT_FALSE(arrivals_->WhenActionsAreDone([] {}));
   EXPECT_EQ(Asked()["params"]["expression"], "0");
+}
+
+TEST_F(InputArrivalsTest, SaysIfNobodyCanTellWhatThePageHasDealtWith) {
+  Start();
+  const auto when_dealt_with = [this] {
+    arrivals_->WhenDealtWith([this](bool has_dealt) {
+      log_.push_back(has_dealt ? "dealt with" : "nobody knows");
+    });
+  };
+  when_dealt_with();
+  Refuse();
+  EXPECT_EQ(log_, Strings{"dealt with"}) << "that page has gone on";
+  log_.clear();
+  when_dealt_with();
+  channel_->End();
+  queue_->RunDue();
+  EXPECT_EQ(log_, Strings{"nobody knows"});
 }
 
 TEST_F(InputArrivalsTest, TellsWhatAClickHasHit) {

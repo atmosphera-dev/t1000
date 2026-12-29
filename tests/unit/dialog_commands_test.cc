@@ -222,6 +222,10 @@ TEST_F(DialogCommandsTest, ADialogFromUnderABlindfoldIsForPeople) {
   EXPECT_EQ(DialogFor(kAgent), Json());
   Answer(true, {{"text", "1234"}}, kPerson);
   EXPECT_EQ(Asked("dialog 1 yes 1234"), 1);
+  EndDialog();  // Only now everybody is told, who may hear it.
+  EXPECT_TRUE(std::any_of(
+      people_heard_.begin(), people_heard_.end(),
+      [](const Event& event) { return event.name == "dialog.answered"; }));
   for (const Event& event : emitted_) {
     EXPECT_FALSE(event.name.starts_with("dialog.")) << event.data;
     EXPECT_EQ(event.data.dump().find("1234"), std::string::npos);

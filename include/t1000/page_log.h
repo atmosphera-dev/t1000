@@ -57,6 +57,7 @@ extern "C" {
  *   lost      A list of {messages, errors, requests, failed, unknown, time_us}:
  *             how much is missing here, because it came faster than anybody
  *             could take it. Each is for a tenth of a second from "time_us" on.
+ *             There are at most 100, and the last one has all that is left.
  *             The "errors", with warnings, are among the messages, and the
  *             "failed" ones among the requests. Nobody knows what the "unknown"
  *             ones were.

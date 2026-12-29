@@ -352,15 +352,17 @@ bool InputArrivals::WhenActionsAreDone(std::function<void()> done) {
   if (!has_acted_) {
     return false;
   }
-  RunEmptyScript(std::move(done));
+  RunEmptyScript([done = std::move(done)](bool) { done(); });
   return true;
 }
 
-void InputArrivals::WhenDealtWith(std::function<void()> done) {
+void InputArrivals::WhenDealtWith(std::function<void(bool has_dealt)> done) {
   // It may wait in here, and must not keep this alive then.
   auto run = [weak = weak_from_this(), done = std::move(done)] {
     if (const auto alive = weak.lock()) {
       alive->RunEmptyScript(done);
+    } else {
+      done(false);
     }
   };
   if (!WhenThere(run)) {
@@ -368,21 +370,27 @@ void InputArrivals::WhenDealtWith(std::function<void()> done) {
   }
 }
 
-void InputArrivals::RunEmptyScript(std::function<void()> done) {
-  const auto script = std::make_shared<Wait>(1, std::move(done));
+void InputArrivals::RunEmptyScript(std::function<void(bool has_answer)> done) {
+  const auto has_answer = std::make_shared<bool>(false);
+  const auto script = std::make_shared<Wait>(
+      1, [done = std::move(done), has_answer] { done(*has_answer); });
   if (std::exchange(has_acted_, false)) {
     latest_script_ = script;
   }
-  channel_->Call("Runtime.evaluate", {{"expression", "0"}},
-                 [weak = weak_from_this(), script](const ToolsAnswer&) {
-                   const auto alive = weak.lock();
-                   if (alive && alive->latest_script_ == script) {
-                     alive->latest_script_ = nullptr;
-                   }
-                   for (const auto& call : *script) {
-                     call();
-                   }
-                 });
+  channel_->Call(
+      "Runtime.evaluate", {{"expression", "0"}},
+      [weak = weak_from_this(), script, has_answer](const ToolsAnswer& answer) {
+        // A page that is gone refuses. It has dealt with it, too.
+        *has_answer = answer.state == ToolsAnswer::State::kDone ||
+                      answer.state == ToolsAnswer::State::kRefused;
+        const auto alive = weak.lock();
+        if (alive && alive->latest_script_ == script) {
+          alive->latest_script_ = nullptr;
+        }
+        for (const auto& call : *script) {
+          call();
+        }
+      });
 }
 
 bool InputArrivals::WhenThere(std::function<void()> done) {

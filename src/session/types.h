@@ -48,6 +48,12 @@ struct SessionManagerOptions {
   PointerStyle pointer = PointerStyle::kDirect;
   // See DecideAboutCertificate().
   std::vector<CertificateRule> certificates = DefaultCertificateRules();
+  // Milliseconds since 1970: what a page tells is compared with blindfolds.
+  std::function<double()> system_time_ms = [] {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  };
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };
@@ -166,6 +172,14 @@ struct NavigationResult {
   // If that is why, and it is known who wants it.
   std::optional<WantedLogin> login{};
 };
+
+// Whether somebody may still do in a session what they have asked for. For work
+// that begins only some time after that: whoever starts it asks right before,
+// and does nothing if the answer is no. Null: always.
+using MayAct = std::function<bool()>;
+inline bool IsRefused(const MayAct& may_act) {
+  return may_act && !may_act();
+}
 
 // Reading a page.
 
@@ -329,6 +343,7 @@ struct RunScriptResult {
     // A blindfold has begun since an agent asked for this. What a script finds
     // meanwhile, and what comes of it, is never told.
     kBlindfold,
+    kRefused,  // It was not run, see MayAct.
   };
   std::optional<PageError> page_error;
   std::optional<Error> error;

@@ -340,7 +340,9 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
   command.description =
       "Goes to a URL and returns once the page has loaded or failed. The "
       "status is the HTTP status, also for an error page like 404, or 0 if the "
-      "page has none. With read you get the page at once, which saves a call.";
+      "page has none. With read you get the page at once, which saves a call; "
+      "if the tab has gone on to another page by then, it is that page, and "
+      "the status is left out.";
   command.schema =
       ObjectSchema({{"tab", TabProperty()},
                     {"url", TextProperty("A complete URL, with its scheme.")},
@@ -374,12 +376,13 @@ CommandDefinition MoveCommand(const SessionServices& services,
   command.page_use = PageUse::kAct;
   command.handler = [services, choose](const CommandCall& call,
                                        const CommandDone& reply) {
+    const LateAction late(services, call, reply);
     Act(services, call, reply,
         [tab = call.parameters["tab"], move = choose(call.parameters),
-         caller = InputCaller(call.caller),
-         done =
-             AnswerWhenLoaded(services, call, reply)](SessionActions& actions) {
-          actions.MovePage(tab, caller, move, done);
+         caller = InputCaller(call.caller), late,
+         done = AnswerWhenLoaded(services, call, late.reply())](
+            SessionActions& actions) {
+          actions.MovePage(tab, caller, move, late.AskAgain(actions), done);
         });
   };
   return command;
@@ -602,30 +605,20 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
   command.secrets = {"user", "password"};
   command.handler = [services](const CommandCall& call,
                                const CommandDone& reply) {
-    const auto loaded = AnswerWhenLoaded(services, call, reply);
+    const LateAction late(services, call, reply);
+    const auto loaded = AnswerWhenLoaded(services, call, late.reply());
     const uint64_t period = services.sharing->Period(call.session);
     const Json& given = call.parameters;
     const std::string tab = given["tab"];
     const Caller by = call.caller;
-    CommandCall later = call;
-    later.at_end = nullptr;  // As in Act().
-    // Somebody may have been asked for help while the tools got ready.
-    const auto refusal = std::make_shared<std::optional<CommandResult>>();
     Act(services, call, reply,
-        [loaded, reply, tab, by, period, services, later, refusal,
-         session = call.session, login = given["login"].get<std::string>(),
+        [loaded, tab, by, period, services, late, session = call.session,
+         login = given["login"].get<std::string>(),
          credentials = Credentials{given["user"], given["password"]}](
             SessionActions& actions) {
           actions.AnswerLogin(
-              tab, InputCaller(by), login, credentials,
-              [services, later, refusal, &actions] {
-                *refusal = CheckActing(services, later, actions);
-                return !*refusal && (!later.is_open || later.is_open());
-              },
+              tab, InputCaller(by), login, credentials, late.AskAgain(actions),
               [=](const AnswerLoginResult& result) {
-                if (*refusal) {
-                  return reply(**refusal);
-                }
                 if (result.was_accepted && by.kind == CallerKind::kPerson) {
                   services.sharing->Note(session, period,
                                          {"input.login",
@@ -635,7 +628,7 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
                                            {"origin", result.origin}}});
                 }
                 if (result.error) {
-                  return reply(DescribeLoginProblem(result));
+                  return late.reply()(DescribeLoginProblem(result));
                 }
                 loaded(result.navigation);
               });

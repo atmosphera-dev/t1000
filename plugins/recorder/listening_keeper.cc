@@ -40,6 +40,7 @@ void ListeningKeeper::Set(const std::string& name, int64_t time_us, bool on) {
   Tab& tab = found->second;
   // The first answer is for all the time until now.
   time_us = tab.is_on ? std::max(time_us, tab.since_us) : tab.since_us;
+  time_us = std::min(time_us, tab.closed_us.value_or(time_us));
   tab.is_on = on;
   if (paused_us_ && time_us >= *paused_us_) {
     return;  // Resume() tells it.
@@ -50,9 +51,18 @@ void ListeningKeeper::Set(const std::string& name, int64_t time_us, bool on) {
                                   : time_us);
 }
 
+int64_t ListeningKeeper::OutsideBreaks(int64_t time_us) const {
+  if (paused_us_ && time_us >= *paused_us_) {
+    return *paused_us_ - 1;
+  }
+  return time_us >= last_paused_us_ && time_us < last_resumed_us_
+             ? last_paused_us_ - 1
+             : time_us;
+}
+
 void ListeningKeeper::Close(const std::string& tab, int64_t time_us) {
   if (const auto found = tabs_.find(tab); found != tabs_.end()) {
-    found->second.closed_us = time_us;
+    found->second.closed_us = OutsideBreaks(time_us);
   }
 }
 
@@ -62,11 +72,8 @@ void ListeningKeeper::End(const std::string& name, int64_t time_us) {
     return;
   }
   Tab& tab = found->second;
-  int64_t end_us = std::min(time_us, tab.closed_us.value_or(time_us));
-  if (paused_us_) {
-    // The history has no room for it later, nor for anything at that moment.
-    end_us = std::min(end_us, *paused_us_ - 1);
-  }
+  int64_t end_us =
+      OutsideBreaks(std::min(time_us, tab.closed_us.value_or(time_us)));
   if (!tab.is_on && tab.has_page && tab.since_us < end_us) {
     TellOff(name, tab, tab.since_us);
   }

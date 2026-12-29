@@ -57,7 +57,8 @@ void PageLogBatch::Add(const NetworkRequest& request, int64_t time_us) {
     return;
   }
   if (requests_.size() >= kMostRequests) {
-    if (request.is_pending && waiting_requests_.size() < kMostRequests) {
+    if (request.is_pending && (waiting_requests_.size() < kMostRequests ||
+                               waiting_requests_.contains(request.handle))) {
       waiting_requests_.emplace(request.handle, time_us);
     } else {
       waiting_requests_.erase(request.handle);
@@ -111,7 +112,11 @@ Json PageLogBatch::Take() {
 }
 
 PageLogBatch::Lost& PageLogBatch::LostAt(int64_t time_us) {
-  const auto [found, is_new] = lost_.try_emplace(time_us / kLostTogetherUs);
+  const int64_t part = time_us / kLostTogetherUs;
+  if (lost_.size() >= kMostLostTimes && !lost_.contains(part)) {
+    return lost_.rbegin()->second;
+  }
+  const auto [found, is_new] = lost_.try_emplace(part);
   if (is_new) {
     found->second.time_us = time_us;
   }

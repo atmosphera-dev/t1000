@@ -61,7 +61,7 @@ class ConsoleTest : public SessionTest {
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
       RunScriptOptions options;
       options.script = script;
-      actions.RunScript(tab_, "person Ann", options, done);
+      actions.RunScript(tab_, "person Ann", options, nullptr, done);
     });
     EXPECT_EQ(result.Get().script.outcome, ScriptResult::Outcome::kDone);
   }
@@ -220,7 +220,7 @@ TEST_F(ConsoleTest, SurvivesAMessageThatIsTooLong) {
   manager_->Do([&, done = broken.Function()](SessionActions& actions) {
     RunScriptOptions options;
     options.script = "console.log('x'.repeat(70 << 20))";
-    actions.RunScript(tab_, "person Ann", options, done);
+    actions.RunScript(tab_, "person Ann", options, nullptr, done);
   });
   EXPECT_EQ(broken.Get().script.outcome, ScriptResult::Outcome::kEnded);
   const ReadConsoleResult stopped = Read();
