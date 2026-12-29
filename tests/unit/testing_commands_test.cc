@@ -293,6 +293,31 @@ TEST_F(TestingCommandsTest, ABlindfoldLeavesTheScriptsOfPeopleAlone) {
   EXPECT_EQ(answer.value()["value"], 3);
 }
 
+// Also if the caller gets the page at once, which may be from before that.
+TEST_F(TestingCommandsTest, SaysIfABusyPageHasNotConfirmedAnInput) {
+  Draw(1280, 800);
+  for (const bool read : {false, true}) {
+    const CallAnswer typed =
+        Ask("page.type", {{"tab", tab_}, {"text", "abc"}, {"read", read}});
+    AcceptInput();
+    if (!read) {
+      Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+      Answer({{"executionContextId", 5}});
+      Answer({{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}});
+      AcceptInput();
+    }
+    // The second one waits a moment for the first, and then goes out.
+    Pass(std::chrono::seconds(2));
+    AcceptInput();
+    Pass(std::chrono::seconds(5));
+    ASSERT_EQ(typed.code(), "") << read;
+    EXPECT_NE(typed.value()["note"].get<std::string>().find("busy"),
+              std::string::npos)
+        << typed.value();
+    EXPECT_EQ(typed.value().contains("text"), read);
+  }
+}
+
 TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceAPersonHelps) {
   Draw(1280, 800);
   Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
@@ -1011,6 +1036,26 @@ TEST_F(LoginCommandTest, ALoadFromUnderABlindfoldIsNotRepeatedAfterIt) {
     EXPECT_EQ(ToText(event.data).find("a/private"), std::string::npos)
         << event.name;
   }
+}
+
+// What counts is when somebody has asked for the load, and not since when the
+// tab is at that address.
+TEST_F(LoginCommandTest, FindsWhoAsksWhenAPersonReloadsAfterABlindfold) {
+  Blindfold(true, kPerson);
+  Engine().OnNavigationState(1, {"http://a/in", false, false, false});
+  SessionCommandTest::Run();
+  describes_again_ = false;
+  Blindfold(false, kPerson);
+  const CallAnswer met = CallAs(kPerson, "tab.reload", {{"tab", tab_}});
+  End(kNavigationNeedsLogin);
+  Engine().OnNavigationState(1, {"http://a/in", false, false, false});
+  SessionCommandTest::Run();
+  Listen("http://a/in");
+  Challenge("Shop");
+  End(401);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(met.code(), "login-needed");
+  EXPECT_EQ(met.error().details["realm"], "Shop");
 }
 
 // The page that wants the next one comes before all is told of the first.

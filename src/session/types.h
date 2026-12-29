@@ -48,6 +48,12 @@ struct SessionManagerOptions {
   PointerStyle pointer = PointerStyle::kDirect;
   // See DecideAboutCertificate().
   std::vector<CertificateRule> certificates = DefaultCertificateRules();
+  // Milliseconds since 1970: what a page tells is compared with blindfolds.
+  std::function<double()> system_time_ms = [] {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+  };
 };
 
 enum class LifeState { kStarting, kOpen, kClosing };

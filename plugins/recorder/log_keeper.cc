@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "log_keeper.h"
 
+#include <algorithm>
 #include <iterator>
 #include <limits>
 
@@ -11,6 +12,9 @@ namespace {
 constexpr char kConsole[] = "console";
 constexpr char kNetwork[] = "network";
 constexpr char kLost[] = "lost";
+
+// For so long T1000 tells of what was lost in one go, see page_log.h.
+constexpr int64_t kLostTogetherUs = 100'000;
 
 }  // namespace
 
@@ -116,9 +120,11 @@ void LogKeeper::AddRequest(const std::string& tab,
 }
 
 void LogKeeper::AddLost(int64_t time_us, const LostLog& lost) {
-  if (time_us < start_us_) {
+  // From before the recording, or in part.
+  if (time_us + kLostTogetherUs <= start_us_) {
     return;
   }
+  time_us = std::max(time_us, start_us_);
   Count(&StepUse::left_out_messages, time_us, lost.messages, lost.errors);
   Count(&StepUse::left_out_requests, time_us, lost.requests, lost.failed);
   Count(&StepUse::lost, time_us, lost.unknown, 0);

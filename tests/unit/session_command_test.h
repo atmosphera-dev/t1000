@@ -31,11 +31,22 @@ struct SessionWorld {
   std::shared_ptr<TaskQueue> queue =
       std::make_shared<TaskQueue>(clock.AsClock());
   std::shared_ptr<FakeEngine> engine = std::make_shared<FakeEngine>();
+  // What the manager takes for the time of day. A test may put its own here.
+  std::shared_ptr<std::function<double()>> system_time_ms =
+      std::make_shared<std::function<double()>>(
+          SessionManagerOptions().system_time_ms);
   // There is no other thread, so what takes long is done on this one, too.
-  SessionServices services =
-      MakeSessionServices(queue,
-                          queue,
-                          std::make_shared<SessionManager>(queue, engine));
+  SessionServices services = MakeSessionServices(
+      queue,
+      queue,
+      std::make_shared<SessionManager>(queue, engine, Options()));
+
+ private:
+  SessionManagerOptions Options() const {
+    SessionManagerOptions options;
+    options.system_time_ms = [time = system_time_ms] { return (*time)(); };
+    return options;
+  }
 };
 
 inline const Caller kAgent{"claude", CallerKind::kAgent};
@@ -71,6 +82,7 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
 
   using SessionWorld::engine;
   using SessionWorld::services;
+  using SessionWorld::system_time_ms;
 
   void Pass(TaskQueue::Duration duration) {
     clock.Advance(duration);

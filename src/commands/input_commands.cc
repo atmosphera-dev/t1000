@@ -134,9 +134,15 @@ void ReplyToInput(const SessionServices& services,
   if (!call.parameters.value("read", false)) {
     return reply(DescribeInput(result));
   }
-  ReadSettledPage(
-      services, call.parameters["tab"],
-      [reply](const ReadPageResult& read) { reply(DescribePage(read)); });
+  ReadSettledPage(services, call.parameters["tab"],
+                  [reply, result](const ReadPageResult& read) {
+                    CommandResult page = DescribePage(read);
+                    if (!page.error && result.is_unconfirmed) {
+                      // The text may be from before it.
+                      page.value["note"] = DescribeInput(result).value["note"];
+                    }
+                    reply(page);
+                  });
 }
 
 CommandDefinition InputCommand(const char* name,

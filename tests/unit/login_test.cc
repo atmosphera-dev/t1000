@@ -112,6 +112,12 @@ TEST_F(LoginAttemptTest, GivesNothingIfTheCallerMayNotActAnyMore) {
   EXPECT_FALSE(attempt_->has_sent());
   EXPECT_FALSE(attempt_->was_wrong()) << "nobody has tried it";
   EXPECT_EQ(attempt_->open(), kShop) << "it can still be answered";
+  // One that the server has got already was wrong, whoever acts there now.
+  may_give = true;
+  EXPECT_EQ(Ask(kShop), given_);
+  may_give = false;
+  EXPECT_EQ(Ask(kShop), refused_);
+  EXPECT_TRUE(attempt_->was_wrong());
 }
 
 TEST_F(LoginAttemptTest, TellsNobodyElse) {

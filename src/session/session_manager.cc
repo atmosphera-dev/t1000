@@ -158,6 +158,7 @@ struct LoginRun {
   // The load that has failed, if this finds out why. Those who asked for that
   // hear only what was found here, never what another run has found.
   uint64_t for_load = 0;
+  std::optional<uint64_t> period;  // In which that was asked for, if it was.
   std::shared_ptr<std::optional<WantedLogin>> found =
       std::make_shared<std::optional<WantedLogin>>();
   std::vector<std::function<void()>> waiters;  // For its end.
@@ -1179,8 +1180,9 @@ class SessionManager::State final : public SessionActions,
           if (!same) {
             return Report(done, result);
           }
-          same->arrivals->WhenDealtWith(Within(
-              kLongestTelling, [this, done, result] { Report(done, result); }));
+          const auto told = Within(
+              kLongestTelling, [this, done, result] { Report(done, result); });
+          same->arrivals->WhenDealtWith([told](bool) { told(); });
         }));
   }
 
@@ -2429,8 +2431,13 @@ class SessionManager::State final : public SessionActions,
       });
       tab->arrivals->WhenDealtWith(
           // It waits in there, so it must not keep that alive.
-          [where = std::weak_ptr(tab->arrivals), aimed, answer, report] {
-            answer->is_unconfirmed = false;
+          [this, weak, handle, where = std::weak_ptr(tab->arrivals), aimed,
+           answer, report](bool has_dealt) {
+            // A tab that has closed because of it has dealt with it, too.
+            const auto alive = weak.lock();
+            const Tab* const same = alive ? FindTab(handle).second : nullptr;
+            answer->is_unconfirmed =
+                !has_dealt && same && same->state == LifeState::kOpen;
             const auto arrivals = where.lock();
             if (!arrivals || !aimed || *aimed == 0) {
               return report();
@@ -2877,7 +2884,8 @@ class SessionManager::State final : public SessionActions,
     LookAtStops(tab);
     ReportLoads(tab);
     if (tab.login_run && !tab.login_run->attempt) {
-      if (IsFromPastBlindfold(session, tab.url_period)) {
+      if (IsFromPastBlindfold(session,
+                              tab.login_run->period.value_or(tab.url_period))) {
         EndLoginRun(tab);
       } else {
         StartLoginRun(tab, tab.url, std::nullopt, nullptr);
@@ -3042,6 +3050,9 @@ class SessionManager::State final : public SessionActions,
     const auto found = tab.requests.find(request);
     const std::string url =
         found == tab.requests.end() ? "" : found->second.url;
+    const auto asked_period = found == tab.requests.end()
+                                  ? std::nullopt
+                                  : std::optional(found->second.period);
     // Then nobody wants the page to load once more to find out who asks.
     const bool is_unwanted =
         found != tab.requests.end() &&
@@ -3075,6 +3086,7 @@ class SessionManager::State final : public SessionActions,
       if (status == kNavigationNeedsLogin && !is_unwanted) {
         tab.login_run = std::make_shared<LoginRun>();
         tab.login_run->for_load = load;
+        tab.login_run->period = asked_period;
         if (!url.empty()) {
           StartLoginRun(tab, url, std::nullopt, nullptr);
         }  // Else the engine tells in a moment where the page has led to.
@@ -3328,7 +3340,7 @@ class SessionManager::State final : public SessionActions,
           return had_blindfold(time_ms, time_ms);
         });
     tab.network = std::make_shared<NetworkLog>(NetworkLog::Surroundings{
-        had_blindfold, [] { return SystemTimeMs(); },
+        had_blindfold, options_.system_time_ms,
         [this, weak = weak_from_this(), name = session.handle] {
           const auto state = weak.lock();
           const Session* const same = state ? FindSession(name) : nullptr;
@@ -3388,10 +3400,11 @@ class SessionManager::State final : public SessionActions,
         follower.listening(is_on, from_ms);
       });
     };
-    surroundings.had_blindfold_since = [had_blindfold](double time_ms) {
-      return !had_blindfold(time_ms, time_ms) &&
-             had_blindfold(time_ms, SystemTimeMs());
-    };
+    surroundings.had_blindfold_since =
+        [had_blindfold, now = options_.system_time_ms](double time_ms) {
+          return !had_blindfold(time_ms, time_ms) &&
+                 had_blindfold(time_ms, now());
+        };
     tab.listening = std::make_shared<PageListening>(std::move(surroundings));
   }
 
@@ -3406,11 +3419,7 @@ class SessionManager::State final : public SessionActions,
   }
 
   // Milliseconds since 1970, as pages tell the time.
-  static double SystemTimeMs() {
-    return std::chrono::duration<double, std::milli>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-  }
+  double SystemTimeMs() const { return options_.system_time_ms(); }
 
   // The tab has another document. A new one ends the time in which agents may
   // not look into it. One that is loaded again does not: it still knows which
