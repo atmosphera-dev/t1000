@@ -187,6 +187,19 @@ class DialogsTest(ApiTestCase):
         self.assertFalse(self.on_tab("tab.close")["forced"])
         self.assertEqual([event["name"] for event in self.client.events], ["tab.ended"])
 
+    def test_a_tab_closes_while_its_page_is_leaving(self):
+        """The browser forgets a view that is to close if another page arrives just then."""
+        other = self.connect("other")
+        for wait in (0, 0.02, 0.04, 0.06, 0.08, 0.1):
+            self.show()
+            self.press("Guard")
+            self.assert_dialog(self.on_tab("tab.close"), "leave", "")
+            self.client.start("dialog.answer", tab=self.tab, accept=True)
+            time.sleep(wait)
+            self.assertEqual(other.call("tab.close", tab=self.tab)["forced"], False)
+            self.assertEqual(self.client.finish()["answer"], "leave")
+            self.tab = self.client.call("tab.open", session=self.session)["tab"]
+
     def test_a_page_is_asked_also_after_a_load_that_led_nowhere(self):
         self.show()
         self.press("Guard")
@@ -202,9 +215,13 @@ class DialogsTest(ApiTestCase):
     def test_a_page_that_hangs_or_has_crashed_closes(self):
         self.server.pages["/hangs"] = ("<!doctype html><button onmousedown='setTimeout(() => "
                                        "{ for (;;); })'>Hang</button>")
-        self.show("/hangs")
-        self.on_tab("page.click", x=20, y=20)
-        self.assertFalse(self.on_tab("tab.close")["forced"])
+        self.server.pages["/holds"] = ("<!doctype html><button onmousedown='onbeforeunload = "
+                                       "() => { for (;;); }'>Hold</button>")
+        for path in ("/holds", "/hangs"):
+            self.show(path)
+            self.on_tab("page.click", x=20, y=20)
+            self.assertEqual(self.on_tab("tab.close"), {"forced": False})
+            self.tab = self.client.call("tab.open", session=self.session)["tab"]
         self.tab = self.client.call("tab.open", session=self.session)["tab"]
         self.show()
         self.press("Guard")
