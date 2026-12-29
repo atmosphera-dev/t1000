@@ -242,6 +242,8 @@ struct CloseResult {
   // The page asks whether to leave it, so the tab is still there. Closing it
   // once more needs no answer.
   std::optional<OpenDialog> dialog{};
+  // The engine should close the tab, and has not said in time that it did.
+  bool is_stuck = false;
 };
 
 struct StopResult {

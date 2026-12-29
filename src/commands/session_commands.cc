@@ -776,6 +776,15 @@ CommandResult DescribeClosedSession(const CloseResult& closed) {
 }
 
 CommandResult DescribeClosedTab(const CloseResult& closed) {
+  if (closed.is_stuck) {
+    return Succeeded(
+        {{"still_open", true},
+         {"note",
+          "The tab is still open: the browser was told to close it, but has "
+          "not done so within 10 seconds. The tab may still close, and is of "
+          "no use any more. session.close ends it together with its "
+          "session."}});
+  }
   return closed.known ? Succeeded({{"forced", closed.forced}}) : UnknownTab();
 }
 

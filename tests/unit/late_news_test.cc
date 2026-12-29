@@ -644,7 +644,7 @@ TEST_F(LateNewsTest, AnAgentDoesNothingInATabThatIsNotClean) {
   CallAs(kPerson, "tab.back", InTab());
   EXPECT_EQ(Asked("back"), 1);
   Ask("tab.close", InTab());
-  EXPECT_EQ(Asked("close view"), 1);
+  EXPECT_EQ(Asked("go about:blank"), 1);
 }
 
 TEST_F(LateNewsTest, KeepsWhereAnAgentGoesRightAfterwards) {
