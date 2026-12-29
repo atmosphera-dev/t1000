@@ -177,9 +177,14 @@ TEST_F(RecorderLogKeeperTest, AlwaysWritesTheEndOfARequestThatIsThere) {
 }
 
 TEST_F(RecorderLogKeeperTest, KnowsNothingFromBeforeTheRecording) {
-  keeper_.AddLost(99, {1, 1, 1, 1, 1});
+  keeper_.AddLost(100 - 100'000, {1, 1, 1, 1, 1});
   keeper_.Finish();
   EXPECT_EQ(Written(), Lines{});
+  // Each is for a tenth of a second, so a part of this one may be from after
+  // the start.
+  keeper_.AddLost(99, {0, 0, 0, 0, 7});
+  keeper_.Finish();
+  EXPECT_EQ(Written(), Lines{"100 lost 7"});
 }
 
 TEST_F(RecorderLogKeeperTest, CountsAllForTheStepInWhichItHappened) {

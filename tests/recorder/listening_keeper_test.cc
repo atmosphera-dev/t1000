@@ -93,6 +93,24 @@ TEST_F(RecorderListeningKeeperTest, AGapEndsWithTheTab) {
   EXPECT_EQ(Read(), (std::vector<Gap>{{"t-1", 100, 300}}));
 }
 
+// The history takes nothing for that time, also when it is over.
+TEST_F(RecorderListeningKeeperTest,
+       AGapEndsBeforeTheBlindfoldInWhichTheTabDid) {
+  keeper_.Follow("t-1", 100);
+  keeper_.Set("t-1", 100, false);
+  keeper_.Pause(200);
+  keeper_.Close("t-1", 245);
+  keeper_.Resume(300);
+  EXPECT_EQ(keeper_.Finish(900), (std::vector<Gap>{{"t-1", 100, 199}}));
+  EXPECT_EQ(Written(), (Lines{"100 t-1 off", "199 t-1 ended"}));
+  // The end was told late.
+  keeper_.Follow("t-2", 1000);
+  keeper_.Set("t-2", 1000, false);
+  keeper_.Close("t-2", 1100);
+  keeper_.Set("t-2", 1200, true);
+  EXPECT_EQ(keeper_.Finish(1300), (std::vector<Gap>{{"t-2", 1000, 1100}}));
+}
+
 TEST_F(RecorderListeningKeeperTest, AnEmptyTabHasNothingToHear) {
   keeper_.Follow("t-1", 100);
   keeper_.CheckAnswers(100 * kSecond);

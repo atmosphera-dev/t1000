@@ -4,6 +4,7 @@
 #define T1000_COMMANDS_ACTING_H_
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -11,12 +12,6 @@
 #include "commands/session_services.h"
 
 namespace t1000 {
-
-// The answer if the caller may not act there any more. Otherwise it counts as
-// acting. For what waits once more after Act(), right before it happens.
-std::optional<CommandResult> CheckActing(const SessionServices& services,
-                                         const CommandCall& call,
-                                         SessionActions& actions);
 
 // Calls |act| in the task in which the action of |call| takes effect, unless
 // its caller may not act there any more: then |reply| gets the reason.
@@ -34,6 +29,29 @@ void Act(const SessionServices& services,
          const CommandDone& reply,
          std::function<void(SessionActions&)> act,
          std::function<std::string(SessionActions&)> tab_of = nullptr);
+
+// For what waits once more after Act() has begun it: for the tools, for what
+// was typed before, or for a page. Somebody may have taken over by then, so
+// whoever starts it asks AskAgain() right before that, each time. The answers
+// to |call| all go through reply(): if it was refused, that is what the caller
+// hears, whatever came of the rest.
+class LateAction {
+ public:
+  LateAction(const SessionServices& services,
+             const CommandCall& call,
+             CommandDone reply);
+
+  const CommandDone& reply() const { return reply_; }
+  // To ask in the tasks of |actions|, see session/types.h.
+  MayAct AskAgain(SessionActions& actions) const;
+
+ private:
+  const SessionServices services_;
+  CommandCall call_;
+  const std::shared_ptr<std::optional<CommandResult>> refusal_ =
+      std::make_shared<std::optional<CommandResult>>();
+  CommandDone reply_;
+};
 
 }  // namespace t1000
 

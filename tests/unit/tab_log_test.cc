@@ -135,9 +135,40 @@ TEST(PageLogBatchTest, SaysWhenSomethingWasLost) {
                   {{"unknown", 4}, {"time_us", 300'000}}}));
 }
 
+// A plugin may hang for as long as it wants.
+TEST(PageLogBatchTest, KeepsOnlySoManyTimesOfLosses) {
+  PageLogBatch batch;
+  const auto most = static_cast<int64_t>(PageLogBatch::kMostLostTimes);
+  for (int64_t i = 0; i < 10 * most; ++i) {
+    batch.Lose(1, i * PageLogBatch::kLostTogetherUs);
+  }
+  const Json lost = batch.Take()["lost"];
+  ASSERT_EQ(lost.size(), PageLogBatch::kMostLostTimes);
+  EXPECT_EQ(lost[0]["unknown"], 1);
+  EXPECT_EQ(lost.back()["unknown"], 9 * most + 1) << "all are counted";
+  EXPECT_EQ(lost.back()["time_us"], (most - 1) * PageLogBatch::kLostTogetherUs);
+}
+
+TEST(PageLogBatchTest, CountsARequestThatWaitsForRoomOnce) {
+  PageLogBatch batch;
+  for (size_t i = 0; i < 2 * PageLogBatch::kMostRequests; ++i) {
+    batch.Add(Request("r" + std::to_string(i)), 1);
+  }
+  const std::string last =
+      "r" + std::to_string(2 * PageLogBatch::kMostRequests - 1);
+  NetworkRequest failing = Request(last, 500);
+  failing.is_pending = true;
+  batch.Add(failing, 1);
+  batch.Add(Request(last, 500), 1);
+  EXPECT_EQ(batch.Take()["lost"],
+            Json::array({{{"requests", 1}, {"failed", 1}, {"time_us", 1}}}));
+}
+
 class LogFollowerTest : public SessionCommandTest {
  protected:
   void SetUp() override {
+    // However long the test takes, what a page says now is said now.
+    *system_time_ms = [this] { return system_ms_; };
     OpenTab();
     tools().refuses_tools = false;
   }
@@ -182,20 +213,13 @@ class LogFollowerTest : public SessionCommandTest {
     }
     Run();
   }
-  static double SystemMs() {
-    return std::chrono::duration<double, std::milli>(
-               std::chrono::system_clock::now().time_since_epoch())
-        .count();
-  }
-  static int64_t MachineUs() {
-    return std::chrono::duration_cast<std::chrono::microseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
-  }
-  void Say(const std::string& text, double time_ms = SystemMs()) {
+  double SystemMs() const { return system_ms_; }
+  // The same moment on the clock of the machine.
+  int64_t MachineUs() const { return machine_us_; }
+  void Say(const std::string& text, std::optional<double> time_ms = {}) {
     Hear("Runtime.consoleAPICalled",
          {{"type", "log"},
-          {"timestamp", time_ms},
+          {"timestamp", time_ms.value_or(SystemMs())},
           {"args", {{{"type", "string"}, {"value", text}}}}});
   }
   std::string Told() { return std::exchange(told_, ""); }
@@ -207,6 +231,14 @@ class LogFollowerTest : public SessionCommandTest {
         });
   }
 
+  const double system_ms_ =
+      std::chrono::duration<double, std::milli>(
+          std::chrono::system_clock::now().time_since_epoch())
+          .count();
+  const int64_t machine_us_ =
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
   std::string told_;
   std::string heard_;
   std::vector<int64_t> times_;

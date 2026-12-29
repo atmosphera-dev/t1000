@@ -37,7 +37,7 @@ class ScriptTest : public SessionTest {
     Pending<RunScriptResult> result;
     manager_->Do([tab = tab_, caller, options,
                   done = result.Function()](SessionActions& actions) {
-      actions.RunScript(tab, caller, options, done);
+      actions.RunScript(tab, caller, options, nullptr, done);
     });
     return result;
   }
@@ -71,7 +71,7 @@ class ScriptTest : public SessionTest {
     Pending<NavigationResult> loaded;
     manager_->Do([tab = tab_, caller, move,
                   done = loaded.Function()](SessionActions& actions) {
-      actions.MovePage(tab, caller, move, done);
+      actions.MovePage(tab, caller, move, nullptr, done);
     });
     return loaded.Get();
   }
@@ -356,7 +356,7 @@ TEST_F(ScriptTest, FindsNoPageThatLedHereByGoingBack) {
   EXPECT_EQ(Value("document.referrer"), "\"\"");
   Pending<NavigationResult> back;
   manager_->Do([tab = tab_, done = back.Function()](SessionActions& actions) {
-    actions.MovePage(tab, kAgent, PageMove::kBack, done);
+    actions.MovePage(tab, kAgent, PageMove::kBack, nullptr, done);
   });
   EXPECT_EQ(back.Get().title, "next");
   EXPECT_EQ(Value("document.referrer"), "refused");

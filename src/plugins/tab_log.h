@@ -33,6 +33,9 @@ class PageLogBatch {
   static constexpr int64_t kTogetherUs = 5000;
   // For the same reason, what is lost is told for each such time.
   static constexpr int64_t kLostTogetherUs = 100'000;
+  // A plugin may never take what is there. What is lost after so many of these
+  // times counts for the last one.
+  static constexpr size_t kMostLostTimes = 100;
 
   // The times are those for the plugin.
   void Add(const ConsoleMessage& message, int64_t time_us);

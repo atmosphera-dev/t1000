@@ -614,6 +614,26 @@ TEST_F(LiveInputTest, SaysWhatIsLostWhenTheTabIsGone) {
   EXPECT_EQ(failures_.size(), 3u);
 }
 
+// All input of a client waits in one line. The other tab is still there, so the
+// person has to hear that it did not get what was behind this.
+TEST_F(LiveInputTest, SaysWhatAnotherTabHasNotGotWhenATabCloses) {
+  const uint64_t other = WatchAnotherTab();
+  AcceptInput();
+  Pointer("move", 1);  // On its way.
+  Pointer("move", 2, false);
+  id_ = other;
+  Pointer("move", 3);
+  EXPECT_EQ(failures_.size(), 0u);
+  Ask("tab.close", {{"tab", tab_}});
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  ASSERT_EQ(failures_.size(), 1u) << "nobody misses the moves of the first";
+  EXPECT_EQ(failures_[0]["subscription"], other);
+  EXPECT_EQ(failures_[0]["lost"], 1);
+  EXPECT_NE(failures_[0]["message"].get<std::string>().find("before it"),
+            std::string::npos);
+}
+
 TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
   Pointer("down", 1);
   AcceptInput();

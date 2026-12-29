@@ -211,6 +211,49 @@ TEST_F(TestingCommandsTest, AReloadLeavesAloneWhatSomebodyElseHasOpened) {
   }
 }
 
+// The tab is the person's by then. |step| is how far the reload has come.
+TEST_F(TestingCommandsTest, AReloadDoesNotGoOnUnderAPerson) {
+  for (const int step : {1, 2}) {
+    SCOPED_TRACE(step);
+    Engine().OnNavigationState(1, {"http://a/#top", false, false, false});
+    SessionCommandTest::Run();
+    Blindfold(true, kPerson);
+    Blindfold(false, kPerson);
+    AnswerAllTools();
+    DescribeAgain();
+    const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
+    EXPECT_EQ(page().calls.back(), "go http://a/");
+    const auto take_over = [this] {
+      Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
+      CallAs(kPerson, "help.take", {{"session", session_}});
+    };
+    if (step == 1) {
+      take_over();
+    }
+    const size_t before = page().tools_commands.at(1).size();
+    Engine().OnNavigationState(1, {"http://a/", false, false, false});
+    Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+    SessionCommandTest::Run();
+    Pass(std::chrono::milliseconds(300));
+    if (step == 2) {
+      take_over();
+    }
+    const auto asked = page().tools_commands.at(1);
+    const bool has_begun = std::any_of(
+        asked.begin() + static_cast<long>(before), asked.end(),
+        [](const std::string& command) {
+          return command.find("location.replace") != std::string::npos;
+        });
+    EXPECT_EQ(has_begun, step == 2);
+    AnswerAllTools();
+    Pass(std::chrono::seconds(2));
+    EXPECT_EQ(page().calls.back(), "go http://a/") << "and no reload";
+    EXPECT_NE(answer.code(), "none");
+    EXPECT_EQ(answer.code(), Ask("tab.reload", {{"tab", tab_}}).code());
+    CallAs(kPerson, "help.give-back", {{"session", session_}});
+  }
+}
+
 // A script belongs to the time in which it was accepted.
 TEST_F(TestingCommandsTest, EndsTheCallOfAScriptWhenABlindfoldBegins) {
   const CallAnswer answer = Run("await later()");
@@ -248,6 +291,53 @@ TEST_F(TestingCommandsTest, ABlindfoldLeavesTheScriptsOfPeopleAlone) {
   Say({{"id", running["id"]},
        {"result", {{"result", {{"value", {{"json", "3"}, {"length", 1}}}}}}}});
   EXPECT_EQ(answer.value()["value"], 3);
+}
+
+// Also if the caller gets the page at once, which may be from before that.
+TEST_F(TestingCommandsTest, SaysIfABusyPageHasNotConfirmedAnInput) {
+  Draw(1280, 800);
+  for (const bool read : {false, true}) {
+    const CallAnswer typed =
+        Ask("page.type", {{"tab", tab_}, {"text", "abc"}, {"read", read}});
+    AcceptInput();
+    if (!read) {
+      Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+      Answer({{"executionContextId", 5}});
+      Answer({{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}});
+      AcceptInput();
+    }
+    // The second one waits a moment for the first, and then goes out.
+    Pass(std::chrono::seconds(2));
+    AcceptInput();
+    Pass(std::chrono::seconds(5));
+    ASSERT_EQ(typed.code(), "") << read;
+    EXPECT_NE(typed.value()["note"].get<std::string>().find("busy"),
+              std::string::npos)
+        << typed.value();
+    EXPECT_EQ(typed.value().contains("text"), read);
+  }
+}
+
+TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceAPersonHelps) {
+  Draw(1280, 800);
+  Ask("page.type", {{"tab", tab_}, {"text", "abc"}});
+  AcceptInput();
+  Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  Answer({{"executionContextId", 5}});
+  Answer({{"result", {{"value", {0, 0, 0, 0, 0, 0}}}}});
+  AcceptInput();
+  ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
+  const CallAnswer waiting = Run("buy()");
+  EXPECT_EQ(waiting.code(), "none");
+  Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  Pass(std::chrono::seconds(5));
+  EXPECT_NE(waiting.code(), "none");
+  EXPECT_NE(waiting.code(), "");
+  EXPECT_EQ(waiting.code(), Run("1").code());
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("buy()"), std::string::npos) << command;
+  }
 }
 
 TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
@@ -959,6 +1049,26 @@ TEST_F(LoginCommandTest, ALoadFromUnderABlindfoldIsNotRepeatedAfterIt) {
     EXPECT_EQ(ToText(event.data).find("a/private"), std::string::npos)
         << event.name;
   }
+}
+
+// What counts is when somebody has asked for the load, and not since when the
+// tab is at that address.
+TEST_F(LoginCommandTest, FindsWhoAsksWhenAPersonReloadsAfterABlindfold) {
+  Blindfold(true, kPerson);
+  Engine().OnNavigationState(1, {"http://a/in", false, false, false});
+  SessionCommandTest::Run();
+  describes_again_ = false;
+  Blindfold(false, kPerson);
+  const CallAnswer met = CallAs(kPerson, "tab.reload", {{"tab", tab_}});
+  End(kNavigationNeedsLogin);
+  Engine().OnNavigationState(1, {"http://a/in", false, false, false});
+  SessionCommandTest::Run();
+  Listen("http://a/in");
+  Challenge("Shop");
+  End(401);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(met.code(), "login-needed");
+  EXPECT_EQ(met.error().details["realm"], "Shop");
 }
 
 // The page that wants the next one comes before all is told of the first.

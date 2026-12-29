@@ -66,8 +66,9 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
   // The same for what was done to elements, in any page.
   bool WhenActionsAreDone(std::function<void()> done);
   // Calls |done| once the page has dealt with all of that, and everything that
-  // came of it at once has been told.
-  void WhenDealtWith(std::function<void()> done);
+  // came of it at once has been told. With false if there is nobody any more
+  // who could say so.
+  void WhenDealtWith(std::function<void(bool has_dealt)> done);
 
   // From now on the page notes what the mouse hits, compared with the element
   // at |path|, under this |number|, but not more than so many |presses| of a
@@ -85,7 +86,7 @@ class InputArrivals final : public std::enable_shared_from_this<InputArrivals> {
  private:
   enum class State { kNothing, kAsking, kWatching, kUseless };
 
-  void RunEmptyScript(std::function<void()> done);
+  void RunEmptyScript(std::function<void(bool has_answer)> done);
   void FindFrame();
   void MakeWorld();
   void Install(int context);

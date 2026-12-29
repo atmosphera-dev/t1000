@@ -890,7 +890,8 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.until_title("The agent asks for help")
         self.assertFalse(self.seen("#login"))
         # The box does not wait for T1000 to say that they are helping.
-        self.browser.run("hold(message => message.includes('help.taken'))")
+        # Pictures come as bytes.
+        self.browser.run("hold(data => typeof data === 'string' && data.includes('help.taken'))")
         self.click_on(".help")
         self.until("isSeen('#login')")
         self.assertFalse(self.seen(".give-back"))

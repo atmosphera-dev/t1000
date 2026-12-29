@@ -59,6 +59,9 @@ class ListeningKeeper {
     std::optional<int64_t> gap_us;  // Told that it is not heard since then.
   };
 
+  // The latest time until |time_us| for which the history has room: it has none
+  // for a break.
+  int64_t OutsideBreaks(int64_t time_us) const;
   void Tell(const std::string& name, Tab& tab, int64_t time_us);
   void TellOff(const std::string& name, Tab& tab, int64_t time_us);
   void EndGap(const std::string& name, Tab& tab, int64_t time_us);
