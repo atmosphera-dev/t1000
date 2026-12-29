@@ -62,7 +62,8 @@ class CommandRegistry {
   // |done| is called once, on the core thread and never from inside this call.
   // It must not block. |plugin| names the plugin the call comes through, and
   // |caller| for whom it is; without one, the plugin calls for itself. Returns
-  // the number of the call.
+  // the number of the call. |done| may be empty: then nobody gets the answer,
+  // and with it no news, which come with the caller's next one.
   uint64_t Call(const std::string& plugin,
                 const std::optional<Caller>& caller,
                 const std::string& command,

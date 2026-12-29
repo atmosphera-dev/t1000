@@ -27,6 +27,10 @@ namespace t1000 {
 
 // What the commands work with, made before the registry that needs it.
 struct SessionWorld {
+  explicit SessionWorld(std::vector<CertificateRule> rules)
+      : certificates(std::move(rules)) {}
+
+  const std::vector<CertificateRule> certificates;
   FakeClock clock;
   std::shared_ptr<TaskQueue> queue =
       std::make_shared<TaskQueue>(clock.AsClock());
@@ -44,6 +48,7 @@ struct SessionWorld {
  private:
   SessionManagerOptions Options() const {
     SessionManagerOptions options;
+    options.certificates = certificates;
     options.system_time_ms = [time = system_time_ms] { return (*time)(); };
     return options;
   }
@@ -56,8 +61,10 @@ inline const Caller kPerson{"Ann", CallerKind::kPerson};
 // plays, and with the guard. Agents call through the plugin "mcp".
 class SessionCommandTest : private SessionWorld, public CommandTest {
  protected:
-  SessionCommandTest()
-      : CommandTest(queue, std::make_shared<SessionGuard>(services)) {
+  explicit SessionCommandTest(
+      std::vector<CertificateRule> rules = DefaultCertificateRules())
+      : SessionWorld(std::move(rules)),
+        CommandTest(queue, std::make_shared<SessionGuard>(services)) {
     RegisterCoreCommands(registry_, services, events_);
     events_->AddObserverForPeopleToo([this](const Event& event) {
       if (MayHear(CallerKind::kPerson, event)) {

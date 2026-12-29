@@ -138,7 +138,8 @@ agent should do:
 2. If all is well, call `certificate_accept` with the `host`, `port`, `address` and
    `fingerprint` from the details, then `tab_goto` again. It counts for this certificate at this address, until
    the session ends.
-3. If in doubt, ask the user, or a person with `help_ask`. They can accept it as well.
+3. If in doubt, ask the user, or a person with `help_ask`. They can accept it as well. Only
+   they can if a rule of the configuration names another certificate for this site.
 
 A page can also need something from another site with such a certificate. It loads without
 it, and the event `certificate.refused` with `"for": "resource"` tells of it.

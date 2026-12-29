@@ -142,6 +142,24 @@ TEST(CertificateRulesTest, ARuleWithAFingerprintCountsMoreThanOneWithout) {
   EXPECT_EQ(Decide(Question("nas.home", "10.0.0.1", kTwo), rules), "nas.home");
 }
 
+TEST(CertificateRulesTest, OnlyPeopleGoAgainstARuleThatNamesACertificate) {
+  const std::vector<CertificateRule> rules = {
+      {"*.home", AddressScope::kLocalNetwork, ""},
+      {"nas.home", AddressScope::kLocalNetwork, kOne}};
+  const auto only_people = [&](const CertificateQuestion& question,
+                               std::vector<CertificateKey> accepted = {}) {
+    return DecideAboutCertificate(question, rules, accepted).only_people;
+  };
+  const CertificateQuestion other = Question("nas.home", "10.0.0.1", kTwo);
+  EXPECT_TRUE(only_people(other));
+  EXPECT_FALSE(only_people(other, {KeyOf(other)})) << "a person has";
+  EXPECT_FALSE(only_people(Question("nas.home", "10.0.0.1", kOne)));
+  EXPECT_FALSE(only_people(Question("nas.home", "8.8.8.8", kOne)))
+      << "the right one elsewhere";
+  EXPECT_FALSE(only_people(Question("tv.home", "8.8.8.8", kTwo)));
+  EXPECT_FALSE(only_people(Question("boa.com", "8.8.8.8", kTwo)));
+}
+
 TEST(CertificateRulesTest, NobodyAcceptsWhatTheBrowserForbids) {
   CertificateQuestion question = Question("nas.home", "10.0.0.1");
   question.can_accept = false;

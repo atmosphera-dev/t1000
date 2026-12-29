@@ -196,7 +196,11 @@ std::vector<SessionPointer::Movement> SessionPointer::MovementsFor(
 ViewPoint SessionPointer::SpotOn(const PointerTarget& target) {
   // In its middle half, mostly near the middle.
   const auto off = [this](double size) {
-    return size / 4 * (Part(0, 1) + Part(0, 1) - 1);
+    // The middle is a whole pixel, up to one beside the real one, and so is the
+    // spot. That matters only if the target is about as narrow.
+    constexpr double kNarrow = 6;
+    const double part = Part(0, 1) + Part(0, 1) - 1;
+    return size < kNarrow ? 0 : size / 4 * part;
   };
   const double right = off(target.width);
   const double down = off(target.height);

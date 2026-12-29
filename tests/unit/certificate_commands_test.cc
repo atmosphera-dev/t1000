@@ -17,6 +17,8 @@ const std::string kTwo(64, '2');
 
 class CertificateCommandsTest : public SessionCommandTest {
  protected:
+  using SessionCommandTest::SessionCommandTest;
+
   void SetUp() override { OpenTab(); }
 
   static CertificateQuestion Question(const std::string& host,
@@ -379,6 +381,28 @@ TEST_F(CertificateCommandsTest, AgentsHearOfARuleOnceTheyMay) {
   Blindfold(false, kPerson);
   GoWithoutQuestion(nas);
   EXPECT_EQ(TabFor(kAgent)["certificate_by"], Json({{"rule", "*.home"}}));
+}
+
+class PinnedCertificateTest : public CertificateCommandsTest {
+ protected:
+  PinnedCertificateTest()
+      : CertificateCommandsTest({{"nas.home", AddressScope::kAny, kOne}}) {}
+};
+
+TEST_F(PinnedCertificateTest, OnlyAPersonAcceptsAnotherOne) {
+  const CertificateQuestion other = Question("nas.home", "10.0.0.1", kTwo);
+  const CallAnswer refused = GoToSite(other);
+  ASSERT_EQ(refused.code(), "certificate-refused");
+  const std::string& message = refused.error().message;
+  EXPECT_NE(message.find("only a person"), std::string::npos) << message;
+  EXPECT_EQ(message.find("certificate.accept"), std::string::npos) << message;
+  EXPECT_EQ(refused.error().details["only_people"], true);
+  EXPECT_EQ(Events("certificate.refused")[0]["can_accept"], "only-people");
+
+  EXPECT_EQ(Accept("nas.home", "10.0.0.1", kTwo).code(), "only-people");
+  EXPECT_EQ(GoToSite(other).code(), "certificate-refused");
+  EXPECT_EQ(Accept("nas.home", "10.0.0.1", kTwo, kPerson).code(), "");
+  EXPECT_EQ(GoToSite(other).code(), "");
 }
 
 TEST(SiteWithCertificateTest, ReadsTheAddressesOfTheBrowser) {

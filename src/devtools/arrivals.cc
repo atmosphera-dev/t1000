@@ -45,7 +45,8 @@ constexpr const char* kInstall = R"js((() => {
   };
   const isIn = (node, outer) => {
     while (node && node !== outer) {
-      node = node.parentNode || node.host || node.defaultView?.frameElement;
+      node = node.assignedSlot || node.parentNode || node.host ||
+          node.defaultView?.frameElement;
     }
     return !!node;
   };

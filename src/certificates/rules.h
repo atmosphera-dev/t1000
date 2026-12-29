@@ -70,12 +70,15 @@ struct CertificateDecision {
   std::optional<CertificateRefusal> refusal;  // Nothing: it is accepted.
   // The name in the rule that accepts it. "" if it was accepted by a call.
   std::string rule;
+  // It is refused, and a rule names another certificate for this site. Whoever
+  // wrote that has decided, so only a person may accept this one.
+  bool only_people = false;
 
   bool operator==(const CertificateDecision&) const = default;
 };
 
 // If a rule for this name has a fingerprint, those without one do not count
-// for it: whoever names a certificate wants no other.
+// for it: whoever names a certificate wants no other. |accepted| counts more.
 CertificateDecision DecideAboutCertificate(
     const CertificateQuestion& question,
     const std::vector<CertificateRule>& rules,

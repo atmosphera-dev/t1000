@@ -212,6 +212,21 @@ TEST_P(NaturalPointerTest, PointsSomewhereInTheMiddleHalf) {
   EXPECT_LE(std::abs(spot.y - 300), 5);
 }
 
+TEST_P(NaturalPointerTest, HitsNarrowTargets) {
+  // From 10.4 to 13.4, so its middle is 11.9.
+  PointerTarget target;
+  target.middle = {611, 300};
+  target.width = 3;
+  target.height = 20;
+  const int x =
+      At(kStart)
+          .WayTo({{}, 1, std::make_shared<PointerTarget>(target)}, kView)
+          .back()
+          .point.x;
+  EXPECT_GE(x, 611);
+  EXPECT_LE(x, 613);
+}
+
 TEST_P(NaturalPointerTest, GoesAnywhere) {
   constexpr int kFar = std::numeric_limits<int>::max();
   EXPECT_EQ(t1000::Text(Go({kFar, kFar}).back().point),

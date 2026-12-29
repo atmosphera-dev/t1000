@@ -247,6 +247,26 @@ TEST_F(ElementRefsTest, SeesWhatIsToldOnTheLineOfAControlAsAChange) {
   }
 }
 
+TEST_F(ElementRefsTest, WhatTheNameOfAControlSaysIsNoChange) {
+  const auto link = [](const std::string& role, const std::string& words) {
+    return MakeFrame(
+        "main", Make(1, "rootWebArea", "",
+                     {Make(2, "link", "Buy now", {Make(3, role, words)})}));
+  };
+  uint64_t sequence = 2;
+  for (const std::string role : {"image", "staticText"}) {
+    Send(WholePage(sequence++, {link(role, "Buy")}));
+    const std::string ref = RefFor(2);
+    const std::string before =
+        DescribeElement(tree_, tree_.Find("main", 2), refs_);
+    Send(WholePage(sequence++, {link(role, "now")}));
+    EXPECT_EQ(DescribeElement(tree_, tree_.Find("main", 2), refs_), before);
+    EXPECT_FALSE(refs_.Resolve(tree_, ref).changed) << role;
+    Send(WholePage(sequence++, {link(role, "10 USD")}));
+    EXPECT_TRUE(refs_.Resolve(tree_, ref).changed) << role;
+  }
+}
+
 TEST_F(ElementRefsTest, AControlInsideOfAnotherIsNoChangeOfThat) {
   const auto page = [](const std::string& words) {
     return MakeFrame("main",

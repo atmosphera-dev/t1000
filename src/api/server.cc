@@ -261,10 +261,10 @@ class ApiServer::State final : private ApiHost {
 
   std::string Version() const override { return T1000_VERSION; }
 
-  // |done|, to be called on any thread. If it is empty, nobody is told.
+  // |done|, to be called on any thread. Empty if that is.
   CommandDone Bring(CommandDone done) const {
     if (!done) {
-      return [](const CommandResult&) {};
+      return nullptr;
     }
     return [weak = std::weak_ptr(loop_),
             done = std::move(done)](const CommandResult& result) {
@@ -284,7 +284,10 @@ class ApiServer::State final : private ApiHost {
         registry->CallNow(kApi, caller, command, parameters, answer);
       };
       if (live) {
-        live->CallInOrder(caller, command, parameters, call, answer);
+        // Also without an answer it is not carried out if input got lost.
+        live->CallInOrder(
+            caller, command, parameters, call,
+            answer ? answer : CommandDone([](const CommandResult&) {}));
       } else {
         call();
       }
@@ -312,7 +315,7 @@ class ApiServer::State final : private ApiHost {
     };
     core_->Post([live = live_, client = std::move(client), method,
                  parameters = std::move(parameters),
-                 answer = done ? Bring(std::move(done)) : CommandDone()] {
+                 answer = Bring(std::move(done))] {
       live->Handle(client, method, parameters, answer);
     });
   }

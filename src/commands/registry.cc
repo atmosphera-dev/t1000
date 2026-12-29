@@ -209,7 +209,8 @@ class CommandRegistry::State final
   // The guard looks at the answer in the same step in which it leaves, so
   // nothing can change in between.
   //
-  // An answer that nobody waits for must not take the news along.
+  // An answer that nobody waits for must not take the news along, nor one to a
+  // call without |done|.
   void Finish(uint64_t id, const CommandResult& answer, bool is_wanted = true) {
     const auto found = open_.find(id);
     if (found == open_.end()) {
@@ -232,6 +233,9 @@ class CommandRegistry::State final
     const CommandResult& told = may_be_told ? result : answer;
     Tell(event, may_be_told, told.error ? "error" : "result",
          told.error ? ErrorJson(*told.error) : told.value);
+    if (!call.done) {
+      return;
+    }
     if (is_wanted) {
       call.guard->AddEvents(result);
     }
