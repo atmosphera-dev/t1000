@@ -59,6 +59,9 @@ TEST_F(AdListsTest, SaysWhyNoSessionCouldStartWithThem) {
   EXPECT_EQ(problem(home_ / "file"), "is not a directory");
   fs::create_directories(home_ / "empty");
   EXPECT_EQ(problem(home_ / "empty"), "has no lists/catalog/list_catalog.json");
+  // A directory in its place is no catalog either.
+  fs::create_directories(home_ / "odd/lists/catalog/list_catalog.json");
+  EXPECT_EQ(problem(home_ / "odd"), "has no lists/catalog/list_catalog.json");
   MakeLists(home_ / "closed");
   fs::permissions(home_ / "closed", fs::perms::none);
   if (geteuid() != 0) {  // Nothing is closed to root.

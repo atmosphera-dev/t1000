@@ -260,11 +260,70 @@ TEST_F(ElementRefsTest, WhatTheNameOfAControlSaysIsNoChange) {
     const std::string before =
         DescribeElement(tree_, tree_.Find("main", 2), refs_);
     Send(WholePage(sequence++, {link(role, "now")}));
-    EXPECT_EQ(DescribeElement(tree_, tree_.Find("main", 2), refs_), before);
     EXPECT_FALSE(refs_.Resolve(tree_, ref).changed) << role;
+    // This counts as telling somebody.
+    EXPECT_EQ(DescribeElement(tree_, tree_.Find("main", 2), refs_), before);
     Send(WholePage(sequence++, {link(role, "10 USD")}));
     EXPECT_TRUE(refs_.Resolve(tree_, ref).changed) << role;
   }
+}
+
+// Each piece of it may be in the name, and the whole is not.
+TEST_F(ElementRefsTest, SeesAChangeOfATextInPieces) {
+  const auto text = [](int32_t id, const std::string& words) {
+    return Make(id, "staticText", words);
+  };
+  const auto link = [](std::vector<Element> inside) {
+    return MakeFrame(
+        "main", Make(1, "rootWebArea", "",
+                     {Make(2, "link", "Buy for 19.99", std::move(inside))}));
+  };
+  using Pieces = std::function<std::vector<Element>(const std::string&)>;
+  uint64_t sequence = 2;
+  for (const Pieces& pieces :
+       {Pieces([&](const std::string& start) {
+          return std::vector<Element>{text(3, start), text(4, ".99")};
+        }),
+        Pieces([&](const std::string& start) {
+          return std::vector<Element>{
+              Make(5, "genericContainer", "", {text(3, start)}),
+              Make(6, "image").With([](PageNode& node) {
+                node.ignored = true;
+              }),
+              Make(7, "genericContainer", "", {text(4, ".99")})};
+        })}) {
+    Send(WholePage(sequence++, {link(pieces("19"))}));
+    const std::string ref = RefFor(2);
+    const std::string before =
+        DescribeElement(tree_, tree_.Find("main", 2), refs_);
+    EXPECT_EQ(before.find("99.99"), std::string::npos) << before;
+    Send(WholePage(sequence++, {link(pieces("99"))}));
+    EXPECT_TRUE(refs_.Resolve(tree_, ref).changed);
+    const std::string after =
+        DescribeElement(tree_, tree_.Find("main", 2), refs_);
+    EXPECT_NE(after.find("99.99"), std::string::npos) << after;
+  }
+}
+
+// Pieces on lines of their own are told one by one.
+TEST_F(ElementRefsTest, LinesThatTheNameOfAControlSaysAreNoChange) {
+  const auto link = [](const std::string& words) {
+    const auto line = [](int32_t id, const std::string& text) {
+      return Make(id, "genericContainer", "",
+                  {Make(id + 1, "staticText", text)})
+          .With([](PageNode& node) { node.breaks_line = true; });
+    };
+    return MakeFrame("main", Make(1, "rootWebArea", "",
+                                  {Make(2, "link", "Buy now",
+                                        {line(3, words), line(5, "10 USD")})}));
+  };
+  Send(WholePage(2, {link("Buy")}));
+  const std::string ref = RefFor(2);
+  const std::string before =
+      DescribeElement(tree_, tree_.Find("main", 2), refs_);
+  Send(WholePage(3, {link("now")}));
+  EXPECT_FALSE(refs_.Resolve(tree_, ref).changed);
+  EXPECT_EQ(DescribeElement(tree_, tree_.Find("main", 2), refs_), before);
 }
 
 TEST_F(ElementRefsTest, AControlInsideOfAnotherIsNoChangeOfThat) {

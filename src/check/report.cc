@@ -168,7 +168,7 @@ std::string TextReport(const GuestCheckResult& result) {
     text += "Protection: " + result.protection->filesystem +
             "\nCapabilities: " + JoinWords(result.capabilities) + "\n";
   }
-  if (result.ad_blocking) {
+  if (!result.ad_lists.empty()) {
     text += "Advertisements: " + result.ad_lists +
             (result.ad_blocking == AdBlocking::kStandard
                  ? ". The browser has refused to hide all of them"

@@ -31,28 +31,54 @@ std::string TextInside(const PageTree& tree, const NodePlace& place) {
   const bool takes_all = IsControl(own) || own == RoleKind::kHeading;
   const std::string own_name = Squeeze(place.node->name);
   std::string text;
-  std::vector<NodePlace> left = {place};
-  for (size_t seen = 0; !left.empty() && seen < kMostNodes; ++seen) {
+  std::string line;  // Of the pieces so far: a price can come in several.
+  const auto end_line = [&] {
+    // What its own name says already is not told again.
+    if (!line.empty() && (!takes_all || !HasWords(own_name, Squeeze(line)))) {
+      text += line + "\n";
+    }
+    line.clear();
+  };
+  std::vector<NodePlace> left = {place};  // Nothing where a line ends.
+  for (size_t seen = 0; !left.empty() && seen < kMostNodes;) {
     const NodePlace next = left.back();
     left.pop_back();
+    if (!next) {
+      end_line();
+      continue;
+    }
+    ++seen;
     const RoleKind kind = LookUpRole(next.node->role).kind;
     if (kind == RoleKind::kText) {
-      if (!takes_all || !HasWords(own_name, Squeeze(next.node->name))) {
-        text += next.node->name + "\n";
-      }
-    } else if (next.node == place.node || next.node->ignored ||
-               kind == RoleKind::kStructure ||
-               (takes_all && !IsControl(kind) &&
-                kind != RoleKind::kDecoration)) {
-      // What its own name says already is not told again.
-      if (takes_all && next.node != place.node && !next.node->ignored &&
-          !HasWords(own_name, Squeeze(next.node->name))) {
-        text += next.node->name + "\n";
-      }
-      const std::vector<NodePlace> inside = tree.ChildrenOf(next);
-      left.insert(left.end(), inside.rbegin(), inside.rend());
+      line += next.node->name;
+      continue;
     }
+    if (kind == RoleKind::kLineBreak) {
+      line += " ";
+      continue;
+    }
+    if (next.node != place.node) {
+      const bool is_box = next.node->ignored || kind == RoleKind::kStructure;
+      if (!is_box && kind == RoleKind::kDecoration) {
+        continue;
+      }
+      const bool is_named = !next.node->ignored && !next.node->name.empty();
+      if (!is_box || is_named || next.node->breaks_line) {
+        end_line();
+        left.push_back({});
+      }
+      if (!is_box && (!takes_all || IsControl(kind))) {
+        continue;
+      }
+      if (takes_all && is_named) {
+        line = next.node->name;
+        end_line();
+      }
+    }
+    const std::vector<NodePlace> inside = tree.ChildrenOf(next);
+    left.insert(left.end(), inside.rbegin(), inside.rend());
   }
+  end_line();
   return text;
 }
 
