@@ -309,6 +309,7 @@ struct Session {
   bool forced = false;
   OpenSessionDone opened;  // Set until the result is known.
   ProtectionReached protection;
+  AdBlocking ad_blocking = AdBlocking::kNone;
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
   std::shared_ptr<SessionFiles> files;
@@ -2021,6 +2022,10 @@ class SessionManager::State final : public SessionActions,
       ForSession([&](State& state, Session& session) {
         state.SessionPrepared(session, protection);
       });
+    }
+    void OnAdBlocking(AdBlocking blocking) override {
+      ForSession(
+          [&](State&, Session& session) { session.ad_blocking = blocking; });
     }
     void OnStateChanged(const std::string& name) override {
       ForSession([&](State& state, Session& session) {
@@ -4305,6 +4310,7 @@ class SessionManager::State final : public SessionActions,
     result.session = session.handle;
     result.seed = session.options.seed;
     result.protection = session.protection;
+    result.ad_blocking = session.ad_blocking;
     result.engine_reason = engine_reason;
     Report(std::exchange(session.opened, nullptr), std::move(result));
   }
@@ -4427,6 +4433,7 @@ class SessionManager::State final : public SessionActions,
     info.state = session.state;
     info.allow_unprotected = session.options.allow_unprotected;
     info.protection = session.protection;
+    info.ad_blocking = session.ad_blocking;
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back(
           {tab.handle,

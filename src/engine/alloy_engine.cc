@@ -16,6 +16,7 @@
 #include "engine/landlock.h"
 #include "engine/popup_page.h"
 #include "engine/session_clock.h"
+#include "include/alloy/alloy_guard.h"
 #include "include/alloy/alloy_guest_accessibility.h"
 #include "include/alloy/alloy_guest_devtools.h"
 #include "include/alloy/alloy_guest_integration.h"
@@ -127,7 +128,8 @@ class Bridge {
 
 class SessionBridge final : public AlloyGuestSessionHandler {
  public:
-  explicit SessionBridge(Bridge bridge) : bridge_(std::move(bridge)) {}
+  SessionBridge(Bridge bridge, bool has_lists)
+      : bridge_(std::move(bridge)), has_lists_(has_lists) {}
   SessionBridge(const SessionBridge&) = delete;
   SessionBridge& operator=(const SessionBridge&) = delete;
 
@@ -140,9 +142,30 @@ class SessionBridge final : public AlloyGuestSessionHandler {
                 const CefString& reason) override;
 
  private:
+  void TellActive(bool is_aggressive);
+
   const Bridge bridge_;
+  const bool has_lists_;
+  // The session is active, and nobody has been told yet.
+  bool holds_active_ = false;
 
   IMPLEMENT_REFCOUNTING(SessionBridge);
+};
+
+// Alloy calls this one like the bridge of the session.
+class AdModeCallback final : public AlloyGuardUpdateCallback {
+ public:
+  explicit AdModeCallback(std::function<void(bool applied)> done)
+      : done_(std::move(done)) {}
+  AdModeCallback(const AdModeCallback&) = delete;
+  AdModeCallback& operator=(const AdModeCallback&) = delete;
+
+  void OnComplete(bool applied) override { done_(applied); }
+
+ private:
+  const std::function<void(bool applied)> done_;
+
+  IMPLEMENT_REFCOUNTING(AdModeCallback);
 };
 
 class StreamBridge final : public AlloyGuestStreamHandler {
@@ -354,13 +377,14 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  bool Start(const EngineSessionOptions& options) {
+  bool Start(const EngineSessionOptions& options, const std::string& lists) {
     const CefRefPtr<AlloyGuestSettings> settings = AlloyCreateGuestSettings(
         StorageModeName(options.storage), "keep",
         std::string(RequiredProtection(options.allow_unprotected)),
-        options.allow_unprotected, "");
+        options.allow_unprotected, lists);
     if (settings) {
-      session_ = AlloyStartGuestSession(settings, new SessionBridge(Link()));
+      session_ = AlloyStartGuestSession(
+          settings, new SessionBridge(Link(), !lists.empty()));
     }
     return !!session_;
   }
@@ -535,7 +559,7 @@ class AlloySession final : public EngineSession,
   }
 
   // Alloy describes and draws a page anew when the view gets a size, even if
-  // that is the one it has. An open list is not drawn again (0.3.1).
+  // that is the one it has. An open list as well.
   void DescribeAgain(EngineViewId view) override {
     const auto found = views_.find(view);
     if (found != views_.end() && found->second.view && !found->second.closing &&
@@ -927,10 +951,37 @@ void SessionBridge::OnStateChanged(CefRefPtr<AlloyGuestSession> guest,
             answer(asked.CertificateAsked(view, question));
           });
         }));
+    // Each guest starts with the standard mode. Whoever hears that the session
+    // is active may open a page at once, so the mode has to count by then.
+    holds_active_ = true;
+    const CefRefPtr<SessionBridge> self = this;
+    if (!guest->SetAdblockMode(ALLOY_ADBLOCK_AGGRESSIVE,
+                               new AdModeCallback([self](bool applied) {
+                                 self->TellActive(applied);
+                               }))) {
+      TellActive(false);
+    }
+    return;
   }
+  holds_active_ = false;  // It is closing already.
   bridge_.Post([name = state.ToString()](AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnStateChanged(name);
+    }
+  });
+}
+
+void SessionBridge::TellActive(bool is_aggressive) {
+  if (!std::exchange(holds_active_, false)) {
+    return;
+  }
+  const AdBlocking blocking = !has_lists_     ? AdBlocking::kNone
+                              : is_aggressive ? AdBlocking::kAggressive
+                                              : AdBlocking::kStandard;
+  bridge_.Post([blocking](AlloySession& session) {
+    if (const auto events = session.events()) {
+      events->OnAdBlocking(blocking);
+      events->OnStateChanged(std::string(kEngineStateActive));
     }
   });
 }
@@ -1159,14 +1210,14 @@ void StreamBridge::OnCursor(int type,
 
 }  // namespace
 
-AlloyEngine::AlloyEngine(std::shared_ptr<TaskQueue> core)
-    : core_(std::move(core)) {}
+AlloyEngine::AlloyEngine(std::shared_ptr<TaskQueue> core, std::string lists)
+    : core_(std::move(core)), lists_(std::move(lists)) {}
 
 std::shared_ptr<EngineSession> AlloyEngine::StartSession(
     const EngineSessionOptions& options,
     std::weak_ptr<EngineSessionEvents> events) {
   auto session = std::make_shared<AlloySession>(core_, std::move(events));
-  return session->Start(options) ? session : nullptr;
+  return session->Start(options, lists_) ? session : nullptr;
 }
 
 bool AlloyEngine::OffersWriteProtection() const {

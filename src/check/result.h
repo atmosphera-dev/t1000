@@ -67,6 +67,8 @@ struct GuestCheckResult {
   AbiStatus abi;
   std::optional<ProtectionReached> protection;
   std::vector<std::string> capabilities;
+  std::string ad_lists;  // See DescribeAdLists().
+  std::optional<AdBlocking> ad_blocking;
   SessionOutcome session;
   std::optional<CheckNavigation> navigation;  // Set when a URL was given.
   // Of the loaded page, if a screenshot was asked for.

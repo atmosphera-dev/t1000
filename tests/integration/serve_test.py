@@ -278,6 +278,22 @@ class ServeTest(ServiceTestCase):
                 service = self.serve_plugins(("visit_c", {}), (name, {}))
                 self.assert_refuses(service, 1, str(PLUGINS / f"{name}.so"), reason)
 
+    def test_says_whether_it_blocks_advertisements(self):
+        service = self.serve()
+        service.wait_for("no ad blocking: no filter lists")
+        service.wait_for(READY)
+        self.assert_stops(service)
+        lists = self.home / "lists"
+        config = self.write_config({"adblock": {"lists": str(lists)}})
+        self.assert_refuses(self.serve("--config", config), 2, "adblock.lists", str(lists),
+                            "is not a directory")
+        (lists / "lists/catalog").mkdir(parents=True)
+        (lists / "lists/catalog/list_catalog.json").write_text("[]")
+        service = self.serve("--config", config)
+        service.wait_for(f"ad blocking with the filter lists in {lists}")
+        service.wait_for(READY)
+        self.assert_stops(service)
+
     def test_says_what_is_wrong_with_the_configuration(self):
         file = self.write_config({"sessions": {"maximum": 1}})
         self.assert_refuses(self.serve("--config", file), 2, file,

@@ -11,7 +11,7 @@ TEST(RunGuestCheckTest, StartsNothingWithTheWrongAlloyBuild) {
   GuestCheckOptions options;
   options.url = "http://localhost/";
   const GuestCheckResult result =
-      RunGuestCheck(options, MakeAbiStatus("aaa", "bbb"));
+      RunGuestCheck(options, MakeAbiStatus("aaa", "bbb"), {});
   ASSERT_TRUE(result.failure);
   EXPECT_EQ(result.failure->reason, FailureReason::kWrongAlloyBuild);
   EXPECT_FALSE(result.session.started);

@@ -142,6 +142,7 @@ add_executable(t1000_core_tests
   unit/tools_channel_test.cc
   unit/tools_inbox_test.cc
   unit/utf8_test.cc
+  unit/ad_lists_test.cc
   unit/view_geometry_test.cc
   unit/viewer_files_test.cc
   unit/viewer_link_test.cc
@@ -363,6 +364,7 @@ T1000_CHROMIUM=${T1000_CHROMIUM}"
 endif()
 
 add_executable(t1000_session_tests
+  integration/ads_test.cc
   integration/engine_history_test.cc
   integration/console_test.cc
   integration/element_test.cc

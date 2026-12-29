@@ -43,6 +43,17 @@ TEST(ParseConfigTest, GivesTheMcpPluginItsSettings) {
                                               {"origins", Json::array()}}));
 }
 
+TEST(ParseConfigTest, KnowsWhereTheFilterListsAre) {
+  EXPECT_EQ(ParseConfig("{}", "/etc").config.ad_lists, std::nullopt);
+  const auto lists = [](const std::string& value) {
+    return ParseConfig("{\"adblock\": {\"lists\": " + value + "}}", "/etc");
+  };
+  EXPECT_EQ(lists("\"/srv/lists\"").config.ad_lists, "/srv/lists");
+  EXPECT_EQ(lists("\"lists\"").config.ad_lists, "/etc/lists");
+  EXPECT_EQ(lists("\"\"").error,
+            "adblock.lists must be a text that is not empty");
+}
+
 TEST(ParseConfigTest, GivesTheRecorderItsFolder) {
   const ConfigResult result = ParseConfig(
       R"({"recorder": {"enabled": false, "folder": "films"}})", "/etc/t1000");
