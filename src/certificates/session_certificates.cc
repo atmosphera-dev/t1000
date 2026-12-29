@@ -149,7 +149,8 @@ CertificateAnswer SessionCertificates::Decide(EngineViewId id,
     TellAccepted(tab, question, granted.acceptance, period);
     return CertificateAnswer::kAccept;
   }
-  const RefusedCertificate refused{question, *decision.refusal, period};
+  const RefusedCertificate refused{question, *decision.refusal, period,
+                                   decision.only_people};
   Remember(refused);
   if (question.is_page) {
     LoadOf(id, question.document).refused = refused;
@@ -206,6 +207,9 @@ std::optional<AcceptCertificateError> SessionCertificates::Accept(
     return found->refusal == CertificateRefusal::kUnknownAddress
                ? AcceptCertificateError::kUnknownAddress
                : AcceptCertificateError::kNobodyMay;
+  }
+  if (found->only_people && caller.kind != CallerKind::kPerson) {
+    return AcceptCertificateError::kOnlyPeople;
   }
   const RefusedCertificate refused = *found;
   refused_.erase(found);
@@ -344,7 +348,9 @@ void SessionCertificates::TellRefused(const std::string& tab,
                                       uint64_t period) {
   std::map<std::string, std::string> details = DescribeSite(refused.question);
   details["for"] = refused.question.is_page ? "page" : "resource";
-  details["can_accept"] = CanStillAccept(refused) ? "yes" : "no";
+  details["can_accept"] = !CanStillAccept(refused) ? "no"
+                          : refused.only_people    ? "only-people"
+                                                   : "yes";
   if (IsPublicNameAtLocalAddress(refused.question)) {
     details["warning"] = "public name at a local address";
   }

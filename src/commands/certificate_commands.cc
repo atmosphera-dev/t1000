@@ -66,6 +66,9 @@ Json RefusedJson(const RefusedCertificate& refused) {
   Json described = KeyJson(KeyOf(refused.question));
   described["problems"] = ProblemsJson(refused.question);
   described["can_accept"] = CanStillAccept(refused);
+  if (CanStillAccept(refused) && refused.only_people) {
+    described["only_people"] = true;
+  }
   described["public_name_at_local_address"] =
       IsPublicNameAtLocalAddress(refused.question);
   return described;
@@ -104,6 +107,10 @@ const char* WhyRefused(CertificateRefusal refusal) {
   std::abort();
 }
 
+constexpr char kOnlyPeople[] =
+    " A rule names another certificate for this site, so only a person can "
+    "accept this one. Ask the user, or a person with help.ask.";
+
 CommandResult DescribeAcceptError(AcceptCertificateError error) {
   switch (error) {
     case AcceptCertificateError::kNoSession:
@@ -121,6 +128,9 @@ CommandResult DescribeAcceptError(AcceptCertificateError error) {
       return Failed("cannot-accept",
                     std::string("The site stays closed.") +
                         WhyRefused(CertificateRefusal::kUnknownAddress));
+    case AcceptCertificateError::kOnlyPeople:
+      return Failed("only-people",
+                    std::string("The site stays closed.") + kOnlyPeople);
   }
   std::abort();
 }
@@ -197,7 +207,9 @@ CommandResult DescribeRefusedCertificate(
         "network or on this machine. Somebody may have pointed it there.";
   }
   text += WhyRefused(refused.refusal);
-  if (CanStillAccept(refused)) {
+  if (CanStillAccept(refused) && refused.only_people) {
+    text += kOnlyPeople;
+  } else if (CanStillAccept(refused)) {
     text +=
         " If you know that this is the right site, call certificate.accept "
         "with the host, port, address and fingerprint in the details, then "

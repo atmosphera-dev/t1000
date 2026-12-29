@@ -121,7 +121,7 @@ leads to. These rules are always there, unless `certificates.defaults` is `false
 |---|---|
 | `name` | A host, or `*.` and what it ends with. `*.home` fits `nas.home` and `a.nas.home`, not `home` |
 | `addresses` | `this-machine`, `local-network` (without this machine) or `any` |
-| `fingerprint` | Can be left out. If a rule for a name has one, rules without one do not count for that name |
+| `fingerprint` | Can be left out. If a rule for a name has one, rules without one do not count for that name, and only a person can accept another certificate there |
 
 If the address is not known, as behind a proxy, no rule fits. What the browser forbids
 altogether, like a revoked certificate or one of a site that insists on a trusted one

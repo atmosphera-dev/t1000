@@ -81,9 +81,13 @@ iframe { position: absolute; top: 3000px; height: 100px }
 <button style="position: static">Blue</button></div>
 <button style="top: 300px" id=off disabled>Off</button>
 <label style="position: absolute; top: 350px"><input type=checkbox id=box>Agree</label>
+<div id=host style="position: absolute; top: 400px"><b>Slotted</b></div>
 <iframe srcdoc="<style>* { margin: 0 }</style><button>Framed</button>"></iframe>
 <script>
 let said = [];
+const inner = host.attachShadow({mode: "open"});
+inner.innerHTML = `<button style="width: 200px; height: 30px"><slot></slot></button>`;
+inner.firstChild.addEventListener("click", () => said.push("slotted click"));
 const on = (id, kind, act) =>
     document.getElementById(id).addEventListener(kind, act ?? (() => said.push(id + " " + kind)));
 for (const id of ["plain", "down", "up", "away", "off", "box"]) on(id, "click");
@@ -232,6 +236,7 @@ class PointerTest(viewer_test.ViewerTestCase):
 
         for name, happens in {"Plain": ["plain click"], "Up": ["up mouseup", "up click"],
                               "Agree": ["box click"], "Framed": ["framed click"],
+                              "Slotted": ["slotted click"],
                               "Plain ": ["plain click"]}.items():
             with self.subTest(name):
                 note, said = click(name.strip())

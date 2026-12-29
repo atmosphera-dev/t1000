@@ -5,6 +5,7 @@
 #include <charconv>
 
 #include "page/roles.h"
+#include "page/text.h"
 
 namespace t1000 {
 namespace {
@@ -28,6 +29,7 @@ std::string TextInside(const PageTree& tree, const NodePlace& place) {
   constexpr size_t kMostNodes = 100;
   const RoleKind own = LookUpRole(place.node->role).kind;
   const bool takes_all = IsControl(own) || own == RoleKind::kHeading;
+  const std::string own_name = Squeeze(place.node->name);
   std::string text;
   std::vector<NodePlace> left = {place};
   for (size_t seen = 0; !left.empty() && seen < kMostNodes; ++seen) {
@@ -35,12 +37,16 @@ std::string TextInside(const PageTree& tree, const NodePlace& place) {
     left.pop_back();
     const RoleKind kind = LookUpRole(next.node->role).kind;
     if (kind == RoleKind::kText) {
-      text += next.node->name + "\n";
+      if (!takes_all || !HasWords(own_name, Squeeze(next.node->name))) {
+        text += next.node->name + "\n";
+      }
     } else if (next.node == place.node || next.node->ignored ||
                kind == RoleKind::kStructure ||
                (takes_all && !IsControl(kind) &&
                 kind != RoleKind::kDecoration)) {
-      if (takes_all && next.node != place.node && !next.node->ignored) {
+      // What its own name says already is not told again.
+      if (takes_all && next.node != place.node && !next.node->ignored &&
+          !HasWords(own_name, Squeeze(next.node->name))) {
         text += next.node->name + "\n";
       }
       const std::vector<NodePlace> inside = tree.ChildrenOf(next);

@@ -197,6 +197,7 @@ TEST_F(ConsoleTest, AFollowerHearsPagesFromTheirStart) {
     next += take();
   }
   manager_->StopFollowingTools(tab_, first);
+  take();  // The browser's own request for an icon may end until then.
   RunScript("console.log('nobody hears it')");
   EXPECT_EQ(take(), "");
 

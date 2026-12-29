@@ -540,6 +540,14 @@ TEST_F(SessionGuardRulesTest, ACancelledCallTakesNoNewsAlong) {
             Names{"first.event"});
 }
 
+TEST_F(SessionGuardRulesTest, ACallWithoutAnAnswerTakesNoNewsAlong) {
+  Happen("first.event");
+  registry_->Call("api", kAgent, "page.read", {{"tab", tab_}}, nullptr);
+  Run();
+  EXPECT_EQ(EventsWith(Ask("page.read", {{"tab", tab_}})),
+            Names{"first.event"});
+}
+
 TEST_F(SessionGuardRulesTest, NewsThatAPluginPassesOnAreNotLost) {
   CommandDefinition command;
   command.name = "pass.on";

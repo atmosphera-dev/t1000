@@ -25,6 +25,7 @@ struct RefusedCertificate {
   CertificateQuestion question;
   CertificateRefusal refusal = CertificateRefusal::kNoRule;
   uint64_t period = 0;  // In which it was asked for, see session/periods.h.
+  bool only_people = false;  // See CertificateDecision.
 };
 
 // Whether a call can still accept it, and only at the address that was seen.
@@ -56,6 +57,7 @@ enum class AcceptCertificateError {
   kUnknown,         // No such certificate was refused in this session.
   kNobodyMay,       // See CertificateRefusal.
   kUnknownAddress,  // Likewise.
+  kOnlyPeople,      // See CertificateDecision.
 };
 
 // The site of a URL whose certificate matters, or nothing for another URL. The

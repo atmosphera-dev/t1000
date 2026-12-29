@@ -59,6 +59,22 @@ CertificateDecision Refuse(CertificateRefusal refusal) {
   return {refusal, ""};
 }
 
+// Whether |rules| name certificates for |host|, and not this one.
+bool WantsAnother(const std::string& fingerprint,
+                  const std::string& host,
+                  const std::vector<CertificateRule>& rules) {
+  bool wants_one = false;
+  for (const CertificateRule& rule : rules) {
+    if (!rule.fingerprint.empty() && MatchesName(rule.name, host)) {
+      if (rule.fingerprint == fingerprint) {
+        return false;
+      }
+      wants_one = true;
+    }
+  }
+  return wants_one;
+}
+
 CertificateDecision AskRules(const CertificateQuestion& question,
                              const std::string& host,
                              AddressPlace place,
@@ -163,8 +179,8 @@ CertificateDecision DecideAboutCertificate(
   if (std::find(accepted.begin(), accepted.end(), asked) != accepted.end()) {
     return {};
   }
-  const CertificateDecision decision =
-      AskRules(question, asked.host, place, rules);
+  CertificateDecision decision = AskRules(question, asked.host, place, rules);
+  decision.only_people = WantsAnother(question.fingerprint, asked.host, rules);
   if (decision.refusal == CertificateRefusal::kNoRule) {
     for (const CertificateKey& known : accepted) {
       if (known.scheme == asked.scheme && known.host == asked.host &&

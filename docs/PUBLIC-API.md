@@ -102,7 +102,7 @@ does the same.
 | `params` | An object. Can be left out if it is empty |
 
 T1000 does not check `jsonrpc`. A request without an `id` is carried out like any
-other, but gets no answer, not even an error. An `id` of `null` is not allowed. There
+other, but gets no answer, not even an error, and the news for an agent come with its next answer. An `id` of `null` is not allowed. There
 are no batches.
 
 **Answer**, from T1000, with either `result` or `error`:
@@ -343,7 +343,8 @@ alike. It counts for exactly this certificate at this scheme, host, port and add
 tabs, until the session ends. A name that leads to two addresses, like `localhost`, may have
 to be accepted twice. Once a page has used it, the browser no longer asks, also not for the
 other scheme at the same place. Nothing is remembered after that. What was refused under a blindfold, only
-people can accept.
+people can accept. So it is if a rule of the configuration names another certificate for the
+site: the details then have `only_people`: `true`, and the event `can_accept`: `only-people`.
 
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
 still says `accepted`.
@@ -438,7 +439,7 @@ connection gets no events.
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
 | `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
 | `certificate.accepted` | `session`, `tab` (not for a call), `scheme`, `host`, `port`, `address`, `fingerprint`, `problems` (as one text), and the `rule` that accepts it, or `by` and `by_kind`. Once in a session for each of them |
-| `certificate.refused` | `session`, `tab`, `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes` or `no`), and `warning` for a public name at a local address |
+| `certificate.refused` | `session`, `tab`, `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes`, `no` or `only-people`), and `warning` for a public name at a local address |
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
@@ -754,7 +755,7 @@ Commands have more codes. Those of the commands above:
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
 | `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
-| `certificate.accept` | `unknown-certificate`, `cannot-accept` |
+| `certificate.accept` | `unknown-certificate`, `cannot-accept`, `only-people` |
 | `dialog.answer` | `no-dialog`, `other-dialog`, `dialog-open` |
 | `tab.goto` | `certificate-refused`, `network-error` (`details.status` is Chromium's number), `login-needed` (`details` as in `login.needed`; without them if the tab has gone on before T1000 knew), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |
 | `tab.back`, `tab.forward`, `tab.reload` | As `tab.goto`, and `no-such-page` |
