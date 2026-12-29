@@ -34,6 +34,7 @@ struct Config {
   std::chrono::minutes idle_timeout{480};  // Zero: never.
   uint64_t max_sessions = 0;               // Zero: no limit.
   PointerStyle pointer = PointerStyle::kDirect;
+  std::optional<std::filesystem::path> ad_lists;  // See FindAdLists().
   McpConfig mcp;
   RecorderConfig recorder;
   ApiOptions api;

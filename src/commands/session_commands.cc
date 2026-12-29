@@ -20,6 +20,7 @@
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
+#include "engine/ad_lists.h"
 #include "session/sharing.h"
 
 namespace t1000 {
@@ -63,6 +64,15 @@ void AddWhetherProtected(const ProtectionReached& protection,
         : allow_unprotected
             ? "It was opened with allow_unprotected."
             : "This machine cannot protect it, so it is closing.";
+  }
+}
+
+// Agents hear of it only if the browser has refused what T1000 wants of it.
+void AddAdProblem(AdBlocking blocking, Json& session) {
+  if (blocking == AdBlocking::kStandard) {
+    session["ad_problem"] =
+        "The browser has refused to hide all that it takes for "
+        "advertisements, so pages can show some.";
   }
 }
 
@@ -194,9 +204,12 @@ CommandResult DescribeProtection(const SessionServices& services,
                ? SessionHasEnded(services.journals->Read(session, 0))
                : UnknownSession();
   }
-  return found->state == LifeState::kStarting
-             ? SessionNotOpen()
-             : Succeeded(ProtectionJson(found->protection));
+  if (found->state == LifeState::kStarting) {
+    return SessionNotOpen();
+  }
+  Json described = ProtectionJson(found->protection);
+  described["ad_blocking"] = NameOf(found->ad_blocking);
+  return Succeeded(std::move(described));
 }
 
 CommandDefinition ProtectionCommand(const SessionServices& services) {
@@ -204,7 +217,8 @@ CommandDefinition ProtectionCommand(const SessionServices& services) {
   command.name = "session.protection";
   command.description =
       "Describes in full how a session is locked in: what it cannot write, for "
-      "which of its processes that holds, and what is not covered.";
+      "which of its processes that holds, and what is not covered. Also says "
+      "how it blocks advertisements.";
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   // The texts are long, and an agent can do nothing with them.
   command.audience = Audience::kPerson;
@@ -654,6 +668,7 @@ CommandResult DescribeOpenedSession(const OpenSessionResult& opened) {
       Succeeded({{"session", opened.session}, {"seed", opened.seed}});
   // One that has opened without protection was allowed to.
   AddWhetherProtected(opened.protection, true, result.value);
+  AddAdProblem(opened.ad_blocking, result.value);
   return result;
 }
 
@@ -847,6 +862,7 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
          std::chrono::duration_cast<std::chrono::seconds>(session.unused)
              .count()}};
     AddWhetherProtected(session.protection, session.allow_unprotected, shown);
+    AddAdProblem(session.ad_blocking, shown);
     const HelpInfo help = sharing.Help(caller, session.session);
     if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
       shown["help"] = HelpJson(help);

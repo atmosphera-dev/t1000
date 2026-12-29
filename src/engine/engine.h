@@ -63,6 +63,13 @@ struct ProtectionReached {
   std::string limits;
 };
 
+// What becomes of advertisements in the pages of a session.
+enum class AdBlocking {
+  kNone,        // The engine has no lists that name them.
+  kStandard,    // It shows some again, for example with words of the site.
+  kAggressive,  // Whatever the lists name stays hidden.
+};
+
 // Where a view is, and where else it could go.
 struct NavigationState {
   std::string url;  // Of the page that is there. "" if there is none.
@@ -126,6 +133,8 @@ class EngineSessionEvents {
   // The session waits for Accept() or Close().
   virtual void OnPrepared(const ProtectionReached& protection,
                           const std::vector<std::string>& capabilities) = 0;
+  // Once, before the session is active. It counts from the first page on.
+  virtual void OnAdBlocking(AdBlocking) {}
   virtual void OnStateChanged(const std::string& state) = 0;
   virtual void OnClosed(const std::string& reason) = 0;
 

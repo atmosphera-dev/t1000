@@ -83,6 +83,7 @@ struct OpenSessionResult {
   uint64_t seed = 0;  // The one that it uses.
   // Empty if the session ended before the engine reported it.
   ProtectionReached protection;
+  AdBlocking ad_blocking = AdBlocking::kNone;
   std::string engine_reason;  // The engine's word for a failure, if any.
 };
 
@@ -306,7 +307,8 @@ struct SessionInfo {
   LifeState state = LifeState::kStarting;
   bool allow_unprotected = false;  // As asked for.
   ProtectionReached protection;
-  std::vector<TabInfo> tabs;  // In the order they were opened.
+  AdBlocking ad_blocking = AdBlocking::kNone;  // Known once it is open.
+  std::vector<TabInfo> tabs;                   // In the order they were opened.
   // Time since last use. Zero while somebody watches.
   std::chrono::steady_clock::duration unused{};
 };

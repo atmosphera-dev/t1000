@@ -161,6 +161,32 @@ TEST_F(SessionCommandsTest, SaysWhyASessionIsNotProtected) {
   EXPECT_EQ(list[0]["why_unprotected"], opened_["why_unprotected"]);
 }
 
+TEST_F(SessionCommandsTest, SaysWhenTheBrowserRefusesToHideAds) {
+  const auto open = [this](AdBlocking blocking) {
+    const CallAnswer opened = Call("session.open");
+    const size_t number = engine->sessions.size() - 1;
+    Engine(number).OnPrepared({}, {});
+    Engine(number).OnAdBlocking(blocking);
+    Engine(number).OnStateChanged("ACTIVE");
+    Run();
+    return opened.value();
+  };
+  const Json refused = open(AdBlocking::kStandard);
+  EXPECT_TRUE(refused.contains("session")) << "it opens all the same";
+  EXPECT_TRUE(refused.contains("ad_problem"));
+  const Json worked = open(AdBlocking::kAggressive);
+  EXPECT_FALSE(worked.contains("ad_problem"));
+  const Json list = Call("session.list").value()["sessions"];
+  EXPECT_EQ(list[0]["ad_problem"], refused["ad_problem"]);
+  EXPECT_FALSE(list[1].contains("ad_problem"));
+  const auto mode = [this](const Json& opened) {
+    return Call("session.protection", {{"session", opened["session"]}})
+        .value()["ad_blocking"];
+  };
+  EXPECT_EQ(mode(refused), "standard");
+  EXPECT_EQ(mode(worked), "aggressive");
+}
+
 TEST_F(SessionCommandsTest, SaysThatASessionClosesForLackOfProtection) {
   Call("session.open");
   engine->sessions[0]->accepts = false;
@@ -181,7 +207,8 @@ TEST_F(SessionCommandsTest, TellsTheProtectionInFullWhenAsked) {
                   {"process_coverage", "all"},
                   {"scratch", "ram"},
                   {"sandbox", "userns"},
-                  {"limits", "a long text"}}));
+                  {"limits", "a long text"},
+                  {"ad_blocking", "none"}}));
   EXPECT_EQ(Call("session.protection", {{"session", "s-0"}}).code(),
             "unknown-session");
   Call("session.open");

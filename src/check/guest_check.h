@@ -9,6 +9,7 @@
 #include "alloy/abi_check.h"
 #include "check/result.h"
 #include "core/task_queue.h"
+#include "engine/ad_lists.h"
 #include "engine/engine.h"
 #include "engine/landlock.h"
 
@@ -17,9 +18,11 @@ namespace t1000 {
 // Starts one guest session, opens |options.url| in it if given, and closes it.
 // Writes |options.screenshot| if given and the page has loaded.
 // Blocks until Alloy has taken the session down, or gives up after the timeout.
-// Makes no Alloy call when |abi| does not match.
+// Makes no Alloy call when |abi| does not match. Without usable |lists| it goes
+// on without them, and says so.
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
-                               const AbiStatus& abi);
+                               const AbiStatus& abi,
+                               const AdLists& lists);
 
 // The same on any engine, but only takes the picture. Call it on the thread
 // that runs |core|; it returns at once, and |done| is called once on that

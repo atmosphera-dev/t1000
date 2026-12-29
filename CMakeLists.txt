@@ -134,6 +134,7 @@ add_library(t1000_core STATIC
   src/devtools/styles.cc
   src/engine/popup_page.cc
   src/engine/session_clock.cc
+  src/engine/ad_lists.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
   src/feed/crop.cc
