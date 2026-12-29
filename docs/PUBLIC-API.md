@@ -442,7 +442,7 @@ connection gets no events.
 | `download.started`, `download.ended` | `session`, `tab`, `download`, `name`, `type`; the second also `state`, `size`, `reason` |
 | `filepicker.opened`, `filepicker.ended` | `session`, `tab`, `picker`; the first also `kind` and `accept`, the second `state` |
 | `dialog.opened` | `session`, `tab`, `dialog`, `kind`, `text`, `origin`, and for a prompt `suggestion`: as under "Dialogs". Texts are cut after 2000 bytes |
-| `dialog.answered` | The same, and `answer` (as for `dialog.answer`), `by`, `by_kind`, and for a prompt that was accepted, `entered` |
+| `dialog.answered` | The same, once it is over and the page goes on, and `answer` (as for `dialog.answer`), `by`, `by_kind`, and for a prompt that was accepted, `entered` |
 | `dialog.ended` | As `dialog.opened`. Nobody has answered: the page went away |
 | `clipboard.*` | `session`, `tab`, and what a page did: `written`, `refused`, `read` or `allowed` |
 | `input.*` | `session`, `tab`, `by`, `by_kind`, and what a person did: the parameters of `page.act` and the like, or see "A person's input" |

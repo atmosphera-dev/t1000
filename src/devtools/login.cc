@@ -131,6 +131,7 @@ void LoginAttempt::Finish() {
   }
   if (answer_) {
     answer_->credentials = {};
+    answer_->may_give = nullptr;
   }
   channel_->Call("Fetch.disable", Json::object(), nullptr);
 }
@@ -142,20 +143,21 @@ void LoginAttempt::AnswerServer(const Json& parameters) {
   const std::string request = TextOf(parameters, "requestId");
   const bool is_proxy = TextOf(told, "source") == "Proxy";
   const bool is_meant = answer_ && !is_proxy && challenge == answer_->to;
+  const bool may_give = is_meant && (!answer_->may_give || answer_->may_give());
   // A frame in the page is no reason to say that the page wants a login.
   const bool is_page = !main_frame_.empty() &&
                        TextOf(parameters, "resourceType") == "Document" &&
                        TextOf(parameters, "frameId") == main_frame_;
   Json response = {{"response", "CancelAuth"}};
   // Several requests may ask before the browser remembers the answer.
-  const bool is_given = is_meant && answered_.insert(request).second;
+  const bool is_given = may_give && answered_.insert(request).second;
   if (is_given) {
     sent_.insert(request);
     response = {{"response", "ProvideCredentials"},
                 {"username", answer_->credentials.user},
                 {"password", answer_->credentials.password}};
   } else if (is_page && !is_proxy && !challenge.origin.empty()) {
-    was_wrong_ = is_meant;
+    was_wrong_ = may_give;
     open_ = challenge;
   }
   channel_->Call(

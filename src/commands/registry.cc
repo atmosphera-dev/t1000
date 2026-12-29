@@ -282,6 +282,9 @@ class CommandRegistry::State final
 
   static Json WithoutSecrets(Json parameters,
                              const CommandDefinition* command) {
+    if (command && !command->secrets.empty() && !parameters.is_object()) {
+      return "...";  // It is refused, but could have a password all the same.
+    }
     if (command && parameters.is_object()) {
       for (const std::string& name : command->secrets) {
         if (parameters.contains(name)) {

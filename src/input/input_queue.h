@@ -57,6 +57,8 @@ struct InputResult {
   std::optional<ClickHits> hits{};
   // A dialog of the page has ended this before all of it was sent.
   bool cut_off = false;
+  // The page had time to deal with this, but has not said that it did.
+  bool is_unconfirmed = false;
 };
 
 // What one step of an operation comes to, each time it is asked:

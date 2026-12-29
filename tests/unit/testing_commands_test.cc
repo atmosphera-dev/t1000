@@ -441,6 +441,25 @@ TEST_F(EmulateCommandTest, KeepsWhatThereWasIfSomethingIsWrong) {
   EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
 }
 
+// The answers to the first one may come last.
+TEST_F(EmulateCommandTest, NamesTheOneWhoWantedItLast) {
+  const size_t first = page().tools_commands[1].size();
+  Ask("tab.emulate", {{"tab", tab_}, {"color_scheme", "dark"}});
+  const size_t second = page().tools_commands[1].size();
+  CallAs(kPerson, "tab.emulate",
+         {{"tab", tab_}, {"color_scheme", "dark"}, {"touch", true}});
+  const auto asked = page().tools_commands.at(1);
+  ASSERT_LT(first, second);
+  ASSERT_LT(second, asked.size());
+  for (size_t i = second; i < asked.size(); ++i) {
+    Say({{"id", Json::parse(asked[i])["id"]}, {"result", Json::object()}});
+  }
+  for (size_t i = first; i < second; ++i) {
+    Say({{"id", Json::parse(asked[i])["id"]}, {"result", Json::object()}});
+  }
+  EXPECT_EQ(Listed()["by"], kPerson.label);
+}
+
 // A failed wish must not come back as what there was before.
 TEST_F(EmulateCommandTest, TwoThatFailLeaveNothing) {
   const auto wish = [this](Json parameters) {
@@ -776,6 +795,7 @@ TEST_F(LoginCommandTest, AnAgentsLoginDoesNotGoOnUnderAPerson) {
   const CallAnswer other =
       Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
   EXPECT_NE(other.code(), "");
+  EXPECT_NE(other.code(), "none");
   EXPECT_EQ(late.code(), other.code());
   EXPECT_FALSE(HasSent("hunter2"));
   const CallAnswer theirs = LogIn(login);
@@ -784,6 +804,78 @@ TEST_F(LoginCommandTest, AnAgentsLoginDoesNotGoOnUnderAPerson) {
   End(200);
   Pass(std::chrono::seconds(2));
   EXPECT_EQ(theirs.code(), "") << "it still waits for an answer";
+}
+
+// The page loads already, but its server has not asked yet.
+TEST_F(LoginCommandTest, AnAgentsLoginIsNotGivenOnceAPersonHelps) {
+  const Json login = Meet().error().details["login"];
+  const CallAnswer late = LogIn(login, kAgent);
+  Listen();
+  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  CallAs(kPerson, "help.take", {{"session", session_}});
+  Challenge("Shop");
+  End(401);
+  Pass(std::chrono::seconds(2));
+  EXPECT_FALSE(HasSent("hunter2"));
+  EXPECT_NE(late.code(), "");
+  EXPECT_NE(late.code(), "none");
+  EXPECT_NE(late.code(), "wrong-login");
+  const CallAnswer theirs = LogIn(login);
+  Listen();
+  Challenge("Shop");
+  End(200);
+  Pass(std::chrono::seconds(2));
+  EXPECT_EQ(theirs.code(), "") << "it still waits for an answer";
+}
+
+TEST_F(LoginCommandTest, DoesNotWaitForToolsThatNeverAnswer) {
+  const CallAnswer late = LogIn(Meet().error().details["login"]);
+  const size_t asked = page().calls.size();
+  Pass(std::chrono::seconds(10));
+  ASSERT_EQ(page().calls.size(), asked + 1) << "it loads all the same";
+  EXPECT_EQ(page().calls.back(), "go http://a/in");
+  End(kNavigationNeedsLogin);
+  Pass(std::chrono::seconds(2));
+  EXPECT_NE(late.code(), "");
+  EXPECT_NE(late.code(), "none");
+  const size_t before = page().calls.size();
+  AnswerTools();
+  EXPECT_EQ(page().calls.size(), before) << "too late";
+}
+
+// The load had ended already when somebody stopped it.
+TEST_F(LoginCommandTest, NobodyLooksForWhoAsksOnceItIsStopped) {
+  const CallAnswer met =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/in"}});
+  Ask("tab.stop", {{"tab", tab_}});
+  const size_t before = page().calls.size();
+  End(kNavigationNeedsLogin);
+  AnswerTools();
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(page().calls.size(), before) << page().calls.back();
+  EXPECT_EQ(met.code(), "login-needed");
+  EXPECT_FALSE(met.error().details.contains("login"));
+}
+
+// Each load has a login of its own, whoever has gone where since.
+TEST_F(LoginCommandTest, TellsNobodyOfTheLoginBehindAnotherLoad) {
+  const CallAnswer first =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/in"}});
+  End(kNavigationNeedsLogin);
+  Listen();
+  const CallAnswer second =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://b/in"}});
+  Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
+  SessionCommandTest::Run();
+  End(kNavigationNeedsLogin);
+  Listen("http://b/in");
+  Challenge("Office", "http://b");
+  End(401);
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(first.code(), "login-needed");
+  EXPECT_FALSE(first.error().details.contains("login"))
+      << first.error().details;
+  EXPECT_EQ(second.error().details["origin"], "http://b");
 }
 
 TEST_F(LoginCommandTest, StoppingEndsALoginThatHasNotBegun) {
@@ -824,6 +916,27 @@ TEST_F(LoginCommandTest, AFindingThatHasNotBegunEndsWithTheBlindfold) {
   Blindfold(false, kPerson);
   const size_t before = page().calls.size();
   AnswerTools();
+  for (size_t i = before; i < page().calls.size(); ++i) {
+    EXPECT_NE(page().calls[i], "go http://a/private");
+  }
+  EXPECT_EQ(ToText(Ask("session.list").value()).find("a/private"),
+            std::string::npos);
+  for (const Event& event : emitted_) {
+    EXPECT_EQ(ToText(event.data).find("a/private"), std::string::npos)
+        << event.name;
+  }
+}
+
+// The same if the load itself ends only after that.
+TEST_F(LoginCommandTest, ALoadFromUnderABlindfoldIsNotRepeatedAfterIt) {
+  Blindfold(true, kPerson);
+  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://a/private"}});
+  Blindfold(false, kPerson);
+  emitted_.clear();
+  const size_t before = page().calls.size();
+  End(kNavigationNeedsLogin);
+  AnswerTools();
+  Pass(std::chrono::seconds(10));
   for (size_t i = before; i < page().calls.size(); ++i) {
     EXPECT_NE(page().calls[i], "go http://a/private");
   }
@@ -879,13 +992,37 @@ TEST_F(TestingCommandsTest, HidesWhatItReadsIfThePageBecomesPrivate) {
   const CallAnswer element =
       Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});
   const CallAnswer measures = Ask("page.measure", {{"tab", tab_}});
+  EXPECT_EQ(element.code(), "none");
+  EXPECT_EQ(measures.code(), "none");
   Blindfold(true, kPerson);
   Blindfold(false, kPerson);
   Pass(std::chrono::seconds(10));
-  EXPECT_NE(element.code(), "");
-  EXPECT_NE(element.code(), "no-answer");
-  EXPECT_NE(measures.code(), "");
-  EXPECT_NE(measures.code(), "no-answer");
+  for (const CallAnswer& answer : {element, measures}) {
+    EXPECT_NE(answer.code(), "none");
+    EXPECT_NE(answer.code(), "");
+    EXPECT_NE(answer.code(), "no-answer");
+  }
+}
+
+// What was measured in between is from the private one.
+TEST_F(TestingCommandsTest, HidesWhatItReadsIfThePageWasPrivateMeanwhile) {
+  Blindfold(true, kPerson);
+  Blindfold(false, kPerson);
+  AnswerAllTools();
+  DescribeAgain();
+  Arrive("differentDocument");
+  Ask("page.read", {{"tab", tab_}});
+  const CallAnswer element =
+      Ask("element.read", {{"tab", tab_}, {"ref", "e1"}});
+  const CallAnswer measures = Ask("page.measure", {{"tab", tab_}});
+  EXPECT_EQ(element.code(), "none");
+  EXPECT_EQ(measures.code(), "none");
+  Arrive("historyDifferentDocument");
+  Arrive("differentDocument");
+  EXPECT_NE(Run("1").code(), "private-page") << "it is public again";
+  Pass(std::chrono::seconds(10));
+  EXPECT_EQ(element.code(), "private-page");
+  EXPECT_EQ(measures.code(), "private-page");
 }
 
 TEST_F(TestingCommandsTest, WhoeverLooksIntoAPageHearsThatItCloses) {

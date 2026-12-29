@@ -144,9 +144,21 @@ test("takes a click only for what was there at the press", () => {
   assert.equal(presses.isMeant("d-2", 0), true, "by a program");
   presses.press("d-2");
   assert.equal(presses.isMeant("d-2", 2), false, "a double-click");
-  presses.press("d-1");
-  presses.forget(); // It ended without a click.
+  presses.press("d-1", "key Enter");
+  presses.release("key Enter")(); // It ended without a click.
   assert.equal(presses.isMeant("d-2", 0), true);
+});
+
+test("forgets a press only when that one has ended", () => {
+  const presses = new Presses();
+  presses.press("d-1", "pointer 1");
+  presses.release("key ShiftLeft")();
+  assert.equal(presses.isMeant("d-2", 1), false, "the button is still down");
+  presses.press("d-1", "pointer 1");
+  const forget = presses.release("pointer 1");
+  presses.press("d-1", "pointer 1");
+  forget();
+  assert.equal(presses.isMeant("d-2", 1), false, "there is a newer one");
 });
 
 test("says who wants a password, and whether others can read it", () => {

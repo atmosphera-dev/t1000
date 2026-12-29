@@ -2512,6 +2512,7 @@ TEST_F(PageInputTest, PressesOnceThePageHasWhatWasTyped) {
   EXPECT_FALSE(typed);
   FinishScript();
   EXPECT_FALSE(typed->error);
+  EXPECT_FALSE(typed->is_unconfirmed);
   // Nothing is on its way any more.
   Act(ElementAction::kPress);
   EXPECT_EQ(AcceptAll().size(), 3u);
@@ -2550,6 +2551,7 @@ TEST_F(PageInputTest, DoesNotWaitForeverForThePageToSayWhatItHas) {
   EXPECT_FALSE(typed);
   Pass(seconds(1));
   EXPECT_FALSE(typed->error);
+  EXPECT_TRUE(typed->is_unconfirmed);
   // The next ones do not wait for it again, until there is a late answer.
   SendAsAgent(TypeText{"def"});
   EXPECT_EQ(AcceptAll().size(), 2u);

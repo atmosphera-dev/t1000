@@ -111,9 +111,13 @@ void ElementReader::OnEvent(const std::string& method, const Json& parameters) {
 void ElementReader::StartNext() {
   sheets_.clear();
   FindElement(channel_, jobs_.front().query.path, jobs_.front().group,
-              [self = shared_from_this(),
-               id = jobs_.front().id](const ElementInTools& found) {
+              [self = shared_from_this(), id = jobs_.front().id,
+               group = jobs_.front().group](const ElementInTools& found) {
                 if (self->jobs_.empty() || self->jobs_.front().id != id) {
+                  if (found.state == State::kFound) {  // It came too late.
+                    self->channel_->Call("Runtime.releaseObjectGroup",
+                                         {{"objectGroup", group}}, nullptr);
+                  }
                   return;
                 }
                 Job& job = self->jobs_.front();

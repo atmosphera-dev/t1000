@@ -115,6 +115,26 @@ TEST_F(RegistryTest, TakesWholeNumbersInAnySpelling) {
   }
 }
 
+// Those who may see all calls must not see a password, wherever it is.
+TEST_F(RegistryTest, HidesSecretsAlsoInParametersThatAreWrong) {
+  CommandDefinition command{"log.in", "", NumberSchema(),
+                            [](const CommandCall&, const CommandDone&) {}};
+  command.secrets = {"number"};
+  EXPECT_FALSE(registry_->Register(std::move(command)));
+  Call("log.in", {{"number", 7}});
+  EXPECT_EQ(emitted_.back().data["parameters"], Json({{"number", "..."}}));
+  for (const Json& wrong :
+       {Json::array({{{"number", "hunter2"}}}), Json("hunter2")}) {
+    emitted_.clear();
+    EXPECT_EQ(Call("log.in", wrong).code(), "bad-parameters");
+    ASSERT_FALSE(emitted_.empty());
+    for (const Event& event : emitted_) {
+      EXPECT_EQ(ToText(event.data).find("hunter2"), std::string::npos)
+          << event.data;
+    }
+  }
+}
+
 TEST_F(RegistryTest, EmitsTheStartAndTheEndOfEveryCall) {
   AddSlow("a.b");
   Call("a.b", {{"number", 7}}, "me");
