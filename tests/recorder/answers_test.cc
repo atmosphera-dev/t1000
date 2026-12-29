@@ -361,13 +361,38 @@ TEST_F(RecorderLogAnswersTest, SaysWhatItCannotTell) {
   }
   const HistoryReader first = *HistoryReader::Open(other.path());
   const Json runs = Compare({&first, {}}, {&read, {}});
-  EXPECT_EQ(runs["new"]["console"].size(), 1u);
-  EXPECT_FALSE(runs["new"].contains("requests"));
-  EXPECT_EQ(runs["cannot_tell"]["requests"].size(), 1u);
+  // The first one had a blindfold, which could have hidden all of it.
+  EXPECT_EQ(runs["new"], Json::object());
+  EXPECT_EQ(runs["cannot_tell"].size(), 3u);
+  EXPECT_EQ(runs["missing"][0], "First: A blindfold hid a part of it.");
   EXPECT_NE(std::find(runs["missing"].begin(), runs["missing"].end(),
                       "First: It was recorded without the requests."),
             runs["missing"].end());
-  EXPECT_EQ(runs["missing"].back(), "First: A blindfold hid a part of it.");
+}
+
+// Only what touches the time of the step counts.
+TEST_F(RecorderLogAnswersTest, KnowsInWhichStepsThereWasABlindfold) {
+  history_->AddStep(MakeStep(1'000, "a"));
+  history_->Pause(1'500);
+  history_->Resume(1'800);
+  history_->AddStep(MakeStep(2'000, "b"));
+  history_->AddStep(MakeStep(3'000, "c"));
+  history_->AddEvent(3'001, "dialog.opened", {{"dialog", "d"}, {"text", "?"}});
+  const HistoryReader read = Read();
+  EXPECT_TRUE(
+      Compare({&read, 1}, {&read, 3})["cannot_tell"].contains("dialogs"));
+  const Json after = Compare({&read, 2}, {&read, 3});
+  EXPECT_TRUE(after["new"].contains("dialogs"));
+  EXPECT_FALSE(after.contains("missing"));
+}
+
+// Whoever looks for any message has to know that some are not there.
+TEST_F(RecorderLogAnswersTest, SaysWhenASearchMayMissHarmlessMessages) {
+  history_->AddLog("console", 5, {{"left_out", 9}});
+  const HistoryReader read = Read();
+  EXPECT_EQ(SearchLog(read, {.text = "tea"})["missing"],
+            Json::array({"There were 9 more messages than fit in."}));
+  EXPECT_FALSE(SearchLog(read, {.failed_only = true}).contains("missing"));
 }
 
 TEST(RecorderAnswersTest, DescribesARecording) {

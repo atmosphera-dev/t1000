@@ -31,13 +31,15 @@ class PageLogBatch {
   // Equal messages become one only within such a time: a plugin wants to know
   // what led to each.
   static constexpr int64_t kTogetherUs = 5000;
+  // For the same reason, what is lost is told for each such time.
+  static constexpr int64_t kLostTogetherUs = 100'000;
 
   // The times are those for the plugin.
   void Add(const ConsoleMessage& message, int64_t time_us);
   void Add(const NetworkRequest& request, int64_t time_us);
   // Messages, requests or other things.
   void Lose(uint64_t count, int64_t time_us) {
-    LoseAt(time_us).unknown += count;
+    LostAt(time_us).unknown += count;
   }
   void Listen(bool is_on, int64_t time_us) {
     listening_.push_back({is_on, time_us});
@@ -45,10 +47,13 @@ class PageLogBatch {
 
   bool empty() const {
     return messages_.empty() && requests_.empty() && listening_.empty() &&
-           lost_ == Lost();
+           lost_.empty();
   }
   // All of it, which is then gone from here.
   Json Take();
+  // Nothing more comes. Requests that had no room and have not come again since
+  // then are lost.
+  void Finish();
 
  private:
   struct Message {
@@ -69,11 +74,9 @@ class PageLogBatch {
     uint64_t requests = 0;
     uint64_t failed = 0;  // Among those.
     uint64_t unknown = 0;
-    int64_t time_us = 0;  // Of the first of them.
-
-    bool operator==(const Lost&) const = default;
+    int64_t time_us = 0;  // Of the first of them that was lost.
   };
-  Lost& LoseAt(int64_t time_us);
+  Lost& LostAt(int64_t time_us);
   using Key =
       std::tuple<int64_t, ConsoleLevel, std::string, std::string, int, int>;
 
@@ -83,7 +86,10 @@ class PageLogBatch {
   std::vector<Request> requests_;
   std::map<std::string, size_t> request_places_;
   std::vector<Listening> listening_;
-  Lost lost_;
+  std::map<int64_t, Lost> lost_;  // By their times, see kLostTogetherUs.
+  // Requests that have not ended and had no room, with their times. They stay
+  // beyond a Take(), because they may come again.
+  std::map<std::string, int64_t> waiting_requests_;
 };
 
 // Follows the log of one tab from Start() to End(). |give| is called on the

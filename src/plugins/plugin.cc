@@ -300,7 +300,7 @@ std::optional<std::string> Plugin::Start() {
   auto result = problem.get();
   if (result) {
     thread_.join();
-    queue_.Close();
+    queue_->Close();
     SetState(State::kStopped);
   }
   return result;
@@ -331,9 +331,9 @@ void Plugin::DeliverEvent(const Event& event) {
   EventText text{event.name, ToText(data)};
   if (IsNeverDropped(event.name)) {
     // As a task, because the queue keeps all of those.
-    queue_.PostTask([this, text = std::move(text)] { DeliverText(text); });
+    queue_->PostTask([this, text = std::move(text)] { DeliverText(text); });
   } else {
-    queue_.PostEvent(std::move(text));
+    queue_->PostEvent(std::move(text));
   }
 }
 
@@ -356,8 +356,8 @@ void Plugin::BeginStop() {
   for (const auto& [id, follower] : log_followers) {
     follower->End();
   }
-  queue_.PostTask([this] { StopPlugin(); });
-  queue_.Close();
+  queue_->PostTask([this] { StopPlugin(); });
+  queue_->Close();
 }
 
 void Plugin::Log(int32_t level, std::string_view message) {
@@ -456,8 +456,8 @@ t1000_status Plugin::Call(std::string_view command,
   }
   const uint64_t call = registry_->Call(
       id_, who, std::string(command), std::move(*parsed),
-      [this, done, user_data](const CommandResult& result) {
-        queue_.PostTask([done, user_data, failed = result.error.has_value(),
+      [queue = queue_, done, user_data](const CommandResult& result) {
+        queue->PostTask([done, user_data, failed = result.error.has_value(),
                          json = ToText(result.error ? ErrorJson(*result.error)
                                                     : result.value)] {
           done(user_data, failed ? T1000_ERROR : T1000_RESULT, Borrow(json));
@@ -531,8 +531,9 @@ t1000_status Plugin::Follow(std::string_view tab,
     const uint64_t id = ++last_follower_;
     added = std::make_shared<PictureFollower>(
         pictures_, std::string(tab),
-        [this, id, on_notice, user_data](const PictureNotice& notice) {
-          DeliverNotice(id, on_notice, user_data, notice);
+        [to = Delivery{queue_, this}, id, on_notice,
+         user_data](const PictureNotice& notice) {
+          DeliverNotice(to, id, on_notice, user_data, notice);
         });
     followers_[id] = added;
     *follower = id;
@@ -564,17 +565,19 @@ const t1000_picture* Plugin::TakePicture(uint64_t follower) {
   return taken ? MakePicture(std::move(*taken)) : nullptr;
 }
 
-void Plugin::DeliverNotice(uint64_t follower,
+void Plugin::DeliverNotice(const Delivery& to,
+                           uint64_t follower,
                            t1000_on_picture on_notice,
                            void* user_data,
                            const PictureNotice& notice) {
-  queue_.PostTask([this, follower, on_notice, user_data, notice] {
+  to.queue->PostTask([plugin = to.plugin, follower, on_notice, user_data,
+                      notice] {
     const t1000_picture_notice told = {CodeOf(notice.kind), 0, notice.time_us,
                                        notice.width, notice.height};
     on_notice(user_data, &told);
     if (notice.kind == PictureNotice::Kind::kEnded) {
-      std::lock_guard lock(mutex_);
-      followers_.erase(follower);
+      std::lock_guard lock(plugin->mutex_);
+      plugin->followers_.erase(follower);
     }
   });
 }
@@ -595,10 +598,10 @@ t1000_status Plugin::Listen(std::string_view tab,
     const uint64_t id = ++last_follower_;
     added = std::make_shared<SoundListener>(
         pictures_, std::string(tab),
-        [this, id, on_sound, user_data,
+        [to = Delivery{queue_, this}, id, on_sound, user_data,
          waiting = std::make_shared<std::atomic<size_t>>(0)](
             const TimedSound& sound) {
-          DeliverSound(id, on_sound, user_data, waiting, sound);
+          DeliverSound(to, id, on_sound, user_data, waiting, sound);
         });
     listeners_[id] = added;
     *listener = id;
@@ -616,20 +619,21 @@ void Plugin::Unlisten(uint64_t listener) {
   }
 }
 
-void Plugin::DeliverSound(uint64_t listener,
+void Plugin::DeliverSound(const Delivery& to,
+                          uint64_t listener,
                           t1000_on_sound on_sound,
                           void* user_data,
                           const std::shared_ptr<std::atomic<size_t>>& waiting,
                           const TimedSound& sound) {
   if (!sound.sound) {
-    queue_.PostTask([this, listener, on_sound, user_data] {
+    to.queue->PostTask([plugin = to.plugin, listener, on_sound, user_data] {
       on_sound(user_data, nullptr);
-      std::lock_guard lock(mutex_);
-      listeners_.erase(listener);
+      std::lock_guard lock(plugin->mutex_);
+      plugin->listeners_.erase(listener);
     });
   } else if (*waiting < kMaxWaitingSounds) {
     ++*waiting;
-    queue_.PostTask([on_sound, user_data, waiting, sound] {
+    to.queue->PostTask([on_sound, user_data, waiting, sound] {
       --*waiting;
       const SoundInfo& info = sound.sound->info;
       const t1000_sound given = {sound.time_us, sound.sound->samples.data(),
@@ -654,8 +658,9 @@ t1000_status Plugin::FollowLog(std::string_view tab,
   const uint64_t id = ++last_follower_;
   const auto added = std::make_shared<LogFollower>(
       pictures_->services(), std::string(tab),
-      [this, id, on_log, user_data](const std::optional<Json>& log) {
-        DeliverLog(id, on_log, user_data, log);
+      [to = Delivery{queue_, this}, id, on_log,
+       user_data](const std::optional<Json>& log) {
+        DeliverLog(to, id, on_log, user_data, log);
       });
   log_followers_[id] = added;
   *follower = id;
@@ -672,22 +677,24 @@ void Plugin::UnfollowLog(uint64_t follower) {
   }
 }
 
-void Plugin::DeliverLog(uint64_t follower,
+void Plugin::DeliverLog(const Delivery& to,
+                        uint64_t follower,
                         t1000_on_page_log on_log,
                         void* user_data,
                         const std::optional<Json>& log) {
-  queue_.PostTask([this, follower, on_log, user_data, is_last = !log,
-                   text = log ? ToText(*log) : ""] {
+  to.queue->PostTask([plugin = to.plugin, follower, on_log, user_data,
+                      is_last = !log, text = log ? ToText(*log) : ""] {
     on_log(user_data, is_last ? t1000_string{nullptr, 0} : Borrow(text));
-    std::lock_guard lock(mutex_);
-    const auto found = log_followers_.find(follower);
-    if (found == log_followers_.end()) {
+    std::lock_guard lock(plugin->mutex_);
+    const auto found = plugin->log_followers_.find(follower);
+    if (found == plugin->log_followers_.end()) {
       return;
     }
     if (is_last) {
-      log_followers_.erase(found);
+      plugin->log_followers_.erase(found);
     } else {
-      pictures_->core().Post([taker = found->second] { taker->Taken(); });
+      plugin->pictures_->core().Post(
+          [taker = found->second] { taker->Taken(); });
     }
   });
 }
@@ -719,7 +726,7 @@ std::string Plugin::TakeError(const char* function, t1000_status status) {
 }
 
 void Plugin::DeliverAll() {
-  while (auto item = queue_.Take()) {
+  while (auto item = queue_->Take()) {
     if (const auto* const task = std::get_if<DeliveryQueue::Task>(&*item)) {
       (*task)();
     } else {
@@ -745,8 +752,9 @@ void Plugin::DeliverCommand(const CommandCall& call, CommandDone reply) {
     }
     unanswered_[call.id] = std::move(reply);
   }
-  queue_.PostTask([this, id = call.id, command = call.command,
-                   parameters = ToText(call.parameters), caller = call.caller] {
+  queue_->PostTask([this, id = call.id, command = call.command,
+                    parameters = ToText(call.parameters),
+                    caller = call.caller] {
     const t1000_caller who = Borrow(caller);
     functions_->on_command(self_, id, Borrow(command), Borrow(parameters),
                            &who);

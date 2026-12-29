@@ -34,7 +34,7 @@ void ListeningKeeper::HasPage(const std::string& name, int64_t time_us) {
 
 void ListeningKeeper::Set(const std::string& name, int64_t time_us, bool on) {
   const auto found = tabs_.find(name);
-  if (found == tabs_.end() || (found->second.is_closing && !on)) {
+  if (found == tabs_.end() || (found->second.closed_us && !on)) {
     return;
   }
   Tab& tab = found->second;
@@ -50,9 +50,9 @@ void ListeningKeeper::Set(const std::string& name, int64_t time_us, bool on) {
                                   : time_us);
 }
 
-void ListeningKeeper::Close(const std::string& tab) {
+void ListeningKeeper::Close(const std::string& tab, int64_t time_us) {
   if (const auto found = tabs_.find(tab); found != tabs_.end()) {
-    found->second.is_closing = true;
+    found->second.closed_us = time_us;
   }
 }
 
@@ -62,14 +62,17 @@ void ListeningKeeper::End(const std::string& name, int64_t time_us) {
     return;
   }
   Tab& tab = found->second;
-  const int64_t end_us = paused_us_ ? std::min(time_us, *paused_us_) : time_us;
+  int64_t end_us = std::min(time_us, tab.closed_us.value_or(time_us));
+  if (paused_us_) {
+    // The history has no room for it later, nor for anything at that moment.
+    end_us = std::min(end_us, *paused_us_ - 1);
+  }
   if (!tab.is_on && tab.has_page && tab.since_us < end_us) {
     TellOff(name, tab, tab.since_us);
   }
   if (tab.gap_us) {
-    // Not under a blindfold, where the history has no room for it.
-    write_(std::max(*tab.gap_us, end_us - (paused_us_ ? 1 : 0)),
-           {{"tab", name}, {"ended", true}});
+    end_us = std::max(end_us, *tab.gap_us);
+    write_(end_us, {{"tab", name}, {"ended", true}});
     EndGap(name, tab, end_us);
   }
   tabs_.erase(found);

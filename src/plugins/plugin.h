@@ -145,28 +145,37 @@ class Plugin {
 
   t1000_status Refuse(const std::string& function, const std::string& reason);
   void SetState(State state);
-  // On the core thread.
-  void DeliverNotice(uint64_t follower,
-                     t1000_on_picture on_notice,
-                     void* user_data,
-                     const PictureNotice& notice);
+  // For what comes on the core thread. That may be later than the end of this
+  // object, but then the queue is closed: only its tasks may use |plugin|.
+  struct Delivery {
+    std::shared_ptr<DeliveryQueue> queue;
+    Plugin* plugin = nullptr;
+  };
+  static void DeliverNotice(const Delivery& to,
+                            uint64_t follower,
+                            t1000_on_picture on_notice,
+                            void* user_data,
+                            const PictureNotice& notice);
   // The same. |waiting| counts the pieces that the plugin has not got yet.
-  void DeliverSound(uint64_t listener,
-                    t1000_on_sound on_sound,
-                    void* user_data,
-                    const std::shared_ptr<std::atomic<size_t>>& waiting,
-                    const TimedSound& sound);
-  void DeliverLog(uint64_t follower,
-                  t1000_on_page_log on_log,
-                  void* user_data,
-                  const std::optional<Json>& log);
+  static void DeliverSound(const Delivery& to,
+                           uint64_t listener,
+                           t1000_on_sound on_sound,
+                           void* user_data,
+                           const std::shared_ptr<std::atomic<size_t>>& waiting,
+                           const TimedSound& sound);
+  static void DeliverLog(const Delivery& to,
+                         uint64_t follower,
+                         t1000_on_page_log on_log,
+                         void* user_data,
+                         const std::optional<Json>& log);
 
   const t1000_entry& entry_;
   const std::string id_;
   const std::string config_;
   const LogSink log_;
   const bool has_pictures_;
-  DeliveryQueue queue_{kMaxWaitingEvents};
+  const std::shared_ptr<DeliveryQueue> queue_ =
+      std::make_shared<DeliveryQueue>(kMaxWaitingEvents);
   std::thread thread_;
   // Set by create(), before anything else can use them.
   const t1000_plugin_api* functions_ = nullptr;

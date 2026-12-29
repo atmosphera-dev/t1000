@@ -232,7 +232,7 @@ function problemOf(state) {
   }
   return (
     lostInput.textFor(session) ||
-    (failure?.session === session && !wasLoginWrong(state, entry.tab)
+    (failure?.session === session && failure.code !== "wrong-login"
       ? failure.message
       : "")
   );

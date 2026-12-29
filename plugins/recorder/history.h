@@ -94,8 +94,12 @@ class HistoryWriter {
   uint64_t AddStep(Step step);
   void AddEvent(int64_t time_us, const std::string& type, Json data);
   // What a page has said or loaded: |kind| is "console" or "network". False if
-  // so much of it waits for the disk already that this has to be left out.
-  bool AddLog(const std::string& kind, int64_t time_us, Json data);
+  // so much of it waits for the disk already that this has to be left out,
+  // unless it |must| get in.
+  bool AddLog(const std::string& kind,
+              int64_t time_us,
+              Json data,
+              bool must = false);
   // Whether what pages say and load is heard, see ListeningKeeper.
   void AddListening(int64_t time_us, Json entry);
   // Something is missing here; |what| says what and why.
@@ -204,7 +208,6 @@ class HistoryReader {
   std::vector<uint64_t> StepsWithLog() const;
   // What the whole recording lacks: a log with only the counts and the gaps.
   const StepLog& missing() const { return missing_; }
-  bool had_blindfold() const { return others_.contains("paused"); }
 
   enum class When { kBefore, kAfter };
   // The PNG file, or nothing if there is none.
@@ -242,6 +245,7 @@ class HistoryReader {
   std::map<uint64_t, std::vector<Line>> logs_;
   ListeningLog listening_;
   StepLog missing_;
+  std::vector<Gap> breaks_;  // The times with a blindfold. Of no tab.
   DialogLog all_dialogs_;
   std::map<uint64_t, std::vector<Json>> dialogs_;
   uint64_t last_step_ = 0;

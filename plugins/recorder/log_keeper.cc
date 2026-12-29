@@ -61,7 +61,7 @@ void LogKeeper::AddMessage(const std::string& tab,
   if (count > 1) {
     line["count"] = count;
   }
-  if (!write_(kConsole, time_us, std::move(line))) {
+  if (!write_(kConsole, time_us, std::move(line), false)) {
     return Count(&StepUse::left_out_messages, time_us, count, bad);
   }
   seen_[key] = {time_us, std::move(message), 0};
@@ -76,6 +76,13 @@ void LogKeeper::AddRequest(const std::string& tab,
   request["tab"] = tab;
   const std::pair name(tab, request.value("request", ""));
   const bool is_pending = request.value("pending", false);
+  if (refused_.contains(name)) {
+    RefuseRequest(name, time_us, HasFailed(request));
+    if (!is_pending) {
+      refused_.erase(name);
+    }
+    return;
+  }
   const auto known = open_.find(name);
   if (!is_pending) {
     const Open::State state =
@@ -86,7 +93,8 @@ void LogKeeper::AddRequest(const std::string& tab,
     if (state == Open::State::kNew) {
       WriteRequest(time_us, request);
     } else if (state == Open::State::kWritten) {
-      write_(kNetwork, time_us, std::move(request));  // It has its room.
+      // It has its room, and what is there now says less.
+      write_(kNetwork, time_us, std::move(request), true);
     }
     return;
   }
@@ -94,8 +102,7 @@ void LogKeeper::AddRequest(const std::string& tab,
     return;  // It was still on its way to here.
   }
   if (known == open_.end() && open_.size() >= limits_.open) {
-    return Count(&StepUse::left_out_requests, time_us, 1,
-                 HasFailed(request) ? 1 : 0);
+    return RefuseRequest(name, time_us, HasFailed(request));
   }
   Open& open = open_[name];
   open.time_us = time_us;
@@ -109,6 +116,9 @@ void LogKeeper::AddRequest(const std::string& tab,
 }
 
 void LogKeeper::AddLost(int64_t time_us, const LostLog& lost) {
+  if (time_us < start_us_) {
+    return;
+  }
   Count(&StepUse::left_out_messages, time_us, lost.messages, lost.errors);
   Count(&StepUse::left_out_requests, time_us, lost.requests, lost.failed);
   Count(&StepUse::lost, time_us, lost.unknown, 0);
@@ -128,24 +138,22 @@ void LogKeeper::Flush() {
     const bool is_bad = level == "error" || level == "warning";
     Json line = std::move(repeated.message);
     line["count"] = repeated.count;
-    if (!write_(kConsole, repeated.time_us, std::move(line))) {
+    if (!write_(kConsole, repeated.time_us, std::move(line), false)) {
       Count(&StepUse::left_out_messages, repeated.time_us, repeated.count,
             is_bad ? repeated.count : 0);
     }
   }
   for (const int64_t start_us : std::exchange(untold_, {})) {
     StepUse& use = steps_.at(start_us);
-    const bool has_told_messages = TellLeftOut(kConsole, use.left_out_messages);
-    const bool has_told_requests = TellLeftOut(kNetwork, use.left_out_requests);
-    const bool has_told_lost = TellLeftOut(kLost, use.lost);
-    if (!has_told_messages || !has_told_requests || !has_told_lost) {
-      untold_.insert(start_us);  // Next time.
-    }
+    TellLeftOut(kConsole, use.left_out_messages);
+    TellLeftOut(kNetwork, use.left_out_requests);
+    TellLeftOut(kLost, use.lost);
   }
 }
 
 void LogKeeper::ForgetOpenRequests(int64_t time_us) {
   open_.clear();
+  refused_.clear();
   forgotten_us_ = time_us;
 }
 
@@ -171,12 +179,30 @@ bool LogKeeper::HasRoom(size_t& used, size_t limit) {
   return true;
 }
 
+void LogKeeper::RefuseRequest(const std::pair<std::string, std::string>& name,
+                              int64_t time_us,
+                              bool has_failed) {
+  auto known = refused_.find(name);
+  const bool is_new = known == refused_.end();
+  if (is_new) {
+    // Of still more, the same one may count twice.
+    if (refused_.size() >= limits_.open) {
+      return Count(&StepUse::left_out_requests, time_us, 1, has_failed ? 1 : 0);
+    }
+    known = refused_.emplace(name, false).first;
+  }
+  const bool fails_now = has_failed && !known->second;
+  known->second = has_failed || known->second;
+  Count(&StepUse::left_out_requests, time_us, is_new ? 1 : 0,
+        fails_now ? 1 : 0);
+}
+
 bool LogKeeper::WriteRequest(int64_t time_us, const Json& request) {
   const bool has_failed = HasFailed(request);
   StepUse& use = StepAt(time_us)->second;
   if ((has_failed ? HasRoom(use.failed, limits_.failed)
                   : HasRoom(use.requests, limits_.requests)) &&
-      write_(kNetwork, time_us, request)) {
+      write_(kNetwork, time_us, request, false)) {
     return true;
   }
   Count(&StepUse::left_out_requests, time_us, 1, has_failed ? 1 : 0);
@@ -187,12 +213,12 @@ void LogKeeper::Count(LeftOut StepUse::* part,
                       int64_t time_us,
                       uint64_t count,
                       uint64_t bad) {
-  if (count == 0) {
+  if (count == 0 && bad == 0) {
     return;
   }
   const auto step = StepAt(time_us);
   LeftOut& left_out = step->second.*part;
-  if (left_out.count == 0) {
+  if (left_out.count == 0 && left_out.bad == 0) {
     left_out.time_us = time_us;
   }
   left_out.count += count;
@@ -200,19 +226,18 @@ void LogKeeper::Count(LeftOut StepUse::* part,
   untold_.insert(step->first);
 }
 
-bool LogKeeper::TellLeftOut(const char* kind, LeftOut& left_out) {
-  if (left_out.count == 0) {
-    return true;
+void LogKeeper::TellLeftOut(const char* kind, LeftOut& left_out) {
+  if (left_out.count == 0 && left_out.bad == 0) {
+    return;
   }
   Json line = {{kind == kLost ? "lost" : "left_out", left_out.count}};
   if (left_out.bad > 0) {
     line["left_out_bad"] = left_out.bad;
   }
-  if (!write_(kind, left_out.time_us, std::move(line))) {
-    return false;
-  }
+  // However full it is: or else nobody knows that something is missing. There
+  // are at most three for each step.
+  write_(kind, left_out.time_us, std::move(line), true);
   left_out = {};
-  return true;
 }
 
 }  // namespace t1000::recorder

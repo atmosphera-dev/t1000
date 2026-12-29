@@ -570,18 +570,17 @@ void RecorderPlugin::OnLog(const std::string& session,
         active.recording->AddRequest(tab, time_us, std::move(request));
       });
     }
-    if (const auto lost = log.find("lost");
-        lost != log.end() && lost->at("time_us") <= end_us) {
+    each("lost", [&](int64_t time_us, const Json& lost) {
       const auto count = [&lost](const char* what, bool is_recorded) {
-        return is_recorded ? lost->value(what, uint64_t{0}) : 0;
+        return is_recorded ? lost.value(what, uint64_t{0}) : 0;
       };
       active.recording->AddLostLog(
-          lost->at("time_us"),
+          time_us,
           {count("messages", index.has_console),
            count("errors", index.has_console),
            count("requests", index.has_network),
            count("failed", index.has_network), count("unknown", true)});
-    }
+    });
     return;
   }
   active.recording->EndLog(

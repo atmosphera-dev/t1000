@@ -58,7 +58,10 @@ class Recording {
   uint64_t AddStep(Step step);
   void AddEvent(int64_t time_us, const std::string& type, Json data);
   // See HistoryWriter::AddLog().
-  bool AddLog(const std::string& kind, int64_t time_us, Json data);
+  bool AddLog(const std::string& kind,
+              int64_t time_us,
+              Json data,
+              bool must = false);
   void AddListening(int64_t time_us, Json entry);
   void AddGap(int64_t time_us, const std::string& what);
   void Pause(int64_t time_us);

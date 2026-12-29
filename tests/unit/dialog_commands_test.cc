@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -139,7 +140,22 @@ TEST_F(DialogCommandsTest, AllElseInTheTabSaysThatItIsOpen) {
           {{"tab", tab_}, {"until", "event"}, {"event", "dialog.answered"}});
   EXPECT_FALSE(answered);
   Answer(true, Json::object(), kPerson);
+  EXPECT_FALSE(answered) << "the page still stands still";
+  EXPECT_EQ(Ask("page.read", InTab()).code(), "dialog-open");
+  EndDialog();
   EXPECT_EQ(answered.code(), "");
+  EXPECT_EQ(Ask("page.read", InTab()).code(), "") << "and now it does not";
+}
+
+// Closing it is what the person wanted.
+TEST_F(DialogCommandsTest, EverybodyHearsOfAnAnswerThatEndsTheTab) {
+  OpenDialogOf(DialogKind::kLeave, "");
+  Answer(true, Json::object(), kPerson);
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_TRUE(std::any_of(
+      emitted_.begin(), emitted_.end(),
+      [](const Event& event) { return event.name == "dialog.answered"; }));
 }
 
 TEST_F(DialogCommandsTest, TheNextDialogEndsTheAnswerToTheOneBefore) {

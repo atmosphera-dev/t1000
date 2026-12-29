@@ -25,7 +25,7 @@ Look at a recording with these, also while it is still running:
 | `recording_step` | One step with its whole result, and the `console`, `requests` and `dialogs` that belong to it. `not_listened_to` says when T1000 did not hear a tab |
 | `recording_search` | Messages of the console, requests and dialogs, each with its step: those with a `text`, only `failed` ones, or only `what` you name: `console`, `request` or `dialog` |
 | `recording_picture` | What the tab showed `before` or `after` a step |
-| `recording_compare` | What is different between the results of two steps, whether the picture is, and in `new`, which errors, warnings, failed requests and dialogs only the second one has. With another recording as `with`, `second` is a step of that one; without steps, it compares the whole recordings. If the first may lack something, because it was recorded without the console or requests, or T1000 did not hear a tab, then what only the second has is in `cannot_tell` instead of `new`. `missing` says why, for both |
+| `recording_compare` | What is different between the results of two steps, whether the picture is, and in `new`, which errors, warnings, failed requests and dialogs only the second one has. With another recording as `with`, `second` is a step of that one; without steps, it compares the whole recordings. If the first may lack something, because it was recorded without the console or requests, T1000 did not hear a tab, or there was a blindfold, then what only the second has is in `cannot_tell` instead of `new`. `missing` says why, for both |
 | `recording_list`, `recording_delete` | All recordings, and an end to one |
 
 Times are in seconds from the start of the recording. The `video` of a step says in

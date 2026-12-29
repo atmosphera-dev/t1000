@@ -34,8 +34,11 @@ class RecorderLogKeeperTest : public testing::Test {
   // "TIME text xCOUNT" for each message, "TIME name STATUS" for a request.
   Lines Written() { return std::exchange(written_, {}); }
 
-  bool Write(const std::string& kind, int64_t time_us, const Json& data) {
-    if (is_full_) {
+  bool Write(const std::string& kind,
+             int64_t time_us,
+             const Json& data,
+             bool must) {
+    if (is_full_ && !must) {
       return false;
     }
     std::string line = std::to_string(time_us) + " ";
@@ -62,9 +65,10 @@ class RecorderLogKeeperTest : public testing::Test {
   Lines written_;
   LogKeeper keeper_{
       100,
-      [this](const std::string& kind, int64_t time_us, const Json& data) {
-        return Write(kind, time_us, data);
-      },
+      [this](const std::string& kind,
+             int64_t time_us,
+             const Json& data,
+             bool must) { return Write(kind, time_us, data, must); },
       {2, 3, 2, 3, 12, 4}};
 };
 
@@ -142,16 +146,16 @@ TEST_F(RecorderLogKeeperTest, ForgetsRequestsThatMeetABlindfold) {
   EXPECT_EQ(Written(), Lines{"300 r4 0 pending"});
 }
 
-TEST_F(RecorderLogKeeperTest, SaysLaterWhatTheDiskWasTooSlowFor) {
+// What is missing is told however full it is.
+TEST_F(RecorderLogKeeperTest, SaysWhatTheDiskWasTooSlowFor) {
   is_full_ = true;
   keeper_.AddMessage("t-1", 100, Message("one", "warning"));
   keeper_.AddRequest("t-1", 110, Request("r1", 200));
-  keeper_.NextStep(120);
-  is_full_ = false;
-  keeper_.NextStep(130);
+  keeper_.AddRequest("t-1", 120, Request("r2", 0, true));
+  keeper_.Finish();
   EXPECT_EQ(Written(), (Lines{"100 console left out 1 bad 1",
-                              "110 network left out 1 bad 0"}));
-  keeper_.NextStep(140);
+                              "110 network left out 2 bad 0"}));
+  keeper_.Flush();
   EXPECT_EQ(Written(), Lines{});
 }
 
@@ -161,12 +165,23 @@ TEST_F(RecorderLogKeeperTest, CountsRepeatedMessagesThatDoNotFit) {
   keeper_.AddMessage("t-1", 120, Message("one", "error"));
   is_full_ = true;
   keeper_.Flush();
-  is_full_ = false;
-  keeper_.Flush();
   EXPECT_EQ(Written(), (Lines{"100 one x1", "110 console left out 2 bad 2"}));
 }
 
-// What T1000 tells can come after the next step has begun, in one go.
+// Or else the recording would say for good that it has not ended.
+TEST_F(RecorderLogKeeperTest, AlwaysWritesTheEndOfARequestThatIsThere) {
+  keeper_.AddRequest("t-1", 100, Request("r1", 500, true));
+  is_full_ = true;
+  keeper_.AddRequest("t-1", 100, Request("r1", 500));
+  EXPECT_EQ(Written(), (Lines{"100 r1 500 pending", "100 r1 500"}));
+}
+
+TEST_F(RecorderLogKeeperTest, KnowsNothingFromBeforeTheRecording) {
+  keeper_.AddLost(99, {1, 1, 1, 1, 1});
+  keeper_.Finish();
+  EXPECT_EQ(Written(), Lines{});
+}
+
 TEST_F(RecorderLogKeeperTest, CountsAllForTheStepInWhichItHappened) {
   keeper_.NextStep(200);
   keeper_.NextStep(300);
@@ -211,6 +226,19 @@ TEST_F(RecorderLogKeeperTest, RemembersOnlySoManyOpenRequests) {
   EXPECT_EQ(Written(),
             (Lines{"100 r0 0 pending", "100 r1 0 pending", "100 r2 0 pending",
                    "100 network left out 3 bad 1"}));
+}
+
+TEST_F(RecorderLogKeeperTest, CountsARequestThatItCannotRememberOnce) {
+  for (int i = 0; i < 4; ++i) {
+    keeper_.AddRequest("t-1", 100, Request("r" + std::to_string(i), 0, true));
+  }
+  keeper_.AddRequest("t-1", 100, Request("late", 0, true));
+  keeper_.Flush();
+  EXPECT_EQ(Written(), Lines{"100 network left out 1 bad 0"});
+  keeper_.AddRequest("t-1", 100, Request("late", 500, true));
+  keeper_.AddRequest("t-1", 100, Request("late", 500));
+  keeper_.Flush();
+  EXPECT_EQ(Written(), Lines{"100 network left out 0 bad 1"});
 }
 
 TEST(RecorderHasFailedTest, KnowsErrorsAndStatuses) {
