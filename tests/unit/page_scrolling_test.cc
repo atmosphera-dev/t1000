@@ -118,6 +118,18 @@ TEST_F(PageScrollingTest, TheStepGoesOnUntilTheElementIsInView) {
   EXPECT_TRUE(std::holds_alternative<NothingToDo>(ask()));
 }
 
+// A frame may be described before the engine knows where it is.
+TEST_F(PageScrollingTest, TheStepWaitsForThePlaceOfTheElement) {
+  const auto step = ScrollIntoView();
+  const auto ask = [&] { return step(tree_, tree_.Find("main", 9)); };
+  Load(Box(1, {0, 0, 800, 600}, {}, {0, 0, 5000}, {Make(9, "button")}));
+  const StepResult result = ask();
+  ASSERT_TRUE(std::holds_alternative<AskAgain>(result));
+  EXPECT_EQ(std::get<AskAgain>(result).otherwise, InputError::kNotOnScreen);
+  Load(Box(1, {0, 0, 800, 600}, {}, {0, 0, 5000}, {At({0, 1900, 20, 20})}));
+  EXPECT_TRUE(std::holds_alternative<SendIt>(ask()));
+}
+
 TEST_F(PageScrollingTest, GoesOnFromWhereThePageHasSettled) {
   // A page of 800x600 with a button 1900 down, which goes elsewhere.
   const auto load = [&](int scrolled) {

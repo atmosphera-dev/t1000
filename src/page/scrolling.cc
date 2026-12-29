@@ -162,6 +162,10 @@ std::function<StepResult(const PageTree&, NodePlace)> ScrollIntoView() {
       }
       progress->moving = false;
     }
+    if (!place.node->bounds) {
+      // The engine tells of a frame before it knows where that is.
+      return AskAgain{InputError::kNotOnScreen};
+    }
     const auto move = NextScroll(tree, place);
     if (!move) {
       return TargetOn(tree, place) ? StepResult(NothingToDo())

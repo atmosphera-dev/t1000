@@ -67,7 +67,7 @@ class AdsTest : public SessionTest {
   }
 
   // The browser looks for the rules that fit a page only when the page is idle,
-  // and does not say when it has hidden everything (0.3.3). So an advertisement
+  // and does not say when it has hidden everything (0.3.5). So an advertisement
   // can be there for a moment.
   bool AdGoesAway(const std::string& tab) {
     const auto deadline = std::chrono::steady_clock::now() + kPatience;
