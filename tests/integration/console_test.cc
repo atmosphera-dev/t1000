@@ -241,8 +241,13 @@ TEST_F(ConsoleTest, StandsAFlood) {
   RunScript("for (let i = 0; i < 20000; ++i) console.log('line ' + i)");
   const ReadConsoleResult result = Read();
   ASSERT_EQ(result.console.messages.size(), 100u);
-  EXPECT_EQ(result.console.messages.back().text, "line 19999");
-  // Maybe with one about the missing favicon.ico.
+  // Maybe with one about the missing favicon.ico, which may also come last.
+  const auto& messages = result.console.messages;
+  const auto last = std::find_if(
+      messages.rbegin(), messages.rend(),
+      [](const auto& message) { return message.text.starts_with("line "); });
+  ASSERT_NE(last, messages.rend());
+  EXPECT_EQ(last->text, "line 19999");
   const uint64_t all = result.console.left_out + result.console.lost + 100;
   EXPECT_GE(all, 20000u);
   EXPECT_LE(all, 20001u);
