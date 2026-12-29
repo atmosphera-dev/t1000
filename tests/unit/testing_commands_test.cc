@@ -441,6 +441,19 @@ TEST_F(EmulateCommandTest, KeepsWhatThereWasIfSomethingIsWrong) {
   EXPECT_EQ(Listed(), Json({{"touch", true}, {"by", kAgent.label}}));
 }
 
+TEST_F(EmulateCommandTest, SaysWhyTheBrowserRefuses) {
+  const CallAnswer wrong =
+      Emulate({{"locale", "nowhere"}}, "Emulation.setLocaleOverride");
+  EXPECT_EQ(wrong.code(), "refused");
+  EXPECT_NE(wrong.error().message.find("It says: no. "), std::string::npos)
+      << wrong.error().message;
+  EXPECT_TRUE(Listed().is_null());
+  Emulate({{"locale", "de-AT"}, {"timezone", "Europe/Vienna"}});
+  EXPECT_EQ(Listed(), Json({{"locale", "de-AT"},
+                            {"timezone", "Europe/Vienna"},
+                            {"by", kAgent.label}}));
+}
+
 // The answers to the first one may come last.
 TEST_F(EmulateCommandTest, NamesTheOneWhoWantedItLast) {
   const size_t first = page().tools_commands[1].size();

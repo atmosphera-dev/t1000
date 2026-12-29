@@ -24,6 +24,12 @@ Json EmulationJson(const Emulation& emulation) {
   if (!emulation.language.empty()) {
     json["language"] = emulation.language;
   }
+  if (!emulation.locale.empty()) {
+    json["locale"] = emulation.locale;
+  }
+  if (!emulation.timezone.empty()) {
+    json["timezone"] = emulation.timezone;
+  }
   return json;
 }
 

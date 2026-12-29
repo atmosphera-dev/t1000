@@ -23,20 +23,24 @@ class EmulationTest : public SessionTest {
     ExpectLoads(tab_, "/page/shop", "shop");
   }
 
-  EmulationProblem Pretend(const Emulation& wanted) {
+  EmulateResult PretendIn(const std::string& tab, const Emulation& wanted) {
     Pending<EmulateResult> result;
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
-      actions.Emulate(tab_, kAgent, wanted, done);
+      actions.Emulate(tab, kAgent, wanted, done);
     });
-    return result.Get().problem;
+    return result.Get();
+  }
+  EmulationProblem Pretend(const Emulation& wanted) {
+    return PretendIn(tab_, wanted).problem;
   }
   // As JSON, or what went wrong.
-  std::string Value(const std::string& script) {
+  std::string Value(const std::string& script) { return ValueIn(tab_, script); }
+  std::string ValueIn(const std::string& tab, const std::string& script) {
     Pending<RunScriptResult> result;
     manager_->Do([&, done = result.Function()](SessionActions& actions) {
       RunScriptOptions options;
       options.script = script;
-      actions.RunScript(tab_, kAgent, options, done);
+      actions.RunScript(tab, kAgent, options, done);
     });
     const ScriptResult ran = result.Get().script;
     return ran.value ? ran.value->dump() : "none: " + ran.error;
@@ -85,6 +89,71 @@ TEST_F(EmulationTest, APageFindsWhatItsTabPretends) {
   ExpectLoads(tab_, "/page/last", "last");
   EXPECT_EQ(Look(), before);
   EXPECT_FALSE(List().at(0).tabs.at(0).emulation);
+}
+
+// Eight in the evening in London, and how the page writes that and a number.
+constexpr char kCountry[] =
+    "const day = new Date(Date.UTC(2026, 0, 31, 20)); return [day.getHours(),"
+    "Intl.DateTimeFormat().resolvedOptions().timeZone,"
+    "day.toLocaleDateString(), (1234.5).toLocaleString()]";
+constexpr char kTokyo[] = R"([5,"Asia/Tokyo","1.2.2026","1.234,5"])";
+
+Emulation InTokyo() {
+  Emulation wanted;
+  wanted.timezone = "Asia/Tokyo";
+  wanted.locale = "de-DE";
+  return wanted;
+}
+
+TEST_F(EmulationTest, HasTheTimeAndTheNumbersOfAnotherCountry) {
+  const std::string before = Value(kCountry);
+  ASSERT_NE(before, kTokyo);
+  ASSERT_EQ(Pretend(InTokyo()), EmulationProblem::kNone);
+  EXPECT_EQ(Value(kCountry), kTokyo);
+  ExpectLoads(tab_, "/page/next", "next");
+  EXPECT_EQ(Value(kCountry), kTokyo);
+  EXPECT_EQ(List().at(0).tabs.at(0).emulation->what, InTokyo());
+  // Another call replaces it, also if it is about something else.
+  Emulation dark;
+  dark.color_scheme = Emulation::ColorScheme::kDark;
+  ASSERT_EQ(Pretend(dark), EmulationProblem::kNone);
+  EXPECT_EQ(Value(kCountry), before);
+}
+
+TEST_F(EmulationTest, RefusesATimeZoneOrALocaleThatThereIsNot) {
+  const std::string before = Value(kCountry);
+  Emulation nowhere;
+  nowhere.timezone = "Nowhere/Land";
+  Emulation nobody;
+  nobody.locale = "no such locale";
+  for (const std::string& there : {before, std::string(kTokyo)}) {
+    for (const Emulation& wrong : {nowhere, nobody}) {
+      const EmulateResult refused = PretendIn(tab_, wrong);
+      EXPECT_EQ(refused.problem, EmulationProblem::kRefused);
+      EXPECT_NE(refused.reason.find("nvalid"), std::string::npos)
+          << refused.reason;
+      EXPECT_EQ(Value(kCountry), there);
+    }
+    ASSERT_EQ(Pretend(InTokyo()), EmulationProblem::kNone);
+  }
+}
+
+TEST_F(EmulationTest, OnlyAnotherSessionIsSafeFromATimeZone) {
+  const std::string before = Value(kCountry);
+  const std::string beside = OpenTab(session_);
+  ExpectLoads(beside, "/page/beside", "beside");
+  const std::string apart = OpenTab(OpenSession());
+  ExpectLoads(apart, "/page/apart", "apart");
+  ASSERT_EQ(Pretend(InTokyo()), EmulationProblem::kNone);
+  EXPECT_EQ(ValueIn(apart, kCountry), before);
+  // They have the same renderer or not, as the browser likes. Whatever else
+  // the other tab pretends works in any case.
+  std::cout << "beside: " << ValueIn(beside, kCountry) << std::endl;
+  Emulation touch;
+  touch.touch = true;
+  EXPECT_EQ(PretendIn(beside, touch).problem, EmulationProblem::kNone);
+  EXPECT_EQ(ValueIn(beside, "navigator.maxTouchPoints"), "5");
+  EXPECT_EQ(Value(kCountry), kTokyo);
 }
 
 TEST_F(EmulationTest, HasNoNetworkOrASlowOne) {

@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "commands/emulation_json.h"
 #include "devtools/network.h"
@@ -19,11 +20,11 @@ namespace {
 class EmulateTest : public testing::Test {
  protected:
   void Start(const Emulation& wanted) {
-    Emulate(tools_.channel, wanted, in_force_,
-            [this](EmulationProblem problem) {
-              EXPECT_FALSE(problem_) << "told twice";
-              problem_ = problem;
-            });
+    Emulate(tools_.channel, wanted, in_force_, [this](const EmulationEnd& end) {
+      EXPECT_FALSE(problem_) << "told twice";
+      problem_ = end.problem;
+      reason_ = end.reason;
+    });
   }
   // Answers everything, and refuses |refused|.
   std::map<std::string, Json> AnswerAll(const std::string& refused = "") {
@@ -40,6 +41,7 @@ class EmulateTest : public testing::Test {
   FakeTools tools_;
   const std::shared_ptr<Emulation> in_force_ = std::make_shared<Emulation>();
   std::optional<EmulationProblem> problem_;
+  std::string reason_;
 };
 
 TEST_F(EmulateTest, TellsTheBrowserEverything) {
@@ -49,6 +51,8 @@ TEST_F(EmulateTest, TellsTheBrowserEverything) {
   wanted.touch = true;
   wanted.network = Emulation::Network::kOffline;
   wanted.language = "de-DE";
+  wanted.locale = "fr-CH";
+  wanted.timezone = "Asia/Tokyo";
   Start(wanted);
   auto asked = AnswerAll();
   EXPECT_EQ(problem_, EmulationProblem::kNone);
@@ -59,13 +63,17 @@ TEST_F(EmulateTest, TellsTheBrowserEverything) {
   EXPECT_EQ(asked["Network.emulateNetworkConditions"]["offline"], true);
   EXPECT_EQ(asked["Network.enable"], NetworkBuffers());
   EXPECT_EQ(asked["Emulation.setUserAgentOverride"]["acceptLanguage"], "de-DE");
+  EXPECT_EQ(asked["Emulation.setLocaleOverride"], Json({{"locale", "fr-CH"}}));
+  EXPECT_EQ(asked["Emulation.setTimezoneOverride"],
+            Json({{"timezoneId", "Asia/Tokyo"}}));
+  EXPECT_EQ(*in_force_, wanted);
 }
 
 // What was there before has to go.
 TEST_F(EmulateTest, TakesEverythingBack) {
   Start({});
   auto asked = AnswerAll();
-  EXPECT_EQ(asked.size(), 4u);
+  EXPECT_EQ(asked.size(), 6u);
   EXPECT_EQ(asked["Emulation.setEmulatedMedia"]["features"], Json::array());
   EXPECT_EQ(asked["Emulation.setTouchEmulationEnabled"],
             Json({{"enabled", false}}));
@@ -73,11 +81,47 @@ TEST_F(EmulateTest, TakesEverythingBack) {
   EXPECT_EQ(asked["Network.emulateNetworkConditions"]["downloadThroughput"],
             -1);
   EXPECT_EQ(asked["Emulation.setUserAgentOverride"], Json({{"userAgent", ""}}));
+  EXPECT_EQ(asked["Emulation.setLocaleOverride"], Json::object());
+  EXPECT_EQ(asked["Emulation.setTimezoneOverride"], Json({{"timezoneId", ""}}));
+}
+
+// Chromium looks at the name of a time zone only if there is none in force.
+TEST_F(EmulateTest, EndsATimeZoneBeforeTheNextOne) {
+  Emulation wanted;
+  wanted.timezone = "Asia/Tokyo";
+  Start(wanted);
+  std::vector<Json> zones;
+  while (!tools_.IsIdle()) {
+    if (tools_.Method() == "Emulation.setTimezoneOverride") {
+      zones.push_back(tools_.Parameters()["timezoneId"]);
+    }
+    tools_.Answer(Json::object());
+  }
+  EXPECT_EQ(zones, (std::vector<Json>{"", "Asia/Tokyo"}));
+}
+
+// It says so if another tab of the same renderer has one, and this one none.
+TEST_F(EmulateTest, HasNoLocaleToEndIfAnotherTabHasOne) {
+  Emulation wanted;
+  wanted.touch = true;
+  Start(wanted);
+  AnswerAll("Emulation.setLocaleOverride");
+  EXPECT_EQ(problem_, EmulationProblem::kNone);
+  EXPECT_EQ(*in_force_, wanted);
+  problem_.reset();
+  wanted.locale = "de";
+  Start(wanted);
+  AnswerAll("Emulation.setLocaleOverride");
+  EXPECT_EQ(problem_, EmulationProblem::kRefused);
+  EXPECT_NE(reason_, "");
+  EXPECT_EQ(in_force_->locale, "");
 }
 
 TEST_F(EmulateTest, KeepsWhatTheBrowserReallyDoes) {
-  const Emulation all{Emulation::ColorScheme::kDark, true, true,
-                      Emulation::Network::kSlow, "de"};
+  Emulation all{Emulation::ColorScheme::kDark, true, true,
+                Emulation::Network::kSlow, "de"};
+  all.locale = "de-AT";
+  all.timezone = "Europe/Vienna";
   Start(all);
   AnswerAll();
   EXPECT_EQ(*in_force_, all);
@@ -125,13 +169,20 @@ TEST(EmulationJsonTest, TellsOnlyWhatIsPretended) {
   emulation.network = Emulation::Network::kSlow;
   EXPECT_EQ(EmulationJson(emulation),
             Json({{"color_scheme", "light"}, {"network", "slow"}}));
-  emulation = {Emulation::ColorScheme::kDark, true, true,
-               Emulation::Network::kOffline, "de"};
+  emulation = {Emulation::ColorScheme::kDark,
+               true,
+               true,
+               Emulation::Network::kOffline,
+               "de",
+               "de-AT",
+               "Europe/Vienna"};
   EXPECT_EQ(EmulationJson(emulation), Json({{"color_scheme", "dark"},
                                             {"reduced_motion", true},
                                             {"touch", true},
                                             {"network", "offline"},
-                                            {"language", "de"}}));
+                                            {"language", "de"},
+                                            {"locale", "de-AT"},
+                                            {"timezone", "Europe/Vienna"}}));
 }
 
 }  // namespace

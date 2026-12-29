@@ -264,6 +264,7 @@ struct TabEmulation {
 struct EmulateResult {
   std::optional<PageError> page_error;
   EmulationProblem problem = EmulationProblem::kNone;
+  std::string reason{};  // See EmulationEnd.
 };
 
 struct TabInfo {

@@ -1004,44 +1004,46 @@ class SessionManager::State final : public SessionActions,
     const auto wish = std::make_shared<EmulationWish>(
         EmulationWish{TabEmulation{wanted, caller}});
     tab->emulations.push_back(wish);
-    Pretend(*tab, wish->emulation,
-            [this, handle, wish, done](EmulationProblem problem) {
-              Tab* const same = FindTab(handle).second;
-              if (!same) {
-                return Report(done, EmulateResult{PageError::kClosed, problem});
-              }
-              const auto told = [this, done, problem](EmulationProblem) {
-                Report(done, EmulateResult{std::nullopt, problem});
-              };
-              auto& wishes = same->emulations;
-              const auto place = std::find(wishes.begin(), wishes.end(), wish);
-              if (problem == EmulationProblem::kNone) {
-                if (place != wishes.end()) {
-                  // Those before it are over, whatever becomes of later ones.
-                  wishes.erase(wishes.begin(), place);
-                }
-                return told(problem);
-              }
-              const bool is_latest = !wishes.empty() && wishes.back() == wish;
-              std::erase(wishes, wish);
-              if (!is_latest) {
-                return told(problem);
-              }
-              Pretend(*same, Wanted(*same),
-                      told);  // A part of |wish| is in force.
-            });
+    Pretend(
+        *tab, wish->emulation,
+        [this, handle, wish, done](const EmulationEnd& end) {
+          const EmulationProblem problem = end.problem;
+          Tab* const same = FindTab(handle).second;
+          if (!same) {
+            return Report(done, EmulateResult{PageError::kClosed, problem});
+          }
+          const auto told = [this, done, end](const EmulationEnd&) {
+            Report(done, EmulateResult{std::nullopt, end.problem, end.reason});
+          };
+          auto& wishes = same->emulations;
+          const auto place = std::find(wishes.begin(), wishes.end(), wish);
+          if (problem == EmulationProblem::kNone) {
+            if (place != wishes.end()) {
+              // Those before it are over, whatever becomes of later ones.
+              wishes.erase(wishes.begin(), place);
+            }
+            return told(end);
+          }
+          const bool is_latest = !wishes.empty() && wishes.back() == wish;
+          std::erase(wishes, wish);
+          if (!is_latest) {
+            return told(end);
+          }
+          Pretend(*same, Wanted(*same),
+                  told);  // A part of |wish| is in force.
+        });
   }
 
   // Makes the browser pretend that in |tab|. |done| may be null.
   void Pretend(Tab& tab,
                const TabEmulation& wanted,
-               std::function<void(EmulationProblem)> done) {
+               std::function<void(const EmulationEnd&)> done) {
     ++tab.emulations_underway;
     const uint64_t number = ++tab.latest_emulation;
     t1000::Emulate(
         tab.tools, wanted.what, tab.emulation_in_force,
         [this, self = shared_from_this(), handle = tab.handle, by = wanted.by,
-         number, done = std::move(done)](EmulationProblem problem) {
+         number, done = std::move(done)](const EmulationEnd& end) {
           if (Tab* const same = FindTab(handle).second) {
             --same->emulations_underway;
             // Of what the browser does not end it stays known who wanted it.
@@ -1051,7 +1053,7 @@ class SessionManager::State final : public SessionActions,
             }
           }
           if (done) {
-            done(problem);
+            done(end);
           }
         });
   }
