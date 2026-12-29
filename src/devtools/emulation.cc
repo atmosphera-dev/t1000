@@ -18,6 +18,8 @@ struct Command {
   Json parameters;
   // Sets in |to| what the browser does after this.
   void (*apply)(const Emulation& from, Emulation& to);
+  // The browser refuses this only if there is nothing to do.
+  bool may_be_refused = false;
 };
 
 Json MediaFeatures(const Emulation& wanted) {
@@ -57,6 +59,12 @@ std::vector<Command> CommandsFor(const Emulation& wanted) {
   if (wanted.touch) {
     touch["maxTouchPoints"] = 5;
   }
+  // Chromium refuses to end a locale if this tab has none and another one of
+  // the same renderer does.
+  Json locale = Json::object();
+  if (!wanted.locale.empty()) {
+    locale["locale"] = wanted.locale;
+  }
   std::vector<Command> commands = {
       {"Emulation.setUserAgentOverride", agent,
        [](const Emulation& from, Emulation& to) {
@@ -68,11 +76,30 @@ std::vector<Command> CommandsFor(const Emulation& wanted) {
          to.color_scheme = from.color_scheme;
          to.reduced_motion = from.reduced_motion;
        }},
+      {"Emulation.setLocaleOverride", locale,
+       [](const Emulation& from, Emulation& to) { to.locale = from.locale; },
+       wanted.locale.empty()},
+      {"Emulation.setTimezoneOverride",
+       {{"timezoneId", ""}},
+       [](const Emulation&, Emulation& to) { to.timezone.clear(); }},
       {"Emulation.setTouchEmulationEnabled", touch,
        [](const Emulation& from, Emulation& to) { to.touch = from.touch; }},
       {"Network.emulateNetworkConditions", NetworkConditions(wanted.network),
        [](const Emulation& from, Emulation& to) { to.network = from.network; }},
   };
+  if (!wanted.timezone.empty()) {
+    // After the one that ends what was there: Chromium does not look at the
+    // name if it only changes one, and takes anything.
+    const auto end = std::find_if(
+        commands.begin(), commands.end(), [](const Command& command) {
+          return command.method == "Emulation.setTimezoneOverride";
+        });
+    commands.insert(end + 1, {"Emulation.setTimezoneOverride",
+                              {{"timezoneId", wanted.timezone}},
+                              [](const Emulation& from, Emulation& to) {
+                                to.timezone = from.timezone;
+                              }});
+  }
   if (wanted.network != Emulation::Network::kAsIs) {
     // Without this it is only for the page itself, not for what that loads.
     // Others may need it as well, so nobody turns it off.
@@ -114,30 +141,32 @@ bool IsLanguage(const std::string& text) {
 void Emulate(const std::shared_ptr<ToolsChannel>& channel,
              const Emulation& wanted,
              const std::shared_ptr<Emulation>& in_force,
-             std::function<void(EmulationProblem)> done) {
+             std::function<void(const EmulationEnd&)> done) {
   struct Progress {
     size_t left;
-    EmulationProblem problem = EmulationProblem::kNone;  // The first one.
-    std::function<void(EmulationProblem)> done;
+    EmulationEnd end;  // With the first problem.
+    std::function<void(const EmulationEnd&)> done;
   };
   const std::vector<Command> commands = CommandsFor(wanted);
   const auto progress = std::make_shared<Progress>(
-      Progress{commands.size(), EmulationProblem::kNone, std::move(done)});
-  for (const auto& [method, parameters, apply] : commands) {
+      Progress{commands.size(), {}, std::move(done)});
+  for (const auto& [method, parameters, apply, may_be_refused] : commands) {
     channel->Call(
         method, parameters,
-        [progress, wanted, in_force, apply](const ToolsAnswer& answer) {
-          if (answer.state == ToolsAnswer::State::kDone) {
+        [progress, wanted, in_force, apply,
+         may_be_refused](const ToolsAnswer& answer) {
+          const bool is_refused = answer.state == ToolsAnswer::State::kRefused;
+          if (answer.state == ToolsAnswer::State::kDone ||
+              (is_refused && may_be_refused)) {
             apply(wanted, *in_force);
-          }
-          if (answer.state != ToolsAnswer::State::kDone &&
-              progress->problem == EmulationProblem::kNone) {
-            progress->problem = answer.state == ToolsAnswer::State::kRefused
-                                    ? EmulationProblem::kRefused
-                                    : EmulationProblem::kEnded;
+          } else if (progress->end.problem == EmulationProblem::kNone) {
+            progress->end =
+                is_refused
+                    ? EmulationEnd{EmulationProblem::kRefused, answer.error}
+                    : EmulationEnd{EmulationProblem::kEnded};
           }
           if (--progress->left == 0) {
-            progress->done(progress->problem);
+            progress->done(progress->end);
           }
         });
   }

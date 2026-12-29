@@ -176,8 +176,9 @@ Times differ from load to load, so measure a change several times. For a phone i
 place, take `tab_resize` and `tab_emulate` before it.
 
 `tab_emulate` lets a tab pretend something about its user: dark or light theme, no
-animations, a touch screen, a slow network or none, another language. With the language
-dates and numbers keep their form, and another time zone is not possible yet.
+animations, a touch screen, a slow network or none, another language, other dates and
+numbers (`locale`), another time zone. **Another open tab of the same site can see the
+`locale` and the `timezone`, too.** A test that needs them apart takes a session of its own.
 `session_list` shows it as `emulates`, with the name of who wanted it. **It stays until
 somebody ends it with a call that names only the tab, or the session ends**: T1000 does
 not notice when an MCP client leaves. If `session_list` still shows it after that, the

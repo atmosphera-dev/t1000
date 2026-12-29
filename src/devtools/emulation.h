@@ -24,9 +24,13 @@ struct Emulation {
   bool touch = false;  // The page finds a touch screen. Clicks stay clicks.
   Network network = Network::kAsIs;
   // What pages find when they ask for the user's language, like "de-DE". Empty:
-  // as it is. Dates and numbers keep their form: Chromium does not let guests
-  // change that, nor the time zone.
+  // as it is, also below.
   std::string language;
+  // How pages write dates and numbers, like "de-DE", and the time zone they
+  // find, like "Europe/Berlin". Chromium knows which there are. It has them for
+  // a whole renderer, so another tab of the same site can see them, too.
+  std::string locale{};
+  std::string timezone{};
 
   bool operator==(const Emulation&) const = default;
 };
@@ -38,6 +42,11 @@ enum class EmulationProblem {
   kEnded,        // See ToolsAnswer.
 };
 
+struct EmulationEnd {
+  EmulationProblem problem = EmulationProblem::kNone;
+  std::string reason{};  // The browser's own words if it has refused.
+};
+
 // Whether |text| has the form "de" or "de-DE". Browsers take anything.
 bool IsLanguage(const std::string& text);
 
@@ -47,7 +56,7 @@ bool IsLanguage(const std::string& text);
 void Emulate(const std::shared_ptr<ToolsChannel>& channel,
              const Emulation& wanted,
              const std::shared_ptr<Emulation>& in_force,
-             std::function<void(EmulationProblem)> done);
+             std::function<void(const EmulationEnd&)> done);
 
 }  // namespace t1000
 

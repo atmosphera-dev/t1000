@@ -270,6 +270,8 @@ Emulation EmulationFrom(const Json& given) {
                    : network == "slow"  ? Network::kSlow
                                         : Network::kAsIs;
   wanted.language = given.value("language", "");
+  wanted.locale = given.value("locale", "");
+  wanted.timezone = given.value("timezone", "");
   return wanted;
 }
 
@@ -278,8 +280,9 @@ CommandDefinition EmulateCommand(const SessionServices& services) {
   command.name = "tab.emulate";
   command.description =
       "Lets a tab pretend something about its user or their machine, to see "
-      "how a page takes it: a dark theme, no network, another language. Each "
-      "call replaces the one before, and one with only the tab ends it all. "
+      "how a page takes it: a dark theme, no network, another language or time "
+      "zone. Each call replaces the one before, and one with only the tab ends "
+      "it all. "
       "For the size of a phone take tab.resize.";
   Json color = TextProperty("What the user prefers.");
   color["enum"] = {"light", "dark"};
@@ -296,8 +299,14 @@ CommandDefinition EmulateCommand(const SessionServices& services) {
        {"network", std::move(network)},
        {"language",
         TextProperty("What the user reads, like de-DE. The page finds it when "
-                     "it asks for that, but dates and numbers stay as they "
-                     "are.")}},
+                     "it asks for that. For dates and numbers take locale.")},
+       {"locale",
+        TextProperty("How the page writes dates and numbers, like de-DE. "
+                     "Another open tab of the same site can see it, too. If "
+                     "that matters, take a session of its own.")},
+       {"timezone",
+        TextProperty("Where the user is, like Asia/Tokyo. Others can see it as "
+                     "with locale.")}},
       {"tab"});
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,
@@ -700,9 +709,11 @@ CommandResult DescribeEmulation(const EmulateResult& result,
                     "This is no name of a language. Write it like de or "
                     "de-DE.");
     case EmulationProblem::kRefused:
-      return Failed("refused",
-                    "The browser did not do it. Nothing has "
-                    "changed.");
+      return Failed(
+          "refused",
+          "The browser did not do it. It says: " + result.reason +
+              ". Nothing has changed. If one is already in effect, another tab "
+              "of the same site has it: end it there, or use another session.");
     case EmulationProblem::kEnded:
       return DescribePageError(PageError::kClosed);
   }
