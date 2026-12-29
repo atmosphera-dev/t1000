@@ -166,6 +166,20 @@ TEST_F(ElementReaderTest, GoesOnAfterOneThatNobodyWaitsForAnyMore) {
   EXPECT_TRUE(tools_.IsIdle());
 }
 
+// Or else the browser would keep the element for good.
+TEST_F(ElementReaderTest, LetsGoOfAnElementThatIsFoundTooLate) {
+  const auto job = Read(1);
+  Expect("Runtime.evaluate", {{"result", {{"objectId", "D"}}}});
+  Expect("DOM.describeNode", {{"node", {{"backendNodeId", 1}}}});
+  reader_->Forget(job);
+  Expect("DOM.resolveNode", {{"object", {{"objectId", "E"}}}});
+  Expect("CSS.disable", Json::object());
+  Expect("DOM.disable", Json::object());
+  Expect("Runtime.releaseObjectGroup", Json::object());
+  EXPECT_EQ(tools_.Method(), "Runtime.releaseObjectGroup") << "once more";
+  EXPECT_TRUE(done_.empty());
+}
+
 TEST_F(ElementReaderTest, EndsInTheMiddle) {
   Read();
   Find();

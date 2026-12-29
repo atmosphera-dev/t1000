@@ -41,7 +41,7 @@ TEST_F(RecorderListeningKeeperTest, SaysNothingAsLongAsAllIsHeard) {
   keeper_.CheckAnswers(100 * kSecond);
   keeper_.Pause(300);
   keeper_.Resume(400);
-  keeper_.Close("t-1");
+  keeper_.Close("t-1", 450);
   keeper_.Set("t-1", 500, false);
   keeper_.End("t-1", 600);
   keeper_.Set("t-1", 700, false);
@@ -84,6 +84,15 @@ TEST_F(RecorderListeningKeeperTest, DoesNotTakeSilenceForAnAnswer) {
   EXPECT_EQ(Read().size(), 1u);
 }
 
+// Nobody may tell of the end of one that could not even be followed.
+TEST_F(RecorderListeningKeeperTest, AGapEndsWithTheTab) {
+  keeper_.Follow("t-1", 100);
+  keeper_.Set("t-1", 100, false);
+  keeper_.Close("t-1", 300);
+  EXPECT_EQ(keeper_.Finish(900), (std::vector<Gap>{{"t-1", 100, 300}}));
+  EXPECT_EQ(Read(), (std::vector<Gap>{{"t-1", 100, 300}}));
+}
+
 TEST_F(RecorderListeningKeeperTest, AnEmptyTabHasNothingToHear) {
   keeper_.Follow("t-1", 100);
   keeper_.CheckAnswers(100 * kSecond);
@@ -105,7 +114,7 @@ TEST_F(RecorderListeningKeeperTest, TellsNothingOfTheTimeUnderABlindfold) {
   keeper_.Set("t-1", 220, false);
   keeper_.Set("t-1", 230, true);
   keeper_.Set("t-2", 240, false);
-  keeper_.Close("t-3");
+  keeper_.Close("t-3", 245);
   keeper_.End("t-3", 250);
   EXPECT_EQ(Written(), (Lines{"160 t-3 off", "199 t-3 ended"}));
   keeper_.Resume(300);
@@ -114,7 +123,7 @@ TEST_F(RecorderListeningKeeperTest, TellsNothingOfTheTimeUnderABlindfold) {
   keeper_.Set("t-1", 190, false);
   keeper_.Set("t-1", 260, true);
   EXPECT_EQ(Written(), (Lines{"190 t-1 off", "300 t-1 on"}));
-  EXPECT_EQ(keeper_.Finish(400), (std::vector<Gap>{{"t-3", 160, 200},
+  EXPECT_EQ(keeper_.Finish(400), (std::vector<Gap>{{"t-3", 160, 199},
                                                    {"t-1", 190, 300},
                                                    {"t-2", 300, 400},
                                                    {"t-4", 300, 400}}));

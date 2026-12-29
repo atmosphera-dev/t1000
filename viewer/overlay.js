@@ -20,26 +20,36 @@ export function isTyping({ key, ctrlKey, altKey, metaKey }) {
 
 // Finds out whether a click is an answer to what the person saw when they pressed.
 export class Presses {
-  #seen = undefined; // What was there at the latest press, until its click.
+  #latest = null; // Until its click: what was |shown|, and what was pressed.
 
-  press(shown) {
-    this.#seen = shown;
+  // |source| tells a key from the mouse, and one finger from another.
+  press(shown, source) {
+    this.#latest = { shown, source };
   }
 
-  // It is over, with a click or without.
-  forget() {
-    this.#seen = undefined;
+  // |source| was let go. Returns a function that forgets its press, if that is still
+  // the latest one: a click may come right after this.
+  release(source) {
+    const ended = this.#latest?.source === source ? this.#latest : null;
+    return () => {
+      if (ended !== null && this.#latest === ended) {
+        this.#latest = null;
+      }
+    };
   }
 
   // |count| is the "detail" of the click. Without a press before, a program has
   // clicked, like a screen reader.
   isMeant(shown, count) {
-    const seen = this.#seen;
-    this.#seen = undefined;
+    const latest = this.#latest;
+    this.#latest = null;
     // The second half of a double-click is no answer.
-    return count <= 1 && (seen === undefined || seen === shown);
+    return count <= 1 && (latest === null || latest.shown === shown);
   }
 }
+
+const sourceOf = ({ pointerId, code }) =>
+  pointerId === undefined ? `key ${code}` : `pointer ${pointerId}`;
 
 export class Overlay {
   #element;
@@ -63,17 +73,17 @@ export class Overlay {
       }
     });
     for (const press of ["pointerdown", "keydown"]) {
-      box.addEventListener(press, ({ repeat, target }) => {
-        if (!repeat && target.closest("button")) {
-          this.#presses.press(this.#shown);
+      box.addEventListener(press, (event) => {
+        if (!event.repeat && event.target.closest("button")) {
+          this.#presses.press(this.#shown, sourceOf(event));
         }
       });
     }
     for (const end of ["pointerup", "pointercancel", "keyup"]) {
-      addEventListener(end, ({ type, pointerType }) => {
+      addEventListener(end, (event) => {
         // Its click comes right after this, but that of a finger may take longer.
-        if (type !== "pointerup" || pointerType !== "touch") {
-          setTimeout(() => this.#presses.forget());
+        if (event.type !== "pointerup" || event.pointerType !== "touch") {
+          setTimeout(this.#presses.release(sourceOf(event)));
         }
       });
     }

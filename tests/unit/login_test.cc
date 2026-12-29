@@ -97,6 +97,23 @@ TEST_F(LoginAttemptTest, AnswersEachRequestOnce) {
   EXPECT_TRUE(attempt_->was_wrong());
 }
 
+// Somebody else may act in the tab by the time the server asks.
+TEST_F(LoginAttemptTest, GivesNothingIfTheCallerMayNotActAnyMore) {
+  Start();
+  bool may_give = false;
+  attempt_ = std::make_shared<LoginAttempt>(
+      tools_.channel,
+      LoginAttempt::Answer{
+          kShop, {"ann", "hunter2"}, [&may_give] { return may_give; }});
+  attempt_->Start([](bool) {});
+  tools_.Answer({{"frameTree", {{"frame", {{"id", "F"}}}}}});
+  tools_.Answer(Json::object());
+  EXPECT_EQ(Ask(kShop), refused_);
+  EXPECT_FALSE(attempt_->has_sent());
+  EXPECT_FALSE(attempt_->was_wrong()) << "nobody has tried it";
+  EXPECT_EQ(attempt_->open(), kShop) << "it can still be answered";
+}
+
 TEST_F(LoginAttemptTest, TellsNobodyElse) {
   Start();
   EXPECT_EQ(Ask(kOther, "Image"), refused_);

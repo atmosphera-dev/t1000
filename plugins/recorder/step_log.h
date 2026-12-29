@@ -43,6 +43,7 @@ struct StepLog {
   uint64_t lost = 0;
   // Those that touch this time. What pages did then is not here.
   std::vector<Gap> gaps;
+  bool had_blindfold = false;  // In a part of this time.
 };
 
 // A line of a history that a LogKeeper has written.

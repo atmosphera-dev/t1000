@@ -83,7 +83,9 @@ void PageListening::Start(const std::shared_ptr<ToolsChannel>& channel,
 }
 
 void PageListening::OnEvent(ToolsEvent event) {
-  last_heard_ms_ = NowMs();
+  if (!event.is_private) {  // Nobody is to know when that was.
+    last_heard_ms_ = NowMs();
+  }
   if (state_ == State::kStarting) {
     return Hold(std::move(event));
   }

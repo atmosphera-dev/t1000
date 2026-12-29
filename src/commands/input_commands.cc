@@ -129,9 +129,10 @@ Json AboutMouse(const InputResult& result) {
 
 void ReplyToInput(const SessionServices& services,
                   const CommandCall& call,
+                  const InputResult& result,
                   const CommandDone& reply) {
   if (!call.parameters.value("read", false)) {
-    return reply(DescribeInput({}));
+    return reply(DescribeInput(result));
   }
   ReadSettledPage(
       services, call.parameters["tab"],
@@ -171,11 +172,11 @@ CommandDefinition InputCommand(const char* name,
            }
            const CommandDone answer = WithMore(reply, AboutMouse(result));
            if (!look) {
-             return ReplyToInput(services, call, answer);
+             return ReplyToInput(services, call, result, answer);
            }
            look(services, call, before,
-                [services, call, answer](const Json& more) {
-                  ReplyToInput(services, call, WithMore(answer, more));
+                [services, call, result, answer](const Json& more) {
+                  ReplyToInput(services, call, result, WithMore(answer, more));
                 });
          });
   };
@@ -486,8 +487,12 @@ CommandResult DescribeInput(const InputResult& result) {
   if (!result.error) {
     return Succeeded(
         {{"note",
-          "The browser has done this. The page may take a moment to react: "
-          "read it, or wait."}});
+          result.is_unconfirmed
+              ? "The browser has done this, but the page is busy and has not "
+                "dealt with it yet. Wait, then read it. Do not do it again "
+                "before that."
+              : "The browser has done this. The page may take a moment to "
+                "react: read it, or wait."}});
   }
   switch (*result.error) {
     case InputError::kUnknownTab:

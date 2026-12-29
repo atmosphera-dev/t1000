@@ -415,6 +415,16 @@ TEST_F(RecorderSessionTest, KnowsTheSameTitleAgainAfterABlindfold) {
   EXPECT_FALSE((*history.ReadStep(2))["page"].contains("title"));
 }
 
+// The result of a call can be older than what T1000 has told meanwhile.
+TEST_F(RecorderSessionTest, KeepsANewerTitleThanThatOfTheResult) {
+  session_->AddTab("t-1");
+  Start(1, 100, "tab.goto");
+  Address(105, "http://a/", "Loading");
+  session_->SetTitle("t-1", At(108), "Shop (3)");
+  Finish(1, 110, {{"status", 200}, {"title", "Loading"}});
+  EXPECT_EQ((*End(300).ReadStep(1))["page"]["title"], "Shop (3)");
+}
+
 TEST_F(RecorderSessionTest, NamesAtTheEndWhenATabWasNotHeard) {
   session_->FollowLog("t-1", At(0));
   session_->SetListening("t-1", At(1), true);

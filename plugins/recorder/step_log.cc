@@ -107,7 +107,7 @@ StepLog MergeLog(const std::vector<LogLine>& lines) {
 }
 
 std::string DescribeLog(const StepLog& log) {
-  uint64_t errors = log.left_out_errors;
+  uint64_t errors = 0;
   uint64_t warnings = 0;
   for (const Json& message : log.console) {
     const std::string level = TextOf(message, "level");
@@ -122,6 +122,10 @@ std::string DescribeLog(const StepLog& log) {
   std::string text;
   Tell(text, errors, "error");
   Tell(text, warnings, "warning");
+  if (log.left_out_errors > 0) {
+    text += (text.empty() ? "" : ", ") + std::to_string(log.left_out_errors) +
+            " errors or warnings left out";
+  }
   Tell(text, failed, "failed request");
   Tell(text, log.dialogs.size(), "dialog");
   if (log.lost > 0) {
@@ -198,6 +202,9 @@ std::vector<Gap> GapsIn(
     const std::vector<Gap>& gaps,
     const std::pair<int64_t, std::optional<int64_t>>& span) {
   std::vector<Gap> touching;
+  if (span.second && *span.second <= span.first) {
+    return touching;  // Another step began at the same time.
+  }
   std::copy_if(gaps.begin(), gaps.end(), std::back_inserter(touching),
                [&span](const Gap& gap) {
                  return (!span.second || gap.from_us < *span.second) &&

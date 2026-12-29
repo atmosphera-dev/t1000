@@ -34,8 +34,8 @@ class ListeningKeeper {
   void HasPage(const std::string& tab, int64_t time_us);
   // The answer, which is for all the time since Follow(), and any later change.
   void Set(const std::string& tab, int64_t time_us, bool on);
-  // The tab is closing. That it is not heard any more is no news.
-  void Close(const std::string& tab);
+  // The tab has closed. That it is not heard any more is no news.
+  void Close(const std::string& tab, int64_t time_us);
   // Nothing more comes of this tab.
   void End(const std::string& tab, int64_t time_us);
 
@@ -55,7 +55,7 @@ class ListeningKeeper {
     int64_t since_us = 0;
     bool has_page = false;
     std::optional<bool> is_on;  // Nothing until the answer.
-    bool is_closing = false;
+    std::optional<int64_t> closed_us;
     std::optional<int64_t> gap_us;  // Told that it is not heard since then.
   };
 

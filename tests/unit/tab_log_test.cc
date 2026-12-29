@@ -110,13 +110,29 @@ TEST(PageLogBatchTest, HasRoomForErrorsAlsoInAFlood) {
   EXPECT_EQ(log["messages"].size(), 2 * PageLogBatch::kMostMessages);
   EXPECT_EQ(log["messages"][PageLogBatch::kMostMessages]["text"], "wrong");
   EXPECT_EQ(log["requests"].size(), PageLogBatch::kMostRequests);
-  // Two of the requests have not ended, so they come again.
-  EXPECT_EQ(log["lost"], (Json{{"messages", 11},
-                               {"errors", 4},
-                               {"requests", 1},
-                               {"failed", 1},
-                               {"unknown", 100},
-                               {"time_us", 1}}));
+  // Two of the requests have not ended, so they may come again.
+  EXPECT_EQ(log["lost"], Json::array({{{"messages", 11},
+                                       {"errors", 4},
+                                       {"requests", 1},
+                                       {"failed", 1},
+                                       {"unknown", 100},
+                                       {"time_us", 1}}}));
+  const std::string again = "r" + std::to_string(PageLogBatch::kMostRequests);
+  batch.Add(Request(again, 200), 1);
+  EXPECT_FALSE(batch.Take().contains("lost"));
+  batch.Finish();
+  EXPECT_EQ(batch.Take(),
+            (Json{{"lost", {{{"requests", 1}, {"time_us", 1}}}}}));
+}
+
+TEST(PageLogBatchTest, SaysWhenSomethingWasLost) {
+  PageLogBatch batch;
+  batch.Lose(1, 250'000);
+  batch.Lose(2, 299'000);
+  batch.Lose(4, 300'000);
+  EXPECT_EQ(batch.Take()["lost"],
+            (Json{{{"unknown", 3}, {"time_us", 250'000}},
+                  {{"unknown", 4}, {"time_us", 300'000}}}));
 }
 
 class LogFollowerTest : public SessionCommandTest {

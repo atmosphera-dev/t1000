@@ -42,8 +42,11 @@ SessionRecording::SessionRecording(
     std::function<void(const std::string&)> follow)
     : recording_(std::move(recording)),
       log_(recording_->index().start_us,
-           [this](const std::string& kind, int64_t time_us, Json data) {
-             return recording_->AddLog(kind, time_us, std::move(data));
+           [this](const std::string& kind,
+                  int64_t time_us,
+                  Json data,
+                  bool must) {
+             return recording_->AddLog(kind, time_us, std::move(data), must);
            }),
       listening_([this](int64_t time_us, Json entry) {
         recording_->AddListening(time_us, std::move(entry));
@@ -97,6 +100,7 @@ void SessionRecording::SetTitle(const std::string& tab,
   Tick(time_us);
   if (const auto found = tabs_.find(tab); found != tabs_.end()) {
     found->second.title = title;
+    found->second.title_us = time_us;
   }
 }
 
@@ -132,7 +136,7 @@ void SessionRecording::EndLog(const std::string& tab, int64_t time_us) {
 
 void SessionRecording::EndTab(const std::string& tab, int64_t time_us) {
   WriteAll();
-  listening_.Close(tab);
+  listening_.Close(tab, time_us);
   tabs_.erase(tab);
   if (tab != active_) {
     return;
@@ -186,8 +190,10 @@ void SessionRecording::FinishCall(FinishedCall end) {
   if (const auto tab = tabs_.find(opened.empty() ? call.tab : opened);
       tab != tabs_.end()) {
     // T1000 tells only of titles that change, but after a blindfold the one
-    // from before is not known here any more.
-    if (IsNavigation(call.command) && end.result.contains("title")) {
+    // from before is not known here any more. If it has told of one since the
+    // start, that is newer than the result.
+    if (IsNavigation(call.command) && end.result.contains("title") &&
+        tab->second.title_us < call.time_us) {
       tab->second.title = TextOf(end.result, "title");
     }
     TakePage(step, tab->second);

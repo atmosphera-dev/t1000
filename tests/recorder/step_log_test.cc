@@ -46,7 +46,9 @@ TEST(RecorderMergeLogTest, PutsTogetherWhatIsTheSame) {
   EXPECT_EQ(log.left_out_requests, 9u);
   EXPECT_EQ(log.left_out_failed, 9u);
   EXPECT_EQ(log.lost, 5u);
-  EXPECT_EQ(DescribeLog(log), "8 errors, 11 failed requests, 5 lost");
+  EXPECT_EQ(DescribeLog(log),
+            "6 errors, 2 errors or warnings left out, 11 failed "
+            "requests, 5 lost");
 }
 
 TEST(RecorderMergeLogTest, StandsStrangeLines) {
@@ -108,6 +110,7 @@ TEST(RecorderListeningLogTest, FindsGapsAlsoInStrangeLines) {
   EXPECT_EQ(GapsIn(gaps, {0, 100}).size(), 0u);
   EXPECT_EQ(GapsIn(gaps, {0, 101}).size(), 1u);
   EXPECT_EQ(GapsIn(gaps, {250, 260}).size(), 2u);
+  EXPECT_EQ(GapsIn(gaps, {250, 250}).size(), 0u) << "a step without any time";
   EXPECT_EQ(GapsIn(gaps, {300, {}}).size(), 1u);
 }
 

@@ -1049,6 +1049,17 @@ async fn a_recording_tells_what_went_wrong() {
     let pressed = agent.result("page_act", press(&page, "Order")).await;
     assert_eq!(pressed["dialog"]["text"], "Go on?", "{pressed}");
     agent.result("dialog_answer", yes.clone()).await;
+    // A request that is still open when the blindfold comes on is withheld, and
+    // rightly so. This one has to have failed before that.
+    let failed = json!({"tab": tab, "failed": true});
+    within(async {
+        let mut list = Value::Null;
+        while !list.to_string().contains("/stock") {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            list = agent.result("network_list", failed.clone()).await;
+        }
+    })
+    .await;
 
     // The same for a person, who has something to hide.
     agent.result("blindfold_on", in_session.clone()).await;

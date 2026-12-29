@@ -48,9 +48,10 @@ bool HasFailed(const Json& request);
 // Not for several threads at a time.
 class LogKeeper {
  public:
-  // Puts it into the history. False if that has no room for it now.
-  using Write =
-      std::function<bool(const std::string& kind, int64_t time_us, Json entry)>;
+  // Puts it into the history. False if that has no room for it now, which it
+  // always has if |must|.
+  using Write = std::function<
+      bool(const std::string& kind, int64_t time_us, Json entry, bool must)>;
 
   // Nothing from before |start_us| gets in.
   LogKeeper(int64_t start_us, Write write, LogLimits limits = {});
@@ -104,6 +105,10 @@ class LogKeeper {
 
   Steps::iterator StepAt(int64_t time_us);
   bool HasRoom(size_t& used, size_t limit);
+  // One of which there is no room to remember that it is open.
+  void RefuseRequest(const std::pair<std::string, std::string>& name,
+                     int64_t time_us,
+                     bool has_failed);
   // False if it is left out, which is then counted.
   bool WriteRequest(int64_t time_us, const Json& request);
   // Of |part| of the step at |time_us|.
@@ -111,8 +116,7 @@ class LogKeeper {
              int64_t time_us,
              uint64_t count,
              uint64_t bad);
-  // Whether nothing is left to tell.
-  bool TellLeftOut(const char* kind, LeftOut& left_out);
+  void TellLeftOut(const char* kind, LeftOut& left_out);
 
   const int64_t start_us_;
   const Write write_;
@@ -126,6 +130,8 @@ class LogKeeper {
   std::map<std::pair<int64_t, std::string>, Repeated> seen_;
   // By tab and name.
   std::map<std::pair<std::string, std::string>, Open> open_;
+  // Those of RefuseRequest(), and whether they count as failed.
+  std::map<std::pair<std::string, std::string>, bool> refused_;
 };
 
 }  // namespace t1000::recorder
