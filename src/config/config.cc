@@ -98,6 +98,17 @@ void ReadInput(const Json& json, Config& config) {
   }
 }
 
+void ReadAdBlocking(const Json& json,
+                    const std::filesystem::path& directory,
+                    Config& config) {
+  RequireObject(json, "adblock");
+  RequireKnownKeys(json, "adblock.", {"lists"});
+  if (json.contains("lists")) {
+    RequireText(json["lists"], "adblock.lists");
+    config.ad_lists = directory / json["lists"].get<std::string>();
+  }
+}
+
 // What the MCP server and the WebSocket both have. |prefix| is where |json| is,
 // like "mcp.".
 void RequireNetworkSettings(const Json& json, const std::string& prefix) {
@@ -270,7 +281,7 @@ PluginFile ReadPlugin(const Json& json,
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
   RequireKnownKeys(json, "",
-                   {"sessions", "input", "mcp", "api", "recorder",
+                   {"sessions", "input", "adblock", "mcp", "api", "recorder",
                     "certificates", "plugins"});
   Config config;
   if (json.contains("sessions")) {
@@ -278,6 +289,9 @@ Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   }
   if (json.contains("input")) {
     ReadInput(json["input"], config);
+  }
+  if (json.contains("adblock")) {
+    ReadAdBlocking(json["adblock"], directory, config);
   }
   if (json.contains("mcp")) {
     config.mcp = ReadMcp(json["mcp"], directory);

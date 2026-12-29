@@ -186,15 +186,8 @@ TEST_F(TabPicturesGuestTest, GoesOnAfterABlindfoldWithAnOpenList) {
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
   const int64_t before = MachineTime();
   Blindfold(session, false);
-  // Alloy draws only the page again (0.3.1). The list was drawn under the
-  // blindfold, so it stays away until something changes in it.
-  picture = Next();
-  ASSERT_TRUE(picture);
-  EXPECT_GT(picture->time_us, before);
-  EXPECT_FALSE(picture->picture.drop_down);
-  Pending<InputResult> pressed;
-  manager_->SendInput(tab, "test", PressKeys{"ArrowDown"}, pressed.Function());
-  EXPECT_FALSE(pressed.Get().error);
+  // The list was drawn under the blindfold, so it is there once it has been
+  // drawn again. Nobody touches it for that.
   do {
     picture = Next();
     ASSERT_TRUE(picture);

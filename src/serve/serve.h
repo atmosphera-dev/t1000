@@ -11,9 +11,13 @@
 
 #include "alloy/abi_check.h"
 #include "config/config.h"
+#include "engine/ad_lists.h"
 #include "serve/options.h"
 
 namespace t1000 {
+
+// Those that Serve() takes with the usual configuration.
+AdLists FindUsualAdLists();
 
 // Runs `t1000 serve` until a signal ends it. Returns the exit code. Writes one
 // line to stdout when it is ready, and everything else to stderr.

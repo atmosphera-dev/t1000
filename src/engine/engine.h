@@ -63,6 +63,13 @@ struct ProtectionReached {
   std::string limits;
 };
 
+// What becomes of advertisements in the pages of a session.
+enum class AdBlocking {
+  kNone,        // The engine has no lists that name them.
+  kStandard,    // It shows some again, for example with words of the site.
+  kAggressive,  // Whatever the lists name stays hidden.
+};
+
 // Where a view is, and where else it could go.
 struct NavigationState {
   std::string url;  // Of the page that is there. "" if there is none.
@@ -126,6 +133,8 @@ class EngineSessionEvents {
   // The session waits for Accept() or Close().
   virtual void OnPrepared(const ProtectionReached& protection,
                           const std::vector<std::string>& capabilities) = 0;
+  // Once, before the session is active. It counts from the first page on.
+  virtual void OnAdBlocking(AdBlocking) {}
   virtual void OnStateChanged(const std::string& state) = 0;
   virtual void OnClosed(const std::string& reason) = 0;
 
@@ -287,7 +296,7 @@ class EngineSession {
   virtual void RequestPage(EngineViewId view) = 0;
   // Makes the engine describe and draw the page anew, for those who need to
   // know that something is from after this. The view changes its generation,
-  // but not its size. An open drop-down list may not be drawn again.
+  // but not its size. So is an open drop-down list.
   virtual void DescribeAgain(EngineViewId view) = 0;
   // Asks the view to answer behind everything it has told by then, except for
   // the page, its pictures and sound. A state in OnNavigationState() may be

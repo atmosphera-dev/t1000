@@ -102,6 +102,15 @@ std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
          ")";
 }
 
+AdLists FindUsualAdLists() {
+  const auto file = ChooseConfigFile(
+      "",
+      DefaultConfigFile(std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME")));
+  const ConfigResult read = file ? ReadConfig(*file) : ConfigResult();
+  return read.error.empty() ? FindAdLists(read.config.ad_lists, OwnDirectory())
+                            : AdLists{"", read.error};
+}
+
 int Serve(const ServeOptions& options, const AbiStatus& abi) {
   if (!abi.matches) {
     return Fail(AbiMismatchMessage(abi), kExitWrongAlloyBuild);
@@ -113,6 +122,11 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
   if (!read.error.empty()) {
     return Fail(read.error, kExitWrongConfiguration);
   }
+  const AdLists lists = FindAdLists(read.config.ad_lists, OwnDirectory());
+  if (!lists.error.empty()) {
+    return Fail(lists.error, kExitWrongConfiguration);
+  }
+  WriteLog(DescribeAdLists(lists));
   // From here on, a signal waits until the start is over.
   StopSignals signals;
   const LoadedSources plugins = LoadPlugins(
@@ -122,8 +136,9 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
     return Fail(plugins.error, kExitNotStarted);
   }
   Service service(
-      [](std::shared_ptr<TaskQueue> core) {
-        return std::make_shared<AlloyEngine>(std::move(core));
+      [&lists](std::shared_ptr<TaskQueue> core) {
+        return std::make_shared<AlloyEngine>(std::move(core),
+                                             lists.directory.string());
       },
       SessionOptionsFrom(read.config), WriteLog);
   auto problem = service.Start(plugins.sources);

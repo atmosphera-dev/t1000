@@ -4,6 +4,7 @@
 #define T1000_ENGINE_ALLOY_ENGINE_H_
 
 #include <memory>
+#include <string>
 
 #include "core/task_queue.h"
 #include "engine/engine.h"
@@ -14,7 +15,10 @@ namespace t1000 {
 class AlloyEngine final : public Engine {
  public:
   // |core| runs on the thread that uses this engine.
-  explicit AlloyEngine(std::shared_ptr<TaskQueue> core);
+  // |lists| is a directory that tells what advertisements and trackers are, see
+  // "Embedder data directory" of Alloy. Alloy has none itself, so with "" it
+  // blocks and hides nothing.
+  explicit AlloyEngine(std::shared_ptr<TaskQueue> core, std::string lists = "");
 
   std::shared_ptr<EngineSession> StartSession(
       const EngineSessionOptions& options,
@@ -24,6 +28,7 @@ class AlloyEngine final : public Engine {
 
  private:
   const std::shared_ptr<TaskQueue> core_;
+  const std::string lists_;
 };
 
 }  // namespace t1000

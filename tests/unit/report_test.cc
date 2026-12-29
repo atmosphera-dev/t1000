@@ -17,6 +17,8 @@ GuestCheckResult LoadedPage() {
   result.protection =
       ProtectionReached{"data-writes-denied", "all", "ram", "userns", "none"};
   result.capabilities = {"stream", "media"};
+  result.ad_lists = "no ad blocking: no filter lists";
+  result.ad_blocking = AdBlocking::kNone;
   result.session.started = true;
   result.session.active = true;
   result.session.last_state = "CLOSING";
@@ -81,6 +83,7 @@ TEST(JsonReportTest, WorkingPage) {
       "\"process_coverage\":\"all\",\"scratch\":\"ram\","
       "\"sandbox\":\"userns\",\"limits\":\"none\"},"
       "\"capabilities\":[\"stream\",\"media\"],"
+      "\"ad_blocking\":\"none\","
       "\"session\":{\"active\":true,\"last_state\":\"CLOSING\","
       "\"close_reason\":\"closed\"},"
       "\"navigation\":{\"url\":\"http://localhost/\",\"status\":200,"
@@ -96,7 +99,7 @@ TEST(JsonReportTest, NothingStarted) {
       JsonReport(result),
       "{\"ok\":false,"
       "\"abi\":{\"matches\":false,\"actual\":\"aaa\",\"expected\":\"bbb\"},"
-      "\"protection\":null,\"capabilities\":[],"
+      "\"protection\":null,\"capabilities\":[],\"ad_blocking\":null,"
       "\"session\":{\"active\":false,\"last_state\":\"\","
       "\"close_reason\":null},\"navigation\":null,"
       "\"failure\":{\"reason\":\"wrong-alloy-build\","
@@ -108,6 +111,7 @@ TEST(TextReportTest, WorkingPage) {
             "Alloy build: ok\n"
             "Protection: data-writes-denied\n"
             "Capabilities: stream, media\n"
+            "Advertisements: no ad blocking: no filter lists\n"
             "Session: ended (closed)\n"
             "Page: \"http://localhost/\"\n"
             "  status: 200\n"
@@ -126,12 +130,29 @@ TEST(TextReportTest, UnfinishedPage) {
             "Alloy build: ok\n"
             "Protection: data-writes-denied\n"
             "Capabilities: none\n"
+            "Advertisements: no ad blocking: no filter lists\n"
             "Session: still running\n"
             "Page: \"http://localhost/\"\n"
             "  status: none\n"
             "  title: \"\"\n"
             "Result: failed (timeout)\n"
             "Too slow.\n");
+}
+
+TEST(TextReportTest, SaysWhenTheBrowserShowsSomeAdvertisements) {
+  GuestCheckResult result = LoadedPage();
+  result.ad_lists = "ad blocking with the filter lists in /l";
+  const auto line = [&result](AdBlocking blocking) {
+    result.ad_blocking = blocking;
+    const std::string text = TextReport(result);
+    const size_t start = text.find("Advertisements: ");
+    return text.substr(start, text.find('\n', start) - start);
+  };
+  EXPECT_EQ(line(AdBlocking::kAggressive),
+            "Advertisements: ad blocking with the filter lists in /l");
+  EXPECT_EQ(line(AdBlocking::kStandard),
+            "Advertisements: ad blocking with the filter lists in /l. The "
+            "browser has refused to hide all of them");
 }
 
 TEST(TextReportTest, NothingStarted) {

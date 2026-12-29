@@ -81,6 +81,10 @@ class GuestCheck final : public EngineSessionEvents,
     }
   }
 
+  void OnAdBlocking(AdBlocking blocking) override {
+    result_.ad_blocking = blocking;
+  }
+
   void OnStateChanged(const std::string& state) override {
     if (result_.session.timed_out) {
       return;
@@ -211,10 +215,12 @@ class GuestCheck final : public EngineSessionEvents,
 }  // namespace
 
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
-                               const AbiStatus& abi) {
+                               const AbiStatus& abi,
+                               const AdLists& lists) {
   std::promise<GuestCheckResult> result;
   CoreThread core;
-  AlloyEngine engine(core.queue());
+  AlloyEngine engine(core.queue(),
+                     lists.error.empty() ? lists.directory.string() : "");
   core.queue()->Post([&] {
     StartGuestCheck(
         core.queue(), engine, options, abi,
@@ -222,6 +228,7 @@ GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
   });
   GuestCheckResult facts = result.get_future().get();
   core.Stop();
+  facts.ad_lists = DescribeAdLists(lists);
   if (facts.picture) {
     facts.screenshot_error =
         SaveScreenshot(facts.options.screenshot, *facts.picture);

@@ -6,6 +6,8 @@
 #include <optional>
 #include <vector>
 
+#include "engine/ad_lists.h"
+
 namespace t1000 {
 namespace {
 
@@ -166,6 +168,13 @@ std::string TextReport(const GuestCheckResult& result) {
     text += "Protection: " + result.protection->filesystem +
             "\nCapabilities: " + JoinWords(result.capabilities) + "\n";
   }
+  if (result.ad_blocking) {
+    text += "Advertisements: " + result.ad_lists +
+            (result.ad_blocking == AdBlocking::kStandard
+                 ? ". The browser has refused to hide all of them"
+                 : "") +
+            "\n";
+  }
   if (result.session.started) {
     text += "Session: " +
             (result.session.close_reason
@@ -189,6 +198,9 @@ std::string JsonReport(const GuestCheckResult& result) {
          ",\"abi\":" + AbiJson(result.abi) +
          ",\"protection\":" + ProtectionJson(result.protection) +
          ",\"capabilities\":" + JsonStrings(result.capabilities) +
+         ",\"ad_blocking\":" +
+         (result.ad_blocking ? JsonString(NameOf(*result.ad_blocking))
+                             : "null") +
          ",\"session\":" + SessionJson(result.session) +
          ",\"navigation\":" + NavigationJson(result.navigation) +
          ",\"failure\":" + FailureJson(result.failure) + "}\n";
