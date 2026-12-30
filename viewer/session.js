@@ -16,6 +16,8 @@ const EVENTS = [
 
 // The answer was for something that is not there any more.
 const IS_BEHIND = ["no-dialog", "other-dialog", "no-login", "login-changed"];
+// Somebody else was faster, or the agent has just withdrawn its request.
+const IS_TOO_LATE = ["taken-by-other", "no-help-request"];
 
 function newTab(tab) {
   return {
@@ -272,6 +274,18 @@ export class Sessions {
     return this.#act("help.take", session);
   }
 
+  // The same, because the person begins to use the page. What they do next comes after
+  // it, and arrives in any case. They have not asked for this, so nothing is said if it
+  // is too late: the state tells who helps.
+  takeByUse(session) {
+    return this.#send(
+      "help.take",
+      session,
+      { session },
+      { quiet: IS_TOO_LATE },
+    );
+  }
+
   // Also ends the blindfold. T1000 first carries out all input that was sent before.
   // What of it has failed is known by then, and |mayGoOn()| says whether to give back
   // all the same. It is about the request that is open now, not about one that the
@@ -372,11 +386,17 @@ export class Sessions {
   }
 
   #act(method, session, mayGoOn = null, more = {}) {
-    return this.#send(method, session, { session, ...more }, mayGoOn);
+    return this.#send(method, session, { session, ...more }, { mayGoOn });
   }
 
-  // |session| is the one that it is about.
-  async #send(method, session, parameters, mayGoOn = null) {
+  // |session| is the one that it is about. A failure with a code in |quiet| is not
+  // told.
+  async #send(
+    method,
+    session,
+    parameters,
+    { mayGoOn = null, quiet = [] } = {},
+  ) {
     const { tab } = parameters;
     const action = { method, session, ...(tab && { tab }) };
     this.#change({ pending: [...this.#state.pending, action], failure: null });
@@ -393,7 +413,7 @@ export class Sessions {
         isDone = true;
       }
     } catch ({ code, message }) {
-      failure = { ...action, code, message };
+      failure = quiet.includes(code) ? null : { ...action, code, message };
     }
     if (IS_BEHIND.includes(failure?.code)) {
       this.#list(); // The end of the one that is shown got lost.

@@ -48,7 +48,7 @@ export function describeLostInput({ code, message }) {
 const LETS_AGENTS_SEE = {
   "help.give-back": {
     refusal: "Not given back.",
-    decision: 'If the page is right, press "Give back" once more.',
+    decision: 'If the page is right, press "Give back to the agent" once more.',
   },
   "blindfold.off": {
     refusal: "The blindfold is still on.",

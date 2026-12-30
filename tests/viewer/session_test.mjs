@@ -194,7 +194,10 @@ test("knows what a page asks until somebody has answered", () => {
   const known = { ...asks, suggestion: "" };
   const listing = listed({ tabs: [{ tab: "t", dialog: asks }] });
   assert.deepEqual(readSessions(listing, ME)[0].tabs[0].dialog, known);
-  const say = (name, more) => [`dialog.${name}`, { tab: "t", ...asks, ...more }];
+  const say = (name, more) => [
+    `dialog.${name}`,
+    { tab: "t", ...asks, ...more },
+  ];
   const tab = (...events) =>
     after([["tab.opened", { tab: "t" }], ...events])[0].tabs[0];
   assert.deepEqual(tab(say("opened")).dialog, known);
@@ -244,7 +247,10 @@ test("knows what a server wants until that is over", () => {
   const known = { ...wants, unencrypted: false };
   const listing = listed({ tabs: [{ tab: "t", login: wants }] });
   assert.deepEqual(readSessions(listing, ME)[0].tabs[0].login, known);
-  const say = (name, more) => [`login.${name}`, { tab: "t", ...wants, ...more }];
+  const say = (name, more) => [
+    `login.${name}`,
+    { tab: "t", ...wants, ...more },
+  ];
   const tab = (...events) =>
     after([["tab.opened", { tab: "t" }], ...events])[0].tabs[0];
   assert.deepEqual(tab(say("needed")).login, known);
@@ -560,6 +566,25 @@ test("says why an action failed, until the next one", async () => {
   });
   sessions.take("s");
   assert.equal(sessions.state.failure, null);
+});
+
+test("says nothing when a use of the page comes too late to help", async () => {
+  const { connection, sessions } = await followed({ help: TAKEN });
+  for (const code of ["taken-by-other", "no-help-request"]) {
+    const done = sessions.takeByUse("s");
+    assert.deepEqual(connection.takeSent(), [["help.take", { session: "s" }]]);
+    assert.deepEqual(sessions.state.pending, [
+      { method: "help.take", session: "s" },
+    ]);
+    await connection.refuse("help.take", code);
+    assert.equal(await done, false);
+    assert.equal(sessions.state.failure, null);
+    assert.deepEqual(sessions.state.pending, []);
+  }
+  const done = sessions.takeByUse("s");
+  await connection.refuse("help.take", "no-answer");
+  assert.equal(await done, false);
+  assert.equal(sessions.state.failure.code, "no-answer");
 });
 
 test("hears nothing after it has stopped", async () => {
