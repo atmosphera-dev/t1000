@@ -1683,7 +1683,24 @@ TEST_F(PageReadingTest, SaysThatThePageIsStillLoading) {
   EXPECT_TRUE(Shows(*Read(), "Still loading."));
 }
 
-// Nobody has to wait for the rest, and what is there is the page.
+// The engine describes all of it only once the load is over.
+TEST_F(PageReadingTest, WaitsForTheLastDescriptionOfAStoppedPage) {
+  const auto going = GoTo(tab_);
+  PageUpdate half = Page(1, 1, "Hello");
+  half.frames[0].loaded = false;
+  Send(half);
+  StopLoading(tab_);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
+  const auto answer = Read();
+  EXPECT_FALSE(answer) << "there may be more than this";
+  Send(Page(2, 1, "There"));
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"There\""));
+  EXPECT_FALSE(Shows(*answer, "Still loading."));
+}
+
+// Without one, what is there is the page, and nobody waits a second time.
 TEST_F(PageReadingTest, APageThatWasStoppedIsAllThatComes) {
   const auto going = GoTo(tab_);
   PageUpdate half = Page(1, 1, "There");
@@ -1694,9 +1711,27 @@ TEST_F(PageReadingTest, APageThatWasStoppedIsAllThatComes) {
   Complete(0, 1, 1, 1, kNavigationAborted);
   EXPECT_TRUE(EndedAs(*going, NavigationOutcome::kStopped));
   const auto answer = Read();
+  EXPECT_FALSE(answer);
+  Pass(seconds(1));
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "- button \"There\""));
   EXPECT_FALSE(Shows(*answer, "Still loading."));
+  EXPECT_TRUE(Read());
+}
+
+// Its next page has all the time it needs, and the wait is not for that one.
+TEST_F(PageReadingTest, AStoppedPageDoesNotDelayTheNextOne) {
+  GoTo(tab_);
+  PageUpdate half = Page(1, 1, "Hello");
+  half.frames[0].loaded = false;
+  Send(half);
+  StopLoading(tab_);
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  Load(2);
+  Send(Page(2, 2, "Next"));
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "- button \"Next\""));
 }
 
 TEST_F(PageReadingTest, WhoReadsHearsThatThePageWasStopped) {
@@ -1710,6 +1745,8 @@ TEST_F(PageReadingTest, WhoReadsHearsThatThePageWasStopped) {
   Engine(0, [](auto& events) {
     events.OnNavigationComplete(1, 0, 2, kNavigationAborted);
   });
+  EXPECT_FALSE(answer);
+  Send(Page(3, 2, "There"));
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "- button \"There\""));
 }
@@ -1721,9 +1758,7 @@ TEST_F(PageReadingTest, WaitsForWhatIsThereOfAStoppedPage) {
   Engine(0, [](auto& events) { events.OnTitleChanged(1, 1, "Half"); });
   const auto answer = Read();
   EXPECT_FALSE(answer);
-  PageUpdate half = Page(1, 1, "Buy");
-  half.frames[0].loaded = false;
-  Send(half);
+  Send(Page(1, 1, "Buy"));
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "- button \"Buy\""));
 }

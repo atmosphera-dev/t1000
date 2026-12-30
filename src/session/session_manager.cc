@@ -232,6 +232,8 @@ struct Tab {
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   // The latest one of which no more comes, because the load was broken off.
   uint64_t broken_off = 0;
+  // While that one may still be described once more, with all that came of it.
+  std::optional<TaskQueue::TaskId> last_words_timer;
   uint64_t geometry = 0;  // The view's generation.
   // A page of which not all was described in time, so nobody waits for the rest
   // again.
@@ -3031,6 +3033,7 @@ class SessionManager::State final : public SessionActions,
       tab.certificate.GoOnAs(tab.address_document.Current());
       tab.page.NavigationEndedAs(document);
       tab.broken_off = std::max(tab.broken_off, document);
+      WaitForLastWords(session, tab);
       wakes_readers = document != 0;
     } else {
       tab.shows_error = status < 0 && status != kNavigationCrashed;
@@ -3886,6 +3889,30 @@ class SessionManager::State final : public SessionActions,
     return !root || root.frame->loaded || tab.page.document() == tab.broken_off;
   }
 
+  // The engine describes a page in steps while it loads, and the rest of one
+  // that was stopped only a moment later. It does not always say then that this
+  // was the last time.
+  void WaitForLastWords(Session& session, Tab& tab) {
+    StopTimer(tab.last_words_timer);
+    tab.last_words_timer =
+        StartTimer(options_.last_words_limit, session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found != late.tabs.end()) {
+                       found->second.last_words_timer.reset();
+                       state.WakeReaders(late, found->second);
+                       state.ShowPage(late, found->second);
+                     }
+                   });
+  }
+
+  // Whether more may come of the page that is here although it was stopped.
+  static bool HasLastWords(const Tab& tab) {
+    const NodePlace root = RootNow(tab);
+    return tab.last_words_timer && root && !root.frame->loaded &&
+           tab.page.document() == tab.broken_off;
+  }
+
   // Shows the page to those who follow it, unless what is here is about an
   // earlier one.
   void ShowPage(Session& session, Tab& tab) {
@@ -3996,7 +4023,7 @@ class SessionManager::State final : public SessionActions,
   // can tell. It describes a page some time after it has loaded, its frames
   // even later, and both again after a change of the view's size.
   static bool IsPageKnown(const Tab& tab) {
-    if (LatestPage(tab) == 0 && tab.requests.empty()) {
+    if (LatestPage(tab) == 0 && tab.requests.empty() && !HasLastWords(tab)) {
       return true;  // A new tab. There is nothing to describe.
     }
     const uint64_t document = tab.page.document();
@@ -4008,7 +4035,7 @@ class SessionManager::State final : public SessionActions,
     // that of a popup, behind a link, or of a frame once the page has loaded.
     const bool lags_behind =
         (document == tab.loaded_document || tab.requests.empty()) &&
-        (!IsComplete(tab) ||
+        (!IsComplete(tab) || HasLastWords(tab) ||
          (document != tab.broken_off && tab.page.HasLoadingFrame()));
     return document == tab.incomplete_document ||
            (!lags_behind && tab.page.HasAllFrames());
@@ -4230,6 +4257,7 @@ class SessionManager::State final : public SessionActions,
       end();
     }
     StopTimer(tab.follow_timer);
+    StopTimer(tab.last_words_timer);
     for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
       EndFollower(follower, PageError::kClosed);
     }
