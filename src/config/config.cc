@@ -102,10 +102,13 @@ void ReadAdBlocking(const Json& json,
                     const std::filesystem::path& directory,
                     Config& config) {
   RequireObject(json, "adblock");
-  RequireKnownKeys(json, "adblock.", {"lists"});
+  RequireKnownKeys(json, "adblock.", {"enabled", "lists"});
+  if (json.contains("enabled")) {
+    config.ad_lists.enabled = ReadSwitch(json["enabled"], "adblock.enabled");
+  }
   if (json.contains("lists")) {
     RequireText(json["lists"], "adblock.lists");
-    config.ad_lists = directory / json["lists"].get<std::string>();
+    config.ad_lists.lists = directory / json["lists"].get<std::string>();
   }
 }
 

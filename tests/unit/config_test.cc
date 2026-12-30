@@ -44,14 +44,24 @@ TEST(ParseConfigTest, GivesTheMcpPluginItsSettings) {
 }
 
 TEST(ParseConfigTest, KnowsWhereTheFilterListsAre) {
-  EXPECT_EQ(ParseConfig("{}", "/etc").config.ad_lists, std::nullopt);
+  EXPECT_EQ(ParseConfig("{}", "/etc").config.ad_lists.lists, std::nullopt);
   const auto lists = [](const std::string& value) {
     return ParseConfig("{\"adblock\": {\"lists\": " + value + "}}", "/etc");
   };
-  EXPECT_EQ(lists("\"/srv/lists\"").config.ad_lists, "/srv/lists");
-  EXPECT_EQ(lists("\"lists\"").config.ad_lists, "/etc/lists");
+  EXPECT_EQ(lists("\"/srv/lists\"").config.ad_lists.lists, "/srv/lists");
+  EXPECT_EQ(lists("\"lists\"").config.ad_lists.lists, "/etc/lists");
   EXPECT_EQ(lists("\"\"").error,
             "adblock.lists must be a text that is not empty");
+}
+
+TEST(ParseConfigTest, CanTurnAdBlockingOff) {
+  EXPECT_TRUE(ParseConfig("{}", "/etc").config.ad_lists.enabled);
+  const auto enabled = [](const std::string& value) {
+    return ParseConfig("{\"adblock\": {\"enabled\": " + value + "}}", "/etc");
+  };
+  EXPECT_TRUE(enabled("true").config.ad_lists.enabled);
+  EXPECT_FALSE(enabled("false").config.ad_lists.enabled);
+  EXPECT_EQ(enabled("0").error, "adblock.enabled must be true or false");
 }
 
 TEST(ParseConfigTest, GivesTheRecorderItsFolder) {

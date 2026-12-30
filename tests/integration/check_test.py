@@ -133,11 +133,21 @@ class Server(ThreadingHTTPServer):
 class CheckTest(unittest.TestCase):
     def setUp(self):
         self.already_running = guest_processes()
+        self.environment = self.make_environment({"enabled": False})
         self.server = Server()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.addCleanup(self.server.release.set)
+
+    def make_environment(self, ad_blocking):
+        """With a usual configuration that says this."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        file = Path(directory.name) / "t1000/config.json"
+        file.parent.mkdir()
+        file.write_text(json.dumps({"adblock": ad_blocking}))
+        return {**os.environ, "XDG_CONFIG_HOME": directory.name}
 
     def tearDown(self):
         # t1000 ends only after Alloy has reaped the guest, so there is nothing
@@ -148,7 +158,7 @@ class CheckTest(unittest.TestCase):
 
     def check(self, *options):
         """Run `t1000 check --json`; return its exit code and report."""
-        run = subprocess.run([T1000, "check", "--json", *options],
+        run = subprocess.run([T1000, "check", "--json", *options], env=self.environment,
                              stdout=subprocess.PIPE, timeout=HANG_SECONDS)
         return run.returncode, self.show_report(run.returncode, run.stdout)
 
@@ -183,6 +193,17 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(report["navigation"]["status"], 200)
         self.assertEqual(report["navigation"]["title"], TITLE)
         self.assertIn("/", self.server.requests)
+
+    def test_says_whether_it_blocks_advertisements(self):
+        own = Path(T1000).resolve().parent / "lists"
+        for settings, words in (
+                ({}, f"ad blocking with the filter lists in {own}"),
+                ({"enabled": False}, "no ad blocking: adblock.enabled is false")):
+            with self.subTest(settings):
+                report = subprocess.run([T1000, "check"], env=self.make_environment(settings),
+                                        text=True, stdout=subprocess.PIPE, timeout=HANG_SECONDS)
+                self.assertIn(f"\nAdvertisements: {words}\n", report.stdout)
+                self.assertEqual(report.returncode, 0)
 
     def test_opens_a_page_with_dialogs(self):
         code, report = self.check("--url", self.server.url("/asks"))
@@ -237,7 +258,7 @@ class CheckTest(unittest.TestCase):
         """Without this, tearDown could pass because it never sees anything."""
         with subprocess.Popen(
                 [T1000, "check", "--json", "--url", self.server.url("/held")],
-                stdout=subprocess.PIPE) as run:
+                env=self.environment, stdout=subprocess.PIPE) as run:
             try:
                 self.wait_for_held_page(run)
                 running = guest_processes().items() - self.already_running.items()

@@ -38,7 +38,8 @@ pinned version.
 
 The build puts a runnable copy in `build/dist/`: `t1000` sits in `lib/` beside
 `libcef.so` and Alloy's guest programs, and `Resources/` is next to `lib/`. Alloy
-finds its files by this layout, so move `dist/` only as a whole.
+finds its files by this layout, so move `dist/` only as a whole. The filter lists from `lists/`
+are in `lib/lists/`, with the texts of their licenses.
 
 To change the Alloy version, change `alloy-sdk.json`.
 

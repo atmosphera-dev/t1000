@@ -397,6 +397,7 @@ target_include_directories(t1000_session_tests PRIVATE .)
 target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_session_tests)
 t1000_use_runtime_layout(t1000_session_tests)
+add_dependencies(t1000_session_tests ad_lists)
 gtest_discover_tests(t1000_session_tests
   TEST_PREFIX integration.
   DISCOVERY_TIMEOUT 60

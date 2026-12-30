@@ -30,7 +30,7 @@ class AdListsTest : public testing::Test {
   const fs::path own_ = home_ / "program";
 };
 
-TEST_F(AdListsTest, AreThoseBesideTheProgramOrTheConfiguredOnes) {
+TEST_F(AdListsTest, AreTheOwnOnesOrTheConfiguredOnes) {
   const AdLists none = FindAdLists({}, own_);
   EXPECT_EQ(none.directory, "");
   EXPECT_EQ(none.error, "");
@@ -40,15 +40,28 @@ TEST_F(AdListsTest, AreThoseBesideTheProgramOrTheConfiguredOnes) {
   EXPECT_EQ(beside.directory, own_ / "lists");
   EXPECT_EQ(beside.error, "");
   MakeLists(home_ / "mine");
-  const AdLists mine = FindAdLists(home_ / "mine", own_);
+  const AdLists mine = FindAdLists({.lists = home_ / "mine"}, own_);
   EXPECT_EQ(mine.directory, home_ / "mine");
   EXPECT_EQ(DescribeAdLists(mine), "ad blocking with the filter lists in " +
                                        (home_ / "mine").string());
 }
 
+TEST_F(AdListsTest, CanBeTurnedOff) {
+  MakeLists(own_ / "lists");
+  // Then it does not matter whether the others are there.
+  for (const AdListsConfig& config :
+       {AdListsConfig{.enabled = false},
+        AdListsConfig{.enabled = false, .lists = home_ / "missing"}}) {
+    const AdLists off = FindAdLists(config, own_);
+    EXPECT_EQ(off.directory, "");
+    EXPECT_EQ(off.error, "");
+    EXPECT_EQ(DescribeAdLists(off), "no ad blocking: adblock.enabled is false");
+  }
+}
+
 TEST_F(AdListsTest, SaysWhyNoSessionCouldStartWithThem) {
   const auto problem = [this](const fs::path& configured) {
-    const std::string error = FindAdLists(configured, own_).error;
+    const std::string error = FindAdLists({.lists = configured}, own_).error;
     const std::string start = "adblock.lists: " + configured.string() + " ";
     EXPECT_TRUE(error.starts_with(start)) << error;
     return error.substr(std::min(start.size(), error.size()));

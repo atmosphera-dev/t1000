@@ -143,13 +143,19 @@ impl Home {
     /// With the plugin that lets agents play a person.
     pub async fn start_t1000_with_person(&self) -> T1000 {
         let plugin = program("T1000_TEST_PLUGINS").join("person.so");
-        let config = serde_json::json!({"plugins": [{"path": plugin}]});
-        fs::create_dir(self.0.path().join("t1000")).unwrap();
-        fs::write(self.0.path().join("t1000/config.json"), config.to_string()).unwrap();
-        self.start_t1000().await
+        self.start_with(serde_json::json!({"plugins": [{"path": plugin}]}))
+            .await
     }
 
     pub async fn start_t1000(&self) -> T1000 {
+        self.start_with(serde_json::json!({})).await
+    }
+
+    /// Without the filter lists: they take time, and their rules are those of others.
+    async fn start_with(&self, mut config: Value) -> T1000 {
+        config["adblock"] = serde_json::json!({"enabled": false});
+        fs::create_dir_all(self.0.path().join("t1000")).unwrap();
+        fs::write(self.0.path().join("t1000/config.json"), config.to_string()).unwrap();
         let mut process = Command::new(program("T1000"))
             .arg("serve")
             .env("XDG_RUNTIME_DIR", self.0.path())

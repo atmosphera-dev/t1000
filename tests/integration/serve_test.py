@@ -83,6 +83,7 @@ class ServiceTestCase(unittest.TestCase):
         self.home = Path(directory.name)
         self.runtime = self.home / "run"
         self.runtime.mkdir()
+        self.write_config({}, "t1000/config.json")  # The usual one.
         self.environment = {**os.environ, "XDG_CONFIG_HOME": str(self.home),
                             "XDG_DATA_HOME": str(self.home),
                             "XDG_RUNTIME_DIR": str(self.runtime)}
@@ -97,9 +98,13 @@ class ServiceTestCase(unittest.TestCase):
                 if pid not in self.already_running}
 
     def write_config(self, config, path="own.json"):
+        """Without the filter lists, if |config| says nothing of them: they take time, and
+        their rules are those of others."""
+        if not isinstance(config, str):
+            config = json.dumps({"adblock": {"enabled": False}, **config})
         file = self.home / path
         file.parent.mkdir(exist_ok=True)
-        file.write_text(config if isinstance(config, str) else json.dumps(config))
+        file.write_text(config)
         return str(file)
 
     def access_file(self):
@@ -171,6 +176,7 @@ class ServiceTestCase(unittest.TestCase):
 
 class ServeTest(ServiceTestCase):
     def test_runs_without_a_configuration(self):
+        (self.home / "t1000/config.json").unlink()
         service = self.serve()
         self.assertEqual(service.wait_for(READY),
                          f"{READY} (plugins: {OWN_PLUGINS}, configuration: none)")
@@ -279,10 +285,15 @@ class ServeTest(ServiceTestCase):
                 self.assert_refuses(service, 1, str(PLUGINS / f"{name}.so"), reason)
 
     def test_says_whether_it_blocks_advertisements(self):
-        service = self.serve()
-        service.wait_for("no ad blocking: no filter lists")
-        service.wait_for(READY)
-        self.assert_stops(service)
+        own = Path(T1000).resolve().parent / "lists"
+        for settings, words in (
+                ({}, f"ad blocking with the filter lists in {own}"),
+                ({"enabled": False}, "no ad blocking: adblock.enabled is false")):
+            with self.subTest(settings):
+                service = self.serve("--config", self.write_config({"adblock": settings}))
+                service.wait_for(words)
+                service.wait_for(READY)
+                self.assert_stops(service)
         lists = self.home / "lists"
         config = self.write_config({"adblock": {"lists": str(lists)}})
         self.assert_refuses(self.serve("--config", config), 2, "adblock.lists", str(lists),
