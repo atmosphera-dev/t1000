@@ -110,7 +110,8 @@ typedef void (*t1000_on_picture)(void* user_data,
                                  const t1000_picture_notice* notice);
 
 /*
- * The functions may be called from any thread, and none of them waits. |host|
+ * The functions may be called from any thread. None of them waits, except that
+ * take() needs some milliseconds if a graphics card has drawn the page. |host|
  * must be the plugin's own. The table stays valid until the process ends.
  */
 typedef struct t1000_pictures_api {
@@ -146,7 +147,8 @@ typedef struct t1000_pictures_api {
   void (*unfollow)(t1000_host* host, uint64_t follower);
 
   /*
-   * Takes the newest picture, or returns NULL if there is none that is new.
+   * Takes the newest picture, or returns NULL if there is none that is new, or
+   * if it got lost on the graphics card.
    * Give it back with release(). Until then it costs its memory and nothing
    * else, also when the tab is gone or the plugin has stopped.
    */

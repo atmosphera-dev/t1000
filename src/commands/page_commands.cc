@@ -302,7 +302,14 @@ CommandResult DescribeResize(const ResizeTabResult& resized) {
 
 CommandResult DescribeScreenshot(const FeedPicture& picture,
                                  const ScreenshotOptions& options) {
+  const CommandResult no_picture =
+      Failed("picture-failed",
+             "The picture could not be made. Try again, or read the page with "
+             "page.read.");
   Image image = Compose(picture);
+  if (image.pixels.empty()) {
+    return no_picture;
+  }
   const double scale = picture.page->info().scale;
   PageRect area{0, 0, image.width / scale, image.height / scale};
   if (options.part) {
@@ -326,9 +333,7 @@ CommandResult DescribeScreenshot(const FeedPicture& picture,
                                      : options.jpeg ? EncodeJpeg(image)
                                                     : EncodePng(image);
   if (bytes.empty()) {
-    return Failed("picture-failed",
-                  "The picture could not be made. Try again, or read the page "
-                  "with page.read.");
+    return no_picture;
   }
   return Succeeded({{"image",
                      {{"mime", options.jpeg ? "image/jpeg" : "image/png"},

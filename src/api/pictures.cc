@@ -229,8 +229,12 @@ MadePicture MakePicture(const FeedPicture& picture,
                         uint64_t subscription,
                         uint64_t number) {
   const PictureInfo& info = picture.page->info();
-  Image image = Fit(Compose(picture), options);
   MadePicture made;
+  Image image = Compose(picture);
+  if (image.pixels.empty()) {
+    return made;
+  }
+  image = Fit(std::move(image), options);
   made.about.document = info.document;
   made.about.size = {image.width, image.height,
                      static_cast<int>(std::lround(info.width / info.scale)),

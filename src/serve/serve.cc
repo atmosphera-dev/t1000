@@ -137,8 +137,8 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
   }
   Service service(
       [&lists](std::shared_ptr<TaskQueue> core) {
-        return std::make_shared<AlloyEngine>(std::move(core),
-                                             lists.directory.string());
+        return std::make_shared<AlloyEngine>(
+            std::move(core), lists.directory.string(), CardsConfig(), WriteLog);
       },
       SessionOptionsFrom(read.config), WriteLog);
   auto problem = service.Start(plugins.sources);

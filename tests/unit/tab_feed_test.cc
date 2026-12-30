@@ -40,6 +40,31 @@ class TabFeedTest : public testing::Test {
     });
   }
 
+  // The same for one that stays on the graphics card.
+  void BringOnCard(uint64_t sequence) {
+    class OnCard final : public CardPicture {
+     public:
+      explicit OnCard(TabFeedTest& test) : test_(test) { ++test_.on_card_; }
+      ~OnCard() override { --test_.on_card_; }
+      bool Read(uint8_t* pixels, size_t size) override {
+        ++test_.reads_;
+        std::fill_n(pixels, size, uint8_t{2});
+        return true;
+      }
+
+     private:
+      TabFeedTest& test_;
+    };
+    PictureInfo info;
+    info.document = document_;
+    info.generation = generation_;
+    info.sequence = sequence;
+    info.width = 2;
+    info.height = 2;
+    info.stride = 8;
+    feed_.OnCardPicture(info, std::make_shared<OnCard>(*this));
+  }
+
   void Change(uint64_t generation) {
     feed_.OnGeometry(generation, {2, 2});
     generation_ = generation;
@@ -73,11 +98,37 @@ class TabFeedTest : public testing::Test {
     return *now;
   }
 
+  int on_card_ = 0;  // So many places there are taken.
+  int reads_ = 0;
   TabFeed feed_{"t-1"};
   uint64_t document_ = 1;
   uint64_t generation_ = 1;
   int told_ = 0;
 };
+
+TEST_F(TabFeedTest, ReadsNothingFromTheCardThatNobodyLooksAt) {
+  const SubscriberId subscriber = Subscribe();
+  for (uint64_t sequence = 1; sequence <= 5; ++sequence) {
+    BringOnCard(sequence);
+    EXPECT_EQ(on_card_, 1) << "only the newest";
+  }
+  EXPECT_EQ(told_, 1);
+  const auto news = feed_.Take(subscriber);
+  EXPECT_EQ(news.dropped, 4u);
+  EXPECT_EQ(news.picture->page->info().sequence, 5u);
+  EXPECT_EQ(reads_, 0);
+  EXPECT_EQ(news.picture->page->pixels()[0], 2);
+  EXPECT_EQ(Now().page->pixels()[15], 2) << "it is the same picture";
+  EXPECT_EQ(reads_, 1);
+  EXPECT_EQ(on_card_, 0);
+  // Pictures of the CPU may come in between.
+  Bring(6);
+  EXPECT_EQ(Now().page->pixels()[0], 1);
+  BringOnCard(7);
+  EXPECT_EQ(Take(subscriber), 7u);
+  feed_.End();
+  EXPECT_EQ(on_card_, 0);
+}
 
 TEST_F(TabFeedTest, PassesSoundOnToThoseWhoListen) {
   int reads = 0;

@@ -8,9 +8,9 @@ libopus, and the system libraries Alloy's `libcef.so` links to. On Debian 13 or 
 24.04:
 
 ```sh
-sudo apt-get install cmake g++ libboost-dev libgtest-dev libpng-dev \
-  libturbojpeg0-dev libwebp-dev ninja-build nlohmann-json3-dev pkg-config \
-  python3 zstd \
+sudo apt-get install cmake g++ libboost-dev libegl-dev libgles-dev \
+  libgtest-dev libpng-dev libturbojpeg0-dev libwebp-dev ninja-build \
+  nlohmann-json3-dev pkg-config python3 zstd \
   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
   fonts-dejavu-core libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
   libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 \
@@ -61,6 +61,10 @@ ctest --test-dir build --output-on-failure -L integration
 
 The first line runs the unit tests. The second starts real guest sessions
 against a small local web server.
+
+The tests named `integration.CardTest` draw on the machine's graphics card and are skipped if there is
+none that this user may open, as in CI. All others take the card as well if it is there. Run them on
+both kinds of machine when you change how pictures are drawn or read.
 
 `integration.certificates` needs the program `openssl`. Some of its tests go to names that
 have to lead to an address of this machine in the local network, and are skipped if they do

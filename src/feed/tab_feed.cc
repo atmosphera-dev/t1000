@@ -211,13 +211,22 @@ void TabFeed::OnDropDown(const std::optional<ViewRect>& bounds) {
 }
 
 void TabFeed::OnPicture(const PictureInfo& info, const PixelReader& read) {
+  TakeIn(info, [&](PicturePool& pool) { return pool.Copy(info, read); });
+}
+
+void TabFeed::OnCardPicture(const PictureInfo& info,
+                            std::shared_ptr<CardPicture> card) {
+  TakeIn(info,
+         [&](PicturePool& pool) { return pool.Keep(info, std::move(card)); });
+}
+
+void TabFeed::TakeIn(const PictureInfo& info, const MakePicture& make) {
   std::shared_ptr<PicturePool> pool;
   {
     std::lock_guard lock(mutex_);
     pool = PoolFor(info);
   }
-  std::shared_ptr<const Picture> picture =
-      pool ? pool->Copy(info, read) : nullptr;
+  std::shared_ptr<const Picture> picture = pool ? make(*pool) : nullptr;
   if (!picture) {
     return;
   }

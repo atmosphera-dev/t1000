@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#ifndef T1000_API_UNIQUE_FD_H_
-#define T1000_API_UNIQUE_FD_H_
+#ifndef T1000_CORE_UNIQUE_FD_H_
+#define T1000_CORE_UNIQUE_FD_H_
 
 #include <unistd.h>
 
@@ -36,4 +36,4 @@ class UniqueFd {
 
 }  // namespace t1000
 
-#endif  // T1000_API_UNIQUE_FD_H_
+#endif  // T1000_CORE_UNIQUE_FD_H_

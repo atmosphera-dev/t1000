@@ -61,6 +61,18 @@ bool IsEngine(const Process& process, const std::vector<Process>&) {
          !Contains(process.command, "--type=");
 }
 
+bool HasThread(pid_t process, const std::string& name) {
+  std::error_code error;
+  const std::string tasks = "/proc/" + std::to_string(process) + "/task";
+  for (std::filesystem::directory_iterator task(tasks, error), end;
+       !error && task != end; task.increment(error)) {
+    if (ReadFile(task->path() / "comm") == name + "\n") {
+      return true;
+    }
+  }
+  return false;
+}
+
 template <typename Matches>
 size_t SignalBelow(pid_t ancestor, int signal, const Matches& matches) {
   size_t reached = 0;
@@ -111,6 +123,12 @@ std::vector<pid_t> Children() {
 
 size_t KillRenderers(pid_t session) {
   return SignalBelow(session, SIGKILL, IsRenderer);
+}
+
+size_t KillDrawer(pid_t session) {
+  return SignalBelow(session, SIGKILL, [](const Process& process, const auto&) {
+    return HasThread(process.id, "VizCompositorTh");
+  });
 }
 
 size_t KillEngine(pid_t session) {

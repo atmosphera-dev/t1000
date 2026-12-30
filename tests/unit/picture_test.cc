@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -129,6 +130,69 @@ TEST(PicturePoolTest, PicturesOutliveThePool) {
   const auto picture = pool->Copy(Info(16, 16), Fill(5));
   pool.reset();
   EXPECT_TRUE(IsFilledWith(*picture, 5));
+}
+
+// One on the card, which counts how often it is read.
+class FakeCardPicture final : public CardPicture {
+ public:
+  explicit FakeCardPicture(std::atomic<int>& reads, bool is_fine = true)
+      : works(is_fine), reads_(reads) {}
+
+  bool Read(uint8_t* pixels, size_t size) override {
+    ++reads_;
+    std::fill_n(pixels, size, uint8_t{7});
+    return works;
+  }
+
+  std::atomic<bool> works;
+
+ private:
+  std::atomic<int>& reads_;
+};
+
+TEST(PicturePoolTest, ReadsAPictureOnTheCardOnceAndOnlyIfSomebodyWantsIt) {
+  PicturePool pool("t-1");
+  std::atomic<int> reads = 0;
+  auto card = std::make_shared<FakeCardPicture>(reads);
+  const std::weak_ptr<CardPicture> place = card;
+  const auto picture = pool.Keep(Info(16, 16), std::move(card));
+  ASSERT_TRUE(picture);
+  EXPECT_EQ(picture->size(), 1024u);
+  EXPECT_EQ(reads, 0);
+  EXPECT_EQ(pool.usage().held, 0u);
+  EXPECT_FALSE(place.expired());
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 4; ++i) {
+    threads.emplace_back([&] { EXPECT_TRUE(IsFilledWith(*picture, 7)); });
+  }
+  for (std::thread& thread : threads) {
+    thread.join();
+  }
+  EXPECT_EQ(reads, 1);
+  EXPECT_EQ(pool.usage().held, 1u);
+  EXPECT_TRUE(place.expired()) << "others can have it now";
+}
+
+TEST(PicturePoolTest, TriesAgainToReadFromTheCard) {
+  PicturePool pool("t-1");
+  std::atomic<int> reads = 0;
+  const auto card = std::make_shared<FakeCardPicture>(reads, false);
+  const auto picture = pool.Keep(Info(16, 16), card);
+  EXPECT_EQ(picture->pixels(), nullptr);
+  EXPECT_EQ(pool.usage().held, 0u);
+  card->works = true;
+  EXPECT_TRUE(IsFilledWith(*picture, 7));
+  EXPECT_EQ(reads, 2);
+}
+
+TEST(PicturePoolTest, PicturesOnTheCardOutliveThePool) {
+  std::optional<PicturePool> pool("t-1");
+  std::atomic<int> reads = 0;
+  const auto picture =
+      pool->Keep(Info(16, 16), std::make_shared<FakeCardPicture>(reads));
+  EXPECT_FALSE(pool->Keep(Info(0, 16), nullptr));
+  pool.reset();
+  EXPECT_TRUE(IsFilledWith(*picture, 7));
 }
 
 TEST(PicturePoolTest, MayBeUsedOnSeveralThreads) {
