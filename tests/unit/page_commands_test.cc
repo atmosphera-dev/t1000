@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,6 +70,141 @@ TEST_F(PageCommandsTest, ReadsThePage) {
   EXPECT_EQ(start.find("Buy"), std::string::npos) << start;
 }
 
+// A page on which a change is a small part.
+class PageChangesTest : public PageCommandsTest {
+ protected:
+  void SetUp() override {
+    PageCommandsTest::SetUp();
+    Show(Shop("Buy"));
+    Draw(1280, 800);
+  }
+
+  static std::vector<Element> Shop(const std::string& button) {
+    std::vector<Element> elements = {Make(3, "button", button)};
+    for (int32_t id = 10; id < 40; ++id) {
+      elements.push_back(Make(id, "link", "Offer " + std::to_string(id)));
+    }
+    return elements;
+  }
+
+  // "all" of the page, or the lines that have a mark.
+  static std::string Kind(const CallAnswer& answer) {
+    const std::string text = TextOf(answer);
+    if (!answer.value().contains("changes")) {
+      EXPECT_NE(text.find("- link \"Offer 39\""), std::string::npos) << text;
+      return "all";
+    }
+    EXPECT_EQ(answer.value()["changes"], true);
+    EXPECT_EQ(text.find("Offer 39"), std::string::npos) << text;
+    std::string marked;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+      if (line.starts_with("+ ") || line.starts_with("~ ") ||
+          line.starts_with("x ")) {
+        marked += line + "\n";
+      }
+    }
+    return marked;
+  }
+
+  CallAnswer Read(const Json& more = Json::object()) {
+    return Ask("page.read", InTab(more));
+  }
+
+  // Presses the button and reads the page, which shows another one by then.
+  CallAnswer Press(const std::string& next) {
+    const CallAnswer answer =
+        Ask("page.act",
+            InTab({{"ref", "e1"}, {"action", "press"}, {"read", true}}));
+    AcceptInput();
+    Show(Shop(next));
+    Pass(milliseconds(300));
+    return answer;
+  }
+};
+
+TEST_F(PageChangesTest, WhoReadsAgainGetsWhatHasChanged) {
+  EXPECT_EQ(Kind(Read()), "all");
+  Show(Shop("Sold"));
+  EXPECT_EQ(Kind(Read()), "~ - button \"Sold\" [ref=e1]\n");
+  const CallAnswer same = Read();
+  EXPECT_EQ(Kind(same), "");
+  EXPECT_NE(TextOf(same).find("No line has changed"), std::string::npos);
+  EXPECT_EQ(Kind(Read({{"full", true}})), "all");
+  EXPECT_EQ(Kind(Press("Pay")), "~ - button \"Pay\" [ref=e1]\n");
+  EXPECT_EQ(Kind(CallAs(kPerson, "page.read", InTab())), "all");
+}
+
+TEST_F(PageChangesTest, ReadingAPartOfThePageDoesNotCount) {
+  for (const Json& part : {Json({{"ref", "e1"}}), Json({{"interactive", true}}),
+                           Json({{"depth", 1}})}) {
+    EXPECT_EQ(Kind(Read({{"full", true}})), "all");
+    Show(Shop("Sold"));
+    const CallAnswer answer = Read(part);
+    EXPECT_NE(TextOf(answer).find("- button \"Sold\""), std::string::npos);
+    EXPECT_FALSE(answer.value().contains("changes"));
+    EXPECT_EQ(Kind(Read()), "~ - button \"Sold\" [ref=e1]\n") << part;
+    Show(Shop("Buy"));
+  }
+}
+
+TEST_F(PageChangesTest, AnotherPageIsToldWhole) {
+  Read();
+  const CallAnswer answer =
+      Ask("tab.goto", InTab({{"url", "http://b/"}, {"read", true}}));
+  Load("Shop", Shop("Buy"));
+  // As the engine tells of it: other elements.
+  Element root = Make(100, "rootWebArea", "Shop", Shop("Buy"));
+  PageUpdate update = WholePage(++sequence_, {MakeFrame("other", root)});
+  update.main_frame = "other";
+  update.document = document_;
+  Engine().OnPageUpdate(1, update);
+  Run();
+  Pass(seconds(1));
+  EXPECT_EQ(Kind(answer), "all");
+}
+
+TEST_F(PageChangesTest, AnAnswerThatNobodyGetsDoesNotCount) {
+  Read();
+  Show(Shop("Sold"));
+  registry_->Call("mcp", kAgent, "page.read", InTab(), nullptr);
+  Run();
+  EXPECT_EQ(Kind(Read()), "all");
+}
+
+TEST_F(PageChangesTest, NeitherDoesOneThatCameTooLate) {
+  Read();
+  const CallAnswer press = Ask(
+      "page.act", InTab({{"ref", "e1"}, {"action", "press"}, {"read", true}}));
+  AcceptInput();
+  Show(Shop("Sold"));
+  registry_->Cancel("mcp", last_call_);
+  Pass(milliseconds(300));
+  EXPECT_EQ(press.code(), "cancelled");
+  EXPECT_EQ(Kind(Read()), "all");
+}
+
+TEST_F(PageChangesTest, NeitherDoesOneThatABlindfoldHides) {
+  Read();
+  const CallAnswer press = Ask(
+      "page.act", InTab({{"ref", "e1"}, {"action", "press"}, {"read", true}}));
+  AcceptInput();
+  Blindfold(true);
+  Show(Shop("Sold"));
+  Pass(milliseconds(300));
+  EXPECT_TRUE(press.value().contains("not_told")) << press.value();
+  Blindfold(false);
+  const CallAnswer read = Read();
+  EXPECT_EQ(Kind(read), "all");
+  EXPECT_NE(TextOf(read).find("\"Sold\""), std::string::npos) << TextOf(read);
+}
+
+TEST_F(PageChangesTest, WhoComesBackIsAStranger) {
+  Read();
+  LetGoOf(services, kAgent);
+  EXPECT_EQ(Kind(Read()), "all");
+}
+
 TEST_F(PageCommandsTest, SaysWithWhichParametersToSeeMore) {
   Load("Shop",
        {Make(2, "list", "", {Make(3, "listItem", "", {Make(4, "link", "a")})}),
@@ -83,7 +219,8 @@ TEST_F(PageCommandsTest, SaysWithWhichParametersToSeeMore) {
       {{{"characters", 100}}, "characters"},
       {{{"depth", 1}}, "depth"},
       {Json::object(), "ref"}};
-  for (const auto& [parameters, name] : cuts) {
+  for (auto [parameters, name] : cuts) {
+    parameters["full"] = true;
     const std::string page = TextOf(Ask("page.read", InTab(parameters)));
     // The hints are the last lines, after an empty one.
     const std::string hints = page.substr(page.rfind("\n\n"));

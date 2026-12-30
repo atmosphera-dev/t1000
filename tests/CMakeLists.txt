@@ -94,6 +94,7 @@ add_executable(t1000_core_tests
   unit/page_loads_test.cc
   unit/page_actions_test.cc
   unit/page_bounds_test.cc
+  unit/page_changes_test.cc
   unit/page_commands_test.cc
   unit/page_refs_test.cc
   unit/page_scrolling_test.cc
@@ -113,6 +114,7 @@ add_executable(t1000_core_tests
   unit/popup_commands_test.cc
   unit/popup_page_test.cc
   unit/print_types_test.cc
+  unit/receipt_test.cc
   unit/registry_test.cc
   unit/registry_threads_test.cc
   unit/remote_value_test.cc

@@ -555,7 +555,9 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     }
     assert_eq!(told[8].structured_content, Some(json!({"empty": true})));
     // It cannot paste the text into a page to read it there, either.
-    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let page = agent
+        .page("page_read", json!({"tab": tab, "full": true}))
+        .await;
     let field = json!({"tab": tab, "ref": reference(&page, "\"Name\""), "action": "focus"});
     agent.result("page_act", field).await;
     let paste = json!({"tab": tab, "keys": "Control+v", "read": true});
@@ -742,6 +744,66 @@ async fn an_agent_fills_in_a_form() {
     t1000.stop().await;
 }
 
+/// It has the page once, and then only what its own actions have changed.
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_works_from_changes_alone() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect_through_stdio("agent", current()).await;
+    let (_, tab) = agent.open_tab().await;
+    let join = json!({"tab": tab, "url": pages.url("/join"), "read": true});
+    let page = agent.page("tab_goto", join).await;
+    assert!(page.contains("link \"Topic 40\""), "{page}");
+    // What has changed by the action, on the lines that have a mark.
+    let act = async |page: &str, element: &str, action: &str, value: Option<&str>| {
+        let mut call = json!({"tab": tab, "ref": reference(page, element), "action": action,
+            "read": true});
+        if let Some(value) = value {
+            call["value"] = value.into();
+        }
+        let answer = agent.page("page_act", call).await;
+        println!("{element} {action}:\n{answer}");
+        assert!(
+            answer.contains("\nChanged since you last read it"),
+            "{answer}"
+        );
+        assert!(!answer.contains("Topic"), "{answer}");
+        let marked = |line: &&str| ["+ ", "~ ", "x "].iter().any(|mark| line.starts_with(mark));
+        answer.lines().filter(marked).collect::<Vec<_>>().join("\n")
+    };
+    let named = act(&page, "textbox \"Name\"", "set-value", Some("Ann")).await;
+    assert!(
+        named.starts_with("~ ") && named.contains(": \"Ann\""),
+        "{named}"
+    );
+    let refused = act(&page, "button \"Join\"", "press", None).await;
+    assert!(refused.contains("Your email is missing"), "{refused}");
+    act(
+        &page,
+        "textbox \"Email\"",
+        "set-value",
+        Some("ann@example.com"),
+    )
+    .await;
+    let joined = act(&page, "button \"Join\"", "press", None).await;
+    let gone = |line: &str| line.starts_with("x ") && line.contains("Your email is missing");
+    assert!(joined.lines().any(gone), "{joined}");
+    assert!(joined.contains("Welcome, Ann"), "{joined}");
+    let done = act(&joined, "+   - button \"Get your number\"", "press", None).await;
+    assert!(done.contains("Your number is 4711"), "{done}");
+
+    let nothing = agent.page("page_read", json!({"tab": tab})).await;
+    assert!(nothing.contains("No line has changed"), "{nothing}");
+    let whole = agent
+        .page("page_read", json!({"tab": tab, "full": true}))
+        .await;
+    assert!(whole.contains("link \"Topic 40\""), "{whole}");
+    assert!(whole.contains("Your number is 4711"), "{whole}");
+    t1000.stop().await;
+}
+
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
 async fn an_agent_buys_something() {
@@ -829,7 +891,8 @@ async fn an_agent_downloads_and_uploads() {
     assert_eq!(report, "month,sum\njune,7\n");
 
     // The page is still the same one, with its title and its references.
-    let after = agent.page("page_read", json!({"tab": tab})).await;
+    let after = json!({"tab": tab, "full": true});
+    let after = agent.page("page_read", after).await;
     assert!(after.starts_with("Page: \"Files\""), "{after}");
     let photo = "button \"Your photo";
     assert_eq!(reference(&after, photo), reference(&page, photo));
@@ -945,7 +1008,9 @@ async fn an_agent_records_itself() {
     tokio::time::sleep(a_moment).await;
     agent.as_person("help.give-back", in_session.clone()).await;
 
-    let page = agent.page("page_read", json!({"tab": tab})).await;
+    let page = agent
+        .page("page_read", json!({"tab": tab, "full": true}))
+        .await;
     assert!(page.contains("Ann"), "{page}");
     let agree = act(&page, "checkbox", "press", None);
     agent.result("page_act", agree).await;

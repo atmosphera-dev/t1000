@@ -3,8 +3,8 @@
 #include "page/snapshot.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -518,7 +518,7 @@ class Teller {
   const Label* label_ = nullptr;  // The one we are in.
 };
 
-// Turns items into lines, up to the limits.
+// Turns items into lines.
 class Writer {
  public:
   Writer(const PageTree& tree,
@@ -542,69 +542,23 @@ class Writer {
     }
   }
 
-  // The hints name the parameters of page.read, in quotes, so that a test can
-  // find them.
-  std::string Finish(size_t too_deep) && {
-    std::string text = std::move(text_);
-    auto note = [&text, first = true](const std::string& line) mutable {
-      text += (first ? "\n" : "") + line + "\n";
-      first = false;
-    };
-    if (lines_cut_ > 0) {
-      note(Lines(lines_cut_, "line") +
-           " cut here. Read the page with a larger \"characters\", or one "
-           "element with its reference as \"ref\".");
-    }
-    if (below_depth_ > 0) {
-      note(Lines(below_depth_, "line") +
-           " nested deeper left out. Read the page with a larger \"depth\", "
-           "or one element with its reference as \"ref\".");
-    }
-    if (long_cut_) {
-      note(
-          "Long names or values are cut. Read the element with its reference "
-          "as \"ref\" to see all of it.");
-    }
-    if (too_deep > 0) {
-      note("The page nests elements too deep to show them all.");
-    }
-    return text;
-  }
-
-  bool empty() const { return text_.empty() && lines_cut_ == 0; }
-  const std::string& text() const { return text_; }
-
   void WriteLine(size_t depth, const Item& item) {
-    // Once something is cut, so is all that follows: gaps would mislead.
-    if (lines_cut_ > 0) {
-      ++lines_cut_;
-      return;
-    }
-    std::string line = std::string(depth * 2, ' ') + "- ";
-    line += item.is_text ? "text: " + item.text : ElementLine(item);
-    const size_t size = CountCharacters(line) + 1;  // With its end.
-    if (written_ + size > options_.max_characters) {
-      ++lines_cut_;
-      constexpr std::string_view kCut = "...\n";
-      const size_t room = options_.max_characters - written_;
-      if (item.is_text && room > line.find("text: ") + 6 + kCut.size()) {
-        text_ += FirstCharacters(line, room - kCut.size());
-        text_ += kCut;
-      }
-      return;
-    }
-    written_ += size;
-    text_ += line + "\n";
+    PageLine line;
+    line.depth = depth;
+    line.is_text = item.is_text;
     if (NeedsRef(item)) {
-      refs_.Told(tree_, item.place);
+      line.ref = refs_.RefFor(tree_, item.place);
     }
+    line.text =
+        "- " + (item.is_text ? "text: " + item.text
+                             : ElementLine(item, line.ref, &line.is_shortened));
+    lines_.push_back(std::move(line));
   }
+
+  std::vector<PageLine>& lines() { return lines_; }
+  size_t below_depth() const { return below_depth_; }
 
  private:
-  static std::string Lines(size_t count, const std::string& what) {
-    return std::to_string(count) + " " + what + (count == 1 ? "" : "s");
-  }
-
   size_t Count(const Items& items) const {
     size_t count = 0;
     for (const Item& item : items) {
@@ -613,7 +567,9 @@ class Writer {
     return count;
   }
 
-  std::string ElementLine(const Item& item) {
+  std::string ElementLine(const Item& item,
+                          const std::string& ref,
+                          bool* is_shortened) const {
     size_t cut = 0;
     std::string line(item.role.word);
     if (!item.name.empty()) {
@@ -625,14 +581,14 @@ class Writer {
     } else {
       value = Text(item, &cut);
     }
-    if (NeedsRef(item)) {
-      line += " [ref=" + refs_.RefFor(tree_, item.place) + "]";
+    if (!ref.empty()) {
+      line += " [ref=" + ref + "]";
     }
     for (const std::string& state : item.states) {
       line += " [" + state + "]";
     }
     if (cut > 0) {
-      long_cut_ = true;
+      *is_shortened = true;
       line += " [+" + std::to_string(cut) + " characters]";
     }
     return line + value;
@@ -666,11 +622,8 @@ class Writer {
   const SnapshotOptions& options_;
   const NodePlace asked_;
   ElementRefs& refs_;
-  std::string text_;
-  size_t written_ = 0;
-  size_t lines_cut_ = 0;
+  std::vector<PageLine> lines_;
   size_t below_depth_ = 0;
-  bool long_cut_ = false;
 };
 
 std::string DescribeScroll(const std::optional<ScrollRange>& range,
@@ -702,12 +655,6 @@ std::string DescribeHeader(const PageTree& tree, const SnapshotHeader& header) {
         "Stale: this is an earlier state of the page. Take a new snapshot.\n";
   }
   return text;
-}
-
-SnapshotOptions WithoutLimit() {
-  SnapshotOptions options;
-  options.max_characters = std::numeric_limits<size_t>::max() / 2;
-  return options;
 }
 
 // The text of |query| must be squeezed.
@@ -744,40 +691,135 @@ NodePlace FrameAround(const PageTree& tree, const NodePlace& place) {
 
 }  // namespace
 
+std::string LineOf(const PageLine& line) {
+  return std::string(line.depth * 2, ' ') + line.text;
+}
+
+PageStart StartOf(const PageText& page, size_t max_characters) {
+  constexpr std::string_view kCut = "...\n";
+  PageStart start;
+  size_t written = 0;
+  for (const PageLine& line : page.lines) {
+    const std::string text = LineOf(line);
+    const size_t size = CountCharacters(text) + 1;  // With its end.
+    const size_t room = max_characters - written;
+    if (size > room) {
+      // Once something is cut, so is all that follows: gaps would mislead.
+      if (line.is_text && room > text.find("text: ") + 6 + kCut.size()) {
+        start.text += FirstCharacters(text, room - kCut.size());
+        start.text += kCut;
+      }
+      break;
+    }
+    written += size;
+    start.text += text + "\n";
+    ++start.lines;
+  }
+  return start;
+}
+
+// They name the parameters of page.read, in quotes, so that a test can find
+// them.
+std::string NotesOn(size_t lines_cut,
+                    size_t below_depth,
+                    bool has_shortened,
+                    size_t too_deep) {
+  const auto lines = [](size_t count) {
+    return std::to_string(count) + (count == 1 ? " line" : " lines");
+  };
+  std::string notes;
+  if (lines_cut > 0) {
+    notes += lines(lines_cut) +
+             " cut here. Read the page with a larger \"characters\", or one "
+             "element with its reference as \"ref\".\n";
+  }
+  if (below_depth > 0) {
+    notes += lines(below_depth) +
+             " nested deeper left out. Read the page with a larger \"depth\", "
+             "or one element with its reference as \"ref\".\n";
+  }
+  if (has_shortened) {
+    notes +=
+        "Long names or values are cut. Read the element with its reference "
+        "as \"ref\" to see all of it.\n";
+  }
+  if (too_deep > 0) {
+    notes += "The page nests elements too deep to show them all.\n";
+  }
+  return notes.empty() ? "" : "\n" + notes;
+}
+
+PageText ReadLines(const PageTree& tree,
+                   const NodePlace& root,
+                   const SnapshotHeader& header,
+                   const SnapshotOptions& options,
+                   ElementRefs& refs) {
+  PageText page;
+  page.header = DescribeHeader(tree, header) + "\n";
+  if (!tree.Root()) {
+    page.instead = "There is no page yet.\n";
+    return page;
+  }
+  const NodePlace asked = FrameAround(tree, root);
+  Teller teller(tree, asked);
+  // The whole page, for the root of the main frame.
+  const Items items =
+      asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
+  Writer writer(tree, options, asked, refs);
+  writer.Write(items);
+  page.lines = std::move(writer.lines());
+  page.instead = options.interactive_only ? "Nothing to act on here.\n"
+                                          : "Nothing here.\n";
+  page.below_depth = writer.below_depth();
+  page.too_deep = teller.too_deep();
+  return page;
+}
+
+void TellRefs(const PageTree& tree,
+              const PageText& page,
+              size_t count,
+              ElementRefs& refs) {
+  for (size_t i = 0; i < count; ++i) {
+    if (!page.lines[i].ref.empty()) {
+      refs.Told(tree, page.lines[i].ref);
+    }
+  }
+}
+
+PageStart DescribeStart(const PageText& page, size_t max_characters) {
+  PageStart start = StartOf(page, max_characters);
+  const auto told = page.lines.begin() + std::ptrdiff_t(start.lines);
+  start.text =
+      page.header + (page.lines.empty() ? page.instead : start.text) +
+      NotesOn(
+          page.lines.size() - start.lines, page.below_depth,
+          std::any_of(page.lines.begin(), told,
+                      [](const PageLine& line) { return line.is_shortened; }),
+          page.too_deep);
+  return start;
+}
+
 std::string DescribePage(const PageTree& tree,
                          const NodePlace& root,
                          const SnapshotHeader& header,
                          const SnapshotOptions& options,
                          ElementRefs& refs) {
-  std::string text = DescribeHeader(tree, header) + "\n";
-  if (!tree.Root()) {
-    return text + "There is no page yet.\n";
-  }
-  const NodePlace asked = FrameAround(tree, root);
-  Teller teller(tree, asked);
-  const Items items =
-      asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
-  Writer writer(tree, options, asked, refs);
-  writer.Write(items);
-  if (writer.empty()) {
-    text += options.interactive_only ? "Nothing to act on here.\n"
-                                     : "Nothing here.\n";
-  }
-  return text + std::move(writer).Finish(teller.too_deep());
+  const PageText page = ReadLines(tree, root, header, options, refs);
+  PageStart start = DescribeStart(page, options.max_characters);
+  TellRefs(tree, page, start.lines, refs);
+  return std::move(start.text);
 }
 
 std::string DescribeElement(const PageTree& tree,
                             const NodePlace& element,
                             ElementRefs& refs) {
-  const NodePlace asked = FrameAround(tree, element);
-  Teller teller(tree, asked);
-  // The whole page, for the root of the main frame.
-  const Items items =
-      asked ? teller.TellElement(asked) : teller.TellPage(tree.Root());
-  const SnapshotOptions options = WithoutLimit();
-  Writer writer(tree, options, asked, refs);
-  writer.Write(items);
-  return writer.text();
+  const PageText page = ReadLines(tree, element, {}, {}, refs);
+  TellRefs(tree, page, page.lines.size(), refs);
+  std::string text;
+  for (const PageLine& line : page.lines) {
+    text += LineOf(line) + "\n";
+  }
+  return text;
 }
 
 std::optional<FoundElement> FindElement(const PageTree& tree,
@@ -792,11 +834,14 @@ std::optional<FoundElement> FindElement(const PageTree& tree,
   if (!found) {
     return std::nullopt;
   }
-  const SnapshotOptions options = WithoutLimit();
+  const SnapshotOptions options;
   Writer writer(tree, options, {}, refs);
   writer.WriteLine(0, *found);
-  return FoundElement{NeedsRef(*found) ? refs.RefFor(tree, found->place) : "",
-                      writer.text().substr(0, writer.text().find('\n'))};
+  const PageLine& line = writer.lines().front();
+  if (!line.ref.empty()) {
+    refs.Told(tree, line.ref);
+  }
+  return FoundElement{line.ref, line.text};
 }
 
 }  // namespace t1000

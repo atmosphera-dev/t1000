@@ -30,6 +30,59 @@ struct SnapshotHeader {
   bool loading = false;
 };
 
+// One line of a snapshot.
+struct PageLine {
+  size_t depth = 0;
+  std::string text;  // From its dash on.
+  std::string ref;   // "" if it has none.
+  bool is_text = false;
+  bool is_shortened = false;  // Its name or value is cut.
+
+  bool operator==(const PageLine&) const = default;
+};
+
+// A snapshot with all its lines, see DescribePage().
+struct PageText {
+  std::string header;
+  std::vector<PageLine> lines;
+  std::string instead;     // What to say if there are no lines.
+  size_t below_depth = 0;  // So many are left out,
+  size_t too_deep = 0;     // and so many elements that nobody can ask for.
+};
+
+// The line as it stands in a snapshot, without its end.
+std::string LineOf(const PageLine& line);
+
+// The first lines of the page with at most so many characters.
+struct PageStart {
+  std::string text;
+  size_t lines = 0;  // So many of them are whole.
+};
+PageStart StartOf(const PageText& page, size_t max_characters);
+
+// The same with the header and our hints, which say what is left out.
+PageStart DescribeStart(const PageText& page, size_t max_characters);
+
+// Our hints at the end of a snapshot, after an empty line, or "".
+std::string NotesOn(size_t lines_cut,
+                    size_t below_depth,
+                    bool has_shortened,
+                    size_t too_deep);
+
+// All lines of what DescribePage() describes, whatever |options| say about
+// characters. Nobody counts as told of them yet.
+PageText ReadLines(const PageTree& tree,
+                   const NodePlace& root,
+                   const SnapshotHeader& header,
+                   const SnapshotOptions& options,
+                   ElementRefs& refs);
+
+// Somebody has been told of the first |count| lines.
+void TellRefs(const PageTree& tree,
+              const PageText& page,
+              size_t count,
+              ElementRefs& refs);
+
 // The page, or just the element |root| if it is set, as text for an agent:
 //
 //   Page: "Orders"

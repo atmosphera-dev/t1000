@@ -5,11 +5,13 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "commands/json.h"
+#include "core/receipt.h"
 #include "session/caller.h"
 #include "session/journal.h"
 
@@ -39,6 +41,8 @@ struct CommandResult {
   bool is_private = false;
   // Whether it tells of an event already. May be empty: it tells of none.
   std::function<bool(const JournalEntry&)> tells;
+  // Null, or for the one who counts on it that the caller gets this.
+  std::shared_ptr<Receipt> receipt;
 };
 
 CommandResult Succeeded(Json value);

@@ -41,13 +41,18 @@ CommandDefinition ReadCommand(const SessionServices& services) {
   command.description =
       "Returns the page as text: one line for each element, with its role, "
       "name, state and value. Elements you can use have a ref like \"e12\", "
-      "which other commands take. Read again after the page has changed.";
+      "which other commands take. If you read the page again, you get only "
+      "what has changed since: \"+\" marks a new line, \"~\" a changed one, "
+      "\"x\" one that is gone. Everything else is as before.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"ref", TextProperty("Only this element and what is in it, all of it. "
                             "Without it: the page.")},
        {"interactive", FlagProperty("Only what you can act on, as a flat list. "
                                     "Much shorter.")},
+       {"full",
+        FlagProperty("The whole page, not only what has changed. If you "
+                     "no longer have the page.")},
        {"depth", NumberProperty("Leave out what is nested deeper than this. "
                                 "Without it, or 0: nothing.")},
        {"characters",
@@ -57,8 +62,11 @@ CommandDefinition ReadCommand(const SessionServices& services) {
   command.page_use = PageUse::kSee;
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  const CommandDone& reply) {
+    ReadPageOptions options = PageOptionsFrom(call.parameters);
+    options.reader = InputCaller(call.caller);
+    options.full = call.parameters.value("full", false);
     manager->ReadPage(
-        call.parameters["tab"], PageOptionsFrom(call.parameters),
+        call.parameters["tab"], options,
         [reply](const ReadPageResult& read) { reply(DescribePage(read)); });
   };
   return command;
@@ -236,9 +244,11 @@ void WithArea(const SessionServices& services,
 
 void ReadSettledPage(const SessionServices& services,
                      const std::string& tab,
+                     const Caller& reader,
                      std::function<void(const ReadPageResult&)> done,
                      uint64_t document) {
   ReadPageOptions options;
+  options.reader = InputCaller(reader);
   options.document = document;
   WhenPageSettled(
       services.core, services.manager, tab, {},
@@ -258,8 +268,15 @@ ReadPageOptions PageOptionsFrom(const Json& parameters) {
 }
 
 CommandResult DescribePage(const ReadPageResult& read) {
-  return read.error ? DescribePageError(*read.error)
-                    : Succeeded({{"text", read.text}});
+  if (read.error) {
+    return DescribePageError(*read.error);
+  }
+  CommandResult result = Succeeded({{"text", read.text}});
+  if (read.is_changes) {
+    result.value["changes"] = true;
+  }
+  result.receipt = read.receipt;
+  return result;
 }
 
 CommandResult DescribeResize(const ResizeTabResult& resized) {

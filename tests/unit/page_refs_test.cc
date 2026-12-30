@@ -48,7 +48,7 @@ class ElementRefsTest : public testing::Test {
   std::string RefFor(int32_t node) { return Tell(tree_.Find("main", node)); }
   std::string Tell(const NodePlace& place) {
     std::string ref = refs_.RefFor(tree_, place);
-    refs_.Told(tree_, place);
+    refs_.Told(tree_, ref);
     return ref;
   }
 

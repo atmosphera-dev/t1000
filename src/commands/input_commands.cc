@@ -134,7 +134,7 @@ void ReplyToInput(const SessionServices& services,
   if (!call.parameters.value("read", false)) {
     return reply(DescribeInput(result));
   }
-  ReadSettledPage(services, call.parameters["tab"],
+  ReadSettledPage(services, call.parameters["tab"], call.caller,
                   [reply, result](const ReadPageResult& read) {
                     CommandResult page = DescribePage(read);
                     if (!page.error && result.is_unconfirmed) {

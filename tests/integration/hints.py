@@ -24,7 +24,7 @@ EXAMPLES = {
     # Files.
     "/", "photo.png", "photos/2026/photo.png", "photos/a.png", "photos/b.png",
     # What an answer says.
-    "Done", "copied", "events", "file", "given-back", "withdrawn",
+    "+", "~", "x", "Done", "copied", "events", "file", "given-back", "withdrawn",
 }
 NO_COMMANDS = {"a.png", "b.png", "example.com", "photo.png", "libcef.so", "sessions.max"}
 

@@ -56,7 +56,7 @@ class DialogsTest(ApiTestCase):
         return self.client.call(command, tab=self.tab, **parameters)
 
     def press(self, button, action="press"):
-        text = self.on_tab("page.read")["text"]
+        text = self.on_tab("page.read", full=True)["text"]
         ref = re.search(rf'button "{button}" \[ref=(e\d+)\]', text)[1]
         return self.on_tab("page.act", ref=ref, action=action)
 

@@ -238,6 +238,9 @@ class CommandRegistry::State final
     }
     if (is_wanted) {
       call.guard->AddEvents(result);
+      if (result.receipt) {
+        result.receipt->Arrived();
+      }
     }
     call.done(result);
   }

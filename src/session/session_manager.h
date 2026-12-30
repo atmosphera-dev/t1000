@@ -244,6 +244,9 @@ class SessionManager {
   // be until this has reached the core thread.
   void StopFollowingTools(const std::string& tab, ToolsFollowerId follower);
 
+  // |reader| of ReadPageOptions will not come back. On the core thread.
+  void ForgetReader(const std::string& reader);
+
   // Where the element is that |ref| from ReadPage() stands for. "" is the page.
   void LocateElement(const std::string& tab,
                      const std::string& ref,
