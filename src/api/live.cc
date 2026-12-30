@@ -22,6 +22,8 @@ constexpr char kNext[] = "pictures.next";
 constexpr char kChange[] = "pictures.change";
 constexpr char kRelease[] = "pictures.release";
 constexpr char kUnsubscribe[] = "pictures.unsubscribe";
+constexpr char kSubscribeSound[] = "sound.subscribe";
+constexpr char kUnsubscribeSound[] = "sound.unsubscribe";
 
 bool IsInput(std::string_view method) {
   return method == "input.pointer" || method == "input.wheel" ||
@@ -96,10 +98,12 @@ CommandResult InputIsForPeople() {
       "commands of \"page.\".");
 }
 
-CommandResult UnknownSubscription() {
+// |start| is the method that makes one.
+CommandResult UnknownSubscription(const char* start = kSubscribe) {
   return Failed("unknown-subscription",
-                "There is no such subscription, or its tab is gone. Start one "
-                "with pictures.subscribe.");
+                std::string("There is no such subscription, or its tab is "
+                            "gone. Start one with ") +
+                    start + ".");
 }
 
 // Input for a subscription that is not there, for example because its tab has
@@ -158,7 +162,9 @@ LiveTabs::LiveTabs(SessionServices services,
 
 bool LiveTabs::IsMethod(std::string_view method) {
   return method == kSubscribe || method == kNext || method == kChange ||
-         method == kRelease || method == kUnsubscribe || IsInput(method);
+         method == kRelease || method == kUnsubscribe ||
+         method == kSubscribeSound || method == kUnsubscribeSound ||
+         IsInput(method);
 }
 
 void LiveTabs::Handle(const LiveClient& client,
@@ -182,6 +188,13 @@ void LiveTabs::Handle(const LiveClient& client,
   }
   if (method == kSubscribe) {
     Subscribe(client, parameters, std::move(done));
+  } else if (method == kSubscribeSound) {
+    SubscribeToSound(client, parameters, std::move(done));
+  } else if (method == kUnsubscribeSound) {
+    const bool was_there =
+        known && known->sounds.erase(NumberIn(parameters, "subscription")) > 0;
+    done(was_there ? Succeeded(Json::object())
+                   : UnknownSubscription(kSubscribeSound));
   } else if (known) {
     done(HandlePictures(*known, method, parameters));
   } else {
@@ -360,6 +373,63 @@ PictureStream::Host LiveTabs::HostFor(const LiveClient& client,
     }
   };
   return host;
+}
+
+void LiveTabs::SubscribeToSound(const LiveClient& client,
+                                const Json& parameters,
+                                CommandDone done) {
+  const auto read = ReadSoundTab(parameters);
+  if (const auto* const error = std::get_if<CommandError>(&read)) {
+    return done(FailedWith(*error));
+  }
+  const std::string& tab = std::get<std::string>(read);
+  const std::string session = services_.manager->SessionOf(tab);
+  if (const auto refusal = Refuse(client.caller, session)) {
+    return done(*refusal);
+  }
+  clients_[client.caller.label].self = client;  // As in Subscribe().
+  services_.manager->GetFeed(
+      tab, [weak = weak_from_this(), client, session, tab,
+            done = std::move(done)](const std::shared_ptr<TabFeed>& feed) {
+        if (const auto live = weak.lock()) {
+          live->Listen(client, session, tab, feed, done);
+        }
+      });
+}
+
+void LiveTabs::Listen(const LiveClient& client,
+                      const std::string& session,
+                      const std::string& tab,
+                      const std::shared_ptr<TabFeed>& feed,
+                      const CommandDone& done) {
+  Client* const known = Find(client.caller.label);
+  if (!known) {
+    return;  // It has left meanwhile.
+  }
+  if (!feed) {
+    return done(TabNotOpen());
+  }
+  const uint64_t id = ++last_subscription_;
+  SoundStream::Host host;
+  host.send = client.send;
+  host.may_hear = [this, caller = client.caller,
+                   session](const SoundInfo& sound) {
+    return caller.kind == CallerKind::kPerson ||
+           (!services_.sharing->Check(caller, session, SessionUse::kSee) &&
+            services_.shown->IsAfterBlindfolds(session, sound));
+  };
+  host.ended = [this, label = client.caller.label, id] {
+    if (Client* const holder = Find(label)) {
+      holder->sounds.erase(id);
+    }
+  };
+  SoundSubscription& subscription = known->sounds[id];
+  subscription.stream = std::make_shared<SoundStream>(
+      services_.core, feed, client.local, id, std::move(host));
+  subscription.watch = t1000::Watch::Start(services_.manager, session);
+  done(Succeeded({{"subscription", id}}));
+  subscription.stream->Start();
+  services_.manager->StartSound(tab);
 }
 
 CommandResult LiveTabs::HandlePictures(Client& client,

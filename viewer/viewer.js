@@ -36,12 +36,21 @@ import {
   listEntries,
   requestElsewhere,
   shownLogin,
+  stillCancelled,
   takesInput,
   takesRequestByUse,
   titleOf,
   visibleSessions,
   wasLoginWrong,
 } from "./situation.js";
+import {
+  SoundPlayer,
+  TabSound,
+  keepSoundChoice,
+  lastingStorage,
+  readSoundChoice,
+} from "./sound.js";
+import { SoundView } from "./sound_view.js";
 import { StatusView } from "./status_view.js";
 import { readSuffixes } from "./suffixes.js";
 
@@ -49,11 +58,13 @@ const byId = (id) => document.getElementById(id);
 
 let entry = null; // What is shown, see listEntries().
 let pictures = null; // Of its tab, or null.
+let sound = null; // The same.
 let watched = null; // That tab.
 let drawn = null; // The number of the page on the screen, or null.
 let problem = null; // Why there are no pictures of a tab, as {tab, message}.
 let cancelledLogin = null; // The handle of one that the person did not answer.
 let suffixes = null; // Null until they are here.
+let wantsSound = readSoundChoice(lastingStorage());
 
 const connection = new Connection({
   url: socketAddress(location.href),
@@ -62,6 +73,7 @@ const connection = new Connection({
 });
 const lostInput = new LostInput();
 const sessionsBySubscription = new Map(); // Those that were ever watched.
+const tabsWithSound = new Set(); // Those that have played something.
 const sessions = new Sessions({ connection, onChange: render });
 
 const menu = new SessionMenu(byId("menu"), {
@@ -81,6 +93,15 @@ const status = new StatusView(byId("status"), {
     on
       ? sessions.turnBlindfoldOn(entry.session.session)
       : letAgentSee("blindfold.off", "turnBlindfoldOff"),
+});
+const player = new SoundPlayer();
+const soundView = new SoundView(byId("sound"), {
+  onTurn(on) {
+    wantsSound = on;
+    keepSoundChoice(lastingStorage(), on);
+    sound?.turn(on);
+  },
+  onHide: () => status.focus(),
 });
 const addressView = new AddressView(byId("address"));
 const page = new PageView(byId("page"), {
@@ -143,8 +164,10 @@ async function helpByUse() {
   if (!takesRequestByUse(describeSituation(sessions.state, entry))) {
     return;
   }
+  const before = cancelledLogin;
   if (await sessions.takeByUse(entry.session.session)) {
-    cancelledLogin = null; // As with the button, but what they did has arrived first.
+    // As with the button, but what they did has arrived first.
+    cancelledLogin = stillCancelled(before, cancelledLogin);
     render(sessions.state);
   }
 }
@@ -218,7 +241,12 @@ function render(state) {
     isFromPage,
   });
   watch(tab?.tab ?? null, entry?.session.session);
+  showSound();
   showAddress(state);
+}
+
+function showSound() {
+  soundView.render({ isShown: tabsWithSound.has(watched), isOn: wantsSound });
 }
 
 function showAddress(state) {
@@ -261,6 +289,7 @@ function watch(tab, session) {
     return;
   }
   pictures?.stop();
+  sound?.stop();
   page.clear();
   watched = tab;
   drawn = null;
@@ -286,6 +315,20 @@ function watch(tab, session) {
       },
     });
   pictures?.start();
+  sound =
+    tab &&
+    new TabSound({
+      connection,
+      tab,
+      player,
+      isOn: wantsSound,
+      hasPlayed: tabsWithSound.has(tab),
+      onFirst() {
+        tabsWithSound.add(tab);
+        showSound();
+      },
+    });
+  sound?.start();
 }
 
 // Without the list, addresses are shown in one piece.
@@ -301,6 +344,10 @@ async function loadSuffixes(failures = 0) {
   render(sessions.state);
 }
 
+// Before the page or a view takes them. A finger counts only once it goes up.
+for (const kind of ["pointerdown", "pointerup", "keydown"]) {
+  addEventListener(kind, () => player.allow(), { capture: true });
+}
 loadSuffixes();
 sessions.start();
 connection.open();

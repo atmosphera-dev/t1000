@@ -69,6 +69,19 @@ onmouseup = () => { ++counts.ups; };
 onkeydown = event => { counts.keys += event.key; };
 </script>"""
 
+# Plays the tone that its address names, from a click on.
+TONE = """<!doctype html><title>TONE</title>
+<style>html { height: 100%%; background: #fff }</style><script>
+onclick = () => {
+  const context = new AudioContext();
+  const tone = context.createOscillator();
+  tone.frequency.value = %d;
+  tone.connect(context.destination);
+  tone.start();
+  document.documentElement.style.background = "blue";
+};
+</script>"""
+
 # Waits in the page until something is so, looking before each frame.
 HELPERS = """window.until = test => new Promise(resolve => {
   const look = () => document.readyState !== "loading" && test()
@@ -96,6 +109,26 @@ window.WebSocket = class extends WebSocket {
 window.isSeen = selector => {
   const element = document.querySelector(selector);
   return element.checkVisibility({ visibilityProperty: true });
+};
+// Hears what the viewer plays.
+window.ear = null;
+const connect = AudioNode.prototype.connect;
+AudioNode.prototype.connect = function (target, ...more) {
+  if (target instanceof AudioDestinationNode) {
+    window.ear = new AnalyserNode(this.context, { fftSize: 8192, smoothingTimeConstant: 0 });
+    connect.call(this, ear);
+  }
+  return connect.call(this, target, ...more);
+};
+// The loudest tone in Hz, or 0 in silence.
+window.tone = () => {
+  if (!ear || ear.context.state !== "running") return 0;
+  const samples = new Float32Array(ear.fftSize);
+  ear.getFloatTimeDomainData(samples);
+  if (samples.every(sample => sample === 0)) return 0;
+  const levels = new Float32Array(ear.frequencyBinCount);
+  ear.getFloatFrequencyData(levels);
+  return levels.indexOf(Math.max(...levels)) * ear.context.sampleRate / ear.fftSize;
 };"""
 
 
@@ -109,6 +142,8 @@ class ViewerStoryTestCase(ViewerTestCase):
         self.server.pages["/keys"] = KEYS
         self.server.pages["/button"] = BUTTON
         self.server.pages["/counts"] = COUNTS
+        for tone in (440, 880):
+            self.server.pages[f"/tone-{tone}"] = TONE % tone
 
     def serve_viewer(self, **more):
         return self.serve_api(api={"websocket": {"enabled": True, **more}})
@@ -373,6 +408,59 @@ class ViewerStoryTest(ViewerStoryTestCase):
             ["query", "return_to=%2Fcheckout%2Freview%3Fcart%3D8841-2207"], ["", "step=2"],
             ["", "utm_campaign=winter-boots-2026"], ["fragment", "password"]])
         self.assertEqual(self.text("#address p"), "Address")
+        self.assert_no_errors()
+        self.assert_stops(service)
+
+    def until_heard(self, tone):
+        """Until this tone is all that is heard. 0: nothing."""
+        self.until(f"Math.abs(tone() - {tone}) < 8")
+
+    def is_sound_on(self):
+        return self.browser.run("document.querySelector('#sound input').checked")
+
+    def test_a_person_hears_the_tab_that_they_see(self):
+        service = self.serve_viewer()
+        agent, session, tab = self.visit("/tone-440", "Music")
+        other = agent.call("tab.open", session=session)["tab"]
+        agent.call("tab.goto", tab=other, url=self.server.url("/tone-880"))
+        self.open_viewer()
+        self.until_drawn(640, 400, (255, 255, 255))
+        self.assertFalse(self.seen("#sound"))
+        agent.call("page.click", tab=tab, x=640, y=400)
+        agent.call("page.click", tab=other, x=640, y=400)
+        self.until("isSeen('#sound')")
+        self.assertTrue(self.is_sound_on())
+        switch, label = self.box("#sound input"), self.box("#sound")
+        self.assertEqual(label["x"], self.box("#menu")["x"])
+        self.assertAlmostEqual(switch["y"] + switch["height"] / 2,
+                               label["y"] + label["height"] / 2, delta=0.5)
+        # Browsers want a click first. Any will do.
+        self.assertEqual(self.browser.run("tone()"), 0)
+        self.click_on("#status h1")
+        self.until_heard(440)
+
+        self.choose(other)
+        self.until_heard(880)
+        self.choose(tab)
+        self.until_heard(440)
+        self.click_on("#sound")
+        self.until_heard(0)
+        self.assertFalse(self.is_sound_on())
+        self.click_on("#sound")
+        self.until_heard(440)
+
+        # What the person has chosen is kept.
+        self.click_on("#sound")
+        self.browser.call("Page.reload")
+        self.until("isSeen('#sound')")
+        self.assertFalse(self.is_sound_on())
+        self.click_on("#status h1")
+        self.assertEqual(self.browser.run("tone()"), 0)
+        self.click_on("#sound")
+        self.until_heard(440)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/review"))
+        self.until_heard(0)
+        self.assertTrue(self.seen("#sound"))
         self.assert_no_errors()
         self.assert_stops(service)
 

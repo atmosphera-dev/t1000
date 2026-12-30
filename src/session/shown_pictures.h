@@ -10,11 +10,18 @@
 #include <string>
 
 #include "core/task_queue.h"
+#include "feed/sound.h"
 #include "feed/tab_feed.h"
 #include "session/caller.h"
 #include "session/session_manager.h"
 
 namespace t1000 {
+
+// Sound is made before it is played: pages compute it ahead, and pieces arrive
+// some milliseconds before the time they are for. So what is played this long
+// after a blindfold may still have been made under it.
+inline constexpr std::chrono::microseconds kSoundMadeAhead =
+    std::chrono::milliseconds(200);
 
 enum class PictureAnswer {
   kShow,
@@ -43,6 +50,11 @@ class ShownPictures {
   // Whether |time| is after all blindfolds that |session| has had.
   bool IsAfterBlindfolds(const std::string& session,
                          TaskQueue::TimePoint time) const;
+
+  // The same for when |sound| was made. False if there was a blindfold and the
+  // clock of the session is not known yet.
+  bool IsAfterBlindfolds(const std::string& session,
+                         const SoundInfo& sound) const;
 
   // Whether |caller| may have this picture of |tab|.
   PictureAnswer Ask(const Caller& caller,

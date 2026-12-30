@@ -4,8 +4,11 @@
 
 For the variables see serve_test.py.
 """
+import array
+import base64
 import os
 import re
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -178,6 +181,64 @@ class WatchTest(ViewerTestCase):
             picture = agent.call("page.screenshot", tab=tab)
             self.assertEqual(picture["pixels"], "1280x800")
             late.close()
+        self.assert_stops(service)
+
+
+# Plays 1000 Hz from a click on, on the left only.
+TONE = """<!doctype html><title>tone</title><script>
+onclick = () => {
+  const context = new AudioContext();
+  const tone = context.createOscillator();
+  tone.frequency.value = 1000;
+  tone.connect(new StereoPannerNode(context, { pan: -1 })).connect(context.destination);
+  tone.start();
+};
+</script>"""
+
+
+class ListenTest(ViewerTestCase):
+    def next_sound(self, client):
+        while not client.others:
+            client.receive()
+        message = client.others.pop(0)
+        self.assertEqual(message["method"], "sound")
+        return message["params"]
+
+    def test_hears_what_a_tab_plays(self):
+        self.server.pages["/tone"] = TONE
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/tone")
+        listener = self.connect("listener")
+        subscription = listener.call("sound.subscribe", tab=tab)["subscription"]
+        agent.call("page.click", tab=tab, x=640, y=400)
+        # The first ones may still get louder.
+        pieces = [self.next_sound(listener) for _ in range(70)][20:]
+        samples = array.array("h")
+        for before, piece in zip([None, *pieces], pieces):
+            self.assertEqual((piece["subscription"], piece["rate"], piece["channels"],
+                              piece["missing"]), (subscription, 48000, 2, 0))
+            if before:
+                self.assertEqual(piece["sound"], before["sound"] + 1)
+                length = before["frames"] * 1_000_000 / before["rate"]
+                self.assertAlmostEqual(piece["time_us"] - before["time_us"], length,
+                                       delta=length / 2)
+            samples.frombytes(base64.b64decode(piece["samples"]))
+        if sys.byteorder == "big":
+            samples.byteswap()
+        left, right = samples[::2], samples[1::2]
+        self.assertFalse(any(right))
+        self.assertGreater(max(left), 20000)
+        waves = sum(a < 0 <= b for a, b in zip(left, left[1:]))
+        self.assertAlmostEqual(waves, 1000 * len(left) / 48000, delta=2)
+
+        agent.call("tab.close", tab=tab)
+        while True:
+            message = listener.others.pop(0) if listener.others else None
+            if message is None:
+                listener.receive()
+            elif message["method"] == "sound.ended":
+                break
         self.assert_stops(service)
 
 

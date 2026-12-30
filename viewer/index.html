@@ -27,7 +27,7 @@ The page for people who watch agents and help them. viewer.js fills it.
             Run <code>t1000 viewer</code> and open the link it prints.
           </p>
         </div>
-        <label class="blindfold" hidden>
+        <label class="blindfold switch" hidden>
           <input type="checkbox" role="switch" />
           Blindfold the agent
         </label>
@@ -37,6 +37,10 @@ The page for people who watch agents and help them. viewer.js fills it.
         </button>
         <p class="failure" role="alert"></p>
       </section>
+      <label id="sound" class="switch" hidden>
+        <input type="checkbox" role="switch" />
+        Sound
+      </label>
       <section id="address" aria-label="Address" hidden>
         <p class="title"></p>
         <dl></dl>

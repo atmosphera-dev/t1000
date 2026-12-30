@@ -17,6 +17,7 @@
 #include "api/input.h"
 #include "api/packet.h"
 #include "api/pictures.h"
+#include "api/sound.h"
 #include "commands/command.h"
 #include "commands/event_bus.h"
 #include "commands/session_services.h"
@@ -33,9 +34,10 @@ struct LiveClient {
   std::function<void(ApiMessage)> send;
 };
 
-// What clients do with tabs besides calling commands: they watch them, and pass
-// on a person's input. These are no commands, because hundreds of them come in
-// a second, and nobody wants to hear of each. Input is only for people.
+// What clients do with tabs besides calling commands: they watch them, listen
+// to them, and pass on a person's input. These are no commands, because
+// hundreds of them come in a second, and nobody wants to hear of each. Input is
+// only for people.
 //
 // Used on the core thread only, but for IsMethod().
 class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
@@ -84,9 +86,14 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
     std::vector<std::pair<uint64_t, SentPicture>> pictures;
     uint64_t last_picture = 0;
   };
+  struct SoundSubscription {
+    std::shared_ptr<SoundStream> stream;
+    std::shared_ptr<void> watch;  // As above.
+  };
   struct Client {
     LiveClient self;
     std::map<uint64_t, Subscription> subscriptions;
+    std::map<uint64_t, SoundSubscription> sounds;
     // The pictures it has not given back: subscription and number.
     std::set<std::pair<uint64_t, uint64_t>> lent;
     std::map<std::string, std::shared_ptr<LiveInput>> inputs;  // By session.
@@ -112,6 +119,14 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
                               const std::string& session,
                               const std::string& tab,
                               uint64_t id);
+  void SubscribeToSound(const LiveClient& client,
+                        const Json& parameters,
+                        CommandDone done);
+  void Listen(const LiveClient& client,
+              const std::string& session,
+              const std::string& tab,
+              const std::shared_ptr<TabFeed>& feed,
+              const CommandDone& done);
   // "pictures.next" and the like.
   CommandResult HandlePictures(Client& client,
                                const std::string& method,
@@ -136,7 +151,7 @@ class LiveTabs : public std::enable_shared_from_this<LiveTabs> {
   const SessionServices services_;
   const std::shared_ptr<TaskQueue> background_;
   std::map<std::string, Client> clients_;  // By label, which no two share.
-  uint64_t last_subscription_ = 0;
+  uint64_t last_subscription_ = 0;         // Of either kind.
   bool stopping_ = false;
 };
 

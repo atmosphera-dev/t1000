@@ -590,7 +590,8 @@ result is `{}`.
 
 ### On the WebSocket
 
-Each picture is one binary frame. No other binary frames come from T1000.
+Each picture is one binary frame. The only other binary frames are live sound, if you have
+subscribed to it; the `subscription` says which is which.
 
 | Bytes | Content |
 |---|---|
@@ -605,7 +606,8 @@ Each picture is a message like an event, and its pixels or its file are in share
 ```json
 {"jsonrpc": "2.0", "method": "picture",
  "params": {"subscription": 1, "picture": 5, "format": "bgra", "size": 4096000,
-            "width": 1280, "height": 800, "page_width": 1280, "page_height": 800}}
+            "width": 1280, "height": 800, "page_width": 1280, "page_height": 800,
+            "time_us": 81234567}}
 ```
 
 A file descriptor comes with the first byte of this message (with its length, that is), as
@@ -630,6 +632,7 @@ This also works after the subscription has ended.
 | `document` | For people: the number of the page it shows. If it is not that of the tab's address in `session.list` or `tab.address`, the page may be at another one: tell the person before they type something private |
 | `format` | As above |
 | `size` | How many bytes the picture has |
+| `time_us` | When the tab showed it, in microseconds on the clock of its session. Live sound has the same clock |
 | `width`, `height` | Of the picture, in pixels |
 | `page_width`, `page_height` | Of what the tab shows, in CSS pixels |
 
@@ -646,6 +649,58 @@ one after that was also drawn after that, and T1000 has the page drawn anew for 
 holds for `page.screenshot`.
 
 A session does not end for lack of use while somebody watches one of its tabs.
+
+## Live sound
+
+A client can also listen to a tab. T1000 itself never plays anything.
+
+```json
+{"jsonrpc": "2.0", "id": 4, "method": "sound.subscribe", "params": {"tab": "t-1"}}
+```
+
+The result has the `subscription`, a number that no subscription to pictures has. From then
+on the sound comes by itself, in pieces of about 10 ms. While the tab plays nothing, nothing
+comes.
+
+`sound.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
+
+On the WebSocket, each piece is one binary frame, made like that of a picture: the length of
+the description, the description, and then the samples. On the Unix socket it is a message,
+with the samples in Base64 as `samples`:
+
+```json
+{"jsonrpc": "2.0", "method": "sound",
+ "params": {"subscription": 2, "sound": 7, "time_us": 81240000, "rate": 48000,
+            "channels": 2, "frames": 480, "missing": 0, "samples": "AAD//w..."}}
+```
+
+| Field | Meaning |
+|---|---|
+| `subscription` | The number from the result of `sound.subscribe` |
+| `sound` | The number of the piece, from 1 in each subscription |
+| `time_us` | When the tab played the first sample, on the same clock as the `time_us` of a picture |
+| `rate` | Samples in a second, in each channel |
+| `channels` | How many there are |
+| `frames` | How many samples each channel has in this piece |
+| `missing` | How many samples of each channel T1000 has left out right before this piece, because the client did not take them. Usually 0 |
+
+A sample is a signed 16-bit number from -32767 to 32767, the low byte first. The first ones
+of all channels come first, then the second ones, and so on.
+
+Play the pieces one after the other, and wait for about 0.1 seconds before the first one, as
+some take longer to arrive than others. If `time_us` is later than the end of the piece
+before, the tab was silent in between, or a piece got lost. T1000 keeps at most half a
+second for a client that does not take it, and then leaves out the oldest. What is already on
+its way through the network does not count, so leave out what comes too late to be played.
+
+When the tab is gone, the message `sound.ended` comes with the `subscription`, and then
+nothing more.
+
+While a session has a blindfold, people go on hearing. For agents, `sound.subscribe` ends as
+`blindfolded`, and those who listen already get nothing until 0.2 seconds after its end,
+because pages make sound ahead.
+
+A session does not end for lack of use while somebody listens to one of its tabs.
 
 ## A person's input
 
@@ -731,7 +786,8 @@ letters come together as one text, and the steps of a moving mouse are left out.
    `session.list`. Events that came in between may tell what the list has already.
 3. Show the sessions by `name`, with the `title` and `url` of their tabs. A `help` in the list,
    or the event `help.asked`, says where somebody is wanted, and why.
-4. `pictures.subscribe` for the tab the person chooses, and draw what comes.
+4. `pictures.subscribe` for the tab the person chooses, and draw what comes. `sound.subscribe`
+   if they want to hear it.
 5. `help.take`. Now the agent waits. Pass on what the person does as `input.`. If they begin
    without saying that they help, send `help.take` right before their first click or key: it is
    carried out first, and the input arrives also if somebody else was faster.
@@ -798,6 +854,7 @@ Commands have more codes. Those of the commands above:
 | `element.read` | `private-page`, `out-of-reach`, `no-answer` |
 | `network.read` | `unknown-request`, `not-complete`, `no-body`, `too-large`, `no-answer` |
 | `page.screenshot` | `no-picture`, `picture-failed` |
+| `sound.*` | `unknown-subscription` |
 | `pictures.*`, `input.*` | `only-people`, `dialog-open`, `blindfold-changed`, `no-format`, `unknown-subscription`, `no-answer`, `no-page`, `page-changed`, `refused` |
 | `wait` | `timeout` |
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
