@@ -91,5 +91,25 @@ TEST(ShownPicturesTest, KnowsWhatIsAfterAllBlindfolds) {
   EXPECT_TRUE(shown.IsAfterBlindfolds("s-2", At(1)));
 }
 
+TEST(ShownPicturesTest, KnowsThatSoundIsMadeBeforeItIsPlayed) {
+  ShownPictures shown({});
+  SoundInfo sound;
+  EXPECT_TRUE(shown.IsAfterBlindfolds("s-1", sound));
+  shown.BlindfoldEnded("s-1", At(500));
+  // Nobody can tell without a clock.
+  EXPECT_FALSE(shown.IsAfterBlindfolds("s-1", sound));
+  sound.clock = std::make_shared<SessionClock>();
+  sound.time_us = 1'000'000'000;
+  EXPECT_FALSE(shown.IsAfterBlindfolds("s-1", sound));
+  const auto clock = std::make_shared<SessionClock>();
+  clock->Set(1000, 0);
+  sound.clock = clock;
+  sound.time_us = 1500 + kSoundMadeAhead.count();
+  EXPECT_FALSE(shown.IsAfterBlindfolds("s-1", sound));
+  ++sound.time_us;
+  EXPECT_TRUE(shown.IsAfterBlindfolds("s-1", sound));
+  EXPECT_TRUE(shown.IsAfterBlindfolds("s-2", sound));
+}
+
 }  // namespace
 }  // namespace t1000

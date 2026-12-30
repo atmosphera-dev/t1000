@@ -3,7 +3,6 @@
 #ifndef T1000_PLUGINS_TAB_SOUND_H_
 #define T1000_PLUGINS_TAB_SOUND_H_
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -13,12 +12,6 @@
 #include "plugins/tab_pictures.h"
 
 namespace t1000 {
-
-// Sound is made before it is played: pages compute it ahead, and pieces arrive
-// some milliseconds before the time they are for. So what is played this long
-// after a blindfold may still have been made under it.
-inline constexpr std::chrono::microseconds kSoundMadeAhead =
-    std::chrono::milliseconds(200);
 
 struct TimedSound {
   std::shared_ptr<const Sound> sound;  // Null at the end: nothing more comes.

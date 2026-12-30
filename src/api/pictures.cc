@@ -13,7 +13,6 @@
 #include <string_view>
 #include <utility>
 
-#include "api/frames.h"
 #include "api/protocol.h"
 #include "feed/compose.h"
 #include "feed/crop.h"
@@ -124,21 +123,15 @@ Json SizeJson(const PictureSize& size) {
 }
 
 ApiMessage Pack(const Json& description, std::string_view bytes, bool local) {
-  ApiPacket packet;
   if (local) {
+    ApiPacket packet;
     packet.data = ToText(
         {{"jsonrpc", "2.0"}, {"method", "picture"}, {"params", description}});
     packet.file = SealedFile(bytes);
     return packet.file ? std::make_shared<const ApiPacket>(std::move(packet))
                        : nullptr;
   }
-  const std::string text = ToText(description);
-  const auto length = FrameHeader(text.size());
-  packet.binary = true;
-  packet.data.reserve(length.size() + text.size() + bytes.size());
-  packet.data.append(length.begin(), length.end());
-  packet.data.append(text).append(bytes);
-  return std::make_shared<const ApiPacket>(std::move(packet));
+  return std::make_shared<const ApiPacket>(BinaryPacket(description, bytes));
 }
 
 }  // namespace
@@ -260,6 +253,7 @@ MadePicture MakePicture(const FeedPicture& picture,
   description["picture"] = number;
   description["format"] = PictureFormatName(options.format);
   description["size"] = bytes.size();
+  description["time_us"] = info.capture_time_us;
   if (options.tells_document) {
     description["document"] = info.document;
   }

@@ -50,6 +50,7 @@ void Show(TabFeed& feed,
   PictureInfo info;
   info.sequence = sequence;
   info.document = 9;
+  info.capture_time_us = 1000 + sequence;
   info.width = width;
   info.height = height;
   info.stride = size_t{4} * width;
@@ -138,6 +139,7 @@ TEST(MakePictureTest, PutsPixelsIntoAFileThatNobodyCanChange) {
                                      {"document", 9},
                                      {"format", "bgra"},
                                      {"size", 800},
+                                     {"time_us", 1001},
                                      {"width", 20},
                                      {"height", 10},
                                      {"page_width", 10},

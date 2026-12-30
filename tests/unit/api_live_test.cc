@@ -31,7 +31,10 @@ class LiveTabsTest : public LiveTest {};
 TEST_F(LiveTabsTest, KnowsItsMethods) {
   EXPECT_TRUE(LiveTabs::IsMethod("pictures.subscribe"));
   EXPECT_TRUE(LiveTabs::IsMethod("pictures.next"));
+  EXPECT_TRUE(LiveTabs::IsMethod("sound.subscribe"));
+  EXPECT_TRUE(LiveTabs::IsMethod("sound.unsubscribe"));
   EXPECT_FALSE(LiveTabs::IsMethod("pictures.fly"));
+  EXPECT_FALSE(LiveTabs::IsMethod("sound.next"));
   EXPECT_FALSE(LiveTabs::IsMethod("session.list"));
 }
 
@@ -128,6 +131,109 @@ TEST_F(LiveTabsTest, DoesNotLendOnTheWebSocket) {
     Next(ann, id);
   }
   EXPECT_EQ(Said(kPerson).size(), 5u);
+}
+
+class LiveSoundTest : public LiveTest {
+ protected:
+  void SetUp() override {
+    OpenTab();
+    GoTo("A page");
+    Pass(std::chrono::seconds(1));  // So that no time is 0.
+  }
+
+  // Returns the subscription.
+  uint64_t Listen(const LiveClient& client) {
+    const CallAnswer answer = Do(client, "sound.subscribe", {{"tab", tab_}});
+    EXPECT_EQ(answer.code(), "");
+    return answer.value().value("subscription", 0);
+  }
+
+  // The tab plays this right now.
+  void Play() {
+    SoundInfo info;
+    info.time_us = Now();
+    info.clock = session_clock_;
+    info.rate = 48000;
+    info.channels = info.frames = 1;
+    engine->sessions[0]->streams[0]->OnSound(info,
+                                             [](std::vector<float>& samples) {
+                                               samples = {0.5F};
+                                               return true;
+                                             });
+    Run();
+  }
+};
+
+TEST_F(LiveSoundTest, LetsAClientListenUntilItHasEnough) {
+  const LiveClient ann = Client(kPerson);
+  Play();
+  const uint64_t pictures = Watch(ann);
+  const uint64_t id = Listen(ann);
+  EXPECT_NE(id, pictures) << "the client could not tell them apart";
+  EXPECT_EQ(Asked("start sound"), 1);
+  EXPECT_EQ(Said(kPerson), Lines{});
+  Play();
+  EXPECT_EQ(Said(kPerson), Lines{"sound"});
+  EXPECT_EQ(Do(ann, "sound.unsubscribe", {{"subscription", pictures}}).code(),
+            "unknown-subscription");
+  EXPECT_EQ(Do(ann, "sound.unsubscribe", {{"subscription", id}}).code(), "");
+  EXPECT_EQ(Do(ann, "sound.unsubscribe", {{"subscription", id}}).code(),
+            "unknown-subscription");
+  Play();
+  EXPECT_EQ(Said(kPerson), Lines{});
+}
+
+TEST_F(LiveSoundTest, EndsWithTheTabAndWithTheClient) {
+  const LiveClient ann = Client(kPerson);
+  Listen(ann);
+  live_->Forget(kPerson);
+  Play();
+  EXPECT_EQ(Said(kPerson), Lines{});
+  const uint64_t id = Listen(ann);
+  Engine().OnViewClosed(1, "closed");
+  Run();
+  EXPECT_EQ(Said(kPerson), Lines{"sound.ended"});
+  EXPECT_EQ(Do(ann, "sound.unsubscribe", {{"subscription", id}}).code(),
+            "unknown-subscription");
+}
+
+TEST_F(LiveSoundTest, SaysWhyThereIsNoSound) {
+  const LiveClient ann = Client(kPerson);
+  EXPECT_EQ(Do(ann, "sound.unsubscribe", {{"subscription", 1}}).code(),
+            "unknown-subscription");
+  EXPECT_EQ(Do(ann, "sound.subscribe", {{"tab", "none"}}).code(),
+            "unknown-tab");
+  EXPECT_EQ(Do(ann, "sound.subscribe", Json::object()).code(),
+            "bad-parameters");
+  Ask("session.close", {{"session", session_}});
+  Engine().OnClosed("closed");
+  Run();
+  EXPECT_EQ(Do(ann, "sound.subscribe", {{"tab", tab_}}).code(),
+            "session-ended");
+}
+
+TEST_F(LiveSoundTest, OnlyPeopleGoOnHearingDuringABlindfold) {
+  const LiveClient ann = Client(kPerson);
+  const LiveClient claude = Client(kAgent);
+  Listen(ann);
+  Listen(claude);
+  Play();
+  EXPECT_EQ(Said(kPerson), Lines{"sound"});
+  EXPECT_EQ(Said(kAgent), Lines{"sound"});
+  Blindfold(true);
+  Play();
+  EXPECT_EQ(Said(kPerson), Lines{"sound"});
+  EXPECT_EQ(Do(claude, "sound.subscribe", {{"tab", tab_}}).code(),
+            "blindfolded");
+  Blindfold(false);
+  // The page has made this before it is played. The end was 1 ms ago.
+  Pass(kSoundMadeAhead - std::chrono::milliseconds(1));
+  Play();
+  EXPECT_EQ(Said(kPerson), Lines{"sound"});
+  EXPECT_EQ(Said(kAgent), Lines{});
+  Pass(std::chrono::milliseconds(2));
+  Play();
+  EXPECT_EQ(Said(kAgent), Lines{"sound"});
 }
 
 // Pictures take a while to be made.
@@ -376,6 +482,19 @@ class LiveServerTest : public testing::Test {
         });
   }
 
+  void Play() {
+    SoundInfo info;
+    info.time_us = ++pieces_;
+    info.rate = 48000;
+    info.channels = 1;
+    info.frames = 480;
+    engine_->sessions.at(0)->streams.at(0)->OnSound(
+        info, [](std::vector<float>& samples) {
+          std::fill(samples.begin(), samples.end(), 1.0F);
+          return true;
+        });
+  }
+
   const TemporaryDirectory runtime_;
   CoreThread core_;
   CoreThread background_;
@@ -388,6 +507,7 @@ class LiveServerTest : public testing::Test {
       std::make_shared<EventBus>(core_.queue());
   std::shared_ptr<CommandRegistry> registry_;
   std::unique_ptr<ApiServer> server_;
+  uint64_t pieces_ = 0;
   std::promise<std::string> tab_;
   uint64_t sequence_ = 0;
 };
@@ -487,6 +607,41 @@ TEST_F(LiveServerTest, SendsBinaryFramesOnTheWebSocket) {
             Json::object());
   Draw();
   EXPECT_NE(client.ReadBinary().find("\"picture\":2"), std::string::npos);
+}
+
+TEST_F(LiveServerTest, SendsSoundOnBothSockets) {
+  const std::string tab = tab_.get_future().get();
+  const auto access = ParseJson([this] {
+    std::ostringstream text;
+    text << std::ifstream(runtime_.path() / "t1000/api.json").rdbuf();
+    return text.str();
+  }());
+  UnixTestClient ann(runtime_.path() / "t1000/api.sock");
+  WebTestClient bob(
+      (*access)["url"],
+      {{"Authorization", "Bearer " + (*access)["token"].get<std::string>()}});
+  ann.SayHello("ann", "person");
+  bob.Ask(
+      {{"id", 0},
+       {"method", "hello"},
+       {"params", {{"versions", {0}}, {"name", "bob"}, {"kind", "person"}}}});
+  const Json subscribe = {
+      {"id", 1}, {"method", "sound.subscribe"}, {"params", {{"tab", tab}}}};
+  EXPECT_EQ(ann.Ask(subscribe)["result"], Json({{"subscription", 1}}));
+  EXPECT_EQ(bob.Ask(subscribe)["result"], Json({{"subscription", 2}}));
+  // More than may wait, so this also shows that T1000 learns what has left.
+  for (int number = 1; number <= 100; ++number) {
+    Play();
+    const Json message = ann.Read().value_or(Json());
+    EXPECT_EQ(message["method"], "sound");
+    EXPECT_EQ(message["params"]["sound"], number);
+    EXPECT_EQ(message["params"]["missing"], 0);
+    EXPECT_EQ(message["params"]["samples"].get<std::string>().size(), 1280U);
+    const std::string frame = bob.ReadBinary();
+    EXPECT_NE(frame.find("\"sound\":" + std::to_string(number)),
+              std::string::npos);
+    EXPECT_TRUE(frame.ends_with("\xff\x7f"));
+  }
 }
 
 }  // namespace

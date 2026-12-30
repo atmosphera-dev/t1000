@@ -84,6 +84,7 @@ add_library(t1000_core STATIC
   src/api/pictures.cc
   src/api/protocol.cc
   src/api/server.cc
+  src/api/sound.cc
   src/api/unix_server.cc
   src/api/viewer_files.cc
   src/api/viewer_link.cc

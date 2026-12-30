@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "api/frames.h"
+
 namespace t1000 {
 namespace {
 
@@ -192,6 +194,17 @@ ApiMessage ApiNotification(const char* method, Json parameters) {
   return TextMessage(ToText({{"jsonrpc", "2.0"},
                              {"method", method},
                              {"params", std::move(parameters)}}));
+}
+
+ApiPacket BinaryPacket(const Json& description, std::string_view bytes) {
+  const std::string text = ToText(description);
+  const auto length = FrameHeader(text.size());
+  ApiPacket packet;
+  packet.binary = true;
+  packet.data.reserve(length.size() + text.size() + bytes.size());
+  packet.data.append(length.begin(), length.end());
+  packet.data.append(text).append(bytes);
+  return packet;
 }
 
 int ApiErrorNumber(const std::string& code) {

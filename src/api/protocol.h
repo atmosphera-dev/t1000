@@ -72,6 +72,9 @@ std::string ApiAnswer(const Json& id, const CommandResult& result);
 std::string ApiEvent(const Event& event);
 ApiMessage ApiNotification(const char* method, Json parameters);
 
+// Bytes for a client on the WebSocket, with what they are in front.
+ApiPacket BinaryPacket(const Json& description, std::string_view bytes);
+
 // The number that JSON-RPC has for an error.
 int ApiErrorNumber(const std::string& code);
 

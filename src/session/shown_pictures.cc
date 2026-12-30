@@ -42,6 +42,19 @@ bool ShownPictures::IsAfterBlindfolds(const std::string& session,
   return end == ends_.end() || time > end->second;
 }
 
+bool ShownPictures::IsAfterBlindfolds(const std::string& session,
+                                      const SoundInfo& sound) const {
+  if (!ends_.contains(session)) {
+    return true;
+  }
+  const auto time =
+      sound.clock ? sound.clock->ToMachineTime(sound.time_us) : std::nullopt;
+  return time &&
+         IsAfterBlindfolds(
+             session, TaskQueue::TimePoint(std::chrono::microseconds(*time) -
+                                           kSoundMadeAhead));
+}
+
 PictureAnswer ShownPictures::Ask(const Caller& caller,
                                  const std::string& session,
                                  const std::string& tab,
