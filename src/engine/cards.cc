@@ -7,11 +7,26 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
+#include "commands/json.h"
+
 namespace t1000 {
 namespace {
+
+constexpr std::string_view kNodeName = "renderD";
+
+// Whether Alloy takes this as a render node in |directory|.
+bool IsRenderNode(const std::filesystem::path& node,
+                  const std::filesystem::path& directory) {
+  const std::string name = node.filename();
+  return node.parent_path() == directory && name.starts_with(kNodeName) &&
+         name.size() > kNodeName.size() &&
+         std::all_of(name.begin() + kNodeName.size(), name.end(),
+                     [](char digit) { return digit >= '0' && digit <= '9'; });
+}
 
 // Why this user cannot use the node, or "".
 std::string ProblemWith(const std::filesystem::path& node) {
@@ -29,13 +44,29 @@ std::vector<std::filesystem::path> NodesIn(
   std::error_code error;
   for (std::filesystem::directory_iterator entry(directory, error), end;
        !error && entry != end; entry.increment(error)) {
-    if (entry->path().filename().string().starts_with("renderD")) {
+    if (IsRenderNode(entry->path(), directory)) {
       nodes.push_back(entry->path());
     }
   }
   // Linux numbers them with three digits.
   std::sort(nodes.begin(), nodes.end());
   return nodes;
+}
+
+// The node behind |configured|, which can be a link, or why there is none.
+std::filesystem::path Resolve(const std::filesystem::path& configured,
+                              const std::filesystem::path& directory,
+                              std::string& problem) {
+  std::error_code error;
+  const std::filesystem::path node =
+      std::filesystem::canonical(configured, error);
+  if (error) {
+    problem = configured.string() + ": " + error.message();
+  } else if (!IsRenderNode(node, directory)) {
+    problem = configured.string() + " does not lead to a render node like " +
+              (directory / "renderD128").string();
+  }
+  return node;
 }
 
 }  // namespace
@@ -47,8 +78,15 @@ FoundCards FindCards(const CardsConfig& config,
     found.why_none = "graphics.card is \"none\"";
     return found;
   }
-  const std::vector<std::filesystem::path> nodes =
-      config.node.empty() ? NodesIn(directory) : std::vector{config.node};
+  std::vector<std::filesystem::path> nodes;
+  if (config.node.empty()) {
+    nodes = NodesIn(directory);
+  } else {
+    nodes = {Resolve(config.node, directory, found.why_none)};
+    if (!found.why_none.empty()) {
+      return found;
+    }
+  }
   for (const std::filesystem::path& node : nodes) {
     const std::string problem = ProblemWith(node);
     if (problem.empty()) {
@@ -63,6 +101,17 @@ FoundCards FindCards(const CardsConfig& config,
     found.why_none = "there is no graphics card in " + directory.string();
   }
   return found;
+}
+
+std::string ReasonAgainstCard(const std::string& limits) {
+  const Json read = Json::parse(limits, nullptr, false);
+  if (read.is_object()) {
+    const auto reason = read.find("gpu_pictures");
+    if (reason != read.end() && reason->is_string()) {
+      return *reason;
+    }
+  }
+  return "the browser does not say why";
 }
 
 Cards::Cards(FoundCards found,
@@ -102,6 +151,24 @@ void Cards::Refuse(const std::string& node, const std::string& reason) {
   tell_("the graphics card " + found_.why_none + ". " +
         (found_.nodes.empty() ? "New pages are drawn on the CPU"
                               : "New sessions try the next one"));
+}
+
+void Cards::HasStarted(const std::string& node) {
+  if (suspected_ == node) {
+    suspected_.clear();
+  }
+}
+
+void Cards::HasEndedEarly(const std::string& node, const std::string& reason) {
+  if (reason != "failed") {
+    return;  // Alloy names all that it knows, and none of that is the card.
+  }
+  if (suspected_ != node) {
+    suspected_ = node;
+    return;
+  }
+  suspected_.clear();
+  Refuse(node, "two sessions in a row did not start with it");
 }
 
 }  // namespace t1000

@@ -107,13 +107,15 @@ class OnePage final : public EngineSessionEvents,
     std::lock_guard lock(mutex_);
     return {from_card_, count_ - from_card_};
   }
-  // Until so many more have come from the card.
+  // Until so many more have come from the card. False if they do not come, also
+  // because the session has ended.
   bool WaitForCard(size_t more) {
     std::unique_lock lock(mutex_);
-    return changed_.wait_for(
-        lock, kPatience, [this, wanted = from_card_ + more] {
-          return from_card_ >= wanted || !close_reason_.empty();
-        });
+    const size_t wanted = from_card_ + more;
+    changed_.wait_for(lock, kPatience, [&] {
+      return from_card_ >= wanted || !close_reason_.empty();
+    });
+    return from_card_ >= wanted;
   }
 
   // A picture of the page once it has loaded and is no longer white, or null if

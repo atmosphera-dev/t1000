@@ -131,14 +131,6 @@ class AlloyCardPicture final : public CardPicture {
   const std::shared_ptr<CardReader> card_;
 };
 
-// Why a session does not draw on the card that it was given, as Alloy says it.
-std::string ReasonAgainstCard(const ProtectionReached& reached) {
-  const Json limits = Json::parse(reached.limits, nullptr, false);
-  return limits.is_object()
-             ? limits.value("gpu_pictures", "the browser does not say why")
-             : "the browser does not say why";
-}
-
 const char* StorageModeName(StorageMode storage) {
   return storage == StorageMode::kStateless ? "stateless" : "memory";
 }
@@ -435,13 +427,20 @@ class AlloySession final : public EngineSession,
   bool Start(const EngineSessionOptions& options, const std::string& lists) {
     const char* const storage = StorageModeName(options.storage);
     const std::string protection(RequiredProtection(options.allow_unprotected));
-    // The card draws only if the pictures stay there as well.
-    const CefRefPtr<AlloyGuestSettings> settings =
-        card_ ? AlloyCreateGuestGpuSettings(storage, "keep", protection,
-                                            options.allow_unprotected, lists,
-                                            card_->node(), "", true)
-              : AlloyCreateGuestSettings(storage, "keep", protection,
-                                         options.allow_unprotected, lists);
+    CefRefPtr<AlloyGuestSettings> settings;
+    if (card_) {
+      // The card draws only if the pictures stay there as well.
+      settings = AlloyCreateGuestGpuSettings(storage, "keep", protection,
+                                             options.allow_unprotected, lists,
+                                             card_->node(), "", true);
+      if (!settings) {
+        RefuseCard("the browser does not take it");
+      }
+    }
+    if (!settings) {
+      settings = AlloyCreateGuestSettings(storage, "keep", protection,
+                                          options.allow_unprotected, lists);
+    }
     if (settings) {
       session_ = AlloyStartGuestSession(
           settings, new SessionBridge(Link(), !lists.empty()));
@@ -860,7 +859,9 @@ class AlloySession final : public EngineSession,
     is_prepared_ = true;
     if (card_ && std::find(capabilities.begin(), capabilities.end(),
                            "gpu_pictures") == capabilities.end()) {
-      RefuseCard(ReasonAgainstCard(reached));
+      RefuseCard(ReasonAgainstCard(reached.limits));
+    } else if (card_) {
+      cards_->HasStarted(card_->node());
     }
     if (const auto receiver = events()) {
       receiver->OnGraphics(card_ ? Graphics{card_->node(), ""}
@@ -871,8 +872,7 @@ class AlloySession final : public EngineSession,
 
   void Closed(const std::string& reason) {
     if (card_ && !is_prepared_ && !is_ending_) {
-      // It may have been something else, but the next one must not fail, too.
-      RefuseCard("a session did not start with it (" + reason + ")");
+      cards_->HasEndedEarly(card_->node(), reason);
     }
     views_.clear();
     popups_.clear();
