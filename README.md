@@ -221,3 +221,4 @@ AGPL-3.0-or-later. See [LICENSE](LICENSE).
 | Part | From | License |
 |---|---|---|
 | [viewer/public_suffix_list.dat](viewer/public_suffix_list.dat) | The [Public Suffix List](https://publicsuffix.org), unchanged | [MPL-2.0](LICENSES/MPL-2.0.txt) |
+| [lists/](lists/) | uBlock Origin, EasyList, Brave and others | GPL-3.0, CC-BY-3.0, MPL-2.0, MIT and BSD-3-Clause: [lists/NOTICES.md](lists/NOTICES.md) |

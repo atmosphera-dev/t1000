@@ -9,3 +9,101 @@ SPDX-FileCopyrightText = "2026 Alex Indigo"
 path = "viewer/public_suffix_list.dat"
 SPDX-License-Identifier = "MPL-2.0"
 SPDX-FileCopyrightText = "The Public Suffix List contributors"
+
+# lists/ and its licenses, as tools/ad-lists/pins.json has them. The updater compares
+# both. "override", because the files have notices of their own in many forms.
+
+[[annotations]]
+path = ["lists/NOTICES.md"]
+precedence = "override"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+SPDX-FileCopyrightText = "2026 Alex Indigo"
+
+[[annotations]]
+path = ["lists/lists/catalog/list_catalog.json", "lists/lists/local-data/1/**"]
+precedence = "override"
+SPDX-License-Identifier = "MPL-2.0"
+SPDX-FileCopyrightText = "Brave Software"
+
+# Brave Default Adblock Filters
+[[annotations]]
+path = "lists/lists/components/iodkpdagapdfkphljnddpjlldadblomo/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "GPL-3.0-only AND (GPL-3.0-or-later OR CC-BY-SA-3.0) AND MPL-2.0"
+SPDX-FileCopyrightText = ["Brave Software", "The EasyList authors (https://easylist.to/)", "The uBlock Origin contributors"]
+
+# Brave Default Privacy Filters
+[[annotations]]
+path = "lists/lists/components/kihnoaefogbkmblfimmibknnmkllbhlf/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "GPL-3.0-only AND (GPL-3.0-or-later OR CC-BY-SA-3.0)"
+SPDX-FileCopyrightText = ["The EasyList authors (https://easylist.to/)", "The uBlock Origin contributors"]
+
+# Brave IOS-Specific Filters
+[[annotations]]
+path = "lists/lists/components/eaokkjgnlhceblfhbhpeoebmfldocmnc/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "MPL-2.0"
+SPDX-FileCopyrightText = "Brave Software"
+
+# Brave First Party Adblock Filters
+[[annotations]]
+path = "lists/lists/components/adcocjohghhfpidemphmcmlmhnfgikei/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "MPL-2.0"
+SPDX-FileCopyrightText = "Brave Software"
+
+# Cookie notice blocker
+[[annotations]]
+path = "lists/lists/components/cdbbhgbmjhfnhnmgeddbliobbofkgdhe/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "CC-BY-3.0 AND GPL-3.0-only AND MPL-2.0"
+SPDX-FileCopyrightText = ["Brave Software", "The EasyList authors (https://easylist.to/)", "The uBlock Origin contributors"]
+
+# Cookie notice supplemental resources
+[[annotations]]
+path = "lists/lists/components/kngnhekncocklpapdojnmkldddmkfkcb/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "MPL-2.0"
+SPDX-FileCopyrightText = "Brave Software"
+
+# Brave cookie notice blocker exceptions
+[[annotations]]
+path = "lists/lists/components/bbdbpabdgchlfdnodilcdnfhlkmggbaj/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "MPL-2.0"
+SPDX-FileCopyrightText = "Brave Software"
+
+# Mobile app promo blocker
+[[annotations]]
+path = "lists/lists/components/bfpgedeaaibpoidldhjcknekahbikncb/list.txt"
+precedence = "override"
+SPDX-License-Identifier = "CC-BY-3.0"
+SPDX-FileCopyrightText = "The EasyList authors (https://easylist.to/)"
+
+# All of the sources below, encoded
+[[annotations]]
+path = "lists/lists/resources/resources.json"
+precedence = "override"
+SPDX-License-Identifier = "BSD-3-Clause AND GPL-3.0-or-later AND MIT AND MPL-2.0"
+SPDX-FileCopyrightText = ["Brave Software", "2014-present Raymond Hill", "2026-present Fanboynz", "2026-present ryanbr", "2017 Mozilla Corporation", "2020-present TwitchAdSolutions Contributors"]
+
+# lists/NOTICES.md says which is which
+[[annotations]]
+path = "lists/resource-sources/brave/**"
+precedence = "override"
+SPDX-License-Identifier = "BSD-3-Clause AND MIT AND MPL-2.0"
+SPDX-FileCopyrightText = ["Brave Software", "2017 Mozilla Corporation", "2020-present TwitchAdSolutions Contributors"]
+
+# Only google-ima.js is under MPL-2.0, too
+[[annotations]]
+path = "lists/resource-sources/ublock/**"
+precedence = "override"
+SPDX-License-Identifier = "GPL-3.0-or-later AND MPL-2.0"
+SPDX-FileCopyrightText = ["2014-present Raymond Hill", "2026-present Fanboynz", "Mozilla contributors"]
+
+[[annotations]]
+path = "lists/resource-sources/consent-rr/**"
+precedence = "override"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileCopyrightText = "2026-present ryanbr"

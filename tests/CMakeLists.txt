@@ -208,6 +208,10 @@ add_test(NAME fetch_alloy_sdk
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/fetch_alloy_sdk_test.py")
 
+add_test(NAME ad_lists_update
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/ad_lists_update_test.py")
+
 add_test(NAME alloy_sdk_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/alloy_sdk_cmake_test.py")
