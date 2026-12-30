@@ -37,7 +37,8 @@ class Cards {
  public:
   using Open = std::function<CardReader::Opened(const std::string& node)>;
 
-  // |tell| gets a line for people about each card that is not used.
+  // |tell| gets lines for people: at first what draws the pages, and then about
+  // each card that turns out not to work.
   Cards(FoundCards found,
         Open open,
         std::function<void(const std::string&)> tell);

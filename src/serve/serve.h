@@ -16,8 +16,12 @@
 
 namespace t1000 {
 
-// Those that Serve() takes with the usual configuration.
-AdLists FindUsualAdLists();
+// What Serve() takes with the usual configuration.
+struct UsualSettings {
+  AdLists lists;
+  CardsConfig cards;
+};
+UsualSettings FindUsualSettings();
 
 // Runs `t1000 serve` until a signal ends it. Returns the exit code. Writes one
 // line to stdout when it is ready, and everything else to stderr.

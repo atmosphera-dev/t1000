@@ -311,6 +311,7 @@ struct Session {
   bool forced = false;
   OpenSessionDone opened;  // Set until the result is known.
   ProtectionReached protection;
+  Graphics graphics;
   AdBlocking ad_blocking = AdBlocking::kNone;
   std::shared_ptr<EngineSession> engine;
   std::shared_ptr<EngineSessionEvents> events;
@@ -2034,6 +2035,10 @@ class SessionManager::State final : public SessionActions,
       ForSession([&](State& state, Session& session) {
         state.SessionPrepared(session, protection);
       });
+    }
+    void OnGraphics(const Graphics& graphics) override {
+      ForSession(
+          [&](State&, Session& session) { session.graphics = graphics; });
     }
     void OnAdBlocking(AdBlocking blocking) override {
       ForSession(
@@ -4481,6 +4486,7 @@ class SessionManager::State final : public SessionActions,
     info.allow_unprotected = session.options.allow_unprotected;
     info.protection = session.protection;
     info.ad_blocking = session.ad_blocking;
+    info.graphics = session.graphics;
     for (const auto& [view, tab] : session.tabs) {
       info.tabs.push_back(
           {tab.handle,

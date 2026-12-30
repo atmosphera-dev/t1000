@@ -286,7 +286,9 @@ TEST_F(CardTest, GoesOnIfTheProcessThatDrawsIsKilled) {
   EXPECT_EQ(KillDrawer(Children().at(0)), 1u);
   // Those that were on their way are here by then.
   EXPECT_TRUE(page->WaitForCard(30));
-  EXPECT_TRUE(told_.empty());
+  EXPECT_EQ(told_, std::vector<std::string>{"pages are drawn on the graphics "
+                                            "card " +
+                                            page->graphics().card});
 }
 
 TEST_F(CardTest, ServesManySessionsAtOnce) {

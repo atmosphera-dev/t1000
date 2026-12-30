@@ -10,6 +10,7 @@
 #include "check/result.h"
 #include "core/task_queue.h"
 #include "engine/ad_lists.h"
+#include "engine/cards.h"
 #include "engine/engine.h"
 #include "engine/landlock.h"
 
@@ -22,7 +23,8 @@ namespace t1000 {
 // on without them, and says so.
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
                                const AbiStatus& abi,
-                               const AdLists& lists);
+                               const AdLists& lists,
+                               const CardsConfig& cards);
 
 // The same on any engine, but only takes the picture. Call it on the thread
 // that runs |core|; it returns at once, and |done| is called once on that

@@ -20,7 +20,7 @@ class AlloyEngine final : public Engine {
   // |lists| is a directory that tells what advertisements and trackers are, see
   // "Embedder data directory" of Alloy. Alloy has none itself, so with "" it
   // blocks and hides nothing.
-  // |tell| gets lines for people, about graphics cards that are not used.
+  // |tell| gets lines for people about what draws the pages, see Cards.
   explicit AlloyEngine(
       std::shared_ptr<TaskQueue> core,
       std::string lists = "",

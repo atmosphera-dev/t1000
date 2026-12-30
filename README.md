@@ -67,6 +67,9 @@ are allowed:
     "enabled": true,             // false: show advertisements. See "Ad blocking"
     "lists": "/srv/lists"        // Else those that T1000 brings
   },
+  "graphics": {
+    "card": "auto"               // "none", or one like "/dev/dri/renderD128"
+  },
   "mcp": {
     "enabled": true,             // false: no MCP server
     "listen": "127.0.0.1",       // See "Use it from other machines"
@@ -99,6 +102,22 @@ are allowed:
 | 3 | `libcef.so` is not the Alloy build T1000 was made for |
 
 Plugins run inside T1000 with all its rights, so only use ones you trust.
+
+### Graphics card
+
+T1000 draws pages on a graphics card if the machine has one, also on one that is part of the
+processor. That takes work off the CPU above all while something moves, and WebGL is much faster.
+Otherwise the CPU draws them. For the card it needs
+
+- a user that may open `/dev/dri/renderD*`. On most systems that is the group `render`:
+  `sudo usermod -aG render USER`, then sign in again;
+- the driver of the card for EGL and GBM: on Debian and Ubuntu the packages `libegl1`, `libgbm1` and
+  `libgl1-mesa-dri`.
+
+T1000 says when it starts what draws the pages, and `t1000 check` and the command
+`session.protection` say it, too, with the reason if it is the CPU. A card that turns out not to work
+is not tried again until the next start. With several cards T1000 takes the first that works;
+`graphics.card` names another one, and `"none"` leaves the drawing to the CPU.
 
 ### Ad blocking
 

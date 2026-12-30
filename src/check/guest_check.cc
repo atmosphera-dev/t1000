@@ -81,6 +81,10 @@ class GuestCheck final : public EngineSessionEvents,
     }
   }
 
+  void OnGraphics(const Graphics& graphics) override {
+    result_.graphics = graphics;
+  }
+
   void OnAdBlocking(AdBlocking blocking) override {
     result_.ad_blocking = blocking;
   }
@@ -216,11 +220,12 @@ class GuestCheck final : public EngineSessionEvents,
 
 GuestCheckResult RunGuestCheck(const GuestCheckOptions& options,
                                const AbiStatus& abi,
-                               const AdLists& lists) {
+                               const AdLists& lists,
+                               const CardsConfig& cards) {
   std::promise<GuestCheckResult> result;
   CoreThread core;
-  AlloyEngine engine(core.queue(),
-                     lists.error.empty() ? lists.directory.string() : "");
+  AlloyEngine engine(
+      core.queue(), lists.error.empty() ? lists.directory.string() : "", cards);
   core.queue()->Post([&] {
     StartGuestCheck(
         core.queue(), engine, options, abi,

@@ -68,16 +68,20 @@ FoundCards FindCards(const CardsConfig& config,
 Cards::Cards(FoundCards found,
              Open open,
              std::function<void(const std::string&)> tell)
-    : found_(std::move(found)),
-      open_(std::move(open)),
-      tell_(std::move(tell)) {}
+    : found_(std::move(found)), open_(std::move(open)), tell_(std::move(tell)) {
+  if (found_.nodes.empty()) {
+    tell_("pages are drawn on the CPU: " + found_.why_none);
+  }
+}
 
 std::shared_ptr<CardReader> Cards::Choose() {
   while (!reader_ && !found_.nodes.empty()) {
     const std::string node = found_.nodes.front();
     CardReader::Opened opened = open_(node);
     reader_ = std::move(opened.reader);
-    if (!reader_) {
+    if (reader_) {
+      tell_("pages are drawn on the graphics card " + node);
+    } else {
       Refuse(node, opened.error);
     }
   }
@@ -96,7 +100,7 @@ void Cards::Refuse(const std::string& node, const std::string& reason) {
   found_.nodes.erase(refused);
   found_.why_none = node + ": " + reason;
   tell_("the graphics card " + found_.why_none + ". " +
-        (found_.nodes.empty() ? "New sessions draw on the CPU"
+        (found_.nodes.empty() ? "New pages are drawn on the CPU"
                               : "New sessions try the next one"));
 }
 

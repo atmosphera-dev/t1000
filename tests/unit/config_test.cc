@@ -64,6 +64,28 @@ TEST(ParseConfigTest, CanTurnAdBlockingOff) {
   EXPECT_EQ(enabled("0").error, "adblock.enabled must be true or false");
 }
 
+TEST(ParseConfigTest, KnowsWhichGraphicsCardToUse) {
+  const auto card = [](const std::string& value) {
+    return ParseConfig("{\"graphics\": {\"card\": " + value + "}}", "/etc");
+  };
+  for (const ConfigResult& any :
+       {ParseConfig("{}", "/etc"), ParseConfig("{\"graphics\": {}}", "/etc"),
+        card("\"auto\"")}) {
+    EXPECT_EQ(any.error, "");
+    EXPECT_TRUE(any.config.cards.enabled);
+    EXPECT_EQ(any.config.cards.node, "");
+  }
+  EXPECT_FALSE(card("\"none\"").config.cards.enabled);
+  const CardsConfig one = card("\"/dev/dri/renderD129\"").config.cards;
+  EXPECT_TRUE(one.enabled);
+  EXPECT_EQ(one.node, "/dev/dri/renderD129");
+  for (const char* const wrong : {"\"\"", "true", "\"renderD128\""}) {
+    EXPECT_EQ(card(wrong).error,
+              "graphics.card must be \"auto\", \"none\" or the path of a "
+              "render node, like \"/dev/dri/renderD128\"");
+  }
+}
+
 TEST(ParseConfigTest, GivesTheRecorderItsFolder) {
   const ConfigResult result = ParseConfig(
       R"({"recorder": {"enabled": false, "folder": "films"}})", "/etc/t1000");

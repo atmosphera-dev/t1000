@@ -85,9 +85,18 @@ TEST_F(CardsTest, TriesEachCardOnceAndSaysSo) {
   EXPECT_EQ(opened_, (Names{"a", "b"}));
   EXPECT_EQ(told_, (Names{"the graphics card a: broken. New sessions try the "
                           "next one",
-                          "the graphics card b: broken. New sessions draw on "
-                          "the CPU"}));
+                          "the graphics card b: broken. New pages are drawn "
+                          "on the CPU"}));
   EXPECT_EQ(cards.why_none(), "b: broken");
+}
+
+TEST_F(CardsTest, SaysAtOnceIfThereIsNone) {
+  Cards cards({{}, "there is no graphics card"}, nullptr,
+              [this](const std::string& line) { told_.push_back(line); });
+  EXPECT_EQ(told_,
+            Names{"pages are drawn on the CPU: there is no graphics card"});
+  EXPECT_FALSE(cards.Choose());
+  EXPECT_EQ(cards.why_none(), "there is no graphics card");
 }
 
 TEST_F(CardsTest, DoesNotChooseOneThatASessionHasRefused) {
