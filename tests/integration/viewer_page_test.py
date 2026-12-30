@@ -81,7 +81,8 @@ class ViewerPageTest(ViewerTestCase):
             (part, i) => Math.abs(part - viewer.colorAt({x}, {y})[i]) < 12)""")
 
     def place(self, x, y):
-        """Where the browser shows this place of the watched page."""
+        """Where the browser shows this place of the watched page, once it shows that."""
+        self.wait("viewer.shown")
         place = self.browser.run(f"viewer.placeOf({x}, {y})")
         return place["x"], place["y"]
 
