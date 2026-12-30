@@ -33,6 +33,14 @@ inline constexpr uint32_t kPictureSlots = 4;
 inline constexpr uint64_t kPictureBudget =
     kPictureSlots * uint64_t{kMaxPicturePixels} * 4;
 
+// The same for pictures that stay on the graphics card until somebody reads
+// them. The feed keeps the newest ones there and others may be reading, so
+// there are more. Alloy counts the memory of a picture up to four times, once
+// for each part in which the card has it.
+inline constexpr uint32_t kCardPictureSlots = 8;
+inline constexpr uint64_t kCardPictureBudget =
+    kCardPictureSlots * uint64_t{kMaxPicturePixels} * 4 * 4;
+
 // The size of the pictures, or nothing if we do not accept such a view.
 std::optional<PixelSize> PixelsOf(const ViewSize& size);
 

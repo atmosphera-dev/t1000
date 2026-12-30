@@ -67,6 +67,7 @@ struct GuestCheckResult {
   AbiStatus abi;
   std::optional<ProtectionReached> protection;
   std::vector<std::string> capabilities;
+  std::optional<Graphics> graphics;
   std::string ad_lists;  // See DescribeAdLists().
   std::optional<AdBlocking> ad_blocking;
   SessionOutcome session;

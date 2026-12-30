@@ -14,6 +14,7 @@
 #include "api/options.h"
 #include "certificates/rules.h"
 #include "engine/ad_lists.h"
+#include "engine/cards.h"
 #include "input/pointer.h"
 #include "plugins/host.h"
 
@@ -36,6 +37,7 @@ struct Config {
   uint64_t max_sessions = 0;               // Zero: no limit.
   PointerStyle pointer = PointerStyle::kDirect;
   AdListsConfig ad_lists;
+  CardsConfig cards;
   McpConfig mcp;
   RecorderConfig recorder;
   ApiOptions api;

@@ -334,6 +334,7 @@ struct SessionInfo {
   bool allow_unprotected = false;  // As asked for.
   ProtectionReached protection;
   AdBlocking ad_blocking = AdBlocking::kNone;  // Known once it is open.
+  Graphics graphics;                           // The same.
   std::vector<TabInfo> tabs;                   // In the order they were opened.
   // Time since last use. Zero while somebody watches.
   std::chrono::steady_clock::duration unused{};

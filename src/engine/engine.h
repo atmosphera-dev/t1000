@@ -63,6 +63,12 @@ struct ProtectionReached {
   std::string limits;
 };
 
+// What draws the pages of a session.
+struct Graphics {
+  std::string card;     // Its render node, or "": the CPU draws.
+  std::string why_cpu;  // If it does.
+};
+
 // What becomes of advertisements in the pages of a session.
 enum class AdBlocking {
   kNone,        // The engine has no lists that name them.
@@ -105,6 +111,10 @@ class EngineViewStream {
   virtual void OnDropDown(const std::optional<ViewRect>& bounds) = 0;
   // A complete picture of one surface. |read| works only during the call.
   virtual void OnPicture(const PictureInfo& info, const PixelReader& read) = 0;
+  // The same for one that is still on the graphics card. Any picture of a view
+  // may come this way or the other.
+  virtual void OnCardPicture(const PictureInfo& info,
+                             std::shared_ptr<CardPicture> card) = 0;
   // What the view plays, piece by piece. Comes after
   // EngineSession::StartSound(), and maybe without it. May come at the same
   // time as the others, on another thread. Some may be missing, and while the
@@ -133,6 +143,8 @@ class EngineSessionEvents {
   // The session waits for Accept() or Close().
   virtual void OnPrepared(const ProtectionReached& protection,
                           const std::vector<std::string>& capabilities) = 0;
+  // Once, before the session is active.
+  virtual void OnGraphics(const Graphics&) {}
   // Once, before the session is active. It counts from the first page on.
   virtual void OnAdBlocking(AdBlocking) {}
   virtual void OnStateChanged(const std::string& state) = 0;

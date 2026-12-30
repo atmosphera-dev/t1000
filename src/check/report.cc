@@ -109,6 +109,17 @@ std::string ProtectionJson(const std::optional<ProtectionReached>& reached) {
          ",\"limits\":" + JsonString(reached->limits) + "}";
 }
 
+std::string GraphicsJson(const std::optional<Graphics>& graphics) {
+  if (!graphics) {
+    return "null";
+  }
+  return graphics->card.empty()
+             ? "{\"draws\":\"cpu\",\"why\":" + JsonString(graphics->why_cpu) +
+                   "}"
+             : "{\"draws\":\"card\",\"card\":" + JsonString(graphics->card) +
+                   "}";
+}
+
 std::string SessionJson(const SessionOutcome& session) {
   return std::string("{\"active\":") + JsonBool(session.active) +
          ",\"last_state\":" + JsonString(session.last_state) +
@@ -168,6 +179,13 @@ std::string TextReport(const GuestCheckResult& result) {
     text += "Protection: " + result.protection->filesystem +
             "\nCapabilities: " + JoinWords(result.capabilities) + "\n";
   }
+  if (result.graphics) {
+    text += "Pages are drawn on " +
+            (result.graphics->card.empty()
+                 ? "the CPU: " + result.graphics->why_cpu
+                 : "the graphics card " + result.graphics->card) +
+            "\n";
+  }
   if (!result.ad_lists.empty()) {
     text += "Advertisements: " + result.ad_lists +
             (result.ad_blocking == AdBlocking::kStandard
@@ -198,6 +216,7 @@ std::string JsonReport(const GuestCheckResult& result) {
          ",\"abi\":" + AbiJson(result.abi) +
          ",\"protection\":" + ProtectionJson(result.protection) +
          ",\"capabilities\":" + JsonStrings(result.capabilities) +
+         ",\"graphics\":" + GraphicsJson(result.graphics) +
          ",\"ad_blocking\":" +
          (result.ad_blocking ? JsonString(NameOf(*result.ad_blocking))
                              : "null") +

@@ -208,7 +208,12 @@ TEST_F(SessionCommandsTest, TellsTheProtectionInFullWhenAsked) {
                   {"scratch", "ram"},
                   {"sandbox", "userns"},
                   {"limits", "a long text"},
-                  {"ad_blocking", "none"}}));
+                  {"ad_blocking", "none"},
+                  {"graphics", {{"draws", "cpu"}, {"why", ""}}}}));
+  Engine().OnGraphics({"/dev/dri/renderD128", ""});
+  EXPECT_EQ(
+      Call("session.protection", {{"session", session}}).value()["graphics"],
+      Json({{"draws", "card"}, {"card", "/dev/dri/renderD128"}}));
   EXPECT_EQ(Call("session.protection", {{"session", "s-0"}}).code(),
             "unknown-session");
   Call("session.open");

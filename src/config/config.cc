@@ -112,6 +112,24 @@ void ReadAdBlocking(const Json& json,
   }
 }
 
+void ReadGraphics(const Json& json, Config& config) {
+  RequireObject(json, "graphics");
+  RequireKnownKeys(json, "graphics.", {"card"});
+  if (!json.contains("card")) {
+    return;
+  }
+  const std::string card =
+      json["card"].is_string() ? json["card"].get<std::string>() : "";
+  if (card.starts_with("/")) {
+    config.cards.node = card;
+  } else if (card != "auto" && card != "none") {
+    throw ConfigError(
+        "graphics.card must be \"auto\", \"none\" or the path of a render "
+        "node, like \"/dev/dri/renderD128\"");
+  }
+  config.cards.enabled = card != "none";
+}
+
 // What the MCP server and the WebSocket both have. |prefix| is where |json| is,
 // like "mcp.".
 void RequireNetworkSettings(const Json& json, const std::string& prefix) {
@@ -284,8 +302,8 @@ PluginFile ReadPlugin(const Json& json,
 Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   RequireObject(json, "the configuration");
   RequireKnownKeys(json, "",
-                   {"sessions", "input", "adblock", "mcp", "api", "recorder",
-                    "certificates", "plugins"});
+                   {"sessions", "input", "adblock", "graphics", "mcp", "api",
+                    "recorder", "certificates", "plugins"});
   Config config;
   if (json.contains("sessions")) {
     ReadSessions(json["sessions"], config);
@@ -295,6 +313,9 @@ Config ReadAll(const Json& json, const std::filesystem::path& directory) {
   }
   if (json.contains("adblock")) {
     ReadAdBlocking(json["adblock"], directory, config);
+  }
+  if (json.contains("graphics")) {
+    ReadGraphics(json["graphics"], config);
   }
   if (json.contains("mcp")) {
     config.mcp = ReadMcp(json["mcp"], directory);

@@ -9,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <memory>
 
@@ -20,17 +21,38 @@ bool IsImage(const Image& image) {
          image.pixels.size() == size_t{4} * image.width * image.height;
 }
 
-// Blue, green and red of each pixel, on white.
-std::vector<uint8_t> FlattenOnWhite(const Image& image) {
-  const size_t count = image.pixels.size() / 4;
-  std::vector<uint8_t> colors(count * 3);
-  const uint8_t* from = image.pixels.data();
+PixelRows RowsOf(const Image& image) {
+  return {image.pixels.data(), image.width, image.height,
+          size_t{4} * image.width};
+}
+
+// Whether one sees nothing through any pixel.
+bool IsOpaque(const PixelRows& rows) {
+  for (int y = 0; y < rows.height; ++y) {
+    const uint8_t* const row = rows.pixels + rows.stride * y;
+    uint8_t all = 255;
+    for (int x = 0; x < rows.width; ++x) {
+      all &= row[size_t{4} * x + 3];
+    }
+    if (all != 255) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Blue, green and red of each pixel, on white, without space between the rows.
+std::vector<uint8_t> FlattenOnWhite(const PixelRows& rows) {
+  std::vector<uint8_t> colors(size_t{3} * rows.width * rows.height);
   uint8_t* to = colors.data();
-  for (size_t i = 0; i < count; ++i, from += 4, to += 3) {
-    const int white = 255 - from[3];
-    to[0] = static_cast<uint8_t>(std::min(from[0] + white, 255));
-    to[1] = static_cast<uint8_t>(std::min(from[1] + white, 255));
-    to[2] = static_cast<uint8_t>(std::min(from[2] + white, 255));
+  for (int y = 0; y < rows.height; ++y) {
+    const uint8_t* from = rows.pixels + rows.stride * y;
+    for (int x = 0; x < rows.width; ++x, from += 4, to += 3) {
+      const int white = 255 - from[3];
+      to[0] = static_cast<uint8_t>(std::min(from[0] + white, 255));
+      to[1] = static_cast<uint8_t>(std::min(from[1] + white, 255));
+      to[2] = static_cast<uint8_t>(std::min(from[2] + white, 255));
+    }
   }
   return colors;
 }
@@ -48,7 +70,7 @@ std::vector<uint8_t> EncodePng(const Image& image) {
   png.format = PNG_FORMAT_BGR;
   std::vector<uint8_t> file(PNG_IMAGE_PNG_SIZE_MAX(png));
   png_alloc_size_t size = file.size();
-  const std::vector<uint8_t> colors = FlattenOnWhite(image);
+  const std::vector<uint8_t> colors = FlattenOnWhite(RowsOf(image));
   if (!png_image_write_to_memory(&png, file.data(), &size, 0, colors.data(),
                                  image.width * 3, nullptr)) {
     return {};
@@ -58,25 +80,39 @@ std::vector<uint8_t> EncodePng(const Image& image) {
 }
 
 std::vector<uint8_t> EncodeJpeg(const Image& image, int quality) {
-  if (!IsImage(image)) {
+  return IsImage(image) ? EncodeJpeg(RowsOf(image), quality)
+                        : std::vector<uint8_t>();
+}
+
+std::vector<uint8_t> EncodeJpeg(const PixelRows& rows, int quality) {
+  if (!rows.pixels || rows.width <= 0 || rows.height <= 0 ||
+      rows.stride < size_t{4} * rows.width || rows.stride > INT_MAX) {
     return {};
   }
   const std::unique_ptr<void, decltype(&tjDestroy)> encoder(tjInitCompress(),
                                                             &tjDestroy);
-  // Full color resolution, because pages are mostly text.
-  constexpr int kSampling = TJSAMP_444;
-  std::vector<uint8_t> file(tjBufSize(image.width, image.height, kSampling));
-  uint8_t* memory = file.data();
-  unsigned long size = file.size();
-  const std::vector<uint8_t> colors = FlattenOnWhite(image);
-  if (!encoder ||
-      tjCompress2(encoder.get(), colors.data(), image.width, image.width * 3,
-                  image.height, TJPF_BGR, &memory, &size, kSampling,
-                  std::clamp(quality, 1, 100), TJFLAG_NOREALLOC) != 0) {
+  if (!encoder) {
     return {};
   }
-  file.resize(size);
-  return file;
+  // The encoder knows how to leave out the alpha.
+  const bool is_opaque = IsOpaque(rows);
+  const std::vector<uint8_t> colors =
+      is_opaque ? std::vector<uint8_t>() : FlattenOnWhite(rows);
+  // Full color resolution, because pages are mostly text.
+  constexpr int kSampling = TJSAMP_444;
+  // For the worst case, a hundred times what most files need. Not cleared, so
+  // only what is written costs memory and time.
+  unsigned long size = tjBufSize(rows.width, rows.height, kSampling);
+  const std::unique_ptr<uint8_t[]> file(new uint8_t[size]);
+  uint8_t* memory = file.get();
+  if (tjCompress2(
+          encoder.get(), is_opaque ? rows.pixels : colors.data(), rows.width,
+          is_opaque ? static_cast<int>(rows.stride) : rows.width * 3,
+          rows.height, is_opaque ? TJPF_BGRX : TJPF_BGR, &memory, &size,
+          kSampling, std::clamp(quality, 1, 100), TJFLAG_NOREALLOC) != 0) {
+    return {};
+  }
+  return {file.get(), file.get() + size};
 }
 
 bool CanEncodeWebp() {
@@ -102,7 +138,7 @@ std::vector<uint8_t> EncodeWebp(const Image& image, int quality) {
   picture.writer = WebPMemoryWrite;
   picture.custom_ptr = &writer;
   std::vector<uint8_t> file;
-  if (WebPPictureImportBGR(&picture, FlattenOnWhite(image).data(),
+  if (WebPPictureImportBGR(&picture, FlattenOnWhite(RowsOf(image)).data(),
                            image.width * 3) &&
       WebPEncode(&config, &picture)) {
     file.assign(writer.mem, writer.mem + writer.size);

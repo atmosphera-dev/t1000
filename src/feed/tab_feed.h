@@ -93,6 +93,8 @@ class TabFeed final : public EngineViewStream {
   void OnGeometry(uint64_t generation, const ViewSize& size) override;
   void OnDropDown(const std::optional<ViewRect>& bounds) override;
   void OnPicture(const PictureInfo& info, const PixelReader& read) override;
+  void OnCardPicture(const PictureInfo& info,
+                     std::shared_ptr<CardPicture> card) override;
   void OnSound(const SoundInfo& info, const SampleReader& read) override;
 
  private:
@@ -132,6 +134,11 @@ class TabFeed final : public EngineViewStream {
   using Waiter =
       std::pair<PictureWish, std::function<void(std::optional<FeedPicture>)>>;
   using Calls = std::vector<std::function<void()>>;
+
+  // Takes in what |make| returns, which may take its time, or null.
+  using MakePicture =
+      std::function<std::shared_ptr<const Picture>(PicturePool&)>;
+  void TakeIn(const PictureInfo& info, const MakePicture& make);
 
   // These require |mutex_|.
   std::shared_ptr<PicturePool> PoolFor(const PictureInfo& info) const;

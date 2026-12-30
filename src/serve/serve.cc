@@ -102,13 +102,15 @@ std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
          ")";
 }
 
-AdLists FindUsualAdLists() {
+UsualSettings FindUsualSettings() {
   const auto file = ChooseConfigFile(
       "",
       DefaultConfigFile(std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME")));
   const ConfigResult read = file ? ReadConfig(*file) : ConfigResult();
-  return read.error.empty() ? FindAdLists(read.config.ad_lists, OwnDirectory())
-                            : AdLists{"", read.error};
+  if (!read.error.empty()) {
+    return {AdLists{"", read.error}, {}};
+  }
+  return {FindAdLists(read.config.ad_lists, OwnDirectory()), read.config.cards};
 }
 
 int Serve(const ServeOptions& options, const AbiStatus& abi) {
@@ -136,9 +138,10 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
     return Fail(plugins.error, kExitNotStarted);
   }
   Service service(
-      [&lists](std::shared_ptr<TaskQueue> core) {
+      [&lists, &read](std::shared_ptr<TaskQueue> core) {
         return std::make_shared<AlloyEngine>(std::move(core),
-                                             lists.directory.string());
+                                             lists.directory.string(),
+                                             read.config.cards, WriteLog);
       },
       SessionOptionsFrom(read.config), WriteLog);
   auto problem = service.Start(plugins.sources);

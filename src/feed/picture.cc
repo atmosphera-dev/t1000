@@ -51,9 +51,28 @@ Picture::Picture(std::string tab,
                  std::shared_ptr<const PictureBuffer> buffer)
     : tab_(std::move(tab)), info_(info), buffer_(std::move(buffer)) {}
 
+Picture::Picture(std::string tab,
+                 const PictureInfo& info,
+                 std::shared_ptr<CardPicture> card,
+                 std::function<std::shared_ptr<PictureBuffer>()> take_buffer)
+    : tab_(std::move(tab)),
+      info_(info),
+      card_(std::move(card)),
+      take_buffer_(std::move(take_buffer)) {}
+
 Picture::~Picture() = default;
 
 const uint8_t* Picture::pixels() const {
+  std::lock_guard lock(mutex_);
+  if (!buffer_) {
+    const std::shared_ptr<PictureBuffer> buffer = take_buffer_();
+    if (!buffer || !card_->Read(buffer->bytes(), size())) {
+      return nullptr;
+    }
+    buffer_ = buffer;
+    card_.reset();
+    take_buffer_ = nullptr;
+  }
   return buffer_->bytes();
 }
 
@@ -134,6 +153,22 @@ std::shared_ptr<const Picture> PicturePool::Copy(const PictureInfo& info,
     return nullptr;
   }
   return std::make_shared<Picture>(tab_, info, std::move(buffer));
+}
+
+std::shared_ptr<const Picture> PicturePool::Keep(
+    const PictureInfo& info,
+    std::shared_ptr<CardPicture> card) {
+  if (!IsPicture(info) || !card) {
+    return nullptr;
+  }
+  return std::make_shared<Picture>(
+      tab_, info, std::move(card),
+      [buffers = std::weak_ptr(buffers_), size = info.stride * info.height] {
+        // Without the pool it is an ordinary piece of memory.
+        const auto pool = buffers.lock();
+        return pool ? pool->Take(size)
+                    : std::make_shared<Buffers>()->Take(size);
+      });
 }
 
 PicturePool::Usage PicturePool::usage() const {

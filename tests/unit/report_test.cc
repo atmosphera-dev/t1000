@@ -17,6 +17,7 @@ GuestCheckResult LoadedPage() {
   result.protection =
       ProtectionReached{"data-writes-denied", "all", "ram", "userns", "none"};
   result.capabilities = {"stream", "media"};
+  result.graphics = Graphics{"/dev/dri/renderD128", ""};
   result.ad_lists = "no ad blocking: no filter lists";
   result.ad_blocking = AdBlocking::kNone;
   result.session.started = true;
@@ -83,6 +84,7 @@ TEST(JsonReportTest, WorkingPage) {
       "\"process_coverage\":\"all\",\"scratch\":\"ram\","
       "\"sandbox\":\"userns\",\"limits\":\"none\"},"
       "\"capabilities\":[\"stream\",\"media\"],"
+      "\"graphics\":{\"draws\":\"card\",\"card\":\"/dev/dri/renderD128\"},"
       "\"ad_blocking\":\"none\","
       "\"session\":{\"active\":true,\"last_state\":\"CLOSING\","
       "\"close_reason\":\"closed\"},"
@@ -99,7 +101,8 @@ TEST(JsonReportTest, NothingStarted) {
       JsonReport(result),
       "{\"ok\":false,"
       "\"abi\":{\"matches\":false,\"actual\":\"aaa\",\"expected\":\"bbb\"},"
-      "\"protection\":null,\"capabilities\":[],\"ad_blocking\":null,"
+      "\"protection\":null,\"capabilities\":[],\"graphics\":null,"
+      "\"ad_blocking\":null,"
       "\"session\":{\"active\":false,\"last_state\":\"\","
       "\"close_reason\":null},\"navigation\":null,"
       "\"failure\":{\"reason\":\"wrong-alloy-build\","
@@ -111,6 +114,7 @@ TEST(TextReportTest, WorkingPage) {
             "Alloy build: ok\n"
             "Protection: data-writes-denied\n"
             "Capabilities: stream, media\n"
+            "Pages are drawn on the graphics card /dev/dri/renderD128\n"
             "Advertisements: no ad blocking: no filter lists\n"
             "Session: ended (closed)\n"
             "Page: \"http://localhost/\"\n"
@@ -130,6 +134,7 @@ TEST(TextReportTest, UnfinishedPage) {
             "Alloy build: ok\n"
             "Protection: data-writes-denied\n"
             "Capabilities: none\n"
+            "Pages are drawn on the graphics card /dev/dri/renderD128\n"
             "Advertisements: no ad blocking: no filter lists\n"
             "Session: still running\n"
             "Page: \"http://localhost/\"\n"
@@ -166,6 +171,17 @@ TEST(TextReportTest, TellsOfTheFilterListsWithoutASession) {
             "Advertisements: no ad blocking: /l is not a directory\n"
             "Result: failed (session-failed)\n"
             "Refused.\n");
+}
+
+TEST(ReportTest, SaysWhyTheCpuDraws) {
+  GuestCheckResult result = LoadedPage();
+  result.graphics = Graphics{"", "graphics.card is \"none\""};
+  EXPECT_NE(TextReport(result).find(
+                "\nPages are drawn on the CPU: graphics.card is \"none\"\n"),
+            std::string::npos);
+  EXPECT_NE(JsonReport(result).find("\"graphics\":{\"draws\":\"cpu\",\"why\":"
+                                    "\"graphics.card is \\\"none\\\"\"},"),
+            std::string::npos);
 }
 
 TEST(TextReportTest, NothingStarted) {

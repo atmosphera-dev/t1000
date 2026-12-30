@@ -3,10 +3,12 @@
 #ifndef T1000_ENGINE_ALLOY_ENGINE_H_
 #define T1000_ENGINE_ALLOY_ENGINE_H_
 
+#include <functional>
 #include <memory>
 #include <string>
 
 #include "core/task_queue.h"
+#include "engine/cards.h"
 #include "engine/engine.h"
 
 namespace t1000 {
@@ -18,7 +20,12 @@ class AlloyEngine final : public Engine {
   // |lists| is a directory that tells what advertisements and trackers are, see
   // "Embedder data directory" of Alloy. Alloy has none itself, so with "" it
   // blocks and hides nothing.
-  explicit AlloyEngine(std::shared_ptr<TaskQueue> core, std::string lists = "");
+  // |tell| gets lines for people about what draws the pages, see Cards.
+  explicit AlloyEngine(
+      std::shared_ptr<TaskQueue> core,
+      std::string lists = "",
+      const CardsConfig& cards = {},
+      std::function<void(const std::string&)> tell = [](const auto&) {});
 
   std::shared_ptr<EngineSession> StartSession(
       const EngineSessionOptions& options,
@@ -29,6 +36,7 @@ class AlloyEngine final : public Engine {
  private:
   const std::shared_ptr<TaskQueue> core_;
   const std::string lists_;
+  const std::shared_ptr<Cards> cards_;
 };
 
 }  // namespace t1000

@@ -22,6 +22,10 @@ find_package(nlohmann_json 3.11 REQUIRED)
 find_package(Boost 1.83 CONFIG REQUIRED)
 find_library(T1000_TURBOJPEG_LIBRARY turbojpeg REQUIRED)
 find_path(T1000_TURBOJPEG_INCLUDE turbojpeg.h REQUIRED)
+# Only the headers: the libraries are the system's, and looked for when T1000
+# starts, because a machine without a graphics card does not need them.
+find_path(T1000_EGL_INCLUDE EGL/eglext.h REQUIRED)
+find_path(T1000_GLES_INCLUDE GLES3/gl3.h REQUIRED)
 # Not required: live pictures can be WebP with it.
 find_library(T1000_WEBP_LIBRARY webp)
 find_path(T1000_WEBP_INCLUDE webp/encode.h)
@@ -135,6 +139,7 @@ add_library(t1000_core STATIC
   src/engine/popup_page.cc
   src/engine/session_clock.cc
   src/engine/ad_lists.cc
+  src/engine/cards.cc
   src/engine/view_geometry.cc
   src/feed/compose.cc
   src/feed/crop.cc
@@ -146,6 +151,7 @@ add_library(t1000_core STATIC
   src/files/downloads.cc
   src/files/picked_files.cc
   src/files/session_files.cc
+  src/graphics/card_reader.cc
   src/input/gestures.cc
   src/input/input_queue.cc
   src/input/keys.cc
@@ -191,6 +197,8 @@ target_include_directories(t1000_core PUBLIC src "${T1000_TURBOJPEG_INCLUDE}")
 target_link_libraries(t1000_core PUBLIC
   t1000_plugin_interface nlohmann_json::nlohmann_json PNG::PNG Threads::Threads
   "${T1000_TURBOJPEG_LIBRARY}" ${CMAKE_DL_LIBS})
+target_include_directories(t1000_core PRIVATE "${T1000_EGL_INCLUDE}"
+  "${T1000_GLES_INCLUDE}")
 target_link_libraries(t1000_core PRIVATE Boost::headers)
 target_compile_definitions(t1000_core PRIVATE T1000_VERSION="${PROJECT_VERSION}")
 if(T1000_WEBP_LIBRARY AND T1000_WEBP_INCLUDE)

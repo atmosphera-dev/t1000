@@ -3,6 +3,7 @@
 #ifndef T1000_FEED_ENCODE_H_
 #define T1000_FEED_ENCODE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -17,6 +18,17 @@ inline constexpr int kDefaultJpegQuality = 85;
 // from 1 to 100.
 std::vector<uint8_t> EncodePng(const Image& image);
 std::vector<uint8_t> EncodeJpeg(const Image& image,
+                                int quality = kDefaultJpegQuality);
+
+// The same for pixels that somebody else has. Nothing is copied before they are
+// packed if the page is opaque, as almost all are.
+struct PixelRows {
+  const uint8_t* pixels = nullptr;  // As in Picture. Null: there are none.
+  int width = 0;
+  int height = 0;
+  size_t stride = 0;  // Bytes from one row to the next.
+};
+std::vector<uint8_t> EncodeJpeg(const PixelRows& rows,
                                 int quality = kDefaultJpegQuality);
 
 inline constexpr int kDefaultWebpQuality = 80;

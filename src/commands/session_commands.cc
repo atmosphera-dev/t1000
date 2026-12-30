@@ -51,6 +51,12 @@ Json ProtectionJson(const ProtectionReached& protection) {
           {"limits", protection.limits}};
 }
 
+Json GraphicsJson(const Graphics& graphics) {
+  return graphics.card.empty()
+             ? Json{{"draws", "cpu"}, {"why", graphics.why_cpu}}
+             : Json{{"draws", "card"}, {"card", graphics.card}};
+}
+
 // Agents read this at every start, so the texts are only in session.protection.
 void AddWhetherProtected(const ProtectionReached& protection,
                          bool allow_unprotected,
@@ -209,6 +215,7 @@ CommandResult DescribeProtection(const SessionServices& services,
   }
   Json described = ProtectionJson(found->protection);
   described["ad_blocking"] = NameOf(found->ad_blocking);
+  described["graphics"] = GraphicsJson(found->graphics);
   return Succeeded(std::move(described));
 }
 
@@ -218,7 +225,8 @@ CommandDefinition ProtectionCommand(const SessionServices& services) {
   command.description =
       "Describes in full how a session is locked in: what it cannot write, for "
       "which of its processes that holds, and what is not covered. Also says "
-      "how it blocks advertisements.";
+      "how it blocks advertisements, and whether a graphics card draws its "
+      "pages.";
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   // The texts are long, and an agent can do nothing with them.
   command.audience = Audience::kPerson;

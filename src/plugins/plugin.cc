@@ -77,15 +77,22 @@ t1000_pixels PixelsOf(const Picture& picture) {
   return {picture.pixels(), info.stride, info.width, info.height};
 }
 
+// Null if its pixels are lost.
 const t1000_picture* MakePicture(TimedPicture taken) {
   auto given = std::make_unique<GivenPicture>();
   given->kept = std::move(taken.picture);
   const FeedPicture& kept = given->kept;
   const double scale = kept.page->info().scale;
   given->picture = {taken.time_us, PixelsOf(*kept.page), scale, {}, 0, 0};
+  if (!given->picture.page.data) {
+    return nullptr;
+  }
   if (kept.drop_down) {
     const ViewRect& bounds = kept.drop_down_bounds;
     given->picture.list = PixelsOf(*kept.drop_down);
+    if (!given->picture.list.data) {
+      return nullptr;
+    }
     given->picture.list_x = static_cast<int32_t>(std::lround(bounds.x * scale));
     given->picture.list_y = static_cast<int32_t>(std::lround(bounds.y * scale));
   }

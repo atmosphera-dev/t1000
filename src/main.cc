@@ -30,8 +30,9 @@ int PrintVersion(const t1000::AbiStatus& abi) {
 }
 
 int RunCheck(const t1000::Arguments& arguments, const t1000::AbiStatus& abi) {
-  const t1000::GuestCheckResult result =
-      t1000::RunGuestCheck(arguments.check, abi, t1000::FindUsualAdLists());
+  const t1000::UsualSettings settings = t1000::FindUsualSettings();
+  const t1000::GuestCheckResult result = t1000::RunGuestCheck(
+      arguments.check, abi, settings.lists, settings.cards);
   std::cout << (arguments.json ? t1000::JsonReport(result)
                                : t1000::TextReport(result));
   return t1000::ExitCodeFor(result);

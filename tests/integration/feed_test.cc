@@ -169,8 +169,14 @@ TEST_F(FeedTest, PicturesOutliveTheirSessionAndReturnTheirMemory) {
       held.push_back(
           follower.WaitFor([](const FeedPicture&) { return true; }).page);
       ASSERT_TRUE(held.back());
+      // The card has only a few places for those that nobody has read.
+      EXPECT_TRUE(held.back()->pixels());
       bytes += held.back()->size();
     }
+    // And one that is read when the session is gone.
+    held.push_back(
+        follower.WaitFor([](const FeedPicture&) { return true; }).page);
+    ASSERT_TRUE(held.back());
     EXPECT_TRUE(CloseTab(tab).known);
     EXPECT_TRUE(CloseSession(session).known);
   }

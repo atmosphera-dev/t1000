@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <turbojpeg.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -77,6 +78,36 @@ TEST(EncodeJpegTest, KeepsTheSizeAndNearlyTheColors) {
   for (size_t i = 0; i < colors.size(); ++i) {
     ASSERT_LE(std::abs(colors[i] - image.pixels[i]), 3) << i;
   }
+}
+
+// Opaque pixels are packed as they are, others are put on white before.
+TEST(EncodeJpegTest, ShowsTheSameWithOrWithoutACopy) {
+  Image opaque = Colorful();
+  Image transparent = opaque;
+  const size_t pixel = size_t{4} * (30 * opaque.width + 40);
+  for (size_t part = 0; part < 4; ++part) {
+    opaque.pixels[pixel + part] = 255;
+    transparent.pixels[pixel + part] = 0;
+  }
+  const Bytes file = EncodeJpeg(opaque);
+  ASSERT_FALSE(file.empty());
+  EXPECT_EQ(EncodeJpeg(transparent), file);
+}
+
+TEST(EncodeJpegTest, LeavesOutTheSpaceBetweenRows) {
+  const Image image = Colorful();
+  const size_t row = size_t{4} * image.width;
+  const size_t stride = row + 12;
+  Bytes spaced(stride * image.height, 77);
+  for (size_t y = 0; y < size_t(image.height); ++y) {
+    std::copy_n(image.pixels.begin() + long(row * y), row,
+                spaced.begin() + long(stride * y));
+  }
+  EXPECT_EQ(EncodeJpeg({spaced.data(), image.width, image.height, stride}),
+            EncodeJpeg(image));
+  EXPECT_TRUE(
+      EncodeJpeg({spaced.data(), image.width, image.height, row - 1}).empty());
+  EXPECT_TRUE(EncodeJpeg({nullptr, image.width, image.height, row}).empty());
 }
 
 TEST(EncodeJpegTest, IsSmallerWithLessQuality) {

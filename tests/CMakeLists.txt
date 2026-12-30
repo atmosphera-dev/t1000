@@ -55,6 +55,7 @@ add_executable(t1000_core_tests
   unit/blindfold_times_test.cc
   unit/byte_store_test.cc
   unit/certificate_commands_test.cc
+  unit/cards_test.cc
   unit/certificate_rules_test.cc
   unit/click_note_test.cc
   unit/compose_test.cc

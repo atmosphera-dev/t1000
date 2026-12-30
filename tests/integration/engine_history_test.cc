@@ -34,6 +34,8 @@ class NoPictures final : public EngineViewStream {
   void OnGeometry(uint64_t, const ViewSize&) override {}
   void OnDropDown(const std::optional<ViewRect>&) override {}
   void OnPicture(const PictureInfo&, const PixelReader&) override {}
+  void OnCardPicture(const PictureInfo&,
+                     std::shared_ptr<CardPicture>) override {}
 };
 
 // One view with its tools, which are opened before it is ready.

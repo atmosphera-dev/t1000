@@ -31,6 +31,10 @@ std::vector<pid_t> Children();
 // Returns how many there were.
 size_t KillRenderers(pid_t session);
 
+// Kills the process below |session| that draws, on the graphics card if there
+// is one. Returns how many there were.
+size_t KillDrawer(pid_t session);
+
 // Kills the browser process below |session|. Returns how many there were.
 size_t KillEngine(pid_t session);
 

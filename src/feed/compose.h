@@ -18,7 +18,9 @@ struct Image {
 };
 
 // What a person would see: the page, with the open drop-down list drawn over
-// it. What sticks out of the page is cut off. |picture| must have a page.
+// it. What sticks out of the page is cut off. |picture| must have a page. An
+// empty image if its pixels are lost, see Picture::pixels(). Takes its time, so
+// not on the core thread.
 Image Compose(const FeedPicture& picture);
 
 }  // namespace t1000
