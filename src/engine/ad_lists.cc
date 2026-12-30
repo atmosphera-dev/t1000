@@ -30,12 +30,16 @@ std::string ProblemWith(const std::filesystem::path& directory) {
 
 }  // namespace
 
-AdLists FindAdLists(const std::optional<std::filesystem::path>& configured,
+AdLists FindAdLists(const AdListsConfig& config,
                     const std::filesystem::path& own_directory) {
   AdLists found;
   std::error_code error;
-  if (configured) {
-    found.directory = *configured;
+  if (!config.enabled) {
+    found.turned_off = true;
+    return found;
+  }
+  if (config.lists) {
+    found.directory = *config.lists;
   } else if (std::filesystem::exists(own_directory / "lists", error)) {
     found.directory = own_directory / "lists";
   } else {
@@ -43,7 +47,7 @@ AdLists FindAdLists(const std::optional<std::filesystem::path>& configured,
   }
   const std::string problem = ProblemWith(found.directory);
   if (!problem.empty()) {
-    found.error = std::string(configured ? "adblock.lists: " : "") +
+    found.error = std::string(config.lists ? "adblock.lists: " : "") +
                   found.directory.string() + " " + problem;
   }
   return found;
@@ -63,6 +67,7 @@ const char* NameOf(AdBlocking blocking) {
 
 std::string DescribeAdLists(const AdLists& lists) {
   return !lists.error.empty()      ? "no ad blocking: " + lists.error
+         : lists.turned_off        ? "no ad blocking: adblock.enabled is false"
          : lists.directory.empty() ? "no ad blocking: no filter lists"
                                    : "ad blocking with the filter lists in " +
                                          lists.directory.string();

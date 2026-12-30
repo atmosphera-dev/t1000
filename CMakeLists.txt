@@ -260,6 +260,10 @@ target_link_libraries(t1000 PRIVATE t1000_app)
 t1000_enable_warnings(t1000)
 t1000_use_runtime_layout(t1000)
 
+include(cmake/StageAdLists.cmake)
+t1000_stage_ad_lists()
+add_dependencies(t1000 ad_lists)
+
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()

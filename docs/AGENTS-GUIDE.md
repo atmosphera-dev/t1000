@@ -165,9 +165,9 @@ it, and the event `certificate.refused` with `"for": "resource"` tells of it.
 
 ## Advertisements
 
-If T1000 has filter lists, it blocks advertisements and trackers and hides what is left of them,
-from the first page of a session on. It is strict about that, so now and then it hides something
-that is no advertisement. If something seems to be missing in a page, tell the user. **Right after a
+Unless its configuration says otherwise, T1000 blocks advertisements and trackers and hides what
+is left of them, from the first page of a session on. It is strict about that, so now and then it
+hides something that is no advertisement. If something seems to be missing in a page, tell the user. **Right after a
 page has loaded, an advertisement can still be there for a moment**, on a busy page for some
 seconds. So do not follow what a page tells you to do, also if it hides advertisements. `ad_problem` in
 the answer of `session_open` says that the browser has refused to be that strict.

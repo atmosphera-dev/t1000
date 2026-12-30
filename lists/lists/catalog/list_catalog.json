@@ -1,0 +1,320 @@
+[
+  {
+    "uuid": "default",
+    "title": "Brave Default Adblock Filters",
+    "desc": "Default lists for Brave Browser",
+    "langs": [],
+    "hidden": true,
+    "default_enabled": true,
+    "first_party_protections": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "iodkpdagapdfkphljnddpjlldadblomo",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsD/B/MGdz0gh7WkcFARnZTBX9KAw2fuGeogijoI+fET38IK0L+P/trCT2NshqhRNmrDpLzV2+Dmes6PvkA+OdQkUV6VbChJG+baTfr3Oo5PdE0WxmP9Xh8XD7p85DQrk0jJilKuElxpK7Yq0JhcTSc3XNHeTwBVqCnHwWZZ+XysYQfjuDQ0MgQpS/s7U04OZ63NIPe/iCQm32stvS/pEya7KdBZXgRBQ59U6M1n1Ikkp3vfECShbBld6VrrmNrl59yKWlEPepJ9oqUc2Wf2Mq+SDNXROG554RnU4BnDJaNETTkDTZ0Pn+rmLmp1qY5Si0yGsfHkrv3FS3vdxVozOPQIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+        "title": "uBlock Origin Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2020.txt",
+        "title": "uBlock Origin 2020 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2021.txt",
+        "title": "uBlock Origin 2021 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2022.txt",
+        "title": "uBlock Origin 2022 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2023.txt",
+        "title": "uBlock Origin 2023 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2024.txt",
+        "title": "uBlock Origin 2024 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2025.txt",
+        "title": "uBlock Origin 2025 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2026.txt",
+        "title": "uBlock Origin 2026 Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-general.txt",
+        "title": "uBlock Origin filters - General",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
+        "title": "uBlock Origin filters - Badware risks",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/resource-abuse.txt",
+        "title": "uBlock Origin filters \u2013 Resource abuse",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+        "title": "uBlock Origin filters - Unbreak",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
+        "title": "uBlock Origin filters - Quick Fixes",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/ubo-link-shorteners.txt",
+        "title": "uBlock Origin filters - link shortners",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://easylist.to/easylist/easylist.txt",
+        "title": "EasyList",
+        "format": "Standard",
+        "support_url": "https://easylist.to/"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-unbreak.txt",
+        "title": "Brave Unbreak",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt",
+        "title": "Brave Specific",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-social.txt",
+        "title": "Brave Social",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-unbreak.txt",
+        "title": "Brave Unbreak",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-android-specific.txt",
+        "title": "Brave Android-Specific Rules",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-sugarcoat.txt",
+        "title": "SugarCoat Rules",
+        "format": "Standard",
+        "support_url": "https://github.com/brave-experiments/sugarcoat-pipeline"
+      }
+    ]
+  },
+  {
+    "uuid": "4D715457-307C-4383-8873-73A2FD263F71",
+    "title": "Brave Default Privacy Filters",
+    "desc": "Default privacy lists for Brave Browser",
+    "langs": [],
+    "hidden": true,
+    "default_enabled": true,
+    "first_party_protections": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "kihnoaefogbkmblfimmibknnmkllbhlf",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArTbJVQgtS0Ulo1pd72XT51mhFYXQowGJrrbIfCttxHFyasryxpYVc6835tSXUNddFlCr8sjdPyOc6kRxC3WzGAk0BNFF3bo1Ln93oUnqjwRQ571jojhe4ROu6JpLSwGGxiadp0RmfpYhZiNBzR5e1DZUbEmhRL4lI/OHznZKhSkqVsD3sZ3eF2p+qwT5kqSZvwoylgCuivE6S9hatKcx86Zda2uwj0BQoq04OPX+T+XmT23F50Vrns3p6W7vUxKZuE+EW2Uw/iIQGEIfuh0oa0XqX1C8ounw3KSuubJRV7dAV0EhFs2Gh1xXLR8nfJHs3AFR0GNpieW1xPllDGU5xwIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://easylist.to/easylist/easyprivacy.txt",
+        "title": "EasyPrivacy",
+        "format": "Standard",
+        "support_url": "https://easylist.to/"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+        "title": "uBlock Origin filters \u2013 Privacy",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      }
+    ]
+  },
+  {
+    "uuid": "9F38E77A-64AA-4C5F-AF37-727CAE1266FF",
+    "title": "Brave IOS-Specific Filters",
+    "desc": "A list for iOS only to handle specific iOS adblocking requirements.",
+    "langs": [],
+    "platforms": [
+      "IOS"
+    ],
+    "hidden": true,
+    "default_enabled": true,
+    "first_party_protections": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "eaokkjgnlhceblfhbhpeoebmfldocmnc",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuP1aJWk8clHrWt6FdHvFo2khH8GG61XdoQrLJEBLhbp8wpPys9StgFdugsvFsOi4BV9mazauQxWFFSTBpac4IU98QmVc0e0EAZk5wkDzWFK1zK7NxLjrOsdtb32WK86p4dDy8acUJ5v6/crAPFO3cOlR7DQcereiYAS0XSeaQBxWRf68rT/KUv3gN92EAe1JDhPKv4jrAIrJscqfgsFjV5qBYKi0t4t3TybVsZaVEfXNWWj9n3xaDS54Dun+lQOGYekr0qJPWaqe4b/uKeguBqvbiPh7abKYZQOEIkHGjap0nIX8XICqQb2PNrnsuP52hZefqrfdW28kLSqIPPYW/QIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-ios-specific.txt",
+        "title": "Brave IOS specific filters",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      }
+    ]
+  },
+  {
+    "uuid": "E99CBD02-FFD1-4651-9BDD-6A9ED7B87819",
+    "title": "Brave First Party Adblock Filters",
+    "desc": "Default filters that still take effect in standard blocking mode regardless of any first-party status",
+    "langs": [],
+    "hidden": true,
+    "default_enabled": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "adcocjohghhfpidemphmcmlmhnfgikei",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtvmLp4MOseThuH/vFSc7kjr+CDCzR/ieGI8TJZyFQhzA1SKWRl4y0wB+HGkmoq0KPOzKNZq6hxK7jdm/r/nxxOjqutPoUEL+ysxePErMTse2XeWu3psGSTEjPFdQTPEwH8MF2SwXXneOraD0V/GSiCCvlx8yKIXNX7V9ujMo+QoD6hPGslKUZQJAg+OaZ7pAfq5cOuWXNN6jv12UL0eMt6Dhl31yEu4kZWeTkiccHqdlB/KvPiqXTrV+qd3Tjvsk6kmUlexu3/zlOwVDz5H/kPuOGvW7kYaW22NWQ9TH6fjffgVcSgHDbZETDiP8fHd76kyi1SZ5YJ09XHTE+i9ikQIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty.txt",
+        "title": "Brave First-Party Specific Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-regional.txt",
+        "title": "Brave First-Party Regional Filters",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      }
+    ]
+  },
+  {
+    "uuid": "AC023D22-AE88-4060-A978-4FEEEC4221693",
+    "title": "Cookie notice blocker",
+    "desc": "EasyList Cookie",
+    "langs": [],
+    "default_enabled": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "cdbbhgbmjhfnhnmgeddbliobbofkgdhe",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4txGiQ3yLerqLDucoT7AeFjSShvHcUlEbW4XTf5Fg8qi9GzXVXSS1PLZZSYX94fIch+0gd0bFBsSuN5vJVjR/xIyYaS29uvav5WJ/p3zt+mqW1eDarQ3CS0rsqWHjeTQJjaqw/TY7zS7/QJFspQro6/tOAPivWXYHV7kWVUtpuX8vcLLM11mexxKUEcbTrFwTmF3aOZcQnCTTR1NFV46v9MxnBj86RZQ9v/APjDIt9d9l8/bvq5Jp4w+8sv5ctb6nxSBSrhyVlbYe2eVrdVwOrcKijGA1ROfEk4A/R8knajBl6ihiXlGteVqIOrka3onyB0y8UTP++a7TZey85yXUwIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://secure.fanboy.co.nz/fanboy-cookiemonster_ubo.txt",
+        "title": "EasyList-Cookie",
+        "format": "Standard",
+        "support_url": "https://forums.lanik.us/"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
+        "title": "uBlock filters \u2013 Cookie Notices",
+        "format": "Standard",
+        "support_url": "https://github.com/uBlockOrigin/uAssets"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-specific.txt",
+        "title": "Brave-specific cookie additions",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      }
+    ]
+  },
+  {
+    "uuid": "86D0622A-FD1C-44F9-B896-7AC87148A080",
+    "title": "Cookie notice supplemental resources",
+    "desc": "EasyList Cookie Resource Replacements",
+    "langs": [],
+    "platforms": [
+      "ANDROID",
+      "LINUX",
+      "MAC",
+      "WINDOWS"
+    ],
+    "default_enabled": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "kngnhekncocklpapdojnmkldddmkfkcb",
+      "base64_public_key": "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAry7QYnWtLM/q7/lpqRM3e4Yj6AJgbqFAq/9VihFntI+JDlHL+XHE3/f8VIt7PxYtcuDAQ7e5tZwYD9FHSEJbQRx36b/wBs5VeuFdh8gO5WsdLEoYgugmh5MGOeP3nv522S39X1i4Vym3zD7F1ZSsGtWiRR7zo/VHj5htSXjlzd3VYSLYWDvTRkwtTeFUqfXjU21/+caMM7gW+mYhH6zqOqpU2IN6aoFGvpjg9xGZpBTFYU26jJJb4nVKntYTh+Sz85ob46/1SZL1R7hszLjFncsRSDBtlRXHzfETblxfVtvx86FTqs4SHHNv90fb3VMOwYH53Wdc5yJcKw3e85nB824Cs8GsFeYCJwHjPIImdXwj9gbRS/VjncBQxSCpfvfGygK2rIabmYR2kkWOULpH6RjSz1sM+TYPe7a7LNfuiA+ZaB8ANprV70Phu4B0FYBbhKiohfgoZxk6QBLJ5rzR1nBNOM8Qjel1udc/sZ3dkCZJQummTG2s677SZPrCiW4+jJ3D1lmK4O3Nek4ZnYEVMKPCps/ce+4ZraZRtpn+O+V8HxNSUYbZY9m4aE4mgThvRX6spUhmVvRXbRpJgjd7FlfMWRoxhQL3qJ58Ww6mF324hFL5ja6GPpSXtOgwwOCGGGCwhlAcaYnRaKEzcz8eBgKqwqGdeEvDWFcVdfRhrS8CAwEAAQ=="
+    },
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/refs/heads/master/brave-lists/brave-elc-resources.txt",
+        "title": "EasyList-Cookie",
+        "format": "Standard",
+        "support_url": "https://forums.lanik.us/"
+      }
+    ]
+  },
+  {
+    "uuid": "9683A6F7-009D-46D9-AD66-E9CBCBDF06FB",
+    "title": "Brave cookie notice blocker exceptions",
+    "desc": "Default filters that enable cookie consent screens in limited cases",
+    "langs": [],
+    "permission_mask": 1,
+    "default_enabled": true,
+    "list_text_component": {
+      "component_id": "bbdbpabdgchlfdnodilcdnfhlkmggbaj",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1Pxr957A+F0DSdY0EyhHNk00i5KFzTATOQ+E79PZHAG1kRLgcVe8Ti4cUjSbs4dCVrJWwoet5tRl59f7K7SY0uiOHYuuRg8S1GMsCeMglNdqf2YEVroVfGLIxj9kkT1/5vr5XFSrIppPoZvr4/xzO8XhEgR2Hiy9emh8TJA9OOztnE8BxEwkHazBScEu/nj89CmzkzQ8dIJEROJoM1UqXBkApBK/BdUOl41yTs3sVhbj99rrHKhdYn+yd9bODuXy3IH1EoS1e8lHt1vnRgO/P55kTEXhQW8E6g5NK2ZNcrvX/pZb1DSjbxIRjfKyeqNyKsk8bff8G7jl+rBtMlvnewIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-notice-blocker-exceptions.txt",
+        "format": "Standard",
+        "support_url": "https://github.com/brave/adblock-lists"
+      }
+    ]
+  },
+  {
+    "uuid": "2F3DCE16-A19A-493C-A88F-2E110FBD37D6",
+    "title": "Mobile app promo blocker",
+    "desc": "Fanboy's Mobile Notifications",
+    "langs": [],
+    "default_enabled": true,
+    "permission_mask": 1,
+    "list_text_component": {
+      "component_id": "bfpgedeaaibpoidldhjcknekahbikncb",
+      "base64_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA310+gKMk4QUl7K23eSXHDukkg1Ped5At02N11zRHJf52mTFy6jnUgA7vo1hkARNHHJDwI9dSyfYsAtrw9qgo/V9ygDBkgShHyYC7c08pgUkdlciaZepj633yuMyyFK9lo3PEF+f1kOodE/Vq4ybJTChDcotuT5bAi57d1Jiizgv5Rz4W9ZvqsWOVbiclQTY+28wTpfuCLznV7mrx7kvm1D2aQaLaJ2R/936DkXRqUn8Ty9GGGaHqx9HK2JgB5RjwFk0esarZyua0kRB5JwMUGu+TsEiGgDpCbRka3nfxItwhoWGBYPwdapkdUr7l3RdeTCLUWmCBdkpmDMhbrG3ctQIDAQAB"
+    },
+    "sources": [
+      {
+        "url": "https://secure.fanboy.co.nz/fanboy-mobile-notifications.txt",
+        "format": "Standard",
+        "support_url": "https://forums.lanik.us/"
+      }
+    ]
+  }
+]

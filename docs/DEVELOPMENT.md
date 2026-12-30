@@ -38,7 +38,8 @@ pinned version.
 
 The build puts a runnable copy in `build/dist/`: `t1000` sits in `lib/` beside
 `libcef.so` and Alloy's guest programs, and `Resources/` is next to `lib/`. Alloy
-finds its files by this layout, so move `dist/` only as a whole.
+finds its files by this layout, so move `dist/` only as a whole. The filter lists from `lists/`
+are in `lib/lists/`, with the texts of their licenses.
 
 To change the Alloy version, change `alloy-sdk.json`.
 
@@ -111,6 +112,41 @@ then run the tests:
 ```sh
 curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat
 ```
+
+### The filter lists
+
+`lists/` has the filter lists that Brave has on by default, with the scripts that their rules
+need, laid out as
+[Alloy reads them](https://github.com/atmosphera-dev/alloy/blob/v0.3.5/docs/data-directory.md).
+They are the work of others under licenses of their own: `lists/NOTICES.md` and `REUSE.toml` say
+which. Do not edit them by hand. Everything there comes from `tools/ad-lists/`:
+
+| File | What it does |
+|---|---|
+| `pins.json` | The commits and hashes of all that is fetched, the licenses, and what is left out and why |
+| `update.py` | Fetches that, checks it, and then makes `lists/` have exactly the result |
+| `brave_lists.py` | Filters the lists as Brave does it before it ships them |
+| `ublock_resources.py` | Puts uBlock Origin's scripts and redirects together as Brave does it. It reads that code and never runs it |
+
+Run `tools/ad-lists/update.py` in a virtual machine or a container. With the same pins it always
+makes the same files. For newer lists:
+
+1. Put new commits into `pins.json`. For the lists themselves that is `brave/adblock-lists-mirror`,
+   branch `lists`, which has a copy of every list. Change the date in `changed`, too.
+2. Run `tools/ad-lists/update.py --record`. It writes the hashes of what these commits have, and
+   says how many lines have changed in which file.
+3. Look at the diff, run the tests, and commit both directories together.
+
+It changes nothing and says why if a list or script is new, a license has changed or is not the one
+in `REUSE.toml`, the source of a script is missing, uBlock Origin's code has a form that it does not
+know, or too many rules have no script. Then look at the thing yourself before you change
+`pins.json`. **This repository is public**: a list or script may only go into it if its license allows
+that. If not, name it in `left_out`, with the reason.
+
+If it says that `resources.json` is new, compare that with Brave's own: check out the commit of
+`brave/brave-core-crx-packager` in `compared_with` or a newer one, with its submodule at the pinned
+commit of `brave/uBlock`, call `generateResourcesFile()` from `lib/adBlockRustUtils.js`, and take out
+what is in `left_out`. The bytes have to be the same.
 
 ### After a change of the plugin interface
 

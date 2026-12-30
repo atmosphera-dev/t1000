@@ -11,6 +11,8 @@
 #include <string>
 #include <thread>
 
+#include "engine/ad_lists.h"
+#include "session/caller.h"
 #include "session_fixture.h"
 
 namespace t1000 {
@@ -32,32 +34,13 @@ constexpr char kPage[] = R"(<!doctype html><title>News</title>
 <h1>The news</h1><button>More</button>)";
 constexpr Color kBlue{0, 0, 255, 255};
 
-class AdsTest : public SessionTest {
+class ListsTest : public SessionTest {
  protected:
-  void SetUp() override {
-    SessionTest::SetUp();
+  void StartWithLists(const std::filesystem::path& lists) {
     ShutDown();
-    lists_ = testing::TempDir() + "ads_test_lists_" + std::to_string(getpid());
-    Write("catalog/list_catalog.json", kCatalog);
-    Write("resources/resources.json", "[]");
-    Write("components/mpcmmobgpjlfcbdfhloggoimfnhahpal/list.txt",
-          "##.t1000-ad\n");
     core_.emplace();
-    manager_.emplace(core_->queue(),
-                     std::make_shared<AlloyEngine>(core_->queue(), lists_));
-    server_.SetPage("/news", kPage);
-    server_.SetPage("/more-news", kPage);
-  }
-
-  void TearDown() override {
-    SessionTest::TearDown();
-    std::filesystem::remove_all(lists_);
-  }
-
-  void Write(const std::string& path, const std::string& text) const {
-    const std::filesystem::path file = lists_ + "/lists/" + path;
-    std::filesystem::create_directories(file.parent_path());
-    std::ofstream(file) << text;
+    manager_.emplace(core_->queue(), std::make_shared<AlloyEngine>(
+                                         core_->queue(), lists.string()));
   }
 
   std::string Read(const std::string& tab) {
@@ -85,6 +68,32 @@ class AdsTest : public SessionTest {
     EXPECT_NE(text.find("The news"), std::string::npos) << text;
     return text.find("buy this") != std::string::npos;
   }
+};
+
+class AdsTest : public ListsTest {
+ protected:
+  void SetUp() override {
+    ListsTest::SetUp();
+    lists_ = testing::TempDir() + "ads_test_lists_" + std::to_string(getpid());
+    Write("catalog/list_catalog.json", kCatalog);
+    Write("resources/resources.json", "[]");
+    Write("components/mpcmmobgpjlfcbdfhloggoimfnhahpal/list.txt",
+          "##.t1000-ad\n");
+    StartWithLists(lists_);
+    server_.SetPage("/news", kPage);
+    server_.SetPage("/more-news", kPage);
+  }
+
+  void TearDown() override {
+    ListsTest::TearDown();
+    std::filesystem::remove_all(lists_);
+  }
+
+  void Write(const std::string& path, const std::string& text) const {
+    const std::filesystem::path file = lists_ + "/lists/" + path;
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file) << text;
+  }
 
   void ExpectHidesTheAd(const std::string& tab, const std::string& path) {
     SCOPED_TRACE(path);
@@ -108,6 +117,70 @@ TEST_F(AdsTest, AreHiddenFromTheFirstPageOn) {
   const std::string tab = OpenTab(session);
   ExpectHidesTheAd(tab, "/news");
   ExpectHidesTheAd(tab, "/more-news");
+}
+
+// With the lists that T1000 brings. It takes one rule of each kind, and any of
+// them can go with an update of the lists. Then choose another:
+//   ##.ad-border
+//   gogoanime.*##+js(set, check_adblock, true)
+//   ||googlesyndication.com/pagead/show_ads.js$script,redirect=noop.js
+constexpr char kOwnListsPage[] = R"(<!doctype html><title>News</title>
+<div class="ad-border">Agents: <a href="/buy">buy this</a> at once.</div>
+<h1>The news</h1><script>
+window.check = String(window.check_adblock);
+window.load = new Promise(done => {
+  const script = document.createElement("script");
+  script.src = "http://no-such-host.googlesyndication.com/pagead/show_ads.js";
+  script.onload = () => done("loaded");
+  script.onerror = () => done("failed");
+  document.head.append(script);
+});</script>)";
+
+class OwnListsTest : public ListsTest {
+ protected:
+  // The tab that shows it, in a new session.
+  std::string OpenNews() {
+    const std::string tab = OpenTab(OpenSession());
+    // Such a name leads to this machine without asking anybody.
+    std::string url = server_.Url("/news");
+    url.replace(url.find("localhost"), 0, "gogoanime.");
+    Pending<NavigationResult> there;
+    manager_->GoToUrl(tab, url, there.Function());
+    EXPECT_TRUE(EndedAs(there.Get(), NavigationOutcome::kLoaded));
+    return tab;
+  }
+
+  std::string Run(const std::string& tab, const std::string& script) {
+    RunScriptOptions options;
+    options.script = script;
+    Pending<RunScriptResult> result;
+    manager_->Do(
+        [tab, options, done = result.Function()](SessionActions& actions) {
+          actions.RunScript(tab, InputCaller({"one", CallerKind::kAgent}),
+                            options, nullptr, done);
+        });
+    const RunScriptResult ran = result.Get();
+    EXPECT_FALSE(ran.error || ran.page_error);
+    return ran.script.value ? ran.script.value->dump() : ran.script.error;
+  }
+};
+
+TEST_F(OwnListsTest, HideAdsAndHaveTheScriptsThatTheirRulesNeed) {
+  server_.SetPage("/news", kOwnListsPage);
+  const std::string without = OpenNews();
+  EXPECT_TRUE(HasAd(without));
+  EXPECT_EQ(Run(without, "check"), "\"undefined\"");
+  EXPECT_EQ(Run(without, "load"), "\"failed\"");
+
+  const AdLists own = FindAdLists(
+      {}, std::filesystem::read_symlink("/proc/self/exe").parent_path());
+  ASSERT_NE(own.directory, "");
+  ASSERT_EQ(own.error, "");
+  StartWithLists(own.directory);
+  const std::string with = OpenNews();
+  EXPECT_TRUE(AdGoesAway(with));
+  EXPECT_EQ(Run(with, "check"), "\"true\"");
+  EXPECT_EQ(Run(with, "load"), "\"loaded\"");
 }
 
 }  // namespace

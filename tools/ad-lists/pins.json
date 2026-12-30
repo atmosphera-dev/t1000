@@ -1,0 +1,641 @@
+{
+  "changed": "2026-12-30",
+  "left_out": {
+    "sources": {
+      "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh-online.txt": "Malware addresses of URLhaus. The terms of abuse.ch (21 October 2026) allow use that is not for profit, forbid changed copies without consent, and name CC0 only for other data."
+    },
+    "resources": {
+      "async-sugarcoat-04394153a7ce417b88e3fe1790a4e6a269bfebe5.js": "A changed copy of a script of Dell's website. Brave has no license for it that would cover others. No rule reaches it by this name.",
+      "async-sugarcoat-8a459c41783885dc83d30f5b7da2359091f4e607.js": "A changed copy of Google's analytics.js, for which there is no license. No rule reaches it by this name."
+    }
+  },
+  "lists": [
+    {
+      "title": "Brave Default Adblock Filters",
+      "component": "iodkpdagapdfkphljnddpjlldadblomo",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+          "sha256": "88d37b8e8872dca4a20166321935cbd287dced5f27b9294ce3ada6f6437eb91f",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2020.txt",
+          "sha256": "c641b8db2e013b4756aaf864e3e082ab89086bc7e09b4f44dc8004c0f1e7f9da",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2021.txt",
+          "sha256": "606663269f2f09cad2b4f065284384666b1da200d545460130b868184c9d4da1",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2022.txt",
+          "sha256": "41bee6b58bc3340ffd789e70b9f3fc5c7b523547f5769a1ff3ec23ecad3f3812",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2023.txt",
+          "sha256": "a31b18e8db4afe0d2dd69d5a7499c13fb99a13a91fccd51ca11a3a02e4639a7e",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2024.txt",
+          "sha256": "428b109c3f4b6271de1aa533d81e1d26305534535520bae9fa753a44d853a394",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2025.txt",
+          "sha256": "5d02d4f006142ef44bf051de457499eb807a63e51b1789cd9df3aed8dd2dee2e",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-2026.txt",
+          "sha256": "8e01e1eab5b7295761b83605ed177bf159970f0dac6b4a791df263d23be72b4d",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters-general.txt",
+          "sha256": "766703761c963b5a41d1dd1d0ceb24d37c2fb5a3d0d709276ba8bdad38554b5f",
+          "license": "GPL-3.0-only",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
+          "sha256": "c1817f851afe63bda5843ce5610d123644c73cbf8ad6e890aa3ba766996b0651",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/resource-abuse.txt",
+          "sha256": "1eb1cad657f4dea835f2ccbfaefeaf780b3b3bd218c271e12435fed3fe1a7d64",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+          "sha256": "fe4d0b8759adfddd08ca95aac6aae938918d3678f91069c770b9bc8fb45e0d77",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
+          "sha256": "a2d7e99009f846a4cb6e6e2a53c33a47461a02fd1b53880796e150dba11cbe14",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/ubo-link-shorteners.txt",
+          "sha256": "4ba288b69e5cac00b6a35ca40b1fdaa7e7c9f8eabb7922c9d02200afa7ac7178",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://easylist.to/easylist/easylist.txt",
+          "sha256": "2103b1b5624226140f9b8cde9b6bce3a7d462272a4c68ad980ac1f0e0db41805",
+          "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+          "license_line": "https://easylist.to/pages/licence.html",
+          "copyright": "The EasyList authors (https://easylist.to/)"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-unbreak.txt",
+          "sha256": "dfe8ae012f73e8dcebc4be98823b92dae5f9f8115f0645495cd717b5164b4ea1",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt",
+          "sha256": "23319535d351cfa85493cbd9a14b92864f12b593dc41bebfc092f072f169d661",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-social.txt",
+          "sha256": "b4a5abdf0388d3cf118096f370cab84d7578221733d27dd04e4bd52dad41a722",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-unbreak.txt",
+          "sha256": "63a1fdc6aeebbb93b8c15602b6180c85f9aadfddfab200b7c8f4e0cc8ee76159",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-android-specific.txt",
+          "sha256": "2a12131a2b4b1f575e2336eef9f7273cff3312381c195cc6caaedc80d4668641",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-sugarcoat.txt",
+          "sha256": "1fa064de6651638c5235f3f4a57a206869daea92d5ac6f41e787342e17f07127",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        }
+      ]
+    },
+    {
+      "title": "Brave Default Privacy Filters",
+      "component": "kihnoaefogbkmblfimmibknnmkllbhlf",
+      "sources": [
+        {
+          "url": "https://easylist.to/easylist/easyprivacy.txt",
+          "sha256": "fa416987f7b74e99caea8af8152960e24e9c49d708e80f7cb71ac0a6970c6702",
+          "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+          "license_line": "https://easylist.to/pages/licence.html",
+          "copyright": "The EasyList authors (https://easylist.to/)"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+          "sha256": "2122ca8973ea8fc53008ff0a2055a7fe01d477dedd328ea3fa7e73d15d03066c",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        }
+      ]
+    },
+    {
+      "title": "Brave IOS-Specific Filters",
+      "component": "eaokkjgnlhceblfhbhpeoebmfldocmnc",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-ios-specific.txt",
+          "sha256": "466c49f8ea6868b1a10c496fb6cbb1b3265750b645e8551e5df17e3ce3bd3732",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        }
+      ]
+    },
+    {
+      "title": "Brave First Party Adblock Filters",
+      "component": "adcocjohghhfpidemphmcmlmhnfgikei",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty.txt",
+          "sha256": "3c921ef9feffc085e81475f54047085fefe15b2e4e00dd880f28912512029f5f",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-regional.txt",
+          "sha256": "c1a06034820b39de381746d9c4ee8251a29f56dbd9c609d404236f4b93d04e39",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        }
+      ]
+    },
+    {
+      "title": "Cookie notice blocker",
+      "component": "cdbbhgbmjhfnhnmgeddbliobbofkgdhe",
+      "sources": [
+        {
+          "url": "https://secure.fanboy.co.nz/fanboy-cookiemonster_ubo.txt",
+          "sha256": "c15859d9e6fd947248ad23217157e235bb5c6d53a2a6f87a73658d517e4b49fa",
+          "license": "CC-BY-3.0",
+          "license_line": "http://creativecommons.org/licenses/by/3.0/",
+          "copyright": "The EasyList authors (https://easylist.to/)"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt",
+          "sha256": "1684c1990b264c9d7e08bf04a0e2e8d735b9ca0f1488a7ac0933ea9adcfee47c",
+          "license": "GPL-3.0-only",
+          "license_line": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
+          "copyright": "The uBlock Origin contributors"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-specific.txt",
+          "sha256": "5d1ad5699218c168f687005f0633670d7ea57d722f0d85309f54cdeebe36bf3a",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        }
+      ]
+    },
+    {
+      "title": "Cookie notice supplemental resources",
+      "component": "kngnhekncocklpapdojnmkldddmkfkcb",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/refs/heads/master/brave-lists/brave-elc-resources.txt",
+          "sha256": "04be62418c0ba4dc582f48d8e6d84423b9d7e99a0cb1d122afd46e398f56c95c",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        }
+      ]
+    },
+    {
+      "title": "Brave cookie notice blocker exceptions",
+      "component": "bbdbpabdgchlfdnodilcdnfhlkmggbaj",
+      "sources": [
+        {
+          "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-cookie-notice-blocker-exceptions.txt",
+          "sha256": "041dbecc4a11ccb326b5bf886401acda3df39529d60650b1253a147212565b1a",
+          "license": "MPL-2.0",
+          "copyright": "Brave Software"
+        }
+      ]
+    },
+    {
+      "title": "Mobile app promo blocker",
+      "component": "bfpgedeaaibpoidldhjcknekahbikncb",
+      "sources": [
+        {
+          "url": "https://secure.fanboy.co.nz/fanboy-mobile-notifications.txt",
+          "sha256": "cf0f6e0f922b15b09d4e7b40d586669f2afcb598dd9258d1645f2ee5b9f05e8a",
+          "license": "CC-BY-3.0",
+          "license_line": "http://creativecommons.org/licenses/by/3.0/",
+          "copyright": "The EasyList authors (https://easylist.to/)"
+        }
+      ]
+    }
+  ],
+  "repositories": {
+    "brave/adblock-lists-mirror": {
+      "commit": "1aeb6b8ef8486b6c41f750387359c94e825ca227"
+    },
+    "brave/adblock-lists": {
+      "commit": "da2714a1d53221a6377a8e4c939291646dc26673",
+      "into": "lists/local-data/1",
+      "from": "brave-lists/",
+      "license": "MPL-2.0",
+      "copyright": "Brave Software",
+      "files": {
+        "brave-lists/debounce.json": "fb2396985a78983c8f88ee701100c5cb4681731239ac6624e86da1212645dbf8",
+        "brave-lists/query-filter.json": "cdea32cdabdabcadc737b87c75d4e6408850b6e09d506491b7fb278c11ee5f24",
+        "brave-lists/clean-urls.json": "bda82d7cf6e62a61f03fd12f90c5f4eb09e8a1216ad92951fee84cd4ae2bf988",
+        "brave-lists/clean-urls-permissions.json": "caef48499d9569d0bc13c950c2b11a0707b4f08c42c46eac64ec80e6dabd331a",
+        "brave-lists/https-upgrade-exceptions-list.txt": "ec12bca633a18d9d3aed6d3e54a7da678f3d70e84e9bedd911e968fa912ad58c",
+        "brave-lists/request-otr.json": "e3a7bfe4f7019b5716f3b7717470481970485b0fc530106eba2b547eb17f9498",
+        "brave-lists/webcompat-exceptions.json": "0750af0ac2b84ddc105383cc5279bfe82f4d961843becaba666e0b96af73b269"
+      }
+    },
+    "brave/adblock-resources": {
+      "commit": "f86113be156df2728634820d8b53fbda6d7da84f",
+      "into": "resource-sources/brave",
+      "from": "resources/",
+      "license": "BSD-3-Clause AND MIT AND MPL-2.0",
+      "copyright": "Brave Software",
+      "notes": [
+        "`brave-disable-pageview-api.js`: BSD-3-Clause, based on the add-on \"Disable Page Visibility API\"",
+        "`brave-video-bg-play.js` and `brave-video-bg-play-update.js`: MIT, Copyright (c) 2017 Mozilla Corporation",
+        "`vaft-ublock-origin.js` and `video-swap-new-ublock-origin.js`: MIT, Copyright (c) 2020-present TwitchAdSolutions Contributors, https://github.com/ryanbr/TwitchAdSolutions",
+        "All others: MPL-2.0"
+      ],
+      "inputs": [
+        "dist/resources.json",
+        "filter_lists/list_catalog.json"
+      ],
+      "files": {
+        "dist/resources.json": "c7e90e504479d8769778798ac7dec4fd6c386956271ed7ce14355daff7ffab6a",
+        "filter_lists/list_catalog.json": "864219e416303d42f4573417bc7069b57adf4969a28f89c12e0d52af953120f0",
+        "resources/brave-auto-pip.js": "1bc80ccced30f1e183941f0f63543bf878deed71b808c2cd0ecc244bb9ad32da",
+        "resources/brave-disable-pageview-api.js": "4313dda42894efa54d08061baf1948da33f51335cd6335781d02995cddac8e01",
+        "resources/brave-fix.js": "cb6c674dd881f9ee60bdab4febfe3800440649a95860d5f6fdb156fe8f043b11",
+        "resources/brave-google-maps-fix.js": "bcb42e71be9aaff48ff2ba18bdba1b497e0baf44edabbc3a414ad96eec668b1f",
+        "resources/brave-video-bg-play-update.js": "38ea6b0f3b65bb9740e3b63fdd30e18d5839c61afcaaf94fc3de524659d68a64",
+        "resources/brave-video-bg-play.js": "476714bee4aba03dc4c06c99b52d24bbd4d6f3bdcb40230553c9856eb3a5cd36",
+        "resources/brave-youtube-navigation-fix.js": "8e7d3a5c38e9c7017db4fdaae28f0d8b94ec98782f5a19b768bbc950d7effd88",
+        "resources/brave-youtube-playback-speed-fix.js": "077dbb90fe91382c1bf4301c6c4678fbdc7daddd890b4e357ed5ccce7df7685d",
+        "resources/brave-youtube-theater-fix.js": "040d08059e5dbe79dbba6141782cff621dd30576a534dd04855f57b07d8d688a",
+        "resources/brave-yt-sabr-fix.js": "f01d379c9c6a43ffb61473ca46d07637fa250bd26005475be856d21050e3b4cc",
+        "resources/de-amp.js": "2b851830c81ca61bfdc0e4e41bec66d080be15b62b13a20ea8de75e0119062e4",
+        "resources/touch-fix.js": "83ba14ab11099dc081c1cf4748d7202e9b9045a8a9f17eb860d13281e28fda99",
+        "resources/trusted_types.js": "bc3ddd202e899ab3b93fc6456195e47a4b21b82982adea94aa5e5b36300d9291",
+        "resources/vaft-ublock-origin.js": "d5add900254471dc64271b42ada3e3c518d8b4a43149a9849253a4161bc41af5",
+        "resources/video-swap-new-ublock-origin.js": "a9ce125c0e8a51b65cb20a851f7a8b6c577a4ea7f163b2c0ec3382830135ac47"
+      }
+    },
+    "brave/uBlock": {
+      "commit": "f0ffc21fcad0eb90054f9a3ddba65a5abc435914",
+      "into": "resource-sources/ublock",
+      "license": "GPL-3.0-or-later AND MPL-2.0",
+      "copyright": "2014-present Raymond Hill, 2026-present Fanboynz",
+      "notes": [
+        "`src/web_accessible_resources/google-ima.js`: also MPL-2.0, as it is based on a file of Mozilla",
+        "All others: GPL-3.0-or-later"
+      ],
+      "files": {
+        "src/js/arglist-parser.js": "57dbdf89705f59d79bb20189c8b1c784ea4105323d0bcd07eec74e818cc8c106",
+        "src/js/jsonpath.js": "2accde5c2b714e96b22e9811cd7accb6a964b5144a26c9586073560e648ead44",
+        "src/js/redirect-resources.js": "644dacba72facd422c61173d08d2a91ab1b317195576e898f92c015d9e9ff3af",
+        "src/js/resources/abort-current-script.js": "820b2234576b91a7d71b8ff380a03d604a561a83a0ad7334900d146b616e380d",
+        "src/js/resources/attribute.js": "c8cfbf5f44baa8d80f8150218540d50fce0a6d4f65823ec15648ae105603a90e",
+        "src/js/resources/base.js": "5eb0f5c20866149f99537e64959c51c466f9b43cd4fde1682ae0534a4096a4b8",
+        "src/js/resources/cookie.js": "31cf19e9dd0f6e5c957e9e952647e1bc7094ff603303924625c3c530a009a315",
+        "src/js/resources/create-html.js": "0d8025aa3748395c6d0c7bd1b7487a2d2d8b1632e109b509576341cb7254fedf",
+        "src/js/resources/href-sanitizer.js": "b17df68062d8d87240c970763c10e891224961759b6178cb7c58e1ade2ed7bfc",
+        "src/js/resources/json-edit.js": "56887ef336b10aec5319ac62deb9ce4800314d2893cddae512f531e2d18eb161",
+        "src/js/resources/json-prune.js": "e4f13cc99cb4ae8428de4889135ed5f62e30f02c397f3f5f4b2941189bd76ced",
+        "src/js/resources/localstorage.js": "ea2ebb44b8189fb4c98e08a86c2ac6afde781c6b3d6af03195b8fcaeaef89ced",
+        "src/js/resources/noeval.js": "0b42472114120bd586410d0bbfd912c198de1abb0b3b62d11183ff6b893e5731",
+        "src/js/resources/object-prune.js": "fc68ac88bcadc6774c0a1a3d87b142a9062d804dc5f0f87bb18a7d48c690d135",
+        "src/js/resources/parse-replace.js": "fca20f23d68dfc906a02838330e26d1123dce48fcdaa086b37dba5c0d5b38e57",
+        "src/js/resources/prevent-addeventlistener.js": "ce919028953e4cb4a49db61e0649d475ccab7b3cf150c77aeb001305a384b8c8",
+        "src/js/resources/prevent-bab.js": "ef5762c46a193211b335e0cb2ea439865cb98cb9cd4df8a90b159ddd35a66094",
+        "src/js/resources/prevent-clipboard-write.js": "b6e20d9983f55c1592c08c07d46434441a4c36094b0126cb5c2d1d8437090ec1",
+        "src/js/resources/prevent-dialog.js": "904fcae08eb72ea2e1624650c7e24741fc80f717f8c2438367807fbca195821d",
+        "src/js/resources/prevent-fetch.js": "46ab941003b999cb506201c786eaf428e78a4c3e519656f45361d7b0a1b6c887",
+        "src/js/resources/prevent-innerHTML.js": "18719306c7beb87b5f09d5b241cf2ec893638e3fb96a93d2218cbde217bbee2d",
+        "src/js/resources/prevent-navigation.js": "bd7031b200172aca316b489e4b4e95a52e891b1098b83c483a45f8cf7995ac49",
+        "src/js/resources/prevent-settimeout.js": "4a5152c4cc9715183bc9e49c4e4e27a87f02b978de89b71c6a1586cc9cc15f95",
+        "src/js/resources/prevent-xhr.js": "3619684e46f0cfc7a9f48553cc8e8f193c807b61a07e4b9e9a7ff043c242d9bf",
+        "src/js/resources/proxy-apply.js": "7fb12b6e29dcdae0dcaa5709e76271bf6152eb0dfc7e55894ffceb3eafd8a4ca",
+        "src/js/resources/replace-argument.js": "788b9ebc880231869ed3e594197dbe493d7e136ffb4d38df4195aab5882ca7bf",
+        "src/js/resources/run-at.js": "12daa1b79691095b8ba782b77122ef68923ff2dd1020f3b1b008fc33adf95a6c",
+        "src/js/resources/safe-self.js": "83cb27e451df70be39223d45279829e6a0966ad47b6013fa8aea2ae3d265c91b",
+        "src/js/resources/scriptlets.js": "64a78f0ba08d9aba641e77e67e8dfea6b7031b69097c14042ae51ca4b676c0ee",
+        "src/js/resources/set-constant.js": "827d8ca244d2fbcdb967592c9247958e9e6eb7ebbe7186d0165015093ced0ab9",
+        "src/js/resources/shared.js": "26b04fa095d81230f46ac90addf6810a01bbf096f06afd14304dfbb9001995e2",
+        "src/js/resources/spoof-css.js": "dd30b098802b23ef0b46c62d9242c0af49997a6d66afac54493791d7fbcee225",
+        "src/js/resources/stack-trace.js": "7a912904f5816f09605cbafa6e40be595e520f96eeb8e267e4f628f29a9767db",
+        "src/js/resources/utils.js": "9d8781cc4ae1e16aa5330f18377addcbd2cd8f67d86edc20136f73df5ac2e40d",
+        "src/js/resources/vod.js": "8de2a299d79f51336ebaa5ac66c2c8f73e0ca34dfe562e1e18da557d0b594899",
+        "src/js/urlskip.js": "1d71ddafee30b70137e603e32c79b5ae65af65e7b71f4b61ae65301d76216d6d",
+        "src/web_accessible_resources/1x1.gif": "afe0dcfca292a0fae8bce08a48c14d3e59c9d82c6052ab6d48a22ecc6c48f277",
+        "src/web_accessible_resources/2x2.png": "adfa0c7de03bc3bea3de80b4a4514881c8b6296568f43a5acd5cd7a16fffd1c9",
+        "src/web_accessible_resources/32x32.png": "36e10c1f70cbc992f98a0e75950e29f3de9b7fd21becd41a3fcba3751c9423b9",
+        "src/web_accessible_resources/3x2.png": "c3fdb994f265ca41374d5aeeafefe0e0fe79b74508c7f09d26f6767971317eed",
+        "src/web_accessible_resources/adthrive_abd.js": "1a67bea76e55dc17057fae81f47ea478cd35e0c60aa101b57e76c73769931e35",
+        "src/web_accessible_resources/amazon_ads.js": "41901805f575d9d06608682999cf588b12c318face2ed04e8566ec8cbec4c610",
+        "src/web_accessible_resources/amazon_apstag.js": "cf3f5c41c90134ff7ee66a471875b1e076384d789aa3827990ea99f00ee40231",
+        "src/web_accessible_resources/ampproject_v0.js": "3efb1cbcf4fd2a33619747a923d19b486fb93092b9dd95114084e175b026daa0",
+        "src/web_accessible_resources/chartbeat.js": "5e6add14da36b213c093e77fae622f2624cc3ec1ed77ef0a7da934a69a62288d",
+        "src/web_accessible_resources/doubleclick_instream_ad_status.js": "eed0dc1fdb5d97ed188ae16fd5e1024a5bb744af47340346be2146300a6c54b9",
+        "src/web_accessible_resources/empty": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "src/web_accessible_resources/fingerprint2.js": "7552c3423619eb239d6042a91f8430cbe4f298b4de9c263954abbcda07ec9725",
+        "src/web_accessible_resources/fingerprint3.js": "6fd5703f2bdd85932f18adc99f30d8736d2bf5f09b1dde6c129f4616259fc827",
+        "src/web_accessible_resources/freestar_pubfig.js": "205fad364684d59722452d949451e95a3409fe35a494f00558add2525b690f7d",
+        "src/web_accessible_resources/fundingchoices-reject.js": "bc492daf0c4de1797806faed27a872b1c9f5a24d225c85c14fba98d86032bc51",
+        "src/web_accessible_resources/google-analytics_analytics.js": "6b4621868cac589a603fe1263aad242f67262ef971bdacaccc1a515cd0488466",
+        "src/web_accessible_resources/google-analytics_cx_api.js": "b1bdb8c30c6744be3c68bba5de49df7a2f04d3d8b295f0a26ab1ade5af738139",
+        "src/web_accessible_resources/google-analytics_ga.js": "f0546767675ac7eff724521236be831e8753a7b8c15aa1c792d8121cb5311094",
+        "src/web_accessible_resources/google-analytics_inpage_linkid.js": "816b8366769981f63ebda4aed7796d51edaf81f219951a1ac1f16220e9f26fac",
+        "src/web_accessible_resources/google-ima.js": "4bf8e398a46c982cd72ec1723e03f58784624da2f41caeeefb78e1fad1d47535",
+        "src/web_accessible_resources/googlesyndication_adsbygoogle.js": "89a6ada664c308c37ad90d5eea2a4d999236699f8963c4463ce508f1283120a7",
+        "src/web_accessible_resources/googletagservices_gpt.js": "ae2b5bc9f94b7e612e74e340106c3f238a1cb9cce7b549fcd40ea515b26c695d",
+        "src/web_accessible_resources/hd-main.js": "49a25cfcbc2fafeda3d9051e380f3ca50eef4b195087494da7b74dd046a767d2",
+        "src/web_accessible_resources/nitropay_ads.js": "180962cfdf1e2f2c8b7c2b194eb6249130eb9a7ace4a58e9bd59bbf59c62633a",
+        "src/web_accessible_resources/nobab2.js": "3ee47f99116088a94e1c280d3cd6216a75513a9109a3876ed7926897ec7cfc96",
+        "src/web_accessible_resources/noeval-silent.js": "bcb710ed7e64295cc8fe98b8611978e0801ffdce65107d1cb9c318339a5644d6",
+        "src/web_accessible_resources/noeval.js": "3cdd6f7412af4317374860533434959652db9e61633bdcae4755ad9039732bc6",
+        "src/web_accessible_resources/nofab.js": "dd7684145ffe90180075aa4d98a7a457cbdc6b73295bea17c55bf230332cf056",
+        "src/web_accessible_resources/noop-0.1s.mp3": "fc84c6967318b8ade681bf82ca93e63ecd62e2a8430e1a6d2e12390e8017eaa8",
+        "src/web_accessible_resources/noop-0.5s.mp3": "74dceaeb010690bf7b68f20d89d3891c989d8d0bd9cd388a87096269fbe0915e",
+        "src/web_accessible_resources/noop-1s.mp4": "a27edba0e34b2648a90a800ae94fdef3e39016d1b9bd6e54a31ede1f1cddfed0",
+        "src/web_accessible_resources/noop-vast2.xml": "a8fb181a797b4e48bb5d239ab5030f33ed65ebf339e38a5131ce966331226cef",
+        "src/web_accessible_resources/noop-vast3.xml": "71a904ba726ae38a8aa08425bae824e9850452b5c41a182bdc526a139ba3a9bc",
+        "src/web_accessible_resources/noop-vast4.xml": "d06c733ba42b81cd66c7fcaabc75b51c59292cdbccdcfb6a88bf2b57d262047b",
+        "src/web_accessible_resources/noop-vmap1.xml": "fcc40f36d86c8f7146d4b2f0c1273cc46282c2c236303dabc172dfacfdf86508",
+        "src/web_accessible_resources/noop.css": "cccc5e8a9a7ad608a04f242530345694bd7150bd73315513284142b6a39ba4b7",
+        "src/web_accessible_resources/noop.html": "cee0f0272bae8618bb36b96eae44057ad7ad8325afc0096e2477713b146e1adc",
+        "src/web_accessible_resources/noop.js": "5592bfa25de75c18ef0116cbb9990c122178b1efe5e076f1c45049a09d935a25",
+        "src/web_accessible_resources/noop.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "src/web_accessible_resources/noop.txt": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+        "src/web_accessible_resources/optimizely.js": "e519649d1626bf4d73c59f31c4ec10821c58c9e312131aff12d2e88eed77f763",
+        "src/web_accessible_resources/outbrain-widget.js": "8a7f3135798b4818da50f7e8d77564144f1054e68399e426af7f145446f5b7b6",
+        "src/web_accessible_resources/piano-analytics.js": "b53897c0a853b71d7c0b1234ba5431f7253cbd2fd3a21d65bb1d3a68f2757df8",
+        "src/web_accessible_resources/popads-dummy.js": "7d9ea48fc2dbf1c680406d5335aa567f84967e91b10e823b7e2462ce531fa281",
+        "src/web_accessible_resources/popads.js": "85700e488f782dde2eac664d8127399f7650832678188ecbde143e5482a0bf58",
+        "src/web_accessible_resources/prebid-ads.js": "4ef4348e32fffdfa739b160f77d0b96fc4c861c089cfae8458275e30436179b3",
+        "src/web_accessible_resources/scorecardresearch_beacon.js": "c177360b3723b924a168fc72ed728f924fe72e40cfc0c1d3fb5237849c590946",
+        "src/web_accessible_resources/sensors-analytics.js": "976b60cda987b64505d8faa361a371720dbb5a78daffb280cc2f18d7e5a40278",
+        "src/web_accessible_resources/transcend-reject.js": "6b3198b3e73145efc99f1d43ac37eed0d5d169c2bceeb199518972d99e74f4e3"
+      }
+    },
+    "ryanbr/consent-rr": {
+      "commit": "25923289fe220d344f5af7d359e2ae7b51a0f222",
+      "into": "resource-sources/consent-rr",
+      "license": "GPL-3.0-or-later",
+      "copyright": "2026-present ryanbr",
+      "notes": [
+        "To build it, take \".upstream\" off the names of two files. They are for agents that work on that project, not on this one"
+      ],
+      "renamed": {
+        "AGENTS.md": "AGENTS.md.upstream",
+        "CLAUDE.md": "CLAUDE.md.upstream"
+      },
+      "files": {
+        "AGENTS.md": "4a4fd9e0392a3e32fb7362f7b529aae9ba3c25035d65f57dbab483256a54a724",
+        "CLAUDE.md": "c035d407a1aa643720fff6aae4de9a231acb4cec640ab44741f68469e0a33963",
+        "README.md": "3b6b7c904b14c14c5fec80cc3438290fd8626661574cbebdc17a4d58a582a8fe",
+        "package.json": "122f5d793f4de3632051d477bcd168ec1e13482a8ef41cc73cf15afcd308b177",
+        "src/ampconsent/ampconsent-reject-unblock.js": "d7cd173f2a8f3779a1d0c723feaa6094a63abdf9dbeafc1a0f7779b5f67fbaba",
+        "src/ampconsent/ampconsent-reject.js": "3556fe8302da37f55b60f499ebdaa2fa952de9f85d6308e361cb6733a156a526",
+        "src/ampconsent/lib/ampconsent-core.js": "f2cf8d5fd5c4a1fad84f263aa9ed56c26f88a28e1d5fb0f77bbd965c09dad40d",
+        "src/appconsent/appconsent-accept.js": "2e455622cfb7847e37239f67ed4fb5fb5431ffd21885ea5d3907489b5af0f56c",
+        "src/appconsent/appconsent-reject.js": "dc76a4ab904bafa542c1307d7ad33053bdd4672cb2c60dfda3a712e86df85948",
+        "src/appconsent/lib/appconsent-core.js": "7244260db884da97dffeca1a5d9683f281d90805b0fb32013c33156cc4ce1c46",
+        "src/appconsent/lib/appconsent-tcf.js": "5f75a4d81741b4b4f63c3a9885b0261246a8f44f6633bf9d2356ac126d0525a7",
+        "src/chcookieconsent/chcookieconsent-reject-unblock.js": "1146cd152f473b2c11527a4b096c3eaa4bfddf1cbba3b816038f87b701f913d5",
+        "src/chcookieconsent/chcookieconsent-reject.js": "2a6f3a3fdd80c9886991a1b0728e2123f0dd54e54fa4043f2991aa5ae818a597",
+        "src/chcookieconsent/lib/chcookieconsent-core.js": "db62174fa1cd32c59787a43c7da4553e9c1336041babe15a8b6f353701ef8cb1",
+        "src/civic/civic-reject-unblock.js": "a0923b0646edccb967acd2254e97955fd355db74ba2414dbf316465d77b05e60",
+        "src/civic/civic-reject.js": "da2911245a912de127ce6502048462558a687ad0c638df219dee8ced3238574d",
+        "src/civic/lib/civic-core.js": "42e58d38ae628dcf02d1f1ed01e4f59e514b0cb6b3740a00b015e7da0f4e3a19",
+        "src/civic/lib/civic-tcf.js": "9b4382c28c89b1231c92ea97d33a7d1e8edab446850ad7b5a7ab089d0370a11d",
+        "src/complianz/complianz-accept.js": "6a28f3e9111b9be1fccc7ce1aec4c878ae5f1577a30a53a86b1f6d838798d032",
+        "src/complianz/complianz-reject-unblock.js": "a043ab5252be6e4b0d59527dccfce73315dc52aa2280640b5cdd853bf1a984db",
+        "src/complianz/complianz-reject.js": "5e32c075fec37e3c6393fbd0c3bb3338f94ee2737a44cdad55bd50b2c499db5b",
+        "src/complianz/lib/complianz-core.js": "7ef7211cee50d07bf075086551aa037ca8d8fbe3a1a3dd9857632a7b191558b0",
+        "src/complianz/lib/complianz-tcf.js": "3cde42d98be586aa2ca7355e70114a438f97cbcc2e53ef0410aec58e63345dab",
+        "src/consently/consently-reject-unblock.js": "1f43cf91ab8430503a8fd692887a419a00d844bf97abef0c2177d7cda7826a1f",
+        "src/consently/consently-reject.js": "2d7c926749aad31fb9a90bb117097f914cd34b9e55d434fccaa7a47a89fe6104",
+        "src/consently/lib/consently-core.js": "35a4a722549fbf38c7c01c7ab7abedf96dcc90e7adaa285705f201e0f3cd336a",
+        "src/consentmanager/consentmanager-reject-unblock.js": "e7e0382d5c968e383ac6be0d36c962a9669a9a54785ed005224747d975939d4a",
+        "src/consentmanager/consentmanager-reject.js": "8c4c439a742d2d79dce8821ada391ae47fe0740342945c0a338ccaf19eb961d5",
+        "src/consentmanager/lib/consentmanager-core.js": "cd57603e1f4558b3d7d7f3a0e651af792caa54f9f8ba9cc90a267d8627c93e7c",
+        "src/consentmanager/lib/consentmanager-gpp.js": "00d66d22df5edbac243e923f5554f13a05d97feec36b4e84dbbe4f52f422f205",
+        "src/consentmanager/lib/consentmanager-tcf.js": "7a1cbb95a6b59b827cc75445fac23477ac4699cafcc85df1a0144de1832f0508",
+        "src/cookiebot/cookiebot-reject-unblock.js": "730040646b7d3086360352720b5e6981f22e094a812f55f9aa49928ecf36ec5f",
+        "src/cookiebot/cookiebot-reject.js": "fb30eae1f4b1f55478f454db2229de1f3916b24df637948f1b367951f521f7a0",
+        "src/cookiebot/lib/cookiebot-core.js": "9734d3668d180363a32f234339141ff4d484b640540af485a0de120fba7cc485",
+        "src/cookieconsent/cookieconsent-accept.js": "c37c3cdb55642b7dbaf57f9966848d0f3eebc4cbbf5625ff3db6a8b13a8b74e1",
+        "src/cookieconsent/cookieconsent-reject-unblock.js": "60ed8eab7b7256d7add6826e4b05c5a34f8221fc8f4839220b09b68068fdd775",
+        "src/cookieconsent/cookieconsent-reject.js": "c000f924975afec4a5ea06d408e34c7c5b988abe0873c7abc3e95b2d80885af0",
+        "src/cookieconsent/lib/cookieconsent-core.js": "9a20566bf099abfa5db632a90e4607c0e780c1f5abc51e384d598727b8263c1c",
+        "src/cookiefirst/cookiefirst-reject-unblock.js": "2a9205d7afbf45a3a4fa2629dc1f40117a20b7eb440fb8624568f0210bd7bf55",
+        "src/cookiefirst/cookiefirst-reject.js": "dde9d696704319a9e16f4f8d244f7801b64a200c68b6f4c29987d6699f139d73",
+        "src/cookiefirst/lib/cookiefirst-core.js": "cc1329cc39e6cf8217c80aaec300ad4dc8988d0ce67eed5a67e7e49756fd3d00",
+        "src/cookieinformation/cookieinformation-reject-unblock.js": "33a27d226faa5237b137e18b54bd5cb610afdbf25e672c921608941cb9b00dfb",
+        "src/cookieinformation/cookieinformation-reject.js": "c3e220a1d4d6567e6fa1fc7e7617669d92b006f6236aa4dba21d966694facb47",
+        "src/cookieinformation/lib/cookieinformation-core.js": "bd962b7733795150a3bdf2ddf61e6cc6c3066c9e766b67f2ba02b45df6030e80",
+        "src/cookielawinfo/cookielawinfo-reject.js": "93b3271696d17a6a3386ac1abfdf7f32bdaffa0405282b5dadd3395167d81fb5",
+        "src/cookielawinfo/lib/cookielawinfo-core.js": "dfd48f207842f6206b8cbc80cd3c697a69b6b9718263218de1e5c196ac1f1b2a",
+        "src/cookiescript/cookiescript-reject-unblock.js": "5e9812e3af415e8d8438193c989b375a124404c494f8628032d211e80f257ecd",
+        "src/cookiescript/cookiescript-reject.js": "438ec5b6d7193a28314d2b419c696349cf17e6c2427c2293594c5d3d22c3c127",
+        "src/cookiescript/lib/cookiescript-core.js": "a1c2b1d0f60da91a2c3e117008973b758f7a5b934fc957f2b062ac6e850c9ab4",
+        "src/cookiescript/lib/cookiescript-tcf.js": "e8f35ccbe402deb0eadf7668bde87629090b6cf39cef0d89ab7e50fe407f2166",
+        "src/cookietractor/cookietractor-reject.js": "2305997a38df4f440c9ea913cf40118ce1d8233968920657a7ff6325ea122240",
+        "src/cookietractor/lib/cookietractor-core.js": "a9d513db67f6e8b5c40346cefbf4a08adadf8dc36a576795ec5d5bbdd402e3a7",
+        "src/cookieyes/cookieyes-reject-unblock.js": "9b0570acb9fcc533fcbe606981daeb2a9721e94d78a5b9101209af2b56892d45",
+        "src/cookieyes/cookieyes-reject.js": "5e433f4bf64974e2b793ed89875e9a91610e068d6e2dbe6363c66aef26281349",
+        "src/cookieyes/cookieyes-wp-reject-unblock.js": "895b0aa634307040a3027760cf6433634b2f7d2288b14ceb36caef0026cf98e8",
+        "src/cookieyes/cookieyes-wp-reject.js": "ce6b1ec32235618388cd29dbd4af8e942a19a9ad825853f7abb4c0a40ff65da3",
+        "src/cookieyes/lib/cookieyes-core.js": "c2a88b829390e833a63ed5a32f2711056447bb08b6e983398205f800b0a1a075",
+        "src/cookieyes/lib/cookieyes-tcf.js": "1876be02deeea27aa70bfc42a853efd5a99906f8f907b37d14999d81807321c5",
+        "src/cookiez/cookiez-reject-unblock.js": "9c05b59a69762e3092896983360c2521e0275dc048b860f3ed3d75745cd9b945",
+        "src/cookiez/cookiez-reject.js": "f0eaed1688d8b255b643652cd1536fd82f85fb8871f3e7223d8456d2377d7b13",
+        "src/cookiez/lib/cookiez-core.js": "1ec1b42eed9d4dd4f840257f023908d39e09a3133b20e43775386ae84a0e2ebc",
+        "src/didomi/didomi-accept.js": "def77ee7bc4b1081f1b6504119a79c8449c2b4182ba2c62edd78996ee71e2fa9",
+        "src/didomi/didomi-reject.js": "ba070a02619f31b63c4a0c0f6eeebfd92666465b7c50251f7dcd1d17792cd0ea",
+        "src/didomi/lib/didomi-core.js": "222a15695dadcd1f1bd1d19d718b40a76c7cec15924a0b760ae9820afd9add22",
+        "src/didomi/lib/didomi-tcf.js": "2abfb18611a21b1a9dec4bdaa0f49bae0939d9f29fcbd4509703da6a2254784f",
+        "src/fundingchoices/fundingchoices-reject.js": "52912b5a369bc0f4a461bcc38906d71e32d871bfa1a792a39850771d5cffd130",
+        "src/fundingchoices/lib/fundingchoices-core.js": "93c68d32510049915f969e144a4f192c4423d8d0c9b5e7f7dc630edb0c84826c",
+        "src/fundingchoices/lib/fundingchoices-page.js": "aac3476a5b712fdf0a69e73ccd6dba8aba957bff8f219f769f552c7e94c800fc",
+        "src/fundingchoices/lib/fundingchoices-tcf.js": "74bf521f612b04a14f49463d7069517ef2f76883709174b5ce1bdde8759f3496",
+        "src/fundingchoices/lib/fundingchoices-usp.js": "5da617d563d55b350c1f6f7814f1969358c9ca6c144e5da3b12f73862b2f5b74",
+        "src/inmobi/inmobi-accept.js": "fb08c1a601cf34e389311052d3d55ee2fe35542124c9fb7c68944768828ec9af",
+        "src/inmobi/inmobi-reject.js": "7f92070b425b307356d0c1a9c8f82980484aa9df0df5086412af664328e21927",
+        "src/inmobi/lib/inmobi-core.js": "8d48950ea46febe37a76e65ce3c5494ce28a6e0167b977dd7000405dcf2bbdad",
+        "src/inmobi/lib/inmobi-gpp.js": "34bdd267f262c91021d06c7e81727f76326725dbca5c7b38ff5c3617de692200",
+        "src/inmobi/lib/inmobi-tcf.js": "5caac4019b387e38eae2c249d5d09ad62c2cceb1ae833952cbcf932b0290493a",
+        "src/iubenda/iubenda-accept.js": "5468785a767014552d8ff426483da6ddef45b02fb90146d3920b7a166295786f",
+        "src/iubenda/iubenda-reject-unblock.js": "dfe46e9e20af8b444713190c0215927c9cbb5a3389779f4d618624512ba26cef",
+        "src/iubenda/iubenda-reject.js": "ccc4064ce88a494e8a180948e55844ab2bde6841442c1071647600a041fda079",
+        "src/iubenda/lib/iubenda-core.js": "882ba752a4d8be4283c5c3f1fd4f258a2a51136c0fecc28f490c4b52c48550a4",
+        "src/iubenda/lib/iubenda-tcf.js": "f698e3a255de9214c3c812134cbd082ee9d3b95637186a537da20fb48d0b111a",
+        "src/ketch/ketch-reject-unblock.js": "80cad2d833cc93d8c656fe5fde879c55cdfa44cbcf9b40dc2571a000ac445525",
+        "src/ketch/ketch-reject.js": "29f16f1cb79defebbcf20fd56c36e1b11c3c65b5115a422cc497f19fc983814d",
+        "src/ketch/lib/ketch-core.js": "8ddaa7e595235e51cf9f64b8b39ea9a440309284c1ef46183fbfb64a5ebaf069",
+        "src/ketch/lib/ketch-gpp.js": "f8d972e840b23c613dac57411f25dc2b83a397ec6d99ef92d000097fe5a1a4c7",
+        "src/ketch/lib/ketch-tcf.js": "b128c06275e9e81d2964c13a0096a99f496df1d458a78f85fd5a786d88150ec5",
+        "src/onetrust/lib/onetrust-core.js": "d90098daa41ec777c8a4d268de7c97e7ed69e5d4e6df1ece844257005b770f33",
+        "src/onetrust/lib/onetrust-gpp.js": "2a0ee91ac6eb4cbedd653621c23452dafbbb5684ff12fc9f69210049f6a881e0",
+        "src/onetrust/lib/onetrust-tcf.js": "89d443817a91e8146ee771a83eef2a430f3ee64ea364e4b72baf707751ff3120",
+        "src/onetrust/onetrust-accept.js": "81cb5734bd56efbb661869d2f9248446625675af948190eaf10afc8e53c481e3",
+        "src/onetrust/onetrust-reject-unblock.js": "ba239ca5c089505b30ff462727605cb22f3fafabb8a55a0cc00db71875926942",
+        "src/onetrust/onetrust-reject.js": "183500322ee6946f90b2209d54f4f3d5a05fdd91ddbbcd849c9a8c3b8971172b",
+        "src/opencmp/lib/opencmp-core.js": "12af61da14491953c078513df459ea9c09af1837e5d9eb3d1e97d304cb2fecdb",
+        "src/opencmp/lib/opencmp-tcf.js": "c86f71942589fc95da1827f8eb9bbf063e53b513c19ad3465022b26f17fec1ba",
+        "src/opencmp/opencmp-reject.js": "11ed2ec9bf3b0b377e7d767e62ee4626f519c23422724dfa2e26874a4f12753c",
+        "src/osano/lib/osano-core.js": "36931bd5a7e095e3ab68982d20e62178ea0049cb75a578779c9df09327290157",
+        "src/osano/lib/osano-gpp.js": "3f71633a9ff9833d3bf9ed8a75f5c08c30e680b2f935b661f44c766fb84741c6",
+        "src/osano/lib/osano-tcf.js": "1a2e3edf01095ac0eb46e39c5ee5c78f4c77303a1da6e53f4a5180f93dc46de4",
+        "src/osano/lib/osano-usp.js": "dcf84de56875f97e7f97c909c59c4173e9921862bf2c3dbcf9c1416ded36a0a9",
+        "src/osano/osano-reject.js": "e1803add8f97d2d995aa02b13a5f5df7cc3835b4e08eb1bf1ef6dc73158705e9",
+        "src/pubtech/lib/pubtech-core.js": "f0eef583519126de1aba82247acd6d5d36961f4c3a3d07fded38855f35af54ef",
+        "src/pubtech/lib/pubtech-tcf.js": "33bc9ab8967181b2a6c0a103623d541e94bcd227123cab19e6e9f6682b0c0848",
+        "src/pubtech/pubtech-reject.js": "6906eabffe73a638f531b93a5e4ec4fbab245d3e1a4ccb5f1959ca1cbfb7ee14",
+        "src/rcs/lib/rcs-core.js": "251850d2a531da57d84f525a88f41dcbf6c96fd94eb69e2184703bea14a8a8b5",
+        "src/rcs/rcs-reject.js": "ddc8c9a160b8737c272951e12c2a5f3b54e9571a91b4a5bdfe0085773c91598d",
+        "src/securiti/lib/securiti-core.js": "f84193175edcc9a870eafc037dfe7ea00587b6d2f3d5e958cb2e3ebe0d55d26c",
+        "src/securiti/securiti-reject.js": "80b0c6c5e92c60d4a424711a3ef33d79a16cca6280820e00f00cc59e60f0a388",
+        "src/shared/lib/cookiepath.js": "57728df3edfdcdb4134887f48f05357b9b217f109070e2774a3d84a55f94f1c7",
+        "src/shared/lib/deferred.js": "fc6f96781ef1bb8c2e5b3ebea3fee8f77bd3599bc32557bcce4a34c82ad26d0c",
+        "src/shared/lib/present.js": "51cae630c2d40c886911ee4d06ee80664055a06615400c777811c6267ffbb5e7",
+        "src/shared/lib/relay.js": "9f3d1e9875311c53b810f47d7319401a9022daee276fbc4154d0b4d8d6a8c516",
+        "src/shared/lib/scheme.js": "a9a4474d147181d40c1871a283a8123d2f8f3bd35a50694355ef6e91701daf71",
+        "src/shared/lib/wpconsent.js": "9f46b7631cbb196a3543541c720c241b237bbd26a829ed63395f49d72a01aec5",
+        "src/shared/lib/wpgmza.js": "ed0f1b09579c777e0886bd555e1e0889e64eb17c745ae07fba6817423d7146d8",
+        "src/shared/lib/wplite.js": "c9b0bd154bb6376bf34eb2f47d40c439e79fc92cedd245a203842f41b3ebc267",
+        "src/sirdata/lib/sirdata-core.js": "08930793c7f10fa863e47ca0d9e5ded92291d974c3077b3ecee9fd8cbea540bb",
+        "src/sirdata/lib/sirdata-tcf.js": "1761b4e22bbe8f8ab602b7577fad4712f49bde4f36331c44678387fe84f6e160",
+        "src/sirdata/sirdata-reject-unblock.js": "d2d2c523bdf72abc45060d2e90c25b91ac70de0ae1d1a168257b397aa714da02",
+        "src/sirdata/sirdata-reject.js": "99a55860272ac0f279c1c6adc946cdec965fef37e725e9720b497c85e091fadd",
+        "src/sourcepoint/lib/sourcepoint-ccpa.js": "de9db207356abbe8dcf582060a266f4256dbae11de99bda9a8ab9faf1286d735",
+        "src/sourcepoint/lib/sourcepoint-core.js": "31526f966303c92b5f18946603a87397b345da4066fd67fb1aa20cd64ca49fa4",
+        "src/sourcepoint/lib/sourcepoint-tcf.js": "003a519933e9de041ab03bf1ff2462d36bf8a7bcc8bdab2ae6652b8844c01cef",
+        "src/sourcepoint/lib/sourcepoint-us.js": "6f3c0e3717aef88e8929fa8ff4303dfb0f97f2f2954d47446880c8c0cd4efc0b",
+        "src/sourcepoint/sourcepoint-accept.js": "9990eefe74ab9c2f1d3e0e9789e70b5239374f4d8238149bf138a62ad6c1b7cf",
+        "src/sourcepoint/sourcepoint-reject.js": "08459a102f0419c432b757a3db427b63c8c982a1fe29d28f88e68b0f481198b5",
+        "src/tarteaucitron/lib/tarteaucitron-core.js": "e53aeefff01d4b3fdd854bcbac16e3fe74e8bf306f38bdd9f60bcedaa2838caa",
+        "src/tarteaucitron/tarteaucitron-reject-unblock.js": "0c950dea02e0b16492dc266e41f6bc2ca26ad215b2525664dc62e6b4675867b2",
+        "src/tarteaucitron/tarteaucitron-reject.js": "c50108a4c7169b270077295a61102b9ebfb01e1f358e5ea851266e5a500892a4",
+        "src/termly/lib/termly-core.js": "34ca6a6db316430750c6a9ed30f9acf598da3d9b71788063d64a3324ce7a8a71",
+        "src/termly/termly-reject.js": "b6a89f605e78f7f90e000e95174581d95a7b4ed06d12583651cdcda4b37e6e8f",
+        "src/transcend/lib/transcend-core.js": "d70faa0f97008d020326197b4fb1fdb5c9c4761f437557de29a45971c84f5b3a",
+        "src/transcend/transcend-reject.js": "34cdb0313eb23e9b8f92a5f63e62f37e448cf8be4c0946fe432198cfa9f66e4f",
+        "src/trustarc/lib/trustarc-core.js": "509ea24d3ad01f191dae280a114fc53c66cbe81d744a03eedf10c5853afc769c",
+        "src/trustarc/lib/trustarc-usp.js": "3a4bfe2af419cefc5e7319b0ee34f36a3d21342f7d69a449d0c0acbde5481149",
+        "src/trustarc/trustarc-reject.js": "d98545bd62d92615d61fd41345ca5ab59b07759ca157515fdf7543fe252c25f6",
+        "src/trustcommander/lib/trustcommander-core.js": "349093ad08075e2c9bc23a3200c616739f98ae8d4aa668d9bcc4c8dca01f6bbc",
+        "src/trustcommander/lib/trustcommander-tcf.js": "c97e76253d43b9cfbbdcf490b24a37d392642e5b15fa48fdcf22074c892f7867",
+        "src/trustcommander/trustcommander-reject.js": "1aff08e22e7b1fbe654e13ad3a7e8be8e574b5aa0ffd55bf773f1fc70158958d",
+        "src/usercentrics/lib/usercentrics-core.js": "b18850d8d8747a20ae333282b3061ca3781e074abeebc70816104f032b2bb334",
+        "src/usercentrics/lib/usercentrics-gpp.js": "06689b286fde5b2b372c49f873bb6dcf81df4066d0612aa81ee5bf4776ddb76d",
+        "src/usercentrics/lib/usercentrics-tcf.js": "4933d941a3b16801ce77365a78670f29d74510df2bc57974fc503b73f51d9516",
+        "src/usercentrics/usercentrics-accept.js": "600da92410154ad920ac0e74b5bef34dc7da266d3b10154e49b1fbfd8e523061",
+        "src/usercentrics/usercentrics-reject-unblock.js": "a18c02a8f00cf8da7f46c9061a57d8dea237a3c3deea93eeb6fc0cb45f2975a8",
+        "src/usercentrics/usercentrics-reject.js": "18428321393dcfba9a338174de58765fafeb6d34618d2e8336a0e35e14d0e5e3",
+        "src/webtoffee/lib/webtoffee-core.js": "31bf695ee4ea3dc622bcd25fcfae5c880d8f8ef1839b95560a3aa146863e4c93",
+        "src/webtoffee/webtoffee-reject-unblock.js": "2eccc0749f807083e8df2d256198b230c2b52b95da25281051cf0ba25a0cbfb3",
+        "src/webtoffee/webtoffee-reject.js": "97972e35d06208fc77d98668e2266cba24839bdf766008fe64d822aa3a227350",
+        "src/webtoffee/webtoffee-wcc-reject-unblock.js": "c132e3506535708c4175cb3df3c1c8546fc0243a3e718c41c321d506c8e67ef5",
+        "src/webtoffee/webtoffee-wcc-reject.js": "a5e71dd4282b98c4d9eeb7fb5c3ff1d4945f9b61872c5155144ae8c38be8f4d5",
+        "src/zdconsent/lib/zdconsent-core.js": "ba9298a1712b9770cc826aed00974c4ad631e382946ff84fee29d2e24955911f",
+        "src/zdconsent/zdconsent-accept.js": "451b7e3d2e57ecdf33d0815fb986802388b282e0be30e04762ef57603fda5965",
+        "src/zdconsent/zdconsent-reject.js": "f64faf111434a03e37e64b6c1c428d3aaecbe107f15ca4b7f3095540c76ab1e1",
+        "tools/build.mjs": "16fb223b5464243141a0d46bce5435f47812b8b69df0e7c6ee24b88b8dd5cb3a"
+      }
+    }
+  },
+  "resources": {
+    "license": "BSD-3-Clause AND GPL-3.0-or-later AND MIT AND MPL-2.0",
+    "compared_with": "brave/brave-core-crx-packager bdbb4aad919ddadd3037c3d933a396c247b4b217",
+    "sha256": "f414b1baa3c93136a6e52e8a45ccc8c1b9fc75a37bbf98f56f253955f2d5b6f2",
+    "least_percent": {
+      "scripts": 99,
+      "redirects": 98
+    }
+  },
+  "licenses": [
+    {
+      "for": "uBlock Origin lists",
+      "url": "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/LICENSE",
+      "sha256": "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2"
+    },
+    {
+      "for": "EasyList and EasyPrivacy",
+      "url": "https://easylist.to/pages/licence.html",
+      "page": true,
+      "sha256": "3d41f0cd55ceda76f56b9fa1278c9f28d41b04d6e0b2696864dab62ebd0e7b79"
+    },
+    {
+      "for": "Brave lists and local data",
+      "url": "https://raw.githubusercontent.com/brave/adblock-lists/master/LICENSE",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+    },
+    {
+      "for": "Brave scripts",
+      "url": "https://raw.githubusercontent.com/brave/adblock-resources/master/LICENSE",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+    },
+    {
+      "for": "uBlock Origin scripts",
+      "url": "https://raw.githubusercontent.com/brave/uBlock/master/LICENSE.txt",
+      "sha256": "e73d33841f942fa73aa5a63d4a6399cc39a29564db1dbca0915485842fcb236d"
+    },
+    {
+      "for": "consent-rr",
+      "url": "https://raw.githubusercontent.com/ryanbr/consent-rr/HEAD/LICENSE",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "for": "TwitchAdSolutions",
+      "url": "https://raw.githubusercontent.com/ryanbr/TwitchAdSolutions/master/LICENSE",
+      "sha256": "62c5fa75815deec0e43c22a4aec455195d7e6eedf8b0265ce4d2bcdb3161316d"
+    }
+  ]
+}

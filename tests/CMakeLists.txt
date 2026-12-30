@@ -208,6 +208,10 @@ add_test(NAME fetch_alloy_sdk
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/fetch_alloy_sdk_test.py")
 
+add_test(NAME ad_lists_update
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/ad_lists_update_test.py")
+
 add_test(NAME alloy_sdk_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/alloy_sdk_cmake_test.py")
@@ -393,6 +397,7 @@ target_include_directories(t1000_session_tests PRIVATE .)
 target_link_libraries(t1000_session_tests PRIVATE t1000_app GTest::gtest_main)
 t1000_enable_warnings(t1000_session_tests)
 t1000_use_runtime_layout(t1000_session_tests)
+add_dependencies(t1000_session_tests ad_lists)
 gtest_discover_tests(t1000_session_tests
   TEST_PREFIX integration.
   DISCOVERY_TIMEOUT 60

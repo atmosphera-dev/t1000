@@ -64,7 +64,8 @@ are allowed:
     "pointer": "direct"          // "natural": the mouse moves as a person's does
   },
   "adblock": {
-    "lists": "/srv/lists"        // See "Ad blocking". Else "lists" beside the program
+    "enabled": true,             // false: show advertisements. See "Ad blocking"
+    "lists": "/srv/lists"        // Else those that T1000 brings
   },
   "mcp": {
     "enabled": true,             // false: no MCP server
@@ -101,11 +102,19 @@ Plugins run inside T1000 with all its rights, so only use ones you trust.
 
 ### Ad blocking
 
-With filter lists, T1000 blocks advertisements and trackers, and hides what is left of them, in
-every session. It brings no lists. `adblock.lists` names a directory laid out as
-[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.5/docs/data-directory.md);
-without it, T1000 takes `lists` beside its program. If there is none, it blocks nothing and says
-so when it starts. `t1000 check` says it, too.
+T1000 blocks advertisements and trackers, and hides what is left of them, in every session. It
+does so with the filter lists that Brave has on by default, and their scripts. They are part of
+T1000, in `lists` beside its program, and never change by themselves. The first page of a session
+comes about 0.7 seconds later with them.
+
+`"enabled": false` in `adblock` turns it off. For lists of your own, `adblock.lists` names a
+directory laid out as
+[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.5/docs/data-directory.md).
+T1000 says when it starts whether it blocks advertisements, and `t1000 check` says it, too.
+
+The lists are the work of others and have licenses of their own: see
+[lists/NOTICES.md](lists/NOTICES.md). [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-filter-lists)
+tells how to get newer ones.
 
 ### Sites with a certificate of their own
 
@@ -221,3 +230,4 @@ AGPL-3.0-or-later. See [LICENSE](LICENSE).
 | Part | From | License |
 |---|---|---|
 | [viewer/public_suffix_list.dat](viewer/public_suffix_list.dat) | The [Public Suffix List](https://publicsuffix.org), unchanged | [MPL-2.0](LICENSES/MPL-2.0.txt) |
+| [lists/](lists/) | uBlock Origin, EasyList, Brave and others | GPL-3.0, CC-BY-3.0, MPL-2.0, MIT and BSD-3-Clause: [lists/NOTICES.md](lists/NOTICES.md) |
