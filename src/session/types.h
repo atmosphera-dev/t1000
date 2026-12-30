@@ -46,6 +46,9 @@ struct SessionManagerOptions {
   // How long a reader waits for a page that the engine has not described yet,
   // for example right after it has loaded.
   std::chrono::steady_clock::duration page_limit = std::chrono::seconds(5);
+  // How long a reader waits for the rest of a page that was stopped.
+  std::chrono::steady_clock::duration last_words_limit =
+      std::chrono::seconds(1);
   // For sessions that do not say it.
   PointerStyle pointer = PointerStyle::kDirect;
   // See DecideAboutCertificate().
