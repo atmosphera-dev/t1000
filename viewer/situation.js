@@ -211,6 +211,13 @@ export function shownLogin({ kind }, tab, cancelled) {
   return isTheirs ? login : null;
 }
 
+// The login that stays cancelled now that the person has taken a request for help, which
+// may be about it. |before| is the one that was cancelled when they began to: if they
+// have cancelled another one since, they do not want that again.
+export function stillCancelled(before, now) {
+  return now === before ? null : now;
+}
+
 // Whether the person has sent something for |tab| that is not answered yet.
 export function isAnswering({ pending }, method, tab) {
   return pending.some((one) => one.method === method && one.tab === tab?.tab);

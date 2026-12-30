@@ -256,6 +256,7 @@ if(has_node)
       viewer/pictures_test.mjs
       viewer/session_test.mjs
       viewer/situation_test.mjs
+      viewer/sound_test.mjs
       viewer/suffixes_test.mjs
       viewer/views_test.mjs
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

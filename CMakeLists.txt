@@ -56,6 +56,8 @@ set(viewer_files
   session.js
   session_menu.js
   situation.js
+  sound.js
+  sound_view.js
   status_view.js
   suffixes.js
   viewer.js

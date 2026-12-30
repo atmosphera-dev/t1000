@@ -12,6 +12,7 @@ import {
   listEntries,
   requestElsewhere,
   shownLogin,
+  stillCancelled,
   takesInput,
   takesRequestByUse,
   titleOf,
@@ -284,6 +285,13 @@ test("asks for a login until the person cancels that", () => {
   assert.equal(shownLogin(describe({ help: OTHER }), tab, null), null);
   assert.equal(takesInput(situation, entry, login), false);
   assert.equal(takesInput(situation, entry, null), true);
+});
+
+test("does not bring back a login that was cancelled meanwhile", () => {
+  assert.equal(stillCancelled(null, null), null);
+  assert.equal(stillCancelled("l-1", "l-1"), null);
+  assert.equal(stillCancelled(null, "l-1"), "l-1");
+  assert.equal(stillCancelled("l-1", "l-2"), "l-2");
 });
 
 test("knows which tab an answer is about", () => {
