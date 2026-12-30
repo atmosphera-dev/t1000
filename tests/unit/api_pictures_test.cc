@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "fake_clock.h"
+#include "feed/compose.h"
+#include "feed/encode.h"
 
 namespace t1000 {
 namespace {
@@ -160,6 +162,37 @@ TEST(MakePictureTest, PutsTheDescriptionInFrontOfTheImage) {
     EXPECT_TRUE(image.starts_with("\xff\xd8\xff") || image.starts_with("RIFF"))
         << PictureFormatName(format);
   }
+}
+
+TEST(MakePictureTest, ShowsWhatOneSeesAlsoWithoutACopy) {
+  const PictureOptions options{.tab = "t", .format = PictureFormat::kJpeg};
+  const auto file = [&options](const FeedPicture& picture) {
+    const MadePicture made = MakePicture(picture, options, false, 1, 1);
+    EXPECT_TRUE(made.message);
+    return made.message ? Unpack(*made.message).second : "";
+  };
+  const auto expected = [](const FeedPicture& picture) {
+    const std::vector<uint8_t> bytes = EncodeJpeg(Compose(picture));
+    return std::string(bytes.begin(), bytes.end());
+  };
+  FeedPicture picture = Shown(40, 30);
+  EXPECT_EQ(file(picture), expected(picture));
+  const std::string page = file(picture);
+  // Black, because Shown() is white on white.
+  PictureInfo list = picture.page->info();
+  list.surface = Surface::kDropDown;
+  list.width = list.height = 10;
+  list.stride = 40;
+  picture.drop_down =
+      PicturePool("t").Copy(list, [](uint8_t* pixels, size_t size) {
+        for (size_t i = 0; i < size; ++i) {
+          pixels[i] = i % 4 == 3 ? 255 : 0;
+        }
+        return true;
+      });
+  picture.drop_down_bounds = {5, 5, 10, 10};
+  EXPECT_EQ(file(picture), expected(picture));
+  EXPECT_NE(file(picture), page) << "with the list";
 }
 
 TEST(MakePictureTest, MakesLargePicturesFit) {

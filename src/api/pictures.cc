@@ -63,14 +63,20 @@ std::string_view ViewOf(const std::vector<uint8_t>& bytes) {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
-Image Fit(Image image, const PictureOptions& options) {
+// By how much a picture has to become smaller, or 1.
+double FactorFor(int width, int height, const PictureLimits& limits) {
   double factor = 1;
-  if (options.limits.width > 0) {
-    factor = std::min(factor, double(options.limits.width) / image.width);
+  if (limits.width > 0) {
+    factor = std::min(factor, double(limits.width) / width);
   }
-  if (options.limits.height > 0) {
-    factor = std::min(factor, double(options.limits.height) / image.height);
+  if (limits.height > 0) {
+    factor = std::min(factor, double(limits.height) / height);
   }
+  return factor;
+}
+
+Image Fit(Image image, const PictureOptions& options) {
+  const double factor = FactorFor(image.width, image.height, options.limits);
   if (factor == 1) {
     return image;
   }
@@ -230,16 +236,22 @@ MadePicture MakePicture(const FeedPicture& picture,
                         uint64_t number) {
   const PictureInfo& info = picture.page->info();
   MadePicture made;
-  Image image = Compose(picture);
-  if (image.pixels.empty()) {
-    return made;
-  }
-  image = Fit(std::move(image), options);
   made.about.document = info.document;
-  made.about.size = {image.width, image.height,
+  made.about.size = {info.width, info.height,
                      static_cast<int>(std::lround(info.width / info.scale)),
                      static_cast<int>(std::lround(info.height / info.scale))};
-  const std::vector<uint8_t> bytes = Encode(std::move(image), options.format);
+  std::vector<uint8_t> bytes;
+  if (options.format == PictureFormat::kJpeg && !picture.drop_down &&
+      FactorFor(info.width, info.height, options.limits) == 1) {
+    // The usual case, up to 60 times a second: no copy in between.
+    bytes = EncodeJpeg(PixelRows{picture.page->pixels(), info.width,
+                                 info.height, info.stride});
+  } else if (Image image = Compose(picture); !image.pixels.empty()) {
+    image = Fit(std::move(image), options);
+    made.about.size.width = image.width;
+    made.about.size.height = image.height;
+    bytes = Encode(std::move(image), options.format);
+  }
   if (bytes.empty()) {
     return made;
   }
