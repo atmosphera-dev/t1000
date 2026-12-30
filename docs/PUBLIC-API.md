@@ -205,7 +205,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`; or the next `dialog`. See "Dialogs" |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
-| `page.read` | `tab`, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use |
+| `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
 | `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
@@ -350,6 +350,51 @@ But if `can_accept` is `false`, for example because the address is not known, pe
 
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
 still says `accepted`.
+
+## Reading a page again
+
+Whoever reads a page for the first time gets all of it. After that, `page.read` and every
+command with `read` tell the same caller only what has changed since they last read it. The
+result then has `changes`: `true`, and the `text` looks like this:
+
+```
+Page: "Shop"
+Tab: t-0123, viewport 1280x800
+
+Changed since you last read it: 3 of 41 lines (+ new, ~ changed, x gone). Read the page with "full" to get all of it.
+  ... 12 lines as before
+  - list
+  ... 2 lines as before
+x   - link "Green tea" [ref=e7]
++   - link "Black tea" [ref=e41]
+  ... 20 lines as before
+~ - button "Pay" [ref=e9] [disabled]
+  ... 4 lines as before
+```
+
+| Start of the line | Meaning |
+|---|---|
+| `+ ` | A new line |
+| `~ ` | A line about an element that was there before, as it is now |
+| `x ` | A line that is gone. If its element is somewhere else now, it ends with `(moved)` |
+| `x ... 12 lines with e8 to e18` | Between two such lines: more that are gone, and the references in them |
+| `  ... 12 lines as before` | They have not changed |
+| Two spaces and a dash | Not changed either: an element that has a change inside |
+
+Lines of the page have a dash after the mark, so a page cannot write such lines itself. Go
+through the lines you have from the top, and you have the page as it is now.
+
+`full`: `true` asks for the whole page, for example when an agent no longer has it. You also get
+all of it, without `changes`:
+
+- if the tab shows another page, or loaded the same one again,
+- if more than half of it has changed, or the changes would be longer than the page,
+- if `characters` is larger than the limit that has cut it before,
+- if the last answer did not reach you, or if four others have read the page since.
+
+A reading with `ref`, `interactive` or `depth` is always complete and changes nothing about this.
+Agents that share an MCP connection are one caller, and so are those that connect over HTTP with
+the same client name.
 
 ## Dialogs
 

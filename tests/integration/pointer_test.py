@@ -218,7 +218,7 @@ class PointerTest(viewer_test.ViewerTestCase):
 
     def act(self, client, tab, name, action):
         """Does it to the element with this name, and returns the whole result."""
-        text = client.call("page.read", tab=tab)["text"]
+        text = client.call("page.read", tab=tab, full=True)["text"]
         (line,) = [line for line in text.splitlines() if f' "{name}"' in line and "[ref" in line]
         return client.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", line)[0],
                            action=action)

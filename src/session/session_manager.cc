@@ -22,6 +22,7 @@
 #include "devtools/page_loads.h"
 #include "devtools/tools_event.h"
 #include "page/bounds.h"
+#include "page/changes.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
 #include "page/snapshot.h"
@@ -226,6 +227,7 @@ struct Tab {
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
   ElementRefs refs;
+  SeenPages seen;  // By those who have read the page.
   std::map<uint64_t, PageReader> readers;
   uint64_t loaded_document = 0;  // The latest one that has loaded.
   // The latest one of which no more comes, because the load was broken off.
@@ -1698,6 +1700,14 @@ class SessionManager::State final : public SessionActions,
   void ReleaseInput(const std::string& handle, const std::string& caller) {
     if (Session* const session = FindSession(handle)) {
       session->input->ReleaseCaller(caller);
+    }
+  }
+
+  void ForgetReader(const std::string& reader) {
+    for (auto& [handle, session] : sessions_) {
+      for (auto& [view, tab] : session.tabs) {
+        tab.seen.Forget(reader);
+      }
     }
   }
 
@@ -4064,7 +4074,7 @@ class SessionManager::State final : public SessionActions,
                : found;
   }
 
-  static ReadPageResult DescribeTab(Tab& tab, const ReadPageOptions& options) {
+  ReadPageResult DescribeTab(Tab& tab, const ReadPageOptions& options) {
     NodePlace root;
     if (!options.root.empty()) {
       const RefResult found = Resolve(tab, options.root);
@@ -4084,8 +4094,43 @@ class SessionManager::State final : public SessionActions,
     }
     header.tab = tab.handle;
     header.loading = IsLoading(tab);
-    return {std::nullopt, DescribePage(page, root, header, options, tab.refs),
-            page.sequence()};
+    const auto lines = std::make_shared<const PageText>(
+        ReadLines(page, root, header, options, tab.refs));
+    ReadPageResult result;
+    result.page_state = page.sequence();
+    size_t known_lines = 0;
+    if (page.Root() && !options.reader.empty() && options.root.empty() &&
+        !options.interactive_only && options.max_depth == 0) {
+      ToldPage told =
+          tab.seen.Tell(options.reader, page.first_document(), lines,
+                        options.max_characters, options.full);
+      result.text = std::move(told.text);
+      result.is_changes = told.is_changes;
+      result.receipt = ReceiptFor(tab, options.reader, told.number);
+      known_lines = told.known_lines;
+    } else {
+      PageStart start = DescribeStart(*lines, options.max_characters);
+      result.text = std::move(start.text);
+      known_lines = start.lines;
+    }
+    TellRefs(page, *lines, known_lines, tab.refs);
+    return result;
+  }
+
+  // For what SeenPages::Tell() has returned with that |number|.
+  std::shared_ptr<Receipt> ReceiptFor(const Tab& tab,
+                                      const std::string& reader,
+                                      uint64_t number) {
+    return std::make_shared<Receipt>([core = core_, weak = weak_from_this(),
+                                      handle = tab.handle, reader, number] {
+      core->Post([weak, handle, reader, number] {
+        const auto state = weak.lock();
+        Tab* const same = state ? state->FindTab(handle).second : nullptr;
+        if (same) {
+          same->seen.Forget(reader, number);
+        }
+      });
+    });
   }
 
   // Asks once. If the answer is no good either, somebody who wants to read the
@@ -4575,6 +4620,10 @@ void SessionManager::ReadPage(const std::string& tab,
   core_->Post([state = state_, tab, options, done = std::move(done)] {
     state->ReadPage(tab, options, done);
   });
+}
+
+void SessionManager::ForgetReader(const std::string& reader) {
+  state_->ForgetReader(reader);
 }
 
 void SessionManager::EndEmulations(const std::string& caller) {

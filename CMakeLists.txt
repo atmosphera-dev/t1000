@@ -154,6 +154,7 @@ add_library(t1000_core STATIC
   src/input/web_key.cc
   src/page/actions.cc
   src/page/bounds.cc
+  src/page/changes.cc
   src/page/refs.cc
   src/page/roles.cc
   src/page/scrolling.cc

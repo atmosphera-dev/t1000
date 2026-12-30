@@ -318,7 +318,7 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
     const SessionServices& services,
     const CommandCall& call,
     const CommandDone& reply) {
-  return [services, tab = call.parameters["tab"],
+  return [services, tab = call.parameters["tab"], reader = call.caller,
           read = call.parameters.value("read", false),
           reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
@@ -333,7 +333,7 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
       return reply(result);
     }
     ReadSettledPage(
-        services, tab,
+        services, tab, reader,
         [navigation, reply](const ReadPageResult& page) {
           CommandResult result = DescribePage(page);
           // An error says nothing about the load, and the text of another page
@@ -446,19 +446,21 @@ CommandDefinition StopCommand(const SessionServices& services) {
     const std::string tab = call.parameters["tab"];
     const bool read = call.parameters.value("read", false);
     Act(services, call, reply,
-        [services, tab, read, reply](SessionActions& actions) {
+        [services, tab, read, reader = call.caller,
+         reply](SessionActions& actions) {
           actions.StopLoading(tab, [=](const StopResult& stopped) {
             if (!read || stopped.error || !stopped.has_stopped) {
               return reply(DescribeStop(stopped));
             }
-            ReadSettledPage(
-                services, tab, [stopped, reply](const ReadPageResult& page) {
-                  CommandResult result = DescribePage(page);
-                  if (!result.error) {
-                    result.value["was_loading"] = stopped.was_loading;
-                  }
-                  reply(result);
-                });
+            ReadSettledPage(services, tab, reader,
+                            [stopped, reply](const ReadPageResult& page) {
+                              CommandResult result = DescribePage(page);
+                              if (!result.error) {
+                                result.value["was_loading"] =
+                                    stopped.was_loading;
+                              }
+                              reply(result);
+                            });
           });
         });
   };

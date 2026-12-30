@@ -355,15 +355,15 @@ class HelpTest(ViewerTestCase):
 
     def press(self, client, tab, name, turn):
         """Press a button of STEPS, and return the page when it had time to work."""
-        text = client.call("page.read", tab=tab)["text"]
+        text = client.call("page.read", tab=tab, full=True)["text"]
         (line,) = [line for line in text.splitlines() if f'button "{name}"' in line]
         client.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", line)[0], action="press")
         client.call("wait", tab=tab, until="element", text=f"turn {turn}", seconds=20)
-        return client.call("page.read", tab=tab)["text"]
+        return client.call("page.read", tab=tab, full=True)["text"]
 
     def assert_leads_nowhere(self, agent, tab, name):
         """Try everything an agent has to get to another page."""
-        self.assertIn(f"This is {name}", agent.call("page.read", tab=tab)["text"])
+        self.assertIn(f"This is {name}", agent.call("page.read", tab=tab, full=True)["text"])
         for command in ("tab.back", "tab.forward"):
             self.assert_fails("no-such-page", agent.call, command, tab=tab)
         for turn, button in enumerate(("Back", "Far back", "Forward"), 1):
@@ -436,7 +436,7 @@ class HelpTest(ViewerTestCase):
         agent.call("page.read", tab=tab)
         self.server.release.set()
         person.finish()
-        text = agent.call("page.read", tab=tab)["text"]
+        text = agent.call("page.read", tab=tab, full=True)["text"]
         agent.call("page.act", tab=tab, ref=re.search(r"\be\d+\b", text)[0], action="press")
         heard = agent.call("wait", tab=tab, until="event", event="popup.offered", seconds=20)
         self.assertEqual(heard["url"], self.server.url("/start"))
@@ -465,7 +465,7 @@ class HelpTest(ViewerTestCase):
                     break
             # Without a way back, "after" was there first, and is the open one.
             self.assertIn(behind, ([], ["open"]))
-            text = agent.call("page.read", tab=tab)["text"]
+            text = agent.call("page.read", tab=tab, full=True)["text"]
             self.assertIn("This is " + (behind or ["after"])[0], text)
             ways_back.append(len(behind))
         print("ways back:", *ways_back)

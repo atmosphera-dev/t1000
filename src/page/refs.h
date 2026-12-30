@@ -37,9 +37,8 @@ class ElementRefs {
 
   // The reference of an element, a new one if it has none yet.
   std::string RefFor(const PageTree& tree, const NodePlace& place);
-  // Somebody has been told about the element as it is now. It must have a
-  // reference.
-  void Told(const PageTree& tree, const NodePlace& place);
+  // Somebody has been told about the element as it is now.
+  void Told(const PageTree& tree, std::string_view ref);
 
   RefResult Resolve(const PageTree& tree, std::string_view ref) const;
 

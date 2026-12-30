@@ -62,6 +62,7 @@ void LetGoOf(const SessionServices& services, const Caller& caller) {
   services.told->Forget(caller);
   services.manager->ReleaseAllInput(InputCaller(caller));
   services.manager->EndEmulations(InputCaller(caller));
+  services.manager->ForgetReader(InputCaller(caller));
 }
 
 }  // namespace t1000

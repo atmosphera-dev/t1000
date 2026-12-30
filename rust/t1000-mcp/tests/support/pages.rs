@@ -12,6 +12,16 @@ const FORM: &str = "<!doctype html><title>Sign up</title><h1>Sign up</h1>
 <label><input type=checkbox name=terms required> I agree</label>
 <button>Create account</button></form>";
 
+/// A form among many links. What comes of it is told in the page itself.
+const JOIN: &str = "<!doctype html><title>Join</title><nav aria-label=Help></nav>
+<main><h1>Join</h1><label>Name <input id=name></label><label>Email <input id=email></label>
+<button id=join>Join</button><div id=news></div></main>
+<script>for(let i=1;i<=40;i++)document.querySelector('nav').innerHTML+=`<a href=/${i}>Topic ${i}</a> `;
+document.getElementById('join').onclick=()=>{news.innerHTML=email.value?
+`<p>Welcome, ${document.getElementById('name').value}<p>
+<button onclick=\"news.textContent='Your number is 4711'\">Get your number</button>`
+:'<p role=alert>Your email is missing'}</script>";
+
 /// Flashes and beeps at the same time, about twice a second. Each flash, and each
 /// pause between them, lasts until it has been drawn and heard.
 const BEEPER: &str = "<!doctype html><title>Beeper</title><body style='background:black'>
@@ -82,6 +92,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
     let body = match page {
         "/account" => format!("<!doctype html><title>{SECRET}</title><p>{SECRET}"),
         "/form" => FORM.to_owned(),
+        "/join" => JOIN.to_owned(),
         "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
         "/links" => "<!doctype html><title>Links</title><a href=/welcome?you>Go in</a>".to_owned(),
         "/beeper" => BEEPER.to_owned(),

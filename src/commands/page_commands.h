@@ -31,6 +31,7 @@ void WithArea(const SessionServices& services,
 // to do. |document|: see ReadPageOptions.
 void ReadSettledPage(const SessionServices& services,
                      const std::string& tab,
+                     const Caller& reader,
                      std::function<void(const ReadPageResult&)> done,
                      uint64_t document = 0);
 
@@ -38,6 +39,7 @@ void ReadSettledPage(const SessionServices& services,
 // the page as well.
 ReadPageOptions PageOptionsFrom(const Json& parameters);
 
+// {"text"}, and {"changes": true} if that is only what has changed.
 CommandResult DescribePage(const ReadPageResult& read);
 CommandResult DescribeResize(const ResizeTabResult& resized);
 

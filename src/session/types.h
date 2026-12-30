@@ -7,11 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "certificates/session_certificates.h"
+#include "core/receipt.h"
 #include "devtools/console.h"
 #include "devtools/element_reader.h"
 #include "devtools/emulation.h"
@@ -187,6 +189,11 @@ inline bool IsRefused(const MayAct& may_act) {
 struct ReadPageOptions : SnapshotOptions {
   std::string root;  // A reference, to read just that element. "" is the page.
   uint64_t document = 0;  // The page that is expected. 0: any.
+  // Who reads, see InputCaller(). They get only what has changed since they
+  // last read the page, unless they want it |full|, or just a part of it or an
+  // overview. "": nobody who remembers.
+  std::string reader;
+  bool full = false;
 };
 
 enum class PageError {
@@ -207,6 +214,10 @@ struct ReadPageResult {
   // between one page and the next.
   uint64_t page_state = 0;
   bool is_another = false;  // Than the page that was expected.
+  bool is_changes = false;  // |text| is only what has changed.
+  // Null if nobody remembers it. Without a word that it has arrived, the reader
+  // gets the whole page the next time.
+  std::shared_ptr<Receipt> receipt{};
 };
 
 struct LocateResult {

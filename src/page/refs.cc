@@ -153,10 +153,14 @@ std::string ElementRefs::RefFor(const PageTree& tree, const NodePlace& place) {
   return "e" + std::to_string(number);
 }
 
-void ElementRefs::Told(const PageTree& tree, const NodePlace& place) {
-  const auto number = numbers_.find(Key(place.frame->id, place.node->id));
-  if (number != numbers_.end()) {
-    elements_.at(number->second).look = LookOf(tree, place);
+void ElementRefs::Told(const PageTree& tree, std::string_view ref) {
+  const auto found = elements_.find(ParseRef(ref));
+  if (found == elements_.end()) {
+    return;
+  }
+  const Key& key = found->second.key;
+  if (const NodePlace place = tree.Find(key.first, key.second)) {
+    found->second.look = LookOf(tree, place);
   }
 }
 

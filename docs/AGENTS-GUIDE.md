@@ -66,10 +66,29 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    ```
 
 3. `page_act` with a `ref` and an action: `set-value` for a field, `press` for a
-   button, link, checkbox or option. With `"read": true` it returns the page as it
-   is once it has reacted.
+   button, link, checkbox or option. With `"read": true` it returns what has changed on
+   the page once it has reacted:
+
+   ```
+   Page: "Sign up"
+   Tab: t-0123, viewport 1280x800
+
+   Changed since you last read it: 2 of 14 lines (+ new, ~ changed, x gone). Read the page with "full" to get all of it.
+     ... 2 lines as before
+   ~ - textbox "Name" [ref=e2] [required] [invalid]
+   + - alert: Please enter your name
+     ... 10 lines as before
+   ```
 4. `session_close` at the end. A session stays open when its client is gone, until
    nobody has used it for 8 hours.
+
+An agent gets the whole page only once. From then on `page_read` and `"read": true` tell what is
+new (`+`), changed (`~`) and gone (`x`) since it last read the page; all other lines are as
+before, with the same refs. Another page is told whole. An agent that no longer has the page, for
+example because its context was summed up, calls `page_read` with `"full": true`. So does one that
+T1000 cannot tell from another agent, because they share an MCP connection or, over HTTP, the
+name of their client.
+[PUBLIC-API.md](PUBLIC-API.md#reading-a-page-again) has the details.
 
 A ref means the same element until that is gone from the page. A result says that
 the browser has done something, not that the page has reacted to it: use `wait`
@@ -91,7 +110,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `login_answer` | A user name and a password for a server that wants them |
 | `certificate_accept` | Opens a site whose certificate the browser does not trust. See below |
 | `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
-| `page_read` | The page, or one element, as text |
+| `page_read` | The page, or one element, as text. The second time, what has changed |
 | `page_screenshot` | A picture of the tab, or of one element |
 | `page_act` | Uses an element: press, click, set-value, select-text, expand, hover and more |
 | `page_click`, `page_move`, `page_drag`, `page_scroll` | The mouse, at a position |
