@@ -158,16 +158,12 @@ bool WaitFor(int fence) {
          ioctl(fence, SYNC_IOC_FILE_INFO, &info) == 0 && info.status == 1;
 }
 
-bool IsReadable(const CardImage& image, size_t size) {
-  return image.format == kArgb8888 && image.width > 0 && image.height > 0 &&
-         size == size_t{4} * image.width * image.height &&
-         !image.planes.empty() && image.planes.size() <= kMostPlanes &&
-         std::all_of(image.planes.begin(), image.planes.end(),
-                     [](const CardImage::Plane& plane) {
-                       return plane.memory && plane.stride > 0 &&
-                              plane.stride <= INT_MAX &&
-                              plane.offset <= INT_MAX;
-                     });
+// How many bytes |plane| has from its start to the end of its memory, or 0.
+uint64_t BytesOf(const CardImage::Plane& plane) {
+  const off_t end = plane.memory ? lseek(plane.memory.get(), 0, SEEK_END) : 0;
+  return end > 0 && plane.offset < static_cast<uint64_t>(end)
+             ? static_cast<uint64_t>(end) - plane.offset
+             : 0;
 }
 
 // The words for eglCreateImageKHR().
@@ -189,7 +185,9 @@ std::vector<EGLint> DescribeImage(const CardImage& image) {
        EGL_DMA_BUF_PLANE3_PITCH_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT,
        EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT},
   }};
-  std::vector<EGLint> words = {EGL_WIDTH,
+  std::vector<EGLint> words = {EGL_IMAGE_PRESERVED_KHR,  // Keep the pixels.
+                               EGL_TRUE,
+                               EGL_WIDTH,
                                image.width,
                                EGL_HEIGHT,
                                image.height,
@@ -224,6 +222,24 @@ class AtEnd {
 };
 
 }  // namespace
+
+bool IsReadable(const CardImage& image, size_t size) {
+  if (image.format != kArgb8888 || image.width <= 0 || image.height <= 0 ||
+      size != size_t{4} * image.width * image.height || image.planes.empty() ||
+      image.planes.size() > kMostPlanes) {
+    return false;
+  }
+  const uint64_t row = uint64_t{4} * image.width;
+  const CardImage::Plane& pixels = image.planes.front();
+  return std::all_of(image.planes.begin(), image.planes.end(),
+                     [](const CardImage::Plane& plane) {
+                       return plane.stride > 0 && plane.stride <= INT_MAX &&
+                              plane.offset <= INT_MAX &&
+                              plane.stride <= BytesOf(plane);
+                     }) &&
+         pixels.stride >= row &&
+         uint64_t{pixels.stride} * (image.height - 1) + row <= BytesOf(pixels);
+}
 
 // A connection to the card, for the thread that has opened it.
 class CardReader::Context {

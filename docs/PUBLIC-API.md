@@ -732,7 +732,9 @@ letters come together as one text, and the steps of a moving mouse are left out.
 3. Show the sessions by `name`, with the `title` and `url` of their tabs. A `help` in the list,
    or the event `help.asked`, says where somebody is wanted, and why.
 4. `pictures.subscribe` for the tab the person chooses, and draw what comes.
-5. `help.take`. Now the agent waits. Pass on what the person does as `input.`.
+5. `help.take`. Now the agent waits. Pass on what the person does as `input.`. If they begin
+   without saying that they help, send `help.take` right before their first click or key: it is
+   carried out first, and the input arrives also if somebody else was faster.
 6. `blindfold.on` hides the session from agents while the person types something private.
 7. `help.give-back` with the `request`. This also ends the blindfold.
 

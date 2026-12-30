@@ -117,7 +117,8 @@ Otherwise the CPU draws them. For the card it needs
 T1000 says when it starts what draws the pages, and `t1000 check` and the command
 `session.protection` say it, too, with the reason if it is the CPU. A card that turns out not to work
 is not tried again until the next start. With several cards T1000 takes the first that works;
-`graphics.card` names another one, and `"none"` leaves the drawing to the CPU.
+`graphics.card` names another one, also by a link that stays the same like those in
+`/dev/dri/by-path/`, and `"none"` leaves the drawing to the CPU.
 
 ### Ad blocking
 

@@ -31,7 +31,10 @@ test("stops the first try after something was lost", () => {
   assert.equal(lost.textFor("s"), describeLostInput(BUSY));
   assert.equal(lost.mayDo(GIVE_BACK, "s"), false);
   assert.match(lost.textFor("s"), /^Not given back\. The page did not take/);
-  assert.match(lost.textFor("s"), /press "Give back" once more\.$/);
+  assert.match(
+    lost.textFor("s"),
+    /press "Give back to the agent" once more\.$/,
+  );
   assert.equal(lost.mayDo(GIVE_BACK, "s"), true);
 });
 

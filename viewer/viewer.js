@@ -37,6 +37,7 @@ import {
   requestElsewhere,
   shownLogin,
   takesInput,
+  takesRequestByUse,
   titleOf,
   visibleSessions,
   wasLoginWrong,
@@ -95,26 +96,30 @@ const page = new PageView(byId("page"), {
   },
 });
 const dialogView = new DialogView(byId("dialog"), {
-  onAnswer: (dialog, accept, text) =>
-    sessions.answerDialog(
+  onAnswer(dialog, accept, text) {
+    helpByUse();
+    return sessions.answerDialog(
       entry.session.session,
       entry.tab.tab,
       dialog,
       accept,
       text,
-    ),
+    );
+  },
   onMiss: () => noteLostInput({ subscription: null, code: "dialog-open" }),
   onDone: () => page.focus(),
 });
 const loginView = new LoginView(byId("login"), {
-  onSignIn: (login, user, password) =>
-    sessions.answerLogin(
+  onSignIn(login, user, password) {
+    helpByUse();
+    return sessions.answerLogin(
       entry.session.session,
       entry.tab.tab,
       login,
       user,
       password,
-    ),
+    );
+  },
   onCancel({ login }) {
     cancelledLogin = login;
     render(sessions.state);
@@ -129,7 +134,20 @@ const input = new PersonInput({
   keyboard: page.keyboard,
   picture: () => pictures?.current ?? null,
   onFailed: noteLostInput,
+  onUse: helpByUse,
 });
+
+// The person does something in the page. If the agent waits for help, that is it, and
+// they can give back as soon as they are done.
+async function helpByUse() {
+  if (!takesRequestByUse(describeSituation(sessions.state, entry))) {
+    return;
+  }
+  if (await sessions.takeByUse(entry.session.session)) {
+    cancelledLogin = null; // As with the button, but what they did has arrived first.
+    render(sessions.state);
+  }
+}
 
 function noteLostInput(failure) {
   // A lost connection says so itself.

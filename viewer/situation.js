@@ -152,7 +152,7 @@ function describeSession({ help, blindfold, hasWithdrawn }, tab) {
   }
   return {
     kind: "asked",
-    title: "The agent asks for help",
+    title: "The agent needs your help",
     reason: help.reason,
     action: "help",
   };
@@ -188,6 +188,12 @@ export function describeSituation(state, entry) {
       now.blindfold !== null &&
       isPending(now.blindfold ? "blindfold.off" : "blindfold.on"),
   };
+}
+
+// Whether the person takes the request for help by using the page. Whoever does what
+// the agent waits for is helping, also without the button.
+export function takesRequestByUse({ action, isActing }) {
+  return action === "help" && !isActing;
 }
 
 // Whether the address of |tab| may be another one than that of the page on the

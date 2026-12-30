@@ -13,6 +13,7 @@ import {
   requestElsewhere,
   shownLogin,
   takesInput,
+  takesRequestByUse,
   titleOf,
   visibleSessions,
   wasLoginWrong,
@@ -184,6 +185,24 @@ test("describes who works on the page", () => {
   );
 });
 
+test("says who helps whom", () => {
+  assert.equal(describe({ help: WAITING }).title, "The agent needs your help");
+});
+
+test("lets the use of the page take a request that waits", () => {
+  const takes = (session, pending = []) =>
+    takesRequestByUse(describe(session, { pending }));
+  assert.equal(takes({ help: WAITING }), true);
+  assert.equal(takes({}), false);
+  assert.equal(takes({ help: MINE }), false);
+  assert.equal(takes({ help: OTHER }), false);
+  // It is on its way already.
+  const pending = (method) => [{ method, session: "s1" }];
+  assert.equal(takes({ help: WAITING }, pending("help.take")), false);
+  // Who still gives back one request does not take the next.
+  assert.equal(takes({ help: WAITING }, pending("help.give-back")), false);
+});
+
 test("offers no clicks on a page that has crashed", () => {
   const tabs = [{ ...TAB, crashed: true }];
   assert.match(describe({ tabs }).text, /^Its page has crashed/);
@@ -293,7 +312,7 @@ test("passes on input only where it belongs", () => {
   assert.equal(takes({ tabs: [] }), false);
   assert.equal(takes({ tabs: [{ ...TAB, crashed: true }] }), false);
   assert.equal(takes({}, { isKnown: false, connection: "lost" }), false);
-  // What is typed after "Give back" is not for the agent.
+  // What is typed after giving back is not for the agent.
   const pending = (method) => ({ pending: [{ method, session: "s1" }] });
   assert.equal(takes({ help: MINE }, pending("help.give-back")), false);
   const hidden = { help: MINE, blindfold: true };

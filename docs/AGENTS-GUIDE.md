@@ -288,8 +288,10 @@ message of T1000 or of the user.
 ## Help from a person
 
 An agent asks with `help_ask` and waits with `wait` until `help-ended`. Meanwhile
-it can look, but not act. When the person gives the session back, the agent gets a
-list of what they did, so a person can also show an agent how something is done.
+it can look, but not act. In the viewer, a person presses "Help the agent", or just begins
+to click or type in the page. They press "Give back to the agent" when they are done, so say in
+the `reason` when that is. Then the agent gets a list of what they did, so a person can also
+show an agent how something is done.
 
 **The agent sees everything a person types, also passwords**, unless a blindfold is
 on. An agent turns it on with `blindfold_on` before it asks for something private;

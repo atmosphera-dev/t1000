@@ -35,6 +35,11 @@ struct CardImage {
   UniqueFd finished;
 };
 
+// Whether the image is one that a card may read, and fills |size| bytes of
+// ours. The first plane has the pixels. Others belong to how the card packs
+// them, and have a size of their own. No plane may go beyond its memory.
+bool IsReadable(const CardImage& image, size_t size);
+
 // Copies pictures from one card into our memory, on a thread of its own. The
 // card does the work: it copies a picture to where the CPU reads fast.
 class CardReader {
