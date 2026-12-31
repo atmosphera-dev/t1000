@@ -27,6 +27,7 @@
 #include "page/scrolling.h"
 #include "page/snapshot.h"
 #include "page/tree.h"
+#include "session/aborted_load.h"
 #include "session/address_document.h"
 #include "session/blindfold_times.h"
 #include "session/crash_reports.h"
@@ -219,6 +220,8 @@ struct Tab {
   uint64_t announced_url_period = 0;  // Of the address told last.
   uint64_t announced_document = 0;
   std::vector<std::pair<NavigationDone, NavigationResult>> loads;  // For then.
+  AbortedLoad aborted_load;
+  std::optional<TaskQueue::TaskId> aborted_timer;  // While one waits.
   std::optional<TaskQueue::TaskId> loads_timer;
   std::string cursor;
   uint64_t cursor_period = 0;
@@ -367,6 +370,10 @@ bool IsWaitedFor(const Motion& motion) {
 // without going anywhere else.
 bool IsSameAddress(const std::string& asked, const std::string& real) {
   return asked == real || asked + "/" == real;
+}
+
+bool IsReload(const std::optional<PageMove>& move) {
+  return move == PageMove::kReload || move == PageMove::kReloadWithoutCache;
 }
 
 // Whether |state| says that there is no page for |move|.
@@ -2102,6 +2109,7 @@ class SessionManager::State final : public SessionActions,
         if (tab.state == LifeState::kClosing) {
           return;
         }
+        state.EndAbortedLoad(session, tab, tab.aborted_load.Told(navigation));
         tab.address_document.Move(elsewhere, navigation.is_loading);
         state.NavigationTold(session, tab, navigation);
       });
@@ -2147,6 +2155,12 @@ class SessionManager::State final : public SessionActions,
             return;
           }
         }
+        state.EndAbortedLoad(session, tab, tab.aborted_load.GiveUp());
+        if (status == kNavigationAborted &&
+            state.WaitsForMediaPage(session, tab, request, document)) {
+          return;
+        }
+        tab.aborted_load.OtherEnded();
         state.RequestCompleted(session, tab, request, document, status);
       });
     }
@@ -3018,6 +3032,45 @@ class SessionManager::State final : public SessionActions,
     if (!stop.empty()) {
       StopTimer(stop.mapped().timer);
       Report(stop.mapped().done, StopResult{std::nullopt, true, has_stopped});
+    }
+  }
+
+  // Whether this end of a load has to wait, see AbortedLoad. Not if somebody
+  // wanted it to end, or something else instead.
+  bool WaitsForMediaPage(const Session& session,
+                         Tab& tab,
+                         uint64_t request,
+                         uint64_t document) {
+    const auto found = tab.requests.find(request);
+    const bool was_asked = found != tab.requests.end();
+    if (!tab.stops.empty() || (was_asked && found->second.stopped) ||
+        (request != 0 && request < tab.latest_request)) {
+      return false;
+    }
+    const bool again = was_asked && (IsReload(found->second.move) ||
+                                     found->second.url == tab.url);
+    if (!tab.aborted_load.Ended(request, document, again)) {
+      return false;
+    }
+    tab.aborted_timer =
+        StartTimer(std::chrono::seconds(1), session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto same = late.tabs.find(view);
+                     if (same != late.tabs.end()) {
+                       state.EndAbortedLoad(late, same->second,
+                                            same->second.aborted_load.GiveUp());
+                     }
+                   });
+    return true;
+  }
+
+  // If one has waited.
+  void EndAbortedLoad(Session& session,
+                      Tab& tab,
+                      const std::optional<AbortedLoad::End>& end) {
+    if (end) {
+      StopTimer(tab.aborted_timer);
+      RequestCompleted(session, tab, end->request, end->document, end->status);
     }
   }
 

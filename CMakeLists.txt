@@ -181,6 +181,7 @@ add_library(t1000_core STATIC
   src/serve/forcible_engine.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
+  src/session/aborted_load.cc
   src/session/blindfold_times.cc
   src/session/clock_request.cc
   src/session/crash_reports.cc

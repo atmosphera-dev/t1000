@@ -484,7 +484,7 @@ connection gets no events.
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
-| `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
+| `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0 if there is none, as for a link straight to a film or a sound file) or `error` (Chromium's number) |
 | `certificate.accepted` | `session`, `tab` (not for a call), `scheme`, `host`, `port`, `address`, `fingerprint`, `problems` (as one text), and the `rule` that accepts it, or `by` and `by_kind`. Once in a session for each of them |
 | `certificate.refused` | `session`, `tab`, `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes`, `no` or `only-people`), and `warning` for a public name at a local address |
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |

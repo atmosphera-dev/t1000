@@ -100,6 +100,8 @@ class Page(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if self.path in self.server.files:
+            return self.send_file(*self.server.files[self.path])
         body = self.server.pages.get(self.path, PAGE).encode()
         try:
             self.send_response(404 if self.path == "/missing" else 200)
@@ -109,6 +111,17 @@ class Page(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except ConnectionError:
             pass  # The browser left while the page was held.
+
+    def send_file(self, kind, content, headers):
+        self.send_response(200)
+        for name, value in {"Content-Type": kind, "Content-Length": len(content),
+                            **headers}.items():
+            self.send_header(name, str(value))
+        self.end_headers()
+        try:
+            self.wfile.write(content)
+        except ConnectionError:
+            pass  # The browser did not want all of it.
 
     def log_message(self, *arguments):
         pass
@@ -121,6 +134,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Page)
         self.requests = []
         self.pages = {"/color": COLOR_PAGE, "/asks": ASKING_PAGE}  # All others are PAGE.
+        self.files = {}  # By path: type, content and more headers.
         self.redirects = {}  # From one path to another.
         self.logins = {}  # By path: the realm, and "name:password".
         self.held = threading.Event()
