@@ -121,6 +121,10 @@ TEST_F(RunScriptTest, ChangesNothingIfThatIsNoStatementOfItsOwn) {
                 "{\n" + script + "\n})"),
             std::string::npos);
   EXPECT_EQ(tools_.Parameters()["awaitPromise"], true) << "it runs";
+  Returns(Json::object());
+  ASSERT_TRUE(result_);
+  EXPECT_EQ(result_->outcome, Outcome::kDone);
+  EXPECT_FALSE(result_->value);
 }
 
 TEST_F(RunScriptTest, GivesTheElementToTheScript) {
