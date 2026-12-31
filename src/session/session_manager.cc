@@ -19,10 +19,12 @@
 #include "devtools/login.h"
 #include "devtools/measures.h"
 #include "devtools/network.h"
+#include "devtools/option.h"
 #include "devtools/page_loads.h"
 #include "devtools/tools_event.h"
 #include "page/bounds.h"
 #include "page/changes.h"
+#include "page/options.h"
 #include "page/refs.h"
 #include "page/scrolling.h"
 #include "page/snapshot.h"
@@ -2696,13 +2698,15 @@ class SessionManager::State final : public SessionActions,
     };
     const auto act =
         element([operation](const PageTree& tree, NodePlace place) {
-          return ActOn(tree, place, operation);
+          return OrWhatItCan(tree, place, ActOn(tree, place, operation));
         });
     switch (operation.action) {
       case ElementAction::kPress:
         return {element(ForChoice(ElementAction::kFocus)), act,
                 element(ForChoice(ElementAction::kCollapse)),
                 UntilKeysGoThere(session, view, operation)};
+      case ElementAction::kSetValue:
+        return SetValueSteps(session, view, operation, act);
       case ElementAction::kFocus:
         return {act, UntilKeysGoThere(session, view, operation)};
       case ElementAction::kSelectText: {
@@ -2750,6 +2754,105 @@ class SessionManager::State final : public SessionActions,
         sessions_.at(session).input->StepsFor(view, motions);
     std::move(mouse.begin(), mouse.end(), std::back_inserter(steps));
     return steps;
+  }
+
+  // If |result| says why the element cannot do something, adds what it can.
+  static StepResult OrWhatItCan(const PageTree& tree,
+                                const NodePlace& place,
+                                StepResult result) {
+    auto* const failed = std::get_if<InputResult>(&result);
+    if (failed && failed->error == InputError::kUnsupported) {
+      const std::string can = DescribeActions(tree, place);
+      failed->detail += can.empty() ? "" : ". It can do " + can;
+    }
+    return result;
+  }
+
+  // Of a list, the value is the option that is chosen. So that one is pressed,
+  // as a person does. |set| is for everything else.
+  std::vector<InputStep> SetValueSteps(const std::string& session,
+                                       EngineViewId view,
+                                       const ElementOperation& operation,
+                                       const InputStep& set) {
+    struct Wanted {
+      std::string option;    // Its reference, once it is known.
+      int32_t by_value = 0;  // Its number in the frame of the list, or 0.
+      bool is_field = false;
+    };
+    const auto wanted = std::make_shared<Wanted>();
+    const auto element = [&](ElementStep step) {
+      return WithElement(session, view, operation.ref, std::move(step));
+    };
+    const auto choose = [this, session, view, wanted](const NodePlace& option) {
+      Tab& tab = sessions_.at(session).tabs.at(view);
+      wanted->option = tab.refs.RefFor(tab.page, option);
+      return NothingToDo();
+    };
+    const auto on_option = [this, session, view, wanted](ElementStep step) {
+      return [this, session, view, wanted,
+              step = std::move(step)]() -> StepResult {
+        return wanted->is_field
+                   ? NothingToDo()
+                   : WithElement(session, view, wanted->option, step)();
+      };
+    };
+    return {element([text = operation.value, wanted, choose](
+                        const PageTree& tree, NodePlace place) -> StepResult {
+              wanted->is_field = !IsChoice(place);
+              if (wanted->is_field) {
+                return NothingToDo();
+              }
+              if (place.node->restriction == Restriction::kDisabled) {
+                return InputResult{InputError::kUnsupported, "it is disabled"};
+              }
+              const NodePlace option =
+                  OptionThatReads(OptionsOf(tree, place), text);
+              return option ? choose(option) : NothingToDo();
+            }),
+            UntilTold(session, view,
+                      [this, session, view, operation, wanted](
+                          InputArrivals&, std::function<void()> done) {
+                        const Tab& tab = sessions_.at(session).tabs.at(view);
+                        const RefResult list = Resolve(tab, operation.ref);
+                        if (wanted->is_field || !wanted->option.empty() ||
+                            list.state != RefState::kFound) {
+                          return false;
+                        }
+                        FindOptionByValue(
+                            tab.tools, PathTo(tab.page, list.place),
+                            operation.value, [wanted, done](int32_t node) {
+                              wanted->by_value = node;
+                              done();
+                            });
+                        return true;
+                      }),
+            [wanted, set]() -> StepResult {
+              return wanted->is_field ? set() : NothingToDo();
+            },
+            element([text = operation.value, wanted, choose](
+                        const PageTree& tree, NodePlace place) -> StepResult {
+              if (wanted->is_field || !wanted->option.empty()) {
+                return NothingToDo();
+              }
+              const std::vector<NodePlace> options = OptionsOf(tree, place);
+              for (const NodePlace& option : options) {
+                if (option.node->id == wanted->by_value &&
+                    option.frame == place.frame) {
+                  return choose(option);
+                }
+              }
+              return InputResult{InputError::kUnknownOption,
+                                 DescribeOptions(options, text)};
+            }),
+            on_option(ForChoice(ElementAction::kFocus)),
+            on_option([](const PageTree& tree, NodePlace place) {
+              StepResult result = ActOn(tree, place, {});
+              if (auto* const failed = std::get_if<InputResult>(&result)) {
+                failed->detail = "this option is disabled";
+              }
+              return result;
+            }),
+            on_option(ForChoice(ElementAction::kCollapse))};
   }
 
   // Does |action| to the drop-down list, if the element is an option of one. A

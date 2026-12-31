@@ -30,6 +30,17 @@ enum class ElementAction {
   kClick,
   kDoubleClick,
 };
+inline constexpr ElementAction kElementActions[] = {
+    ElementAction::kPress,          ElementAction::kSetValue,
+    ElementAction::kFocus,          ElementAction::kSelectText,
+    ElementAction::kExpand,         ElementAction::kCollapse,
+    ElementAction::kIncrement,      ElementAction::kDecrement,
+    ElementAction::kScrollIntoView, ElementAction::kHover,
+    ElementAction::kClick,          ElementAction::kDoubleClick,
+};
+
+// As page.act calls it, like "set-value".
+const char* NameOf(ElementAction action);
 
 // In UTF-16 units, as pages count.
 struct TextRange {
@@ -49,10 +60,15 @@ struct ElementOperation {
 
 // What to send to carry out |operation| on |place|, as |tree| describes it. To
 // select all, this is the focus, and Control+a has to follow. Not for the
-// actions that need the pointer or scroll; see page/scrolling.h.
+// actions that need the pointer or scroll, see page/scrolling.h, nor for the
+// value of a list to choose from, see page/options.h.
 StepResult ActOn(const PageTree& tree,
                  const NodePlace& place,
                  const ElementOperation& operation);
+
+// The names of the actions that |place| can do now, in quotes, or "" if it is
+// disabled.
+std::string DescribeActions(const PageTree& tree, const NodePlace& place);
 
 // The drop-down list that |place| is an option of, or nothing.
 NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place);

@@ -1,6 +1,6 @@
 T1000 is a browser for agents. It has no window; a person can watch, and take control.
 1. Start: session_open({}) returns a session. tab_open({session, url, read: true}) opens a page in it and returns a tab and the page as text, with a ref like "e12" for each element you can use. From then on: tab_goto({tab, url, read: true}), page_act({tab, ref, action, read: true}), page_read({tab}).
-2. Act by ref: page_act with "press" for buttons, links, checkboxes and options, and "set-value" for fields. With read: true you also get the page as it is afterwards.
+2. Act by ref: page_act with "press" for buttons, links, checkboxes and options, and "set-value" for fields and drop-down lists. With read: true you also get the page as it is afterwards.
 3. The first reading of a page is all of it. Each later one, also with read: true, has only what has changed since: "+" marks a new line, "~" a changed one, "x" one that is gone. Everything else is as before, with the same refs. If you no longer have the page, call page_read with full: true.
 4. "Done" means that the browser did it, not that the page has reacted. If the effect takes time, use wait instead of reading again and again.
 5. A stale ref means that the page has changed: read it again. Use page_screenshot for looks only; page_click at a position is for things without a ref.

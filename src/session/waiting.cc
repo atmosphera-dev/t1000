@@ -9,6 +9,8 @@
 namespace t1000 {
 namespace {
 
+constexpr size_t kMostSimilar = 3;
+
 struct Wait {
   Caller caller;
   WaitOptions options;
@@ -145,7 +147,7 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     wait.timer =
         core_->PostDelayed(options.time_limit, [weak = weak_from_this(), id] {
           if (const auto state = weak.lock()) {
-            state->Finish(id);  // The outcome is still kTimeout.
+            state->TimeIsUp(id);
           }
         });
     return id;
@@ -242,6 +244,42 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     wait.follower.reset();
     Finish(id);
     return true;
+  }
+
+  // The time is up, so the outcome stays kTimeout. Only now it looks for what
+  // is like the element, because all that is found gets a reference.
+  void TimeIsUp(WaitId id) {
+    const auto found = waits_.find(id);
+    if (found == waits_.end() ||
+        found->second.options.what != WaitFor::kElement) {
+      return Finish(id);
+    }
+    const std::string tab = found->second.options.tab;
+    const PageFollowerId once = manager_->FollowPage(
+        tab,
+        [weak = weak_from_this(), id](const PageView& page) {
+          if (const auto state = weak.lock()) {
+            state->NoteSimilar(id, page);
+          }
+          return true;
+        },
+        [](PageError) {});
+    manager_->StopFollowing(tab, once);
+    // Behind both: the page is shown at once, or it is not there now.
+    core_->Post([weak = weak_from_this(), id] {
+      if (const auto state = weak.lock()) {
+        state->Finish(id);
+      }
+    });
+  }
+
+  void NoteSimilar(WaitId id, const PageView& page) {
+    const auto found = waits_.find(id);
+    if (found != waits_.end()) {
+      Wait& wait = found->second;
+      wait.result.similar =
+          FindSimilar(page.tree, wait.options.element, kMostSimilar, page.refs);
+    }
   }
 
   void LosePage(uint64_t id, PageError error) {

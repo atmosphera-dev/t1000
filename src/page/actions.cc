@@ -4,11 +4,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "core/utf8.h"
 #include "page/bounds.h"
+#include "page/options.h"
+#include "page/roles.h"
 
 namespace t1000 {
 namespace {
@@ -40,8 +44,8 @@ StepResult SetValue(const PageTree& tree,
   if (node.restriction == Restriction::kReadOnly) {
     return Unsupported("it is read-only");
   }
-  if (node.role == "comboBoxSelect") {
-    return Unsupported("press one of its options instead");
+  if (IsChoice(place)) {
+    return Unsupported("its value is one of its options");
   }
   if (!Has(node.actions, "setValue") && !Has(node.states, "editable")) {
     return Unsupported("it holds no value that can be set");
@@ -96,7 +100,67 @@ StepResult Step(const PageTree& tree,
              : Unsupported("its value does not go in steps");
 }
 
+// Whether it is worth trying. Nearly anything can be pressed, but that does
+// nothing to most of a page.
+bool Offers(const PageTree& tree,
+            const NodePlace& place,
+            ElementAction action) {
+  const PageNode& node = *place.node;
+  if (node.restriction == Restriction::kDisabled) {
+    return false;
+  }
+  switch (action) {
+    case ElementAction::kPress:
+      return node.clickable || Has(node.actions, "default") ||
+             IsControl(LookUpRole(node.role).kind);
+    case ElementAction::kSetValue:
+      if (IsChoice(place)) {
+        return !OptionsOf(tree, place).empty();
+      }
+      break;
+    case ElementAction::kScrollIntoView:
+    case ElementAction::kHover:
+    case ElementAction::kClick:
+    case ElementAction::kDoubleClick:
+      return true;
+    default:
+      break;
+  }
+  return !std::holds_alternative<InputResult>(
+      ActOn(tree, place, {"", action, "", {}}));
+}
+
 }  // namespace
+
+const char* NameOf(ElementAction action) {
+  switch (action) {
+    case ElementAction::kPress:
+      return "press";
+    case ElementAction::kFocus:
+      return "focus";
+    case ElementAction::kSetValue:
+      return "set-value";
+    case ElementAction::kSelectText:
+      return "select-text";
+    case ElementAction::kExpand:
+      return "expand";
+    case ElementAction::kCollapse:
+      return "collapse";
+    case ElementAction::kIncrement:
+      return "increment";
+    case ElementAction::kDecrement:
+      return "decrement";
+    case ElementAction::kScrollIntoView:
+      return "scroll-into-view";
+    case ElementAction::kHover:
+      return "hover";
+    case ElementAction::kClick:
+      return "click";
+    case ElementAction::kDoubleClick:
+      return "double-click";
+  }
+  std::abort();
+}
 
 StepResult ActOn(const PageTree& tree,
                  const NodePlace& place,
@@ -130,6 +194,17 @@ StepResult ActOn(const PageTree& tree,
       break;
   }
   return Unsupported("it needs the pointer");
+}
+
+std::string DescribeActions(const PageTree& tree, const NodePlace& place) {
+  std::string names;
+  for (const ElementAction action : kElementActions) {
+    if (Offers(tree, place, action)) {
+      names +=
+          (names.empty() ? "\"" : ", \"") + std::string(NameOf(action)) + "\"";
+    }
+  }
+  return names;
 }
 
 NodePlace ChoiceOf(const PageTree& tree, const NodePlace& place) {
