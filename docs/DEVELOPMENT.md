@@ -97,7 +97,7 @@ skips them, and `ctest` runs them as `integration.mcp`.
 
 ### The viewer
 
-`viewer/` has the JavaScript modules of the page for people who watch and help.
+`viewer/` has the JavaScript modules of the page for people who watch and take control.
 Browsers load them as they are: there is no build step, and nothing comes from
 elsewhere. A module gets what it needs from who uses it, and tells of news by calling
 back. `viewer.js` joins them: the views (`*_view.js`, `session_menu.js`) show state and pass
