@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Alex Indigo
 # SPDX-License-Identifier: AGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.25)
-project(t1000 VERSION 0.0.0 LANGUAGES C CXX)
+include(cmake/Version.cmake)
+t1000_read_version("${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" t1000_version)
+project(t1000 VERSION "${t1000_version}" LANGUAGES C CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS rust/Cargo.toml)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
@@ -184,6 +187,7 @@ add_library(t1000_core STATIC
   src/plugins/tab_sound.cc
   src/serve/core_commands.cc
   src/serve/forcible_engine.cc
+  src/serve/ready_notice.cc
   src/serve/service.cc
   src/serve/stop_signals.cc
   src/session/aborted_load.cc

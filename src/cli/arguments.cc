@@ -62,6 +62,10 @@ ParsedArguments ParseServeArguments(
   Arguments arguments;
   arguments.command = Command::kServe;
   for (size_t i = 1; i < words.size(); ++i) {
+    if (words[i] == "--viewer") {
+      arguments.serve.viewer = true;
+      continue;
+    }
     if (words[i] != "--config") {
       return ParseError("unknown argument: " + std::string(words[i]));
     }
@@ -115,7 +119,7 @@ std::string UsageText() {
   return "usage: t1000 --version\n"
          "       t1000 check [--url URL] [--allow-unprotected] [--json]\n"
          "                   [--timeout SECONDS] [--screenshot FILE]\n"
-         "       t1000 serve [--config FILE]\n"
+         "       t1000 serve [--viewer] [--config FILE]\n"
          "       t1000 viewer\n";
 }
 

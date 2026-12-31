@@ -24,6 +24,7 @@ TEST(FindViewerLinkTest, ReadsWhatT1000Wrote) {
   const TemporaryDirectory runtime;
   const FoundViewerLink none = FindViewerLink(runtime.path());
   EXPECT_EQ(none.link, "");
+  EXPECT_NE(none.error.find("t1000 serve --viewer"), std::string::npos);
   EXPECT_NE(none.error.find("api.websocket.enabled"), std::string::npos);
 
   std::filesystem::create_directory(runtime.path() / "t1000");

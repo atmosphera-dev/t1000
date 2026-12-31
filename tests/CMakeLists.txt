@@ -139,6 +139,7 @@ add_executable(t1000_core_tests
   unit/settled_test.cc
   unit/sharing_test.cc
   unit/shown_pictures_test.cc
+  unit/ready_notice_test.cc
   unit/stop_signals_test.cc
   unit/styles_test.cc
   unit/tab_feed_test.cc
@@ -230,6 +231,15 @@ add_test(NAME apparmor_commands
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/apparmor_commands_test.py")
 
+add_test(NAME make_archive
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/make_archive_test.py")
+
+add_test(NAME version_cmake
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/version_cmake_test.py")
+set_tests_properties(version_cmake PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+
 add_test(NAME t1000_client
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/t1000_client_test.py")
@@ -277,6 +287,12 @@ endif()
 add_test(NAME version COMMAND t1000 --version)
 set_tests_properties(version PROPERTIES
   PASS_REGULAR_EXPRESSION "^t1000 ${PROJECT_VERSION}\n")
+if(T1000_RUST)
+  add_test(NAME version_of_the_wrapper
+    COMMAND "${T1000_RUST_OUTPUT}/t1000-mcp-stdio" --version)
+  set_tests_properties(version_of_the_wrapper PROPERTIES
+    PASS_REGULAR_EXPRESSION "^t1000-mcp-stdio ${PROJECT_VERSION}\n")
+endif()
 
 add_test(NAME integration.check
   COMMAND "${Python3_EXECUTABLE}" -B

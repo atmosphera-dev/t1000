@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "serve/serve.h"
 
+#include <unistd.h>
+
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -9,10 +11,12 @@
 #include <utility>
 
 #include "api/access.h"
+#include "api/viewer_link.h"
 #include "cli/exit_codes.h"
 #include "config/config.h"
 #include "engine/alloy_engine.h"
 #include "plugins/host.h"
+#include "serve/ready_notice.h"
 #include "serve/service.h"
 #include "serve/stop_signals.h"
 
@@ -102,6 +106,18 @@ std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
          ")";
 }
 
+ApiOptions WithViewer(ApiOptions api) {
+  if (!api.websocket) {
+    api.websocket = WebSocketOptions();
+  }
+  return api;
+}
+
+std::string ViewerLine(const std::string& link, bool terminal) {
+  return terminal ? "Watch your agents, and take control: " + link
+                  : "The viewer is on. \"t1000 viewer\" prints its link.";
+}
+
 UsualSettings FindUsualSettings() {
   const auto file = ChooseConfigFile(
       "",
@@ -145,13 +161,23 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
       },
       SessionOptionsFrom(read.config), WriteLog);
   auto problem = service.Start(plugins.sources);
+  const auto runtime =
+      RuntimeDirectory(std::getenv("XDG_RUNTIME_DIR"), geteuid());
   if (!problem) {
     problem = service.OfferApi(
-        read.config.api,
-        {RuntimeDirectory(std::getenv("XDG_RUNTIME_DIR"), geteuid())});
+        options.viewer ? WithViewer(read.config.api) : read.config.api,
+        {runtime});
   }
   if (!problem) {
     std::cout << ReadyLine(file, plugins.sources.size()) << std::endl;
+    if (options.viewer) {
+      const FoundViewerLink found = FindViewerLink(runtime);
+      std::cout << (found.error.empty()
+                        ? ViewerLine(found.link, isatty(STDOUT_FILENO))
+                        : found.error)
+                << std::endl;
+    }
+    TellReady(std::getenv("NOTIFY_SOCKET"));
     signals.Wait();
   }
   StopService(service, signals);

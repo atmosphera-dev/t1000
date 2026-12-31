@@ -8,11 +8,14 @@ $T1000_RUST is 1 if the Rust plugin is there.
 import json
 import os
 from pathlib import Path
+import pty
+import re
 import signal
 import subprocess
 import tempfile
 import threading
 import unittest
+import urllib.request
 
 from check_test import HANG_SECONDS, Server, T1000, TITLE, guest_processes
 
@@ -183,6 +186,49 @@ class ServeTest(ServiceTestCase):
         self.assertEqual(self.access_file().exists(), WITH_RUST)
         self.assert_stops(service, signal.SIGINT)
         self.assertFalse(self.access_file().exists())
+
+    def viewer_link(self):
+        """What `t1000 viewer` says."""
+        return subprocess.run([T1000, "viewer"], env=self.environment, text=True,
+                              capture_output=True, timeout=HANG_SECONDS)
+
+    def assert_shows_the_viewer(self, link):
+        self.assertRegex(link, r"^http://127\.0\.0\.1:\d+/#token=\w+$")
+        with urllib.request.urlopen(link, timeout=HANG_SECONDS) as page:
+            self.assertIn("viewer.js", page.read().decode())
+
+    def test_the_viewer_needs_no_configuration(self):
+        (self.home / "t1000/config.json").unlink()
+        service = self.serve("--viewer")
+        said = service.wait_for("The viewer is on")
+        self.assertTrue(service.find(READY))
+        link = self.viewer_link().stdout.strip()
+        self.assert_shows_the_viewer(link)
+        self.assertNotIn(link.partition("token=")[2], "\n".join(service.lines), said)
+        self.assert_stops(service)
+
+    def test_a_terminal_gets_the_link_of_the_viewer(self):
+        ours, theirs = pty.openpty()
+        self.addCleanup(os.close, ours)
+        process = subprocess.Popen([T1000, "serve", "--viewer"], env=self.environment,
+                                   stdout=theirs, stderr=subprocess.DEVNULL)
+        os.close(theirs)
+        self.addCleanup(process.wait, HANG_SECONDS)
+        self.addCleanup(process.kill)
+        said = ""
+        while not (found := re.search(r"take control: (\S+)\s", said)):
+            said += os.read(ours, 4096).decode()  # Fails if the program ends first.
+        self.assertIn(READY, said)
+        self.assert_shows_the_viewer(found[1])
+        self.assertEqual(found[1], self.viewer_link().stdout.strip())
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(HANG_SECONDS), 0)
+
+    def test_there_is_no_viewer_unless_somebody_asks(self):
+        service = self.serve()
+        service.wait_for(READY)
+        self.assertIn("t1000 serve --viewer", self.viewer_link().stderr)
+        self.assert_stops(service)
 
     def test_mcp_can_be_turned_off(self):
         service = self.serve("--config", self.write_config({"mcp": {"enabled": False}}))

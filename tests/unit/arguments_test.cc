@@ -50,10 +50,19 @@ TEST(ParseArgumentsTest, Serve) {
   ASSERT_TRUE(parsed.arguments);
   EXPECT_EQ(parsed.arguments->command, Command::kServe);
   EXPECT_EQ(parsed.arguments->serve.config, "");
+  EXPECT_FALSE(parsed.arguments->serve.viewer);
   const ParsedArguments with_file =
       ParseArguments({"serve", "--config", "my.json"});
   ASSERT_TRUE(with_file.arguments);
   EXPECT_EQ(with_file.arguments->serve.config, "my.json");
+  for (const auto& words : std::vector<std::vector<std::string_view>>{
+           {"serve", "--viewer", "--config", "my.json"},
+           {"serve", "--config", "my.json", "--viewer"}}) {
+    const ParsedArguments with_viewer = ParseArguments(words);
+    ASSERT_TRUE(with_viewer.arguments);
+    EXPECT_TRUE(with_viewer.arguments->serve.viewer);
+    EXPECT_EQ(with_viewer.arguments->serve.config, "my.json");
+  }
 }
 
 TEST(ParseArgumentsTest, RejectsWrongCommandLines) {
@@ -75,6 +84,7 @@ TEST(ParseArgumentsTest, RejectsWrongCommandLines) {
       {"serve", "--config"},
       {"serve", "--config", ""},
       {"serve", "--json"},
+      {"serve", "--viewer", "yes"},
       {"viewer", "--config"},
   };
   for (const auto& words : wrong) {
@@ -99,7 +109,7 @@ TEST(ParseTimeoutTest, RejectsEverythingElse) {
 TEST(UsageTextTest, NamesEveryOption) {
   const std::string usage = UsageText();
   for (const char* option :
-       {"--version", "check", "--url", "serve", "--config",
+       {"--version", "check", "--url", "serve", "--config", "--viewer",
         "--allow-unprotected", "--json", "--timeout", "--screenshot"}) {
     EXPECT_NE(usage.find(option), std::string::npos) << option;
   }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "t1000-plugin"
-version = "0.1.0"
+version.workspace = true
 description = "Write T1000 plugins in safe Rust"
 edition = "2024"
 license = "AGPL-3.0-or-later"

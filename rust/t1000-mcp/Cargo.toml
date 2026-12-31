@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "t1000-mcp"
-version = "0.1.0"
+version.workspace = true
 description = "The T1000 plugin that offers the commands to agents over MCP"
 edition = "2024"
 license = "AGPL-3.0-or-later"

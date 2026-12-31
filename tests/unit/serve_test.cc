@@ -57,5 +57,30 @@ TEST(ReadyLineTest, SaysWhatIsRunning) {
             "t1000 is ready (plugins: 0, configuration: /a\\nb\\r.json)");
 }
 
+TEST(WithViewerTest, OnlyThisMachineUnlessTheConfigurationSaysMore) {
+  const ApiOptions usual = WithViewer({});
+  ASSERT_TRUE(usual.websocket);
+  EXPECT_EQ(usual.websocket->listen, "127.0.0.1");
+  EXPECT_TRUE(usual.socket);
+
+  ApiOptions own;
+  own.socket = false;
+  own.websocket = WebSocketOptions();
+  own.websocket->listen = "192.0.2.1";
+  own.websocket->port = 7;
+  own = WithViewer(own);
+  EXPECT_EQ(own.websocket->listen, "192.0.2.1");
+  EXPECT_EQ(own.websocket->port, 7);
+  EXPECT_FALSE(own.socket);
+}
+
+TEST(ViewerLineTest, KeepsTheTokenOutOfLogs) {
+  const std::string link = "http://127.0.0.1:1/#token=t";
+  EXPECT_NE(ViewerLine(link, true).find(link), std::string::npos);
+  const std::string logged = ViewerLine(link, false);
+  EXPECT_EQ(logged.find("token"), std::string::npos);
+  EXPECT_NE(logged.find("t1000 viewer"), std::string::npos);
+}
+
 }  // namespace
 }  // namespace t1000
