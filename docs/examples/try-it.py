@@ -76,12 +76,23 @@ def press(agent, tab, name):
     return agent.call("page.act", tab=tab, ref=ref, action="click")
 
 
+def start_recording(agent, session):
+    """The recording, or None where T1000 cannot record."""
+    try:
+        return agent.call("recording.start", session=session, name="Tour")["recording"]
+    except T1000Error as error:
+        if error.code != "recording-off":
+            raise
+        print(error, flush=True)
+        return None
+
+
 def show_tour(agent, session):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     shop = f"http://localhost:{server.server_port}/"
     agent.call("events.subscribe", prefixes=["dialog.answered", "input.login"])
-    recording = agent.call("recording.start", session=session, name="Tour")["recording"]
+    recording = start_recording(agent, session)
     tab = agent.call("tab.open", session=session)["tab"]
     agent.call("tab.goto", tab=tab, url=shop)
 
@@ -108,16 +119,22 @@ def show_tour(agent, session):
     print("   The agent is in, and never saw them:",
           agent.call("page.run", tab=tab, script="document.title")["value"], flush=True)
 
-    print("3. A button is broken. The recording knows at which step.", flush=True)
+    print("3. A button is broken.", flush=True)
     agent.call("tab.goto", tab=tab, url=shop)
     press(agent, tab, "Add milk")
     for message in agent.call("console.read", tab=tab, level="error")["messages"]:
         print("   Console:", message["text"], flush=True)
+    if recording:
+        show_recording(agent, session, recording)
+    input("Enter ends the session. ")
+
+
+def show_recording(agent, session, recording):
     stopped = agent.call("recording.stop", session=session)
+    print("   The recording knows at which step:", flush=True)
     for found in agent.call("recording.search", recording=recording, what="console")["found"]:
         print(f'   Step {found["step"]}: {found["text"]}', flush=True)
     print("   Video and history are in", stopped["folder"], flush=True)
-    input("Enter ends the session. ")
 
 
 def main(what, reason="This is a test. Click around in the page, "

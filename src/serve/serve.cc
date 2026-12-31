@@ -16,12 +16,16 @@
 #include "config/config.h"
 #include "engine/alloy_engine.h"
 #include "plugins/host.h"
+#include "plugins/loader.h"
 #include "serve/ready_notice.h"
 #include "serve/service.h"
 #include "serve/stop_signals.h"
 
 namespace t1000 {
 namespace {
+
+constexpr BuiltPlugins kBuiltPlugins{.recorder = T1000_WITH_RECORDER,
+                                     .mcp = T1000_WITH_MCP};
 
 // |text| with its line breaks made visible, so that it stays on one line.
 std::string OnOneLine(const std::string& text) {
@@ -89,12 +93,27 @@ std::vector<PluginFile> ChoosePlugins(
   std::vector<PluginFile> plugins = config.plugins;
   const auto own = own_directory / "plugins";
   if (config.recorder.enabled.value_or(built.recorder)) {
-    plugins.push_back({own / "t1000-recorder.so", config.recorder.settings});
+    plugins.push_back({own / "t1000-recorder.so", config.recorder.settings,
+                       /*optional=*/true});
   }
   if (config.mcp.enabled.value_or(built.mcp)) {
     plugins.push_back({own / "t1000-mcp.so", config.mcp.settings});
   }
   return plugins;
+}
+
+std::string FindNoRecording(const Config& config,
+                            const std::filesystem::path& own_directory,
+                            const BuiltPlugins& built) {
+  if (!config.recorder.enabled.value_or(true)) {
+    return "recorder.enabled is false";
+  }
+  if (!config.recorder.enabled && !built.recorder) {
+    return "this T1000 was built without the recorder";
+  }
+  const LoadedEntry recorder =
+      LoadEntry(own_directory / "plugins/t1000-recorder.so");
+  return recorder.entry ? "" : DescribeLack(recorder.problem);
 }
 
 std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
@@ -123,10 +142,13 @@ UsualSettings FindUsualSettings() {
       "",
       DefaultConfigFile(std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME")));
   const ConfigResult read = file ? ReadConfig(*file) : ConfigResult();
+  std::string no_recording =
+      FindNoRecording(read.config, OwnDirectory(), kBuiltPlugins);
   if (!read.error.empty()) {
-    return {AdLists{"", read.error}, {}};
+    return {AdLists{"", read.error}, {}, std::move(no_recording)};
   }
-  return {FindAdLists(read.config.ad_lists, OwnDirectory()), read.config.cards};
+  return {FindAdLists(read.config.ad_lists, OwnDirectory()), read.config.cards,
+          std::move(no_recording)};
 }
 
 int Serve(const ServeOptions& options, const AbiStatus& abi) {
@@ -147,11 +169,13 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
   WriteLog(DescribeAdLists(lists));
   // From here on, a signal waits until the start is over.
   StopSignals signals;
-  const LoadedSources plugins = LoadPlugins(
-      ChoosePlugins(read.config, OwnDirectory(),
-                    {.recorder = T1000_WITH_RECORDER, .mcp = T1000_WITH_MCP}));
+  const LoadedSources plugins =
+      LoadPlugins(ChoosePlugins(read.config, OwnDirectory(), kBuiltPlugins));
   if (!plugins.error.empty()) {
     return Fail(plugins.error, kExitNotStarted);
+  }
+  if (!plugins.lack.empty()) {
+    WriteLog("recording is off: " + plugins.lack);
   }
   Service service(
       [&lists, &read](std::shared_ptr<TaskQueue> core) {
@@ -160,7 +184,7 @@ int Serve(const ServeOptions& options, const AbiStatus& abi) {
                                              read.config.cards, WriteLog);
       },
       SessionOptionsFrom(read.config), WriteLog);
-  auto problem = service.Start(plugins.sources);
+  auto problem = service.Start(plugins.sources, plugins.lack);
   const auto runtime =
       RuntimeDirectory(std::getenv("XDG_RUNTIME_DIR"), geteuid());
   if (!problem) {

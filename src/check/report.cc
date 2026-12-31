@@ -120,6 +120,15 @@ std::string GraphicsJson(const std::optional<Graphics>& graphics) {
                    "}";
 }
 
+std::string RecordingJson(const std::optional<std::string>& why_not) {
+  if (!why_not) {
+    return "null";
+  }
+  return why_not->empty()
+             ? "{\"on\":true}"
+             : "{\"on\":false,\"why\":" + JsonString(*why_not) + "}";
+}
+
 std::string SessionJson(const SessionOutcome& session) {
   return std::string("{\"active\":") + JsonBool(session.active) +
          ",\"last_state\":" + JsonString(session.last_state) +
@@ -193,6 +202,12 @@ std::string TextReport(const GuestCheckResult& result) {
                  : "") +
             "\n";
   }
+  if (result.no_recording) {
+    text += "Recording is " +
+            (result.no_recording->empty() ? std::string("on")
+                                          : "off: " + *result.no_recording) +
+            "\n";
+  }
   if (result.session.started) {
     text += "Session: " +
             (result.session.close_reason
@@ -220,6 +235,7 @@ std::string JsonReport(const GuestCheckResult& result) {
          ",\"ad_blocking\":" +
          (result.ad_blocking ? JsonString(NameOf(*result.ad_blocking))
                              : "null") +
+         ",\"recording\":" + RecordingJson(result.no_recording) +
          ",\"session\":" + SessionJson(result.session) +
          ",\"navigation\":" + NavigationJson(result.navigation) +
          ",\"failure\":" + FailureJson(result.failure) + "}\n";

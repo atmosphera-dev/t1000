@@ -33,7 +33,7 @@ without them, or an example:
     "websocket": {"enabled": false} // true: the viewer. See there
   },
   "recorder": {
-    "enabled": true,             // false: no commands for recording
+    "enabled": true,             // false: no commands for recording. See RECORDING.md
     "folder": "/srv/recordings"  // Else ~/.local/share/t1000/recordings
   },
   "certificates": {

@@ -117,7 +117,8 @@ certificates of their own, or use T1000 from another machine, write
 
 ## Known limits
 
-- It runs on Linux x86-64 only, and has been tried on Arch Linux most of all.
+- It runs on Linux x86-64 only. It has been tried on Arch Linux and on Debian 13.
+- Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
 - The first page of a session takes about 0.7 seconds longer than the others, because of the ad
   blocking.
 - Ad blocking is strict. Now and then it hides something that is no advertisement.

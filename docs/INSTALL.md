@@ -9,18 +9,39 @@ On Arch Linux, the package `t1000-bin` in the AUR does all of this: see the
   files.
 - **User namespaces for normal users.** Most distributions have them. Ubuntu needs a profile for
   that, [see below](#ubuntu), and Arch's `linux-hardened` has them turned off.
-- **FFmpeg 9** for recordings, with the archive of a release. If you have another version, T1000 does
-  not start until you [turn the recorder off](#without-the-recorder). If you build T1000 yourself, FFmpeg 6 or
-  newer will do.
 - About 800 MB on the disk.
+- **FFmpeg 9, only to record.** With another version, or none, recording is off and everything else works.
 
-`t1000 check` tells whether all is well. The archive is made for Arch Linux and has been tried only there. On a
-distribution with older libraries it may not start; then
-[build T1000 yourself](DEVELOPMENT.md).
+`t1000 check` tells whether all is well, and whether T1000 can record.
+
+| System | The archive there |
+|---|---|
+| Arch Linux | Works, with recordings |
+| Debian 13 | Works, without recordings: it has FFmpeg 7 |
+| Ubuntu, Fedora and others | Not tried |
+
+To record on a system with another FFmpeg, [build T1000 yourself](DEVELOPMENT.md). That takes FFmpeg 6 or newer.
 
 ## The archive
 
-Each [release](https://github.com/atmosphera-dev/t1000/releases) has one. Unpack it where it may stay:
+Each [release](https://github.com/atmosphera-dev/t1000/releases) has one.
+
+First the packages that it needs. Most desktops have nearly all of them:
+
+```sh
+# Arch Linux
+sudo pacman -S --needed alsa-lib at-spi2-core cairo ffmpeg libcups libjpeg-turbo libpng libwebp libxcomposite \
+  libxdamage libxkbcommon libxrandr mesa nss pango ttf-liberation
+```
+
+```sh
+# Debian 13
+sudo apt-get install zstd libasound2t64 libatk-bridge2.0-0t64 libcairo2 libcups2t64 libgbm1 libnss3 \
+  libpango-1.0-0 libturbojpeg0 libwebp7 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 \
+  fonts-liberation
+```
+
+Then unpack the archive where it may stay:
 
 ```sh
 curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.0/t1000-0.1.0-linux-x64.tar.zst
@@ -38,13 +59,6 @@ sudo ln -s "$PWD/lib/t1000" "$PWD/t1000-mcp-stdio" /usr/local/bin/
 t1000 check
 ```
 
-On Arch Linux these packages have all that it needs. Most desktops have them already:
-
-```sh
-sudo pacman -S --needed alsa-lib at-spi2-core cairo ffmpeg libcups libjpeg-turbo libpng libwebp libxcomposite \
-  libxdamage libxkbcommon libxrandr mesa nss pango ttf-liberation
-```
-
 To have systemd start T1000 when you log in:
 
 ```sh
@@ -55,19 +69,10 @@ systemctl --user enable --now t1000
 
 `t1000 viewer` prints the link of the viewer then, and `journalctl --user -u t1000` shows what T1000 has said.
 
-## Without the recorder
-
-If T1000 says that it cannot load `t1000-recorder.so`, your FFmpeg is not the one it was built with. Turn
-the recorder off in `~/.config/t1000/config.json`. Everything else works without it:
-
-```json
-{"recorder": {"enabled": false}}
-```
-
 ## Ubuntu
 
-Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile allows it.
-`packaging/alloy-guest.apparmor.in` is the template of one.
+Nobody has tried the archive on Ubuntu yet. What is known: Ubuntu 24.04 lets a program create user namespaces
+only if an AppArmor profile allows it. `packaging/alloy-guest.apparmor.in` is the template of one.
 [DEVELOPMENT.md](DEVELOPMENT.md#ubuntu-and-apparmor) shows how to fill it in and load it.
 
 ## Check a machine
@@ -104,8 +109,8 @@ python3 docs/examples/try-it.py https://example.com/
 python3 docs/examples/try-it.py tour
 ```
 
-The first opens the page and asks you for help with it. The second shows a question of a page, a login and
-a recording.
+The first opens the page and asks you for help with it. The second shows a question of a page, a login and,
+if T1000 can record, a recording.
 
 ## Update and remove
 

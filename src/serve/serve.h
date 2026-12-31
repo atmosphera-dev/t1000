@@ -20,6 +20,7 @@ namespace t1000 {
 struct UsualSettings {
   AdLists lists;
   CardsConfig cards;
+  std::string no_recording;  // See FindNoRecording().
 };
 UsualSettings FindUsualSettings();
 
@@ -47,6 +48,12 @@ std::vector<PluginFile> ChoosePlugins(
     const Config& config,
     const std::filesystem::path& own_directory,
     const BuiltPlugins& built);
+
+// Why `t1000 serve` could not record with this |config|. Empty if it can. Loads
+// the recorder to find out.
+std::string FindNoRecording(const Config& config,
+                            const std::filesystem::path& own_directory,
+                            const BuiltPlugins& built);
 
 std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
                       size_t plugins);

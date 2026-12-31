@@ -70,6 +70,8 @@ struct GuestCheckResult {
   std::optional<Graphics> graphics;
   std::string ad_lists;  // See DescribeAdLists().
   std::optional<AdBlocking> ad_blocking;
+  // Why `t1000 serve` cannot record. Empty if it can. Nothing: not looked at.
+  std::optional<std::string> no_recording;
   SessionOutcome session;
   std::optional<CheckNavigation> navigation;  // Set when a URL was given.
   // Of the loaded page, if a screenshot was asked for.

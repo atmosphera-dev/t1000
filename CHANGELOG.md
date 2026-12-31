@@ -36,7 +36,8 @@ The first release.
 
 ### Known limits
 
-- Linux x86-64 only.
+- Linux x86-64 only. Tried on Arch Linux and on Debian 13.
+- Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
 - The first page of a session takes about 0.7 seconds longer than the others, because of the ad blocking.
 - Ad blocking is strict, and now and then hides something that is no advertisement.
 - Videos are decoded on the CPU, and YouTube may stop them after a while.

@@ -129,8 +129,10 @@ down, is `interrupted`: what it has until then can be used.
 }
 ```
 
-A T1000 that was built without FFmpeg cannot record; see
-[DEVELOPMENT.md](DEVELOPMENT.md).
+T1000 can only record with the version of FFmpeg that it was built with. If that is not there, T1000 says so
+when it starts, like "recording is off: libavformat.so.63 is not there", and `t1000 check` says it, too.
+`recording_start` then ends as `recording-off` with the same reason, and the other tools for recordings are
+missing. A T1000 that was built without FFmpeg has none of them; see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 Other programs use the same commands as `recording.start` and so on; see
 [PUBLIC-API.md](PUBLIC-API.md). The recorder is a plugin that uses only what every

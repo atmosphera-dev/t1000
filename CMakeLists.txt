@@ -112,6 +112,7 @@ add_library(t1000_core STATIC
   src/commands/input_commands.cc
   src/commands/json.cc
   src/commands/list_command.cc
+  src/commands/no_recording.cc
   src/commands/page_commands.cc
   src/commands/popup_commands.cc
   src/commands/registry.cc

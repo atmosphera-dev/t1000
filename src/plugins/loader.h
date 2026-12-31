@@ -19,11 +19,18 @@ std::optional<std::string> FindFunctionsProblem(const t1000_plugin_api* plugin);
 struct LoadedEntry {
   const t1000_entry* entry = nullptr;  // Valid until the process ends.
   std::string problem;                 // Set if there is no entry.
+  // The file is there, but not all that it needs from the system, as far as the
+  // system says. |problem| is what that said.
+  bool lacks_something = false;
 };
 
 // Loads the shared library and never unloads it. |path| must be absolute. The
 // library's own start-up code runs before anything can be checked.
 LoadedEntry LoadEntry(const std::string& path);
+
+// The |problem| of an entry that lacks something, in few words if it is a
+// library: "libavformat.so.63 is not there".
+std::string DescribeLack(const std::string& problem);
 
 }  // namespace t1000
 

@@ -17,7 +17,8 @@ import threading
 import unittest
 import urllib.request
 
-from check_test import HANG_SECONDS, Server, T1000, TITLE, guest_processes
+from check_test import (HANG_SECONDS, Server, T1000, TITLE, guest_processes,
+                        without_ffmpeg)
 
 PLUGINS = Path(os.environ["T1000_TEST_PLUGINS"])
 WITH_RUST = os.environ["T1000_RUST"] == "1"
@@ -29,8 +30,8 @@ READY = "t1000 is ready"
 class Service:
     """A running `t1000 serve` whose output can be waited for."""
 
-    def __init__(self, arguments, environment):
-        self.process = subprocess.Popen([T1000, "serve", *arguments], text=True,
+    def __init__(self, arguments, environment, program=T1000):
+        self.process = subprocess.Popen([program, "serve", *arguments], text=True,
                                         env=environment, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE)
         self.lines = []
@@ -113,8 +114,8 @@ class ServiceTestCase(unittest.TestCase):
     def access_file(self):
         return self.runtime / "t1000/mcp.json"
 
-    def serve(self, *arguments):
-        service = Service(arguments, self.environment)
+    def serve(self, *arguments, program=T1000):
+        service = Service(arguments, self.environment, program)
 
         def clean_up():
             if service.process.poll() is None:

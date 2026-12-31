@@ -33,10 +33,13 @@ TEST(ChoosePluginsTest, AddsItsOwnLast) {
   const auto plugins = ChoosePlugins(config, "/opt/lib", {true, true});
   ASSERT_EQ(plugins.size(), 3u);
   EXPECT_EQ(plugins[0].path, "/a.so");
+  EXPECT_FALSE(plugins[0].optional);
   EXPECT_EQ(plugins[1].path, "/opt/lib/plugins/t1000-recorder.so");
   EXPECT_EQ(plugins[1].config, Json({{"folder", "/r"}}));
+  EXPECT_TRUE(plugins[1].optional);
   EXPECT_EQ(plugins[2].path, "/opt/lib/plugins/t1000-mcp.so");
   EXPECT_EQ(plugins[2].config, Json({{"port", 7}}));
+  EXPECT_FALSE(plugins[2].optional);
 }
 
 TEST(ChoosePluginsTest, DoesWhatTheConfigurationSays) {
@@ -46,6 +49,17 @@ TEST(ChoosePluginsTest, DoesWhatTheConfigurationSays) {
   EXPECT_TRUE(ChoosePlugins(config, "/opt/lib", {true, true}).empty());
   config.mcp.enabled = config.recorder.enabled = true;
   EXPECT_EQ(ChoosePlugins(config, "/opt/lib", {}).size(), 2u);
+}
+
+TEST(FindNoRecordingTest, NamesTheReason) {
+  Config config;
+  EXPECT_EQ(FindNoRecording(config, "/opt/lib", {}),
+            "this T1000 was built without the recorder");
+  EXPECT_EQ(FindNoRecording(config, "/opt/lib", {true, true}),
+            "/opt/lib/plugins/t1000-recorder.so is not there");
+  config.recorder.enabled = false;
+  EXPECT_EQ(FindNoRecording(config, "/opt/lib", {true, true}),
+            "recorder.enabled is false");
 }
 
 TEST(ReadyLineTest, SaysWhatIsRunning) {

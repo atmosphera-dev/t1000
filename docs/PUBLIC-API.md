@@ -240,7 +240,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `command.list` | | `commands` |
 | `caller.leave` | | Says that nothing more will come from the caller, for programs that call for others. T1000 does the same when a connection to this API ends. Sessions that only this agent has used close after 30 minutes without use |
 
-These come with the recorder, which is a plugin and can be turned off.
+These come with the recorder, which is a plugin and can be turned off. If the system does not have the FFmpeg
+that it needs, there is only `recording.start`, which ends as `recording-off` and says what is missing.
 [RECORDING.md](RECORDING.md) says what a recording has in it. A
 `recording` is a text that names it, `step` a number from 1, and times are in seconds
 from the start of the recording.

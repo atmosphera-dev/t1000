@@ -26,11 +26,19 @@ t1000_add_test_plugin(person plugins/person.cc)
 foreach(plugin visit_cpp person)
   target_link_libraries(${plugin} PRIVATE nlohmann_json::nlohmann_json)
 endforeach()
-foreach(broken START VERSION ENTRY)
+foreach(broken START VERSION ENTRY LIBRARY)
   string(TOLOWER broken_${broken} name)
   t1000_add_test_plugin(${name} plugins/broken.c)
   target_compile_definitions(${name} PRIVATE BROKEN=BROKEN_${broken})
 endforeach()
+# Linked to a library in a place where nobody looks for it, as a recorder is that
+# was built with another FFmpeg.
+add_library(absent SHARED plugins/absent.c)
+set_target_properties(absent PROPERTIES
+  SOVERSION 63
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/absent")
+target_link_libraries(broken_library PRIVATE absent)
+set_target_properties(broken_library PROPERTIES SKIP_BUILD_RPATH ON)
 
 add_executable(t1000_core_tests
   unit/aborted_load_test.cc
@@ -90,6 +98,7 @@ add_executable(t1000_core_tests
   unit/keys_test.cc
   unit/late_news_test.cc
   unit/list_command_test.cc
+  unit/no_recording_test.cc
   unit/listening_test.cc
   unit/login_test.cc
   unit/measures_test.cc
@@ -166,7 +175,7 @@ target_link_libraries(t1000_core_tests PRIVATE
   t1000_core Boost::headers GTest::gtest_main)
 t1000_enable_warnings(t1000_core_tests)
 add_dependencies(t1000_core_tests
-  visit_c visit_cpp broken_start broken_version broken_entry)
+  visit_c visit_cpp broken_start broken_version broken_entry broken_library)
 target_compile_definitions(t1000_core_tests PRIVATE
   T1000_TEST_PLUGINS="$<TARGET_FILE_DIR:visit_c>")
 gtest_discover_tests(t1000_core_tests DISCOVERY_TIMEOUT 60)
@@ -299,7 +308,9 @@ add_test(NAME integration.check
     "${CMAKE_CURRENT_SOURCE_DIR}/integration/check_test.py" -v)
 set_tests_properties(integration.check PROPERTIES
   LABELS integration
-  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>"
+  ENVIRONMENT "T1000=$<TARGET_FILE:t1000>;\
+T1000_TEST_PLUGINS=$<TARGET_FILE_DIR:visit_c>;\
+T1000_RECORDER=$<BOOL:${T1000_RECORDER}>"
   RUN_SERIAL ON
   TIMEOUT 900)
 
