@@ -29,14 +29,16 @@ std::variant<std::string, CommandError> ReadSoundTab(const Json& parameters);
 // ones. Empty if there is nothing to hear.
 std::string SoundSamples(const Sound& sound);
 
-// Sends the sound of one subscription as it comes. Of what a slow client does
-// not take, only the newest is kept. Used on the core thread only.
+// Sends the sound of one subscription as it comes. On the WebSocket, some
+// pieces go together: browsers take much longer for a message than for what is
+// in it. Of what a slow client does not take, only the newest is kept. Used on
+// the core thread only.
 class SoundStream : public std::enable_shared_from_this<SoundStream> {
  public:
   struct Host {
     // To the client. Whoever gets a message lets go of it once it has left.
     std::function<void(ApiMessage)> send;
-    // Whether the client may have this sound.
+    // Whether the client may have this sound now.
     std::function<bool(const SoundInfo& sound)> may_hear;
     // The tab is gone. May destroy the stream.
     std::function<void()> ended;
@@ -61,7 +63,13 @@ class SoundStream : public std::enable_shared_from_this<SoundStream> {
   };
 
   static Time LengthOf(const SoundInfo& info);
+  // Whether |next| goes on where |piece| ends.
+  static bool GoesOn(const Piece& piece, const Piece& next);
   void Add(Piece piece);
+  void Collect(Piece piece);
+  // No more goes together with what was collected.
+  void FinishCollecting();
+  void Keep(Piece piece);
   void End();
   // Sends as much as may be on its way.
   void SendSome();
@@ -76,6 +84,8 @@ class SoundStream : public std::enable_shared_from_this<SoundStream> {
   const uint64_t subscription_;
   const Host host_;
   std::optional<SubscriberId> listener_;
+  std::optional<Piece> collected_;
+  std::optional<TaskQueue::TaskId> timer_;  // While there is |collected_|.
   std::deque<Piece> waiting_;
   Time waiting_length_{0};
   Time on_its_way_{0};

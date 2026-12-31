@@ -68,7 +68,7 @@ test("plays pieces one after the other, a little later", () => {
   const schedule = new Schedule(RATE);
   const first = schedule.place(5, 1000, FRAMES);
   assert.equal(first.follows, false);
-  near(first.at, 5.1);
+  near(first.at, 5.07);
   for (let i = 1; i < 1000; ++i) {
     // The time is not exact, but there is no gap between samples.
     const wobble = i % 2 ? 0.002 : -0.002;
@@ -87,7 +87,7 @@ test("keeps the length of a gap", () => {
   arrivals.time += 0.3;
   const place = arrivals.schedule.place(5.4, arrivals.time, FRAMES);
   assert.equal(place.follows, false);
-  near(place.at, 5.5);
+  near(place.at, 5.47);
 });
 
 test("leaves out what comes too late, and is on time again", () => {
@@ -95,17 +95,17 @@ test("leaves out what comes too late, and is on time again", () => {
   arrivals.come(100);
   // Nothing for 300 ms, and then all at once.
   const delays = arrivals.come(100, (i) => Math.max(0, 0.3 - i * PIECE));
-  assert.deepEqual(delays.slice(0, 20), Array(20).fill(null));
-  delays.slice(21).forEach((delay) => near(delay, 0.1));
+  assert.deepEqual(delays.slice(0, 23), Array(23).fill(null));
+  delays.slice(24).forEach((delay) => near(delay, 0.07));
 });
 
 test("gets used to a slower network, but not to more than it needs", () => {
   const arrivals = new Arrivals();
   arrivals.come(100);
   const slower = arrivals.come(200, () => 0.15);
-  slower.slice(120).forEach((delay) => near(delay, 0.25));
+  slower.slice(120).forEach((delay) => near(delay, 0.22));
   const quick = arrivals.come(200);
-  quick.slice(60).forEach((delay) => near(delay, 0.1));
+  quick.slice(60).forEach((delay) => near(delay, 0.07));
 });
 
 test("begins anew after a pause, as the clocks may have moved", () => {
@@ -114,7 +114,7 @@ test("begins anew after a pause, as the clocks may have moved", () => {
     arrivals.come(100);
     arrivals.time += 3600;
     const delays = arrivals.come(100, () => late);
-    delays.forEach((delay) => near(delay, late + 0.1));
+    delays.forEach((delay) => near(delay, late + 0.07));
   }
 });
 
@@ -125,7 +125,7 @@ test("does not fall behind when the clocks differ", () => {
     const left = delays.filter((delay) => delay === null).length;
     assert.ok(left < 600, `${left} pieces were left out`);
     for (const delay of delays) {
-      assert.ok(delay === null || (delay >= 0 && delay < 0.21), `${delay}`);
+      assert.ok(delay === null || (delay >= 0 && delay < 0.15), `${delay}`);
     }
   }
 });
@@ -270,7 +270,7 @@ test("plays nothing before a click, and then what comes from now on", () => {
   listener.play(20);
   const [context] = listener.contexts;
   assert.equal(context.sources.length, 20);
-  near(context.sources[0].at, 0.1);
+  near(context.sources[0].at, 0.07);
 });
 
 test("is ready for sound that comes after the click", () => {
@@ -286,7 +286,7 @@ test("goes from one piece to the next as if they were one", () => {
   listener.player.allow();
   listener.play(50);
   const heard = listener.contexts[0].render(0.7);
-  const start = Math.round(0.1 * RATE);
+  const start = Math.round(listener.contexts[0].sources[0].at * RATE);
   const end = start + 50 * FRAMES;
   assert.ok(heard.slice(0, start).every((sample) => sample === 0));
   assert.ok(
@@ -314,13 +314,13 @@ test("does not take back what the browser has computed already", () => {
   listener.player.allow();
   listener.play(10);
   // The next one is only just in time.
-  listener.pass(0.095);
+  listener.pass(0.065);
   listener.play(10);
-  const [{ gains }] = listener.contexts;
+  const [{ gains, sources }] = listener.contexts;
   const heard = listener.contexts[0].render(0.4);
   assert.equal(gains.length, 1);
   assert.ok(loudest(heard) < 0.01);
-  near(heard[Math.round(0.2 * RATE)], 0);
+  near(heard[Math.round(sources[10].at * RATE)], 0);
 });
 
 test("goes silent at once, and may go on", () => {

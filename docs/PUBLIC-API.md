@@ -659,8 +659,8 @@ A client can also listen to a tab. T1000 itself never plays anything.
 ```
 
 The result has the `subscription`, a number that no subscription to pictures has. From then
-on the sound comes by itself, in pieces of about 10 ms. While the tab plays nothing, nothing
-comes.
+on the sound comes by itself, in pieces of about 40 ms on the WebSocket and 10 ms on the Unix
+socket, or less at the end of a sound. While the tab plays nothing, nothing comes.
 
 `sound.unsubscribe`, with the `subscription`, ends it. So does the end of the connection.
 

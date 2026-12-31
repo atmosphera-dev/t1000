@@ -7,11 +7,11 @@ import { readFrame } from "./pictures.js";
 
 // All in seconds. So long a piece waits before it is heard, because the next ones may
 // take longer to get here.
-const IN_HAND = 0.1;
+const IN_HAND = 0.07;
 // If even the quickest of them has more or less left than this, the network or one of the
 // clocks has changed, and the wait begins anew.
-const MOST_IN_HAND = 0.2;
-const LEAST_IN_HAND = 0.05;
+const MOST_IN_HAND = 0.14;
+const LEAST_IN_HAND = 0.03;
 const A_WHILE = 0.5;
 // In a longer silence than this, the clocks may drift apart by more than one can hear.
 const LONG_PAUSE = 60;

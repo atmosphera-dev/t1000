@@ -10,6 +10,7 @@
 
 #include "feed/tab_feed.h"
 #include "plugins/tab_pictures.h"
+#include "session/clock_request.h"
 
 namespace t1000 {
 
@@ -37,16 +38,15 @@ class SoundListener final : public std::enable_shared_from_this<SoundListener> {
  private:
   void GotFeed(const std::shared_ptr<TabFeed>& feed);
   void Got(const std::shared_ptr<const Sound>& sound);
-  void AskForClock();
 
   const std::shared_ptr<PictureSource> source_;
   const std::string tab_;
   const std::function<void(TimedSound)> give_;
+  ClockRequest clock_;
 
   std::string session_;
   std::shared_ptr<TabFeed> feed_;  // Null before the start and after the end.
   SubscriberId listener_ = 0;
-  TaskQueue::TimePoint next_ask_;
   bool ended_ = false;
 };
 

@@ -20,6 +20,8 @@ constexpr milliseconds kMostKept(500);
 // So much of it is handed over without knowing whether the client takes it, so
 // that pictures in between do not slow it down. It cannot be taken back.
 constexpr milliseconds kMostOnItsWay(200);
+// What goes together in one message.
+constexpr milliseconds kTogether(40);
 
 int16_t ToNumber(float sample) {
   return std::isnan(sample) ? int16_t{0}
@@ -76,39 +78,94 @@ SoundStream::~SoundStream() {
   if (listener_) {
     feed_->StopListening(*listener_);
   }
+  if (timer_) {
+    core_->Cancel(*timer_);
+  }
 }
 
 void SoundStream::Start() {
-  listener_ = feed_->Listen([core = core_, weak = weak_from_this()](
-                                const std::shared_ptr<const Sound>& sound) {
-    // On whatever thread it came.
-    if (!sound) {
-      core->Post([weak] {
-        if (const auto stream = weak.lock()) {
-          stream->End();
+  listener_ =
+      feed_->Listen([core = core_, weak = weak_from_this(), is_silent = true](
+                        const std::shared_ptr<const Sound>& sound) mutable {
+        // On whatever thread it came.
+        if (!sound) {
+          core->Post([weak] {
+            if (const auto stream = weak.lock()) {
+              stream->End();
+            }
+          });
+          return;
         }
-      });
-      return;
-    }
-    Piece piece{sound->info, SoundSamples(*sound)};
-    if (!piece.samples.empty()) {
-      core->Post([weak, piece = std::move(piece)] {
-        if (const auto stream = weak.lock()) {
-          stream->Add(piece);
+        Piece piece{sound->info, SoundSamples(*sound)};
+        const bool was_silent = std::exchange(is_silent, piece.samples.empty());
+        if (is_silent && was_silent) {
+          return;
         }
+        core->Post([weak, piece = std::move(piece)] {
+          if (const auto stream = weak.lock()) {
+            stream->Add(piece);
+          }
+        });
       });
-    }
-  });
 }
 
 SoundStream::Time SoundStream::LengthOf(const SoundInfo& info) {
   return Time(int64_t{1'000'000} * info.frames / std::max(1, info.rate));
 }
 
+bool SoundStream::GoesOn(const Piece& piece, const Piece& next) {
+  const Time end = Time(piece.info.time_us) + LengthOf(piece.info);
+  // The times are rounded, and may be off by a little more.
+  return next.info.rate == piece.info.rate &&
+         next.info.channels == piece.info.channels &&
+         std::chrono::abs(Time(next.info.time_us) - end) <
+             LengthOf(next.info) / 2;
+}
+
 void SoundStream::Add(Piece piece) {
-  if (!host_.may_hear(piece.info)) {
+  if (piece.samples.empty()) {
+    FinishCollecting();  // It is silent from here on.
+  } else if (!host_.may_hear(piece.info)) {
     return;
+  } else if (local_) {
+    Keep(std::move(piece));
+  } else {
+    Collect(std::move(piece));
   }
+}
+
+void SoundStream::Collect(Piece piece) {
+  if (collected_ && !GoesOn(*collected_, piece)) {
+    FinishCollecting();
+  }
+  if (collected_) {
+    collected_->info.frames += piece.info.frames;
+    collected_->samples += piece.samples;
+  } else {
+    collected_ = std::move(piece);
+    // The tab may play nothing more, and nobody says so.
+    timer_ = core_->PostDelayed(kTogether, [weak = weak_from_this()] {
+      if (const auto stream = weak.lock()) {
+        stream->timer_.reset();
+        stream->FinishCollecting();
+      }
+    });
+  }
+  if (LengthOf(collected_->info) >= kTogether) {
+    FinishCollecting();
+  }
+}
+
+void SoundStream::FinishCollecting() {
+  if (timer_) {
+    core_->Cancel(*std::exchange(timer_, std::nullopt));
+  }
+  if (collected_) {
+    Keep(*std::exchange(collected_, std::nullopt));
+  }
+}
+
+void SoundStream::Keep(Piece piece) {
   waiting_length_ += LengthOf(piece.info);
   waiting_.push_back(std::move(piece));
   while (waiting_length_ + on_its_way_ > kMostKept && waiting_.size() > 1) {
@@ -121,6 +178,7 @@ void SoundStream::Add(Piece piece) {
 
 void SoundStream::End() {
   const auto self = shared_from_this();  // The host may let go of it.
+  FinishCollecting();
   while (!waiting_.empty()) {
     SendFirst();
   }
@@ -138,7 +196,10 @@ void SoundStream::SendFirst() {
   const Piece piece = std::move(waiting_.front());
   waiting_.pop_front();
   waiting_length_ -= LengthOf(piece.info);
-  host_.send(Pack(piece));
+  // A blindfold may have begun since it came.
+  if (host_.may_hear(piece.info)) {
+    host_.send(Pack(piece));
+  }
 }
 
 ApiMessage SoundStream::Pack(const Piece& piece) {
