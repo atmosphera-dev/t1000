@@ -97,7 +97,9 @@ impl Connection {
             .header(AUTHORIZATION, service.authorization)
             .headers(self.id_header());
         let lost = |_| connection_lost();
-        let mut response = request.send().await.map_err(lost)?;
+        // Whoever takes the connection and then says nothing is not there either.
+        let answer = timeout(SILENCE_LIMIT, request.send()).await;
+        let mut response = answer.map_err(|_| connection_lost())?.map_err(lost)?;
         while let Ok(received) = timeout(SILENCE_LIMIT, response.chunk()).await {
             if received.map_err(lost)?.is_none() {
                 break;

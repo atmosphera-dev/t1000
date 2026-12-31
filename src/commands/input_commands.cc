@@ -111,8 +111,9 @@ Json AboutMouse(const InputResult& result) {
 void ReplyToInput(const SessionServices& services,
                   const CommandCall& call,
                   const InputResult& result,
+                  const std::shared_ptr<const ActionWatch>& action,
                   const CommandDone& reply) {
-  if (!call.parameters.value("read", false)) {
+  if (!action) {
     return reply(DescribeInput(result, call.caller.kind));
   }
   ReadSettledPage(
@@ -121,10 +122,11 @@ void ReplyToInput(const SessionServices& services,
         CommandResult page = DescribePage(read);
         if (!page.error && result.is_unconfirmed) {
           // The text may be from before it.
-          page.value["note"] = DescribeInput(result, kind).value["note"];
+          page.value.update(DescribeInput(result, kind).value);
         }
         reply(page);
-      });
+      },
+      0, action);
 }
 
 CommandDefinition InputCommand(const char* name,
@@ -139,7 +141,8 @@ CommandDefinition InputCommand(const char* name,
   command.description = description;
   properties["tab"] = TabProperty();
   properties["read"] = FlagProperty(
-      "Also return the page, as page.read does, once it has reacted.");
+      "Also return the page, as page.read does, once it has reacted: also to "
+      "the answers of requests that this has caused, for at most 3 seconds.");
   required.push_back("tab");
   command.schema = ObjectSchema(std::move(properties), std::move(required));
   command.page_use = PageUse::kAct;
@@ -147,9 +150,14 @@ CommandDefinition InputCommand(const char* name,
                         const CommandCall& call, const CommandDone& reply) {
     const uint64_t period = services.sharing->Period(call.session);
     const uint64_t before = services.journals->Last(call.session);
+    // Null if nobody wants to read the page after it.
+    const auto action = call.parameters.value("read", false)
+                            ? std::make_shared<const ActionWatch>(
+                                  services.manager, call.parameters["tab"])
+                            : nullptr;
     send(services, call, reply,
-         [services, call, reply, period, before,
-          look](const InputResult& result) {
+         [services, call, reply, period, before, look,
+          action](const InputResult& result) {
            if (result.error) {
              return reply(DescribeInput(result, call.caller.kind));
            }
@@ -160,11 +168,12 @@ CommandDefinition InputCommand(const char* name,
            }
            const CommandDone answer = WithMore(reply, AboutMouse(result));
            if (!look) {
-             return ReplyToInput(services, call, result, answer);
+             return ReplyToInput(services, call, result, action, answer);
            }
            look(services, call, before,
-                [services, call, result, answer](const Json& more) {
-                  ReplyToInput(services, call, result, WithMore(answer, more));
+                [services, call, result, action, answer](const Json& more) {
+                  ReplyToInput(services, call, result, action,
+                               WithMore(answer, more));
                 });
          });
   };
@@ -475,14 +484,14 @@ CommandDefinition DragCommand(const SessionServices& services) {
 
 CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
   if (!result.error) {
+    // What usually holds is in the instructions, and not in every answer.
     return Succeeded(
-        {{"note",
-          result.is_unconfirmed
-              ? "The browser has done this, but the page is busy and has not "
-                "dealt with it yet. Wait, then read it. Do not do it again "
-                "before that."
-              : "The browser has done this. The page may take a moment to "
-                "react: read it, or wait."}});
+        result.is_unconfirmed
+            ? Json({{"note",
+                     "The browser has done this, but the page is busy and has "
+                     "not dealt with it yet. Wait, then read it. Do not do it "
+                     "again before that."}})
+            : Json::object());
   }
   switch (*result.error) {
     case InputError::kUnknownTab:

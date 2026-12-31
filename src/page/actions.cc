@@ -115,7 +115,8 @@ bool Offers(const PageTree& tree,
              IsControl(LookUpRole(node.role).kind);
     case ElementAction::kSetValue:
       if (IsChoice(place)) {
-        return !OptionsOf(tree, place).empty();
+        return node.restriction != Restriction::kReadOnly &&
+               CanChoose(OptionsOf(tree, place));
       }
       break;
     case ElementAction::kScrollIntoView:

@@ -233,7 +233,7 @@ class PointerTest(viewer_test.ViewerTestCase):
             result = self.act(agent, tab, name, "click")
             self.assertEqual(len(result["pauses_ms"]), 1)
             said = agent.call("page.run", tab=tab, script="said.splice(0)")["value"]
-            return result["note"], said
+            return result.get("note"), said
 
         for name, happens in {"Plain": ["plain click"], "Up": ["up mouseup", "up click"],
                               "Agree": ["box click"], "Framed": ["framed click"],
@@ -241,7 +241,7 @@ class PointerTest(viewer_test.ViewerTestCase):
                               "Plain ": ["plain click"]}.items():
             with self.subTest(name):
                 note, said = click(name.strip())
-                self.assertIn("The browser has done this", note)
+                self.assertIsNone(note)
                 self.assertEqual(said, happens)
         note, said = click("Down")
         self.assertIn('went down on <button id="down"> "Down", but up on <html>, so the element '
@@ -275,7 +275,7 @@ class PointerTest(viewer_test.ViewerTestCase):
 
         def note_and_saved(action):
             agent.call("page.move", tab=tab, x=550, y=10)
-            note = self.act(agent, tab, "Save", action)["note"]
+            note = self.act(agent, tab, "Save", action).get("note")
             return note, agent.call("page.run", tab=tab, script="saved")["value"]
 
         self.assertEqual(note_and_saved("press")[1], 1)
@@ -286,7 +286,7 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.go(agent, tab, "/gap")
         note, saved = note_and_saved("click")
         self.assertEqual(saved, 1)
-        self.assertIn("The browser has done this", note)
+        self.assertIsNone(note)
 
     def test_moves_as_a_person_does(self):
         service = self.serve_api(input={"pointer": "natural"})

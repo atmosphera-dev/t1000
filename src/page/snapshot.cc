@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -20,6 +21,8 @@ namespace {
 // Longer ones are cut, except those of the element that was asked for.
 constexpr size_t kLongName = 300;
 constexpr size_t kLongValue = 1000;
+// Of the end of an address.
+constexpr size_t kLongAddress = 30;
 // Of the text that stands for an element without a name in a flat list.
 constexpr size_t kLongHint = 100;
 // Pages can nest their elements as deep as they like, but our stack ends.
@@ -137,6 +140,107 @@ bool IsEmptyBox(const Item& item) {
   return item.role.kind == RoleKind::kStructure && item.name.empty() &&
          item.text.empty() && item.inside.empty() && !item.acts &&
          !item.place.node->scrollable;
+}
+
+// Its line would only say that it is a |word|, and perhaps its text.
+bool IsBareBeside(const Item& item, std::string_view word) {
+  return item.role.word == word && item.name.empty() && !item.value &&
+         item.states.empty() && !item.wants_ref;
+}
+
+bool IsBare(const Item& item, std::string_view word) {
+  return IsBareBeside(item, word) && item.text.empty();
+}
+
+bool HasHeaderCells(const Items& rows) {
+  return std::any_of(rows.begin(), rows.end(), [](const Item& row) {
+    return row.role.word == "columnheader" || row.role.word == "rowheader" ||
+           ((row.role.word == "row" || row.role.word == "generic") &&
+            HasHeaderCells(row.inside));
+  });
+}
+
+// Of a row in a table without headers, where nobody can tell what the place of
+// a cell means: leaves out what says nothing.
+void TidyRow(Item& row) {
+  const auto is_empty = [](const Item& cell) {
+    return IsBare(cell, "cell") && cell.inside.empty();
+  };
+  Items& cells = row.inside;
+  const auto filled = std::ranges::count_if(cells, std::not_fn(is_empty));
+  if (filled <= 1) {
+    std::erase_if(cells, is_empty);
+  }
+  Items left;
+  for (Item& cell : cells) {
+    // Alone in its row, it needs no line for its text either.
+    if (filled <= 1 && !cell.text.empty() && !cell.inside.empty() &&
+        IsBareBeside(cell, "cell")) {
+      cell.inside.insert(cell.inside.begin(), TextItem(std::move(cell.text)));
+      cell.text.clear();
+    }
+    if (IsBare(cell, "cell") && !cell.inside.empty()) {
+      std::move(cell.inside.begin(), cell.inside.end(),
+                std::back_inserter(left));
+    } else {
+      left.push_back(std::move(cell));
+    }
+  }
+  cells = std::move(left);
+}
+
+// The text at the start of an item, a cell or a row has its place behind the
+// role, as if it were all there is.
+void PullTextUp(Item& item) {
+  if ((IsBare(item, "listitem") || IsBare(item, "cell") ||
+       IsBare(item, "row")) &&
+      !item.inside.empty() && item.inside[0].is_text) {
+    item.text = std::move(item.inside[0].text);
+    item.inside.erase(item.inside.begin());
+  }
+}
+
+// Whether |item| is a list, a row or a table around just one other element,
+// which can stand for it. Not around a cell or an item: that needs its own
+// around it to be understood.
+bool HoldsJustOne(const Item& item) {
+  return (IsBare(item, "list") || IsBare(item, "row") ||
+          IsBare(item, "table")) &&
+         item.inside.size() == 1 && !item.inside[0].is_text &&
+         item.inside[0].role.kind != RoleKind::kPart;
+}
+
+// Whether |item| is a list whose items all say that they are some. Then it need
+// not say it as well, unless another list is right before it, in |before|.
+bool IsNeedlessList(const Item& item, const Items& before) {
+  const auto is_item = [](const Item& one) {
+    return one.role.word == "listitem";
+  };
+  return IsBare(item, "list") && !item.inside.empty() &&
+         std::ranges::all_of(item.inside, is_item) &&
+         (before.empty() || !is_item(before.back()));
+}
+
+// Lines of tables that say nothing are often most of a page that uses them for
+// its layout.
+void TidyTable(Item& table) {
+  if (HasHeaderCells(table.inside)) {
+    return;
+  }
+  for (Item& row : table.inside) {
+    if (!IsBare(row, "row")) {
+      continue;
+    }
+    TidyRow(row);
+    if (HoldsJustOne(row)) {
+      Item only = std::move(row.inside[0]);
+      row = std::move(only);
+    }
+    PullTextUp(row);
+  }
+  std::erase_if(table.inside, [](const Item& row) {
+    return IsBare(row, "row") && row.inside.empty();
+  });
 }
 
 // Puts texts on one line if there is nothing else.
@@ -374,6 +478,12 @@ class Teller {
         node.placeholder != node.name) {
       states.push_back("placeholder=" + Quote(node.placeholder));
     }
+    if (const std::string end = EndOfAddress(node.url); !end.empty()) {
+      const std::string_view start = FirstCharacters(end, kLongAddress);
+      states.push_back("to=" + Quote(start.size() == end.size()
+                                         ? end
+                                         : std::string(start) + "..."));
+    }
     return states;
   }
 
@@ -444,7 +554,12 @@ class Teller {
       }
       JoinLines(item.inside);
     }
-    if (item.inside.size() == 1 && item.inside[0].is_text) {
+    if (item.role.word == "table") {
+      TidyTable(item);
+    }
+    // The text of a frame would read like its name there.
+    if (item.inside.size() == 1 && item.inside[0].is_text &&
+        kind != RoleKind::kFrame) {
       item.text = std::move(item.inside[0].text);
       item.inside.clear();
     }
@@ -460,6 +575,18 @@ class Teller {
         (!item.acts || item.inside[0].acts) && !asked) {
       Item only = std::move(item.inside[0]);
       item = std::move(only);
+    }
+    if (HoldsJustOne(item) && !asked && item.role.word != "row") {
+      Item only = std::move(item.inside[0]);
+      item = std::move(only);
+    }
+    if (item.role.word != "row") {  // Its table does that.
+      PullTextUp(item);
+    }
+    if (IsNeedlessList(item, items) && !asked) {
+      std::move(item.inside.begin(), item.inside.end(),
+                std::back_inserter(items));
+      return;
     }
     items.push_back(std::move(item));
   }
@@ -668,7 +795,8 @@ bool HasRole(const Item& item, const ElementQuery& query) {
   }
   return !query.text.empty() &&
          (item.role.kind == RoleKind::kHeading || item.role.word == "link" ||
-          item.role.word == "button");
+          item.role.word == "button" ||
+          item.text.find(query.text) != std::string::npos);
 }
 
 // The text of |query| must be squeezed.
@@ -938,7 +1066,9 @@ std::vector<std::string> FindSimilar(const PageTree& tree,
   for (const Item* const item : found) {
     told.push_back(NameItem(*item));
     if (NeedsRef(*item)) {
-      told.back() += " [ref=" + refs.RefFor(tree, item->place) + "]";
+      const std::string ref = refs.RefFor(tree, item->place);
+      refs.Told(tree, ref);
+      told.back() += " [ref=" + ref + "]";
     }
   }
   return told;

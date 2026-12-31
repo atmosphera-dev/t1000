@@ -14,8 +14,15 @@ namespace t1000 {
 // combobox. Not if one can write into it: then its value is that text.
 bool IsChoice(const NodePlace& place);
 
+// Whether several of its options can be chosen at once. Pressing one that is
+// chosen takes it away then.
+bool TakesSeveral(const NodePlace& choice);
+
 // The options in it, from the top. Those in groups too.
 std::vector<NodePlace> OptionsOf(const PageTree& tree, const NodePlace& choice);
+
+// Whether one of |options| is not disabled.
+bool CanChoose(const std::vector<NodePlace>& options);
 
 // The first option that reads |text|, one that can be chosen if there is any.
 // Nothing if there is none.

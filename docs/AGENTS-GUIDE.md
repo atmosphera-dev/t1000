@@ -23,7 +23,8 @@ Debug build into `build/rust/debug/`.
 | OpenCode 2 | In `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"], "codemode": false}}}}` |
 
 In OpenCode `"codemode": false` matters: without it the model is not shown T1000's tools, only that
-there are some, and has to guess their names and parameters. It costs about 10,000 tokens once in each conversation.
+there are some, and has to guess their names and parameters. The descriptions of the tools are
+about 10,000 tokens, which go along with every request to the model.
 `opencode mcp add` does not set it, so add it to the entry that this writes.
 
 `claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in
@@ -98,8 +99,8 @@ name of their client.
 [PUBLIC-API.md](PUBLIC-API.md#reading-a-page-again) has the details.
 
 A ref means the same element until that is gone from the page. A result says that
-the browser has done something, not that the page has reacted to it: use `wait`
-where that takes time.
+the browser has done something, not that the page has reacted to it. With `"read": true` it
+waits for the page's reaction, for at most 3 seconds. For what takes longer use `wait`.
 
 What an agent has typed and clicked is in the page before its next `page_act` begins.
 T1000 cannot make sure of that in a frame from another site: there, look with
@@ -183,8 +184,9 @@ the answer of `session_open` says that the browser has refused to be that strict
 
 `page_run` runs JavaScript in the page and returns the result as JSON. An expression
 like `document.querySelectorAll("li").length` returns its value; statements have that of
-their last expression, as in a console, or `return` one. `await` works in both. With a
-`ref` the script has that element as `element`. If the script fails, the error says where.
+the last one if it is an expression, as in `const a = 1; a + 1`, or `return` one. `await`
+works in both. With a `ref` the script has that element as `element`. If the script fails,
+the error says where.
 If a blindfold begins before a script has ended, the call ends at once and nothing of
 the result is told. But the script itself cannot be stopped: one that waits for
 something goes on, and can still change the page.

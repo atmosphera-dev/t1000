@@ -49,6 +49,7 @@ struct PageNode {
   NameSource name_source = NameSource::kOther;
   std::string value;
   std::string placeholder;
+  std::string url;  // Of a link without a name, or "".
   std::vector<int32_t> labelled_by;
   // Not meant to be told to a reader. Its children may be.
   bool ignored = false;

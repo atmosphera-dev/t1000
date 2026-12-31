@@ -506,6 +506,42 @@ TEST_F(InputTest, SetsTheValueOfAList) {
   EXPECT_EQ(LatestPicture(tab_).picture.drop_down, nullptr);
 }
 
+TEST_F(InputTest, AddsToAListThatTakesSeveral) {
+  Show(LoggingPage(R"html(
+<select multiple aria-label=Colors
+  onchange="log([...selectedOptions].map(it=>it.value).join('+'))">
+  <option value=r>Red<option value=g>Green<option value=b>Blue</select>)html"));
+  const std::string list = RefOf("listbox \"Colors\"");
+  const auto set = [&](const std::string& value) {
+    ExpectOk(Act(list, ElementAction::kSetValue, value));
+  };
+  set("Red");
+  // At once, so what the page's description says is older.
+  set("Red");
+  set("r");
+  set("Blue");
+  set("Red");
+  ExpectLog("r|r+b");
+}
+
+TEST_F(InputTest, KnowsOptionsOfAnotherSiteByTheirText) {
+  server_.SetPage(
+      "/size",
+      LoggingPage(
+          "<select aria-label=Size><option value=s>Small<option value=m>Medium"
+          "</select>"));
+  Show(LoggingPage("<iframe src=" + server_.UrlOfOtherSite("/size") +
+                   "></iframe>"));
+  const std::string list = RefOf("combobox \"Size\"");
+  ExpectOk(Act(list, ElementAction::kSetValue, "Medium"));
+  EXPECT_TRUE(WaitUntil(
+      [&] { return ReadPage().find("\"Medium\"") != std::string::npos; }));
+  const InputResult by_value = Act(list, ElementAction::kSetValue, "s");
+  EXPECT_EQ(by_value.error, InputError::kUnknownOption);
+  EXPECT_NE(by_value.detail.find("only by its text"), std::string::npos)
+      << by_value.detail;
+}
+
 TEST_F(InputTest, ClicksOnAnOpenList) {
   Show(LoggingPage(
       R"html(<select aria-label=Size style="position:absolute;left:50px;

@@ -246,12 +246,15 @@ void ReadSettledPage(const SessionServices& services,
                      const std::string& tab,
                      const Caller& reader,
                      std::function<void(const ReadPageResult&)> done,
-                     uint64_t document) {
+                     uint64_t document,
+                     std::shared_ptr<const ActionWatch> action) {
   ReadPageOptions options;
   options.reader = InputCaller(reader);
   options.document = document;
+  PageSettleOptions settle;
+  settle.action = std::move(action);
   WhenPageSettled(
-      services.core, services.manager, tab, {},
+      services.core, services.manager, tab, settle,
       [manager = services.manager, tab, options, done = std::move(done)] {
         manager->ReadPage(tab, options, done);
       });

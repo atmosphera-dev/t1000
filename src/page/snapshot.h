@@ -114,8 +114,8 @@ std::string DescribeElement(const PageTree& tree,
                             ElementRefs& refs);
 
 struct ElementQuery {
-  // As a snapshot calls it, like "button". "text" is plain text, and also that
-  // of a heading, a link or a button. "" is any.
+  // As a snapshot calls it, like "button". "text" is plain text, also on the
+  // line of an item, and that of a heading, a link or a button. "" is any.
   std::string role;
   // Part of its name, its value or the text on its line, on one line itself.
   std::string text;

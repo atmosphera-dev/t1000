@@ -46,9 +46,11 @@ class SessionCall final : public GuardedCall {
         is_about_private_dialog_(IsAboutPrivateDialog()) {
     if (!session_.empty()) {
       services_.told->Meet(caller_, session_);
-      if (!for_plugin_) {
-        services_.agents->Used(caller_, session_);
-      }
+    }
+    if (!for_plugin_) {
+      const bool has_ended =
+          session_.empty() || services_.journals->HasEnded(session_);
+      services_.agents->Called(caller_, has_ended ? "" : session_);
     }
   }
   SessionCall(const SessionCall&) = delete;

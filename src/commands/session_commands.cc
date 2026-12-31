@@ -270,14 +270,18 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   return command;
 }
 
-// The tab is there whatever came of the page, so the caller has to know it.
+// The tab is there whatever came of the page, so the caller has to know it,
+// unless somebody has closed it meanwhile.
 CommandResult WithTab(CommandResult gone, const std::string& tab) {
   gone.shows_page = true;
   if (!gone.error) {
     gone.value["tab"] = tab;
     return gone;
   }
-  gone.error->message += " The tab is open all the same: " + tab + ".";
+  const std::string& code = gone.error->code;
+  if (code != "closed" && code != "session-ended" && code != "unknown-tab") {
+    gone.error->message += " The tab is open all the same: " + tab + ".";
+  }
   if (!gone.error->details.is_object()) {
     gone.error->details = Json::object();
   }

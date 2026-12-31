@@ -51,5 +51,19 @@ TEST(PageTextTest, FormatsNumbers) {
   EXPECT_EQ(FormatNumber(0.4000000059604645), "0.4");
 }
 
+TEST(PageTextTest, FindsWhatTellsBestWhereALinkLeads) {
+  EXPECT_EQ(EndOfAddress("https://a.b/c/vote?id=1&goto=x/y"), "vote");
+  EXPECT_EQ(EndOfAddress("https://a.b/wiki/File:K%C3%B6hler_1.jpg"),
+            "File:K\u00f6hler_1.jpg");
+  EXPECT_EQ(EndOfAddress("https://a.b/help/"), "help");
+  EXPECT_EQ(EndOfAddress("https://a.b:80/?q=1"), "a.b:80");
+  EXPECT_EQ(EndOfAddress("https://a.b/wiki/Tea#History"), "#History");
+  EXPECT_EQ(EndOfAddress("https://a.b/wiki/Tea#"), "Tea");
+  EXPECT_EQ(EndOfAddress("https://a.b/%FF%zz%4"), "%FF%zz%4") << "no text";
+  EXPECT_EQ(EndOfAddress("https://a.b/%0Aa"), "a");
+  EXPECT_EQ(EndOfAddress("javascript:void(0)"), "");
+  EXPECT_EQ(EndOfAddress(""), "");
+}
+
 }  // namespace
 }  // namespace t1000

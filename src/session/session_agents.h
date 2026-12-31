@@ -5,44 +5,57 @@
 
 #include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
+#include "core/task_queue.h"
 #include "session/caller.h"
+#include "session/types.h"
 
 namespace t1000 {
 
-// Which agent has opened which session, and whether anybody may still come back
-// to it. A session is left behind when the agent that opened it is gone and no
-// other agent has ever used it. Used on the core thread only.
+// Which agent has opened which session, when somebody has last used it, and
+// whether anybody may still come back to it. A session is left behind when the
+// agent that opened it is gone and no other agent has ever used it.
+//
+// It knows of a use as soon as the call comes in, so whoever decides about a
+// session asks UseOf() right then, and does not keep the answer. Used on the
+// core thread only.
 class SessionAgents {
  public:
-  // |observer| is told at once when a session is left behind, and when an agent
-  // comes to it after all. It must not call this object.
+  // |observer| is told at once when a session is left behind. It must not call
+  // this object.
   explicit SessionAgents(
-      std::function<void(const std::string& session, bool is_left)> observer);
+      std::shared_ptr<TaskQueue> core,
+      std::function<void(const std::string& session)> observer);
   SessionAgents(const SessionAgents&) = delete;
   SessionAgents& operator=(const SessionAgents&) = delete;
 
-  // People are nobody's agents: all of these ignore them.
+  // A call has come in, about |session| or "". Whoever was gone is back.
+  void Called(const Caller& caller, const std::string& session);
   void Opened(const Caller& caller, const std::string& session);
-  void Used(const Caller& caller, const std::string& session);
-  // Nothing more will come from |caller|. If something does, it is back.
+  // Nothing more will come from |caller|.
   void Gone(const Caller& caller);
   void Ended(const std::string& session);
+
+  SessionUsage UseOf(const std::string& session) const;
 
   bool HasOpened(const Caller& caller, const std::string& session) const;
 
  private:
   struct Session {
-    std::string opener;
-    bool is_shared = false;  // Another agent has used it.
-    bool is_left = false;    // As |observer_| knows it.
+    std::string opener;  // Its label, or "" until an agent has opened it.
+    // Those of all agents that have used it, also before it was open.
+    std::set<std::string> users;
+    std::optional<TaskQueue::TimePoint> last_use;  // Also by people.
   };
 
-  void Look(const std::string& handle, Session& session);
+  bool IsLeftBehind(const Session& session) const;
 
-  const std::function<void(const std::string&, bool)> observer_;
+  const std::shared_ptr<TaskQueue> core_;
+  const std::function<void(const std::string&)> observer_;
   std::map<std::string, Session> sessions_;
   // Their labels. One can be gone before the session it has asked for is there.
   std::set<std::string> gone_;

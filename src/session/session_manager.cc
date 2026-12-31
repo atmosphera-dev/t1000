@@ -10,6 +10,7 @@
 #include <set>
 #include <utility>
 
+#include "devtools/action_requests.h"
 #include "devtools/arrivals.h"
 #include "devtools/channel.h"
 #include "devtools/console.h"
@@ -188,6 +189,11 @@ struct Leaving {
   std::optional<TaskQueue::TaskId> timer;
 };
 
+struct RequestWatch {
+  ActionRequests requests;
+  TaskQueue::TimePoint ended{};
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -283,6 +289,10 @@ struct Tab {
   std::shared_ptr<NetworkLog> network;   // These are the same.
   std::shared_ptr<PageListening> listening;
   std::map<ToolsFollowerId, ToolsFollower> tools_followers;
+  std::map<RequestWatchId, RequestWatch> request_watches;
+  // See PageActivity.
+  TaskQueue::TimePoint described{};
+  TaskQueue::Duration lag{};
   // Its page was there while a blindfold was on.
   bool is_private = false;
   uint64_t times_private = 0;  // That it, or one near it, has become private.
@@ -311,6 +321,8 @@ struct Popup {
 struct Session {
   std::string handle;
   uint64_t number = 0;  // Grows with every session.
+  // Of the fastest description, with the difference of the clocks in it.
+  std::optional<TaskQueue::Duration> least_way;
   SessionOptions options;
   LifeState state = LifeState::kStarting;
   EndReason end_reason = EndReason::kClosed;  // Once it is closing.
@@ -330,7 +342,6 @@ struct Session {
   std::map<EnginePopupId, Popup> popups;
   TaskQueue::TimePoint last_use;
   std::set<WatcherId> watchers;
-  bool is_left_behind = false;  // See SessionAgents.
   std::optional<TaskQueue::TaskId> idle_timer;
   std::optional<TaskQueue::TaskId> close_timer;
   std::vector<CloseDone> closers;
@@ -468,7 +479,7 @@ class SessionManager::State final : public SessionActions,
         PointerOptions{options.pointer.value_or(options_.pointer),
                        session.options.seed});
     session.last_use = core_->Now();
-    StartIdleTimer(session, IdleLimit(session));
+    StartIdleTimer(session, options_.idle_timeout);
   }
 
   void ListSessions(
@@ -1628,6 +1639,58 @@ class SessionManager::State final : public SessionActions,
     return tab && IsPageHere(*tab) && !IsLoading(*tab);
   }
 
+  void WatchRequests(RequestWatchId id, const std::string& handle) {
+    Tab* const tab = FindTab(handle).second;
+    if (!tab || tab->state != LifeState::kOpen) {
+      return;
+    }
+    tab->request_watches[id];
+    // It costs little, so it stays on. Whoever listens wants more of it.
+    if (!tab->listening || !tab->listening->uses_tools()) {
+      tab->tools->Call("Network.enable", NetworkBuffers(), nullptr);
+    }
+  }
+
+  void StopWatchingRequests(const std::string& handle, RequestWatchId id) {
+    if (Tab* const tab = FindTab(handle).second) {
+      tab->request_watches.erase(id);
+    }
+  }
+
+  PageActivity ActivityOf(const std::string& handle, RequestWatchId id) {
+    PageActivity activity;
+    activity.is_loaded = HasLoadedPage(handle);
+    const Tab* const tab = FindTab(handle).second;
+    if (!tab) {
+      return activity;
+    }
+    activity.described = tab->described;
+    activity.lag = tab->lag;
+    const auto watch = tab->request_watches.find(id);
+    if (watch != tab->request_watches.end()) {
+      activity.has_open_requests = watch->second.requests.has_open();
+      activity.requests_ended = watch->second.ended;
+    }
+    return activity;
+  }
+
+  // Followers are told last: one of them may destroy the manager.
+  void HearOfRequests(Session& session,
+                      Tab& tab,
+                      const std::string& method,
+                      const Json& parameters) {
+    bool have_ended = false;
+    for (auto& [id, watch] : tab.request_watches) {
+      if (watch.requests.Hear(method, parameters)) {
+        watch.ended = core_->Now();
+        have_ended = true;
+      }
+    }
+    if (have_ended) {
+      ShowPage(session, tab);
+    }
+  }
+
   void FollowPage(PageFollowerId id,
                   const std::string& handle,
                   PageFollower follow,
@@ -1974,13 +2037,13 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  void SetLeftBehind(const std::string& handle, bool is_left) {
+  void AskAboutUse(std::function<SessionUsage(const std::string&)> use) {
+    use_ = std::move(use);
+  }
+
+  void LookAtUse(const std::string& handle) {
     Session* const session = FindSession(handle);
-    if (!session) {
-      return;
-    }
-    session->is_left_behind = is_left;
-    if (session->idle_timer) {  // None while somebody watches.
+    if (session && session->idle_timer) {  // None while somebody watches.
       StopTimer(session->idle_timer);
       CheckIdle(*session);
     }
@@ -2005,7 +2068,7 @@ class SessionManager::State final : public SessionActions,
       }
       if (session.watchers.empty() && session.state != LifeState::kClosing) {
         session.last_use = core_->Now();
-        StartIdleTimer(session, IdleLimit(session));
+        CheckIdle(session);
       }
       return;
     }
@@ -2775,9 +2838,11 @@ class SessionManager::State final : public SessionActions,
                                        const ElementOperation& operation,
                                        const InputStep& set) {
     struct Wanted {
-      std::string option;    // Its reference, once it is known.
-      int32_t by_value = 0;  // Its number in the frame of the list, or 0.
+      std::string option;      // Its reference, once it is known.
+      OptionByValue by_value;  // If none reads like that.
       bool is_field = false;
+      bool takes_several = false;
+      bool is_chosen = false;  // There is nothing to do.
     };
     const auto wanted = std::make_shared<Wanted>();
     const auto element = [&](ElementStep step) {
@@ -2791,7 +2856,7 @@ class SessionManager::State final : public SessionActions,
     const auto on_option = [this, session, view, wanted](ElementStep step) {
       return [this, session, view, wanted,
               step = std::move(step)]() -> StepResult {
-        return wanted->is_field
+        return wanted->is_field || wanted->is_chosen
                    ? NothingToDo()
                    : WithElement(session, view, wanted->option, step)();
       };
@@ -2805,6 +2870,10 @@ class SessionManager::State final : public SessionActions,
               if (place.node->restriction == Restriction::kDisabled) {
                 return InputResult{InputError::kUnsupported, "it is disabled"};
               }
+              if (place.node->restriction == Restriction::kReadOnly) {
+                return InputResult{InputError::kUnsupported, "it is read-only"};
+              }
+              wanted->takes_several = TakesSeveral(place);
               const NodePlace option =
                   OptionThatReads(OptionsOf(tree, place), text);
               return option ? choose(option) : NothingToDo();
@@ -2820,8 +2889,9 @@ class SessionManager::State final : public SessionActions,
                         }
                         FindOptionByValue(
                             tab.tools, PathTo(tab.page, list.place),
-                            operation.value, [wanted, done](int32_t node) {
-                              wanted->by_value = node;
+                            operation.value,
+                            [wanted, done](const OptionByValue& found) {
+                              wanted->by_value = found;
                               done();
                             });
                         return true;
@@ -2836,14 +2906,37 @@ class SessionManager::State final : public SessionActions,
               }
               const std::vector<NodePlace> options = OptionsOf(tree, place);
               for (const NodePlace& option : options) {
-                if (option.node->id == wanted->by_value &&
+                if (option.node->id == wanted->by_value.node &&
                     option.frame == place.frame) {
                   return choose(option);
                 }
               }
-              return InputResult{InputError::kUnknownOption,
-                                 DescribeOptions(options, text)};
+              return InputResult{
+                  InputError::kUnknownOption,
+                  DescribeOptions(options, text) +
+                      (wanted->by_value.is_out_of_reach
+                           ? " It is in a frame from another site, where an "
+                             "option is known only by its text."
+                           : "")};
             }),
+            UntilTold(session, view,
+                      [this, session, view, wanted](
+                          InputArrivals&, std::function<void()> done) {
+                        const Tab& tab = sessions_.at(session).tabs.at(view);
+                        const RefResult option = Resolve(tab, wanted->option);
+                        if (wanted->is_field || !wanted->takes_several ||
+                            option.state != RefState::kFound) {
+                          return false;
+                        }
+                        AskWhetherChosen(
+                            tab.tools, PathTo(tab.page, option.place),
+                            [wanted, done, told = option.place.node->selected](
+                                std::optional<bool> is_chosen) {
+                              wanted->is_chosen = is_chosen.value_or(told);
+                              done();
+                            });
+                        return true;
+                      }),
             on_option(ForChoice(ElementAction::kFocus)),
             on_option([](const PageTree& tree, NodePlace place) {
               StepResult result = ActOn(tree, place, {});
@@ -3473,6 +3566,7 @@ class SessionManager::State final : public SessionActions,
         if (const auto kind = same.page_loads.Hear(method, parameters)) {
           PageLoadedAnew(now, same, *kind);
         }
+        HearOfRequests(now, same, method, parameters);
       });
     };
     listener.lost = [this, in_tab](uint64_t count) {
@@ -3743,11 +3837,24 @@ class SessionManager::State final : public SessionActions,
     return crash.id;
   }
 
+  // The two clocks differ by some unknown time. The fastest description of all
+  // tells it well enough.
+  void NoteDescription(Session& session, Tab& tab, uint64_t sent_us) {
+    using std::chrono::microseconds;
+    const TaskQueue::TimePoint now = core_->Now();
+    const TaskQueue::Duration took =
+        now.time_since_epoch() - microseconds(sent_us);
+    session.least_way = std::min(session.least_way.value_or(took), took);
+    tab.lag = took - *session.least_way;
+    tab.described = now - tab.lag;
+  }
+
   void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
     const bool complete = update.complete;
     const std::optional<int64_t> sent =
         update.clock ? update.clock->ToMachineTime(update.capture_time_us)
                      : std::nullopt;
+    NoteDescription(session, tab, update.capture_time_us);
     const PageTree::Outcome outcome = tab.page.Apply(std::move(update));
     if (outcome == PageTree::Outcome::kDoesNotFit) {
       PageUpdateLost(session, tab);
@@ -4522,21 +4629,35 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // How long nobody has to use it before it closes. Zero: never.
-  TaskQueue::Duration IdleLimit(const Session& session) const {
-    return session.is_left_behind
-               ? std::min(options_.idle_timeout, options_.left_timeout)
-               : options_.idle_timeout;
+  // Whether somebody takes its pictures or its sound, like a recording. What we
+  // take ourselves after a blindfold does not count.
+  static bool IsFollowed(const Session& session) {
+    return std::any_of(
+        session.tabs.begin(), session.tabs.end(), [](const auto& entry) {
+          const Tab& tab = entry.second;
+          return tab.feed->IsFollowed(
+              tab.aftermath ? std::optional(tab.aftermath->pictures)
+                            : std::nullopt);
+        });
   }
 
-  // One that is left behind goes on for as long as any other if somebody takes
-  // its pictures or its sound, which the agent has started, like a recording.
-  bool IsWorthKeeping(const Session& session) const {
-    return session.is_left_behind &&
-           core_->Now() - session.last_use < options_.idle_timeout &&
-           std::any_of(
-               session.tabs.begin(), session.tabs.end(),
-               [](const auto& tab) { return tab.second.feed->IsFollowed(); });
+  // How long the session may still go without use. One that is left behind goes
+  // on for as long as any other while somebody follows it, which its agent has
+  // started. Then it has to be looked at again.
+  TaskQueue::Duration IdleTimeLeft(const Session& session) const {
+    const SessionUsage use = use_ ? use_(session.handle) : SessionUsage();
+    const TaskQueue::Duration unused =
+        core_->Now() -
+        std::max(session.last_use, use.last.value_or(session.last_use));
+    const TaskQueue::Duration left = options_.idle_timeout - unused;
+    if (!use.is_left_behind) {
+      return left;
+    }
+    const TaskQueue::Duration sooner = options_.left_timeout - unused;
+    if (sooner <= TaskQueue::Duration::zero() && IsFollowed(session)) {
+      return std::min(left, options_.left_timeout);
+    }
+    return std::min(left, sooner);
   }
 
   void StartIdleTimer(Session& session, TaskQueue::Duration delay) {
@@ -4547,15 +4668,32 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
-  // Use only notes the time, so the timer may find that there is some left.
+  // The one place that closes a session for lack of use. Use only notes the
+  // time, so there may be some left. If not, whatever waits in the queue by now
+  // comes first, as it may be a use, and then it is decided by what holds then.
   void CheckIdle(Session& session) {
     session.idle_timer.reset();
-    const TaskQueue::Duration left =
-        session.last_use + IdleLimit(session) - core_->Now();
+    const TaskQueue::Duration left = IdleTimeLeft(session);
+    if (left > TaskQueue::Duration::zero()) {
+      return StartIdleTimer(session, left);
+    }
+    if (options_.idle_timeout <= TaskQueue::Duration::zero()) {
+      return;
+    }
+    core_->Post([weak = weak_from_this(), handle = session.handle] {
+      const auto state = weak.lock();
+      Session* const same = state ? state->FindSession(handle) : nullptr;
+      if (same && same->watchers.empty() && !same->idle_timer &&
+          same->state != LifeState::kClosing) {
+        state->CloseIfIdle(*same);
+      }
+    });
+  }
+
+  void CloseIfIdle(Session& session) {
+    const TaskQueue::Duration left = IdleTimeLeft(session);
     if (left > TaskQueue::Duration::zero()) {
       StartIdleTimer(session, left);
-    } else if (IsWorthKeeping(session)) {
-      StartIdleTimer(session, options_.left_timeout);
     } else {
       BeginClose(session, EndReason::kIdle);
     }
@@ -4750,8 +4888,9 @@ class SessionManager::State final : public SessionActions,
   std::map<ObserverId, SessionObserver> observers_;
   std::map<ObserverId, NoticeObserver> notice_observers_;
   std::map<ObserverId, NewsObserver> news_observers_;
-  std::function<uint64_t(const std::string&)> period_;  // Or empty.
-  DialogObserver dialog_observer_;                      // The same.
+  std::function<uint64_t(const std::string&)> period_;   // Or empty.
+  std::function<SessionUsage(const std::string&)> use_;  // Or empty.
+  DialogObserver dialog_observer_;                       // The same.
   bool shutting_down_ = false;
   std::vector<std::function<void()>> shutdowns_;
 };
@@ -4920,6 +5059,28 @@ void SessionManager::HasLoadedPage(const std::string& tab,
   });
 }
 
+RequestWatchId SessionManager::WatchRequests(const std::string& tab) {
+  const RequestWatchId id = state_->NewId();
+  core_->Post([state = state_, id, tab] { state->WatchRequests(id, tab); });
+  return id;
+}
+
+void SessionManager::StopWatchingRequests(const std::string& tab,
+                                          RequestWatchId watch) {
+  core_->Post([state = state_, tab, watch] {
+    state->StopWatchingRequests(tab, watch);
+  });
+}
+
+void SessionManager::AskForActivity(
+    const std::string& tab,
+    RequestWatchId watch,
+    std::function<void(const PageActivity&)> done) {
+  core_->Post([state = state_, tab, watch, done = std::move(done)] {
+    done(state->ActivityOf(tab, watch));
+  });
+}
+
 PageFollowerId SessionManager::FollowPage(
     const std::string& tab,
     PageFollower follower,
@@ -5050,10 +5211,14 @@ void SessionManager::Touch(const std::string& handle) {
   core_->Post([state = state_, handle] { state->Touch(handle); });
 }
 
-void SessionManager::SetLeftBehind(const std::string& session, bool is_left) {
-  core_->Post([state = state_, session, is_left] {
-    state->SetLeftBehind(session, is_left);
-  });
+void SessionManager::AskAboutUse(
+    std::function<SessionUsage(const std::string&)> use) {
+  core_->Post(
+      [state = state_, use = std::move(use)] { state->AskAboutUse(use); });
+}
+
+void SessionManager::LookAtUse(const std::string& session) {
+  core_->Post([state = state_, session] { state->LookAtUse(session); });
 }
 
 void SessionManager::AddWatcher(

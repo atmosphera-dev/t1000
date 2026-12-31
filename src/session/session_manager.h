@@ -256,6 +256,15 @@ class SessionManager {
   // called in the same task, so that nothing can happen in between.
   void HasLoadedPage(const std::string& tab, std::function<void(bool)> done);
 
+  // From now on the requests count that the page begins, see PageActivity.
+  // Those who follow the page are shown it when the last open one has ended.
+  RequestWatchId WatchRequests(const std::string& tab);
+  void StopWatchingRequests(const std::string& tab, RequestWatchId watch);
+  // |done| is called in the same task, as above. |watch| may be 0.
+  void AskForActivity(const std::string& tab,
+                      RequestWatchId watch,
+                      std::function<void(const PageActivity&)> done);
+
   // Shows |follower| the page as it is now and after every change, until it
   // returns true, on the core thread. There is nothing to show while the tab
   // has no page. It must not block, but may call or destroy the manager. If
@@ -339,10 +348,13 @@ class SessionManager {
   // or a tab. Does nothing if there is no such thing.
   void Touch(const std::string& handle);
 
-  // Nobody is expected to come back to the session, see SessionAgents, or
-  // somebody is after all. One that is left closes much sooner without use.
-  // Does nothing if there is no such session.
-  void SetLeftBehind(const std::string& session, bool is_left);
+  // |use| is asked whenever it has to be decided whether a session closes for
+  // lack of use, right then, on the core thread. One that is left behind closes
+  // much sooner. It must not block or call the manager.
+  void AskAboutUse(std::function<SessionUsage(const std::string&)> use);
+  // Something about the use of the session has changed that may close it
+  // sooner. Does nothing if there is no such session.
+  void LookAtUse(const std::string& session);
 
   // A session does not close for lack of use while it has a watcher, and the
   // time starts again when the last one leaves. Completes with nothing if there

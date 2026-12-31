@@ -7,11 +7,13 @@ For the variables see serve_test.py.
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
@@ -133,6 +135,32 @@ class ApiTest(ApiTestCase):
         event = events[-1]
         self.assertEqual(event["data"]["session"], session)
         self.assertEqual(event["data"]["reason"], "closed")
+        self.assert_stops(service)
+
+    def test_a_read_after_an_action_has_what_the_action_brings(self):
+        self.server.pages["/asks"] = """<!doctype html><title>asks</title><p>Before</p>
+<button onclick="fetch('/held').then(answer => answer.text()).then(() => {
+  document.querySelector('p').textContent = 'Arrived' })">Ask</button>"""
+        service = self.serve_api()
+        client = self.connect()
+        _, tab = self.open_tab(client)
+        text = client.call("tab.goto", tab=tab, url=self.server.url("/asks"), read=True)["text"]
+        ref = re.search(r'button "Ask" \[ref=(e\d+)\]', text)[1]
+
+        def answer():
+            self.server.held.wait(HANG_SECONDS)
+            time.sleep(.6)  # A page that is quiet for so long seems to have ended.
+            self.server.release.set()
+
+        threading.Thread(target=answer, daemon=True).start()
+        read = client.call("page.act", tab=tab, ref=ref, action="press", read=True)
+        self.assertIn("Arrived", read["text"])
+        # Whoever looks at the requests after that still gets all there is.
+        client.call("network.list", tab=tab)
+        client.call("tab.reload", tab=tab)
+        page = client.call("network.list", tab=tab)["requests"][0]["request"]
+        body = client.call("network.read", tab=tab, request=page, part="received")
+        self.assertIn("Before", body["text"])
         self.assert_stops(service)
 
     def test_the_example_hears_why_it_was_refused(self):

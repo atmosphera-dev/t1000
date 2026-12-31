@@ -34,6 +34,12 @@
 
 namespace t1000 {
 
+// How a session is used, as far as those know who hear of every call.
+struct SessionUsage {
+  bool is_left_behind = false;  // See SessionAgents.
+  std::optional<std::chrono::steady_clock::time_point> last = {};
+};
+
 struct SessionManagerOptions {
   // A session closes after this long without use. Zero: never.
   std::chrono::steady_clock::duration idle_timeout = std::chrono::hours(8);
@@ -249,6 +255,21 @@ struct PageView {
   // may be missing that is on the page.
   bool known = false;
   bool loading = false;
+};
+
+using RequestWatchId = uint64_t;
+
+// What a page does and how well we know it.
+struct PageActivity {
+  bool is_loaded = false;  // It is here and not on its way to another one.
+  // Of those since WatchRequests():
+  bool has_open_requests = false;
+  TaskQueue::TimePoint requests_ended{};  // The last one.
+  // When the engine sent the latest description, and how much longer that took
+  // to get here than the fastest one of this session. A large page that never
+  // stands still can be seconds ahead of what we know.
+  TaskQueue::TimePoint described{};
+  TaskQueue::Duration lag{};
 };
 
 using PageFollowerId = uint64_t;

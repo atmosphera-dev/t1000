@@ -20,11 +20,15 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.shown = std::make_shared<ShownPictures>(services.manager);
   services.told = std::make_shared<ToldEvents>(services.sharing);
   services.agents = std::make_shared<SessionAgents>(
-      [manager = std::weak_ptr(services.manager)](const std::string& session,
-                                                  bool is_left) {
+      core,
+      [manager = std::weak_ptr(services.manager)](const std::string& session) {
         if (const auto alive = manager.lock()) {
-          alive->SetLeftBehind(session, is_left);
+          alive->LookAtUse(session);
         }
+      });
+  services.manager->AskAboutUse(
+      [agents = services.agents](const std::string& session) {
+        return agents->UseOf(session);
       });
   services.manager->AddObserver(
       [agents = services.agents](const SessionEvent& event) {
