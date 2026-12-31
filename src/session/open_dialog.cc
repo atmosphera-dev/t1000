@@ -34,6 +34,13 @@ const char* NameOfAnswer(DialogKind kind, bool accept) {
   return accept || kind == DialogKind::kAlert ? "ok" : "cancel";
 }
 
+std::optional<std::string> TextEntered(const PageDialog& dialog,
+                                       const DialogAnswer& answer) {
+  return dialog.kind == DialogKind::kPrompt && answer.accept
+             ? std::optional(answer.text.value_or(dialog.suggestion))
+             : std::nullopt;
+}
+
 std::string Shortened(const std::string& text, size_t most) {
   if (text.size() <= most) {
     return text;
@@ -59,9 +66,8 @@ std::map<std::string, std::string> DescribeAnswer(const OpenDialog& open,
                                                   const Caller& caller) {
   std::map<std::string, std::string> details = DescribeDialog(open);
   details["answer"] = NameOfAnswer(open.dialog.kind, answer.accept);
-  if (open.dialog.kind == DialogKind::kPrompt && answer.accept) {
-    details["entered"] =
-        Shortened(answer.text.value_or(open.dialog.suggestion), kMostInEvent);
+  if (const auto entered = TextEntered(open.dialog, answer)) {
+    details["entered"] = Shortened(*entered, kMostInEvent);
   }
   details["by"] = caller.label;
   details["by_kind"] = caller.kind == CallerKind::kPerson ? "person" : "agent";

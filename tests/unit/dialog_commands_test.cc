@@ -76,8 +76,45 @@ TEST_F(DialogCommandsTest, TheCallThatLedToItAnswersAtOnce) {
   EXPECT_EQ(Asked("dialog 1 yes Bob"), 1);
   EXPECT_FALSE(answer) << "the page has not heard it yet";
   Finish();
-  EXPECT_EQ(answer.value(), Json({{"answer", "ok"}}));
+  EXPECT_EQ(answer.value(), Json({{"answer", "ok"}, {"entered", "Bob"}}));
   EXPECT_EQ(DialogFor(kAgent), Json());
+}
+
+TEST_F(DialogCommandsTest, SaysWhatWasEnteredAlsoIfThatWasNothing) {
+  OpenDialogOf(DialogKind::kPrompt, "Name?", "");
+  const CallAnswer nothing = Answer(true);
+  Finish();
+  EXPECT_EQ(nothing.value().value("entered", "missing"), "");
+  OpenDialogOf(DialogKind::kPrompt, "Name?", "Ann");
+  const CallAnswer suggestion = Answer(true);
+  Finish();
+  EXPECT_EQ(suggestion.value()["entered"], "Ann");
+  OpenDialogOf(DialogKind::kPrompt, "Name?", "Ann");
+  const CallAnswer refused = Answer(false);
+  Finish();
+  EXPECT_EQ(refused.value()["answer"], "cancel");
+  EXPECT_FALSE(refused.value().contains("entered"));
+}
+
+TEST_F(DialogCommandsTest, TheErrorSaysWhatTheDialogSays) {
+  const auto why = [this](DialogKind kind, const std::string& text) {
+    OpenDialogOf(kind, text);
+    const std::string message = Ask("page.read", InTab()).error().message;
+    Answer(true);
+    Finish();
+    return message;
+  };
+  const std::string rest =
+      ", and stands still until somebody answers it. Do that with "
+      "dialog.answer, then go on.";
+  EXPECT_EQ(why(DialogKind::kConfirm, "Delete all?"),
+            "The page has opened a confirm that says \"Delete all?\"" + rest);
+  EXPECT_EQ(why(DialogKind::kAlert, ""),
+            "The page has opened an alert without a text" + rest);
+  EXPECT_EQ(why(DialogKind::kLeave, ""),
+            "The page has opened a dialog that asks whether to leave the page" +
+                rest);
+  EXPECT_LT(why(DialogKind::kAlert, std::string(5000, 'a')).size(), 700u);
 }
 
 TEST_F(DialogCommandsTest, SoDoesEveryUseOfTheMouse) {

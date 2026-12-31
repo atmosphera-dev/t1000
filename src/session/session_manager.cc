@@ -1187,7 +1187,8 @@ class SessionManager::State final : public SessionActions,
         "dialog.answered", handle, DescribeAnswer(*open, answer, caller),
         PeriodToTell({open->period, open->period}, PeriodOf(session->handle))};
     const DialogResult result{std::nullopt,
-                              NameOfAnswer(open->dialog.kind, answer.accept)};
+                              NameOfAnswer(open->dialog.kind, answer.accept),
+                              TextEntered(open->dialog, answer)};
     // What the page does next at once, like asking again, is told before.
     tab->dialog_answers.push_back(
         Within(options_.page_limit, [this, handle, done, result] {

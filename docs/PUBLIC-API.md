@@ -202,7 +202,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced`; or, if the page asks whether to leave it, `still_open`: `true` and the `dialog`. See "Dialogs" |
 | `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
-| `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`; or the next `dialog`. See "Dialogs" |
+| `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`, and for a prompt `entered`, the text that was; or the next `dialog`. See "Dialogs" |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
