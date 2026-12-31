@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "serve/core_commands.h"
 
+#include "commands/caller_commands.h"
 #include "commands/certificate_commands.h"
 #include "commands/dialog_commands.h"
 #include "commands/file_commands.h"
@@ -30,6 +31,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
   RegisterTestingCommands(*registry, services);
   RegisterWaitCommands(*registry, services);
   RegisterHelpCommands(*registry, services);
+  RegisterCallerCommands(*registry, services, events);
   ForwardJournals(services, events);
   ForwardCursors(*services.manager, services.sharing, events);
   ForwardNews(*services.manager, services.sharing, events);

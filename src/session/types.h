@@ -37,6 +37,9 @@ namespace t1000 {
 struct SessionManagerOptions {
   // A session closes after this long without use. Zero: never.
   std::chrono::steady_clock::duration idle_timeout = std::chrono::hours(8);
+  // The same for a session that is left behind, see SessionAgents, if this is
+  // shorter.
+  std::chrono::steady_clock::duration left_timeout = std::chrono::minutes(30);
   // How long pages may delay the end of a session.
   std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
   // Zero: no limit.

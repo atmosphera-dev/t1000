@@ -12,6 +12,7 @@
 #include "commands/session_services.h"
 #include "session/caller.h"
 #include "session/journal.h"
+#include "session/session_agents.h"
 #include "session/sharing.h"
 #include "session/types.h"
 
@@ -49,6 +50,7 @@ CommandResult DescribeClosedTab(const CloseResult& closed);
 // Without the titles of pages that |caller| may not see.
 CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                                const Sharing& sharing,
+                               const SessionAgents& agents,
                                const Caller& caller);
 // An entry without a number has not been written down.
 Event DescribeJournalEntry(const std::string& session,

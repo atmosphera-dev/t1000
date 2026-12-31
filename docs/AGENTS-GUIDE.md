@@ -83,8 +83,11 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    + - alert: Please enter your name
      ... 10 lines as before
    ```
-4. `session_close` at the end. A session stays open when its client is gone, until
-   nobody has used it for 8 hours.
+4. `session_close` at the end. Otherwise a session stays open until nobody has used it for 8
+   hours, or for 30 minutes if the agent that opened it is gone, no other agent has used it,
+   and nobody watches or records it. T1000 knows that an agent is gone when its
+   `t1000-mcp-stdio` has ended; of agents that connect over HTTP it does not. `session_list`
+   says with `yours` which sessions the agent has opened itself.
 
 An agent gets the whole page only once. From then on `page_read` and `"read": true` tell what is
 new (`+`), changed (`~`) and gone (`x`) since it last read the page; all other lines are as

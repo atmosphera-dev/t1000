@@ -9,13 +9,21 @@ use reqwest::{
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
     redirect::Policy,
 };
-use tokio::sync::OnceCell;
+use tokio::{
+    sync::OnceCell,
+    time::{sleep, timeout},
+};
 
 use crate::{failure::Failure, service::ServiceSource};
 
 /// `t1000-mcp` reads it.
 const CLIENT_ID: HeaderName = HeaderName::from_static("t1000-client-id");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Below the address of the service. A request there stays open.
+const PRESENCE_PATH: &str = "presence";
+/// The service sends something three times in this time.
+const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+const RETRY_DELAY: Duration = Duration::from_secs(10);
 /// How much of an error page to quote.
 const QUOTED_CHARACTERS: usize = 200;
 
@@ -54,9 +62,7 @@ impl Connection {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let accept = HeaderValue::from_static("application/json, text/event-stream");
         headers.insert(ACCEPT, accept);
-        if let Some(id) = &self.id {
-            headers.insert(CLIENT_ID, id.clone());
-        }
+        headers.extend(self.id_header());
         let service = self.source.find()?;
         self.client_for(&service.url)
             .await?
@@ -67,6 +73,42 @@ impl Connection {
             .send()
             .await
             .map_err(|error| self.explain(&error))
+    }
+
+    /// Keeps a request open for as long as this program runs. When it ends, in
+    /// whatever way, T1000 knows that the client is gone. Says nothing if it does
+    /// not work: the next message of the client will.
+    pub async fn stay(&self) {
+        while self.id.is_some() {
+            let _ = self.stay_once().await;
+            sleep(RETRY_DELAY).await;
+        }
+    }
+
+    async fn stay_once(&self) -> Result<(), Failure> {
+        let mut service = self.source.find()?;
+        if let Ok(mut path) = service.url.path_segments_mut() {
+            path.pop_if_empty().push(PRESENCE_PATH);
+        }
+        let request = self
+            .client_for(&service.url)
+            .await?
+            .get(service.url)
+            .header(AUTHORIZATION, service.authorization)
+            .headers(self.id_header());
+        let lost = |_| connection_lost();
+        let mut response = request.send().await.map_err(lost)?;
+        while let Ok(received) = timeout(SILENCE_LIMIT, response.chunk()).await {
+            if received.map_err(lost)?.is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn id_header(&self) -> HeaderMap {
+        let id = self.id.iter().map(|id| (CLIENT_ID, id.clone()));
+        id.collect()
     }
 
     async fn client_for(&self, url: &Url) -> Result<&Client, Failure> {

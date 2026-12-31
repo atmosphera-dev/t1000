@@ -99,6 +99,33 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
 }
 
+TEST_F(SessionCommandTest, AnAgentThatLeavesLeavesItsSessionForAWhile) {
+  OpenTab();
+  EXPECT_EQ(Ask("session.list").value()["sessions"][0]["yours"], true);
+  const Caller other{"codex", CallerKind::kAgent};
+  EXPECT_EQ(CallAs(other, "session.list").value()["sessions"][0]["yours"],
+            false);
+  EXPECT_FALSE(
+      CallAs(kPerson, "session.list").value()["sessions"][0].contains("yours"));
+  EXPECT_EQ(Ask("caller.leave").value(), Json::object());
+  EXPECT_EQ(emitted_.back().name, "call.finished");
+  EXPECT_TRUE(
+      std::any_of(emitted_.begin(), emitted_.end(), [](const Event& event) {
+        return event.name == "caller.gone" && event.data["label"] == "claude";
+      }));
+  Pass(std::chrono::minutes(30));
+  EXPECT_EQ(Asked("close"), 1);
+}
+
+TEST_F(SessionCommandTest, OneThatAnotherAgentHasUsedStays) {
+  OpenTab();
+  const Caller other{"codex", CallerKind::kAgent};
+  CallAs(other, "page.read", {{"tab", tab_}});
+  Ask("caller.leave");
+  Pass(std::chrono::minutes(31));
+  EXPECT_EQ(Asked("close"), 0);
+}
+
 // A session of the agent |kAgent|, and what it asks of a new tab there.
 class NewTabTest : public SessionCommandTest {
  protected:
@@ -780,8 +807,9 @@ TEST(DescribeSessionsTest, NamesEveryState) {
   sessions[2].state = LifeState::kClosing;
   const Sharing sharing(
       std::make_shared<SessionJournals>(std::make_shared<TaskQueue>()));
+  const SessionAgents agents([](const std::string&, bool) {});
   const Json list =
-      DescribeSessions(sessions, sharing, kAgent).value["sessions"];
+      DescribeSessions(sessions, sharing, agents, kAgent).value["sessions"];
   EXPECT_EQ(list[0]["state"], "starting");
   EXPECT_EQ(list[1]["state"], "open");
   EXPECT_EQ(list[1]["storage"], "stateless");

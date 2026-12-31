@@ -38,6 +38,7 @@ void PrintTo(const CommandCase& command, std::ostream* out) {
 const std::vector<CommandCase> kCommands = {
     {"blindfold.off", PageUse::kNone, {{"session", "SESSION"}}},
     {"blindfold.on", PageUse::kNone, {{"session", "SESSION"}}},
+    {"caller.leave", PageUse::kNone, Json::object()},
     {"certificate.accept",
      PageUse::kAct,
      {{"session", "SESSION"},
@@ -261,8 +262,9 @@ TEST_P(SessionGuardTest, TellsEverythingWithoutABlindfold) {
   EXPECT_EQ(answer.code(), GetParam().code);
   // The tests below prove something only where there is a secret to tell: with
   // the new events, except in the answers of these.
-  const std::set<std::string> without = {"blindfold.on", "command.list",
-                                         "session.close", "session.open"};
+  const std::set<std::string> without = {"blindfold.on", "caller.leave",
+                                         "command.list", "session.close",
+                                         "session.open"};
   EXPECT_EQ(HasSecret(answer), !without.contains(GetParam().name));
 }
 

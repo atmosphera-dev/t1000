@@ -159,8 +159,8 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
           "machines that cannot provide it."}}},
        {"pointer", std::move(pointer)},
        {"seed", std::move(seed)}});
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 CommandDone reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     SessionOptions options;
     options.storage = call.parameters.value("storage", "") == "stateless"
                           ? StorageMode::kStateless
@@ -170,8 +170,14 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
         call.parameters.value("allow_unprotected", false);
     options.seed = call.parameters.value("seed", uint64_t{0});
     options.pointer = FindPointerStyle(call.parameters.value("pointer", ""));
-    manager->OpenSession(options,
-                         Answer(std::move(reply), DescribeOpenedSession));
+    services.manager->OpenSession(
+        options, [agents = services.agents, caller = call.caller,
+                  reply](const OpenSessionResult& opened) {
+          if (!opened.error) {
+            agents->Opened(caller, opened.session);
+          }
+          reply(DescribeOpenedSession(opened));
+        });
   };
   return command;
 }
@@ -181,8 +187,8 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
   command.name = "session.list";
   command.description =
       "Lists all sessions and their tabs, in the order they were opened. Use "
-      "it "
-      "to find a handle again.";
+      "it to find a handle again. It says of each session whether it is yours: "
+      "in the others somebody else may be at work.";
   command.schema = ObjectSchema(Json::object());
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call, CommandDone reply) {
@@ -191,8 +197,8 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
          // Before the look at the sessions, so that it is not older than this.
          changes = services.sharing->Changes()](
             const std::vector<SessionInfo>& sessions) {
-          CommandResult result =
-              DescribeSessions(sessions, *services.sharing, caller);
+          CommandResult result = DescribeSessions(sessions, *services.sharing,
+                                                  *services.agents, caller);
           result.period = changes;
           reply(result);
         });
@@ -875,6 +881,7 @@ CommandResult DescribeClosedTab(const CloseResult& closed) {
 
 CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                                const Sharing& sharing,
+                               const SessionAgents& agents,
                                const Caller& caller) {
   Json list = Json::array();
   bool has_private = false;
@@ -933,6 +940,9 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
              .count()}};
     AddWhetherProtected(session.protection, session.allow_unprotected, shown);
     AddAdProblem(session.ad_blocking, shown);
+    if (caller.kind == CallerKind::kAgent) {
+      shown["yours"] = agents.HasOpened(caller, session.session);
+    }
     const ControlInfo control = sharing.Control(caller, session.session);
     if (control.state == ControlState::kWaiting ||
         control.state == ControlState::kTaken) {

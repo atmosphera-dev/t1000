@@ -91,6 +91,25 @@ async fn older_client_works_across_a_restart_of_the_service() {
 }
 
 #[tokio::test]
+async fn service_knows_when_the_client_is_gone() {
+    let (directory, first, client) = started().await;
+    first.journal.wait_for("client is there").await;
+    first.stop(directory.path());
+    let second = Service::start("two").await;
+    second.publish(directory.path());
+    second.journal.wait_for("client is there").await;
+    assert_eq!(second.journal.count("client is gone"), 0);
+    client.finish().await;
+    second.journal.wait_for("client is gone").await;
+
+    // One that is killed cannot say goodbye.
+    let client = Client::start(directory.path());
+    second.journal.wait_for_count("client is there", 2).await;
+    client.kill().await;
+    second.journal.wait_for_count("client is gone", 2).await;
+}
+
+#[tokio::test]
 async fn service_with_sessions_is_refused() {
     let (_directory, _service, mut client) = started_with(Style::Sessions).await;
     client.send(initialize(1)).await;

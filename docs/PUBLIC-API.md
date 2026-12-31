@@ -188,7 +188,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected`; `ad_problem` if the browser has refused to hide all advertisements |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, for agents `yours` (whether this one has opened it), and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`, and `ad_blocking`: `aggressive`, `standard` if the browser has refused that, or `none` if the configuration has turned it off. `graphics`: `draws` is `card` with the `card`, like `/dev/dri/renderD128`, or `cpu` with the reason as `why`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `url`?, `read`?, `width`?, `height`? | `tab`. With `url` also what `tab.goto` returns. If that fails, the tab is open all the same, and the error has it in `details`, too |
@@ -237,6 +237,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `blindfold.on` | `session` | `blindfold`: `true` |
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
+| `caller.leave` | | Says that nothing more will come from the caller, for programs that call for others. T1000 does the same when a connection to this API ends. Sessions that only this agent has used close after 30 minutes without use |
 
 These come with the recorder, which is a plugin and can be turned off.
 [RECORDING.md](RECORDING.md) says what a recording has in it. A
@@ -511,7 +512,7 @@ connection gets no events.
 | `control.*`, `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and the number of the `request` if there is one: `help.asked` (with `reason`), `help.withdrawn`, `control.taken`, `control.given`, `control.left` (the client has gone), `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
-| `caller.gone` | `label`, `kind`. A connection to this API has ended |
+| `caller.gone` | `label`, `kind`. A connection to this API has ended, or an MCP client that was connected with `t1000-mcp-stdio` |
 | `events.dropped` | `count`. See "Read all the time" |
 
 Plugins can add events, which start with the plugin's name. The `call.` events tell of
