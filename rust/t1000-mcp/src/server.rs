@@ -315,7 +315,7 @@ impl Shared {
         let parameters = Value::Object(request.arguments.unwrap_or_default()).to_string();
         let result = run(&*self.core, Some(caller), &command, &parameters).await;
         Ok(match result {
-            Ok(result) => describe_result(result),
+            Ok(result) => describe_result(result, &tools),
             Err(error) => describe_error(error, &tools),
         }
         .into())

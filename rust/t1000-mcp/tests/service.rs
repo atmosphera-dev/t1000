@@ -392,7 +392,7 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
         json!({"value": "rgb(255, 0, 0)", "rule": "h1", "at": where_it_is})
     );
     let first = agent.result("network_list", in_tab.clone()).await;
-    assert!(first["note"].to_string().contains("tab.reload"), "{first}");
+    assert!(first["note"].to_string().contains("tab_reload"), "{first}");
 
     agent.result("tab_reload", in_tab.clone()).await;
     agent.result("page_run", look.clone()).await;

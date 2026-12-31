@@ -21,6 +21,7 @@ namespace t1000 {
 namespace {
 
 constexpr int kStandardSeconds = 30;
+constexpr int kStandardSecondsForHelp = 60;  // People take longer.
 constexpr size_t kMaxEventsRead = 200;
 
 struct Condition {
@@ -104,8 +105,11 @@ WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
                       : told.LastAction(call.caller, call.session);
   // More than anybody waits, and still a time that can be counted.
   constexpr uint64_t kMostSeconds = std::numeric_limits<int32_t>::max();
-  options.time_limit = std::chrono::seconds(std::min(
-      given.value("seconds", uint64_t{kStandardSeconds}), kMostSeconds));
+  options.time_limit = std::chrono::seconds(
+      std::min(given.value("seconds", options.what == WaitFor::kHelpEnded
+                                          ? uint64_t{kStandardSecondsForHelp}
+                                          : uint64_t{kStandardSeconds}),
+               kMostSeconds));
   return options;
 }
 
@@ -139,7 +143,9 @@ CommandDefinition WaitCommand(const SessionServices& services) {
                                 "Without it: those since your last action.")},
        {"seconds", NumberProperty("How long to wait at most. 0 just looks. "
                                   "Without it: " +
-                                  std::to_string(kStandardSeconds) + ".")}},
+                                  std::to_string(kStandardSeconds) + ", and " +
+                                  std::to_string(kStandardSecondsForHelp) +
+                                  " for \"help-ended\".")}},
       {"until"});
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call,

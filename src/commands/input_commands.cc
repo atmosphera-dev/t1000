@@ -268,7 +268,7 @@ CommandDefinition ActCommand(const SessionServices& services) {
           return reply(AlwaysVisible(
               Failed("bad-parameters",
                      "\"set-value\" needs a value, and no other action takes "
-                     "one.")));
+                     "one. To press keys, use page.press.")));
         }
         Act(given, call, reply,
             [tab = call.parameters["tab"], caller = InputCaller(call.caller),
