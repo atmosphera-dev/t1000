@@ -23,6 +23,10 @@ std::string Squeeze(std::string_view text);
 // In double quotes, on one line, with \" \\ and \n for what they stand for.
 std::string Quote(std::string_view text);
 
+// What tells best where a link leads: the last part of the path of |url|, or
+// else its fragment or host. "" if it leads to no page.
+std::string EndOfAddress(std::string_view url);
+
 // Whether |part| is in |text| as whole words. Both must be squeezed.
 bool HasWords(std::string_view text, std::string_view part);
 

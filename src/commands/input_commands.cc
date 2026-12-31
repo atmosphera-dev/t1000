@@ -122,7 +122,7 @@ void ReplyToInput(const SessionServices& services,
         CommandResult page = DescribePage(read);
         if (!page.error && result.is_unconfirmed) {
           // The text may be from before it.
-          page.value["note"] = DescribeInput(result, kind).value["note"];
+          page.value.update(DescribeInput(result, kind).value);
         }
         reply(page);
       },
@@ -484,14 +484,14 @@ CommandDefinition DragCommand(const SessionServices& services) {
 
 CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
   if (!result.error) {
+    // What usually holds is in the instructions, and not in every answer.
     return Succeeded(
-        {{"note",
-          result.is_unconfirmed
-              ? "The browser has done this, but the page is busy and has not "
-                "dealt with it yet. Wait, then read it. Do not do it again "
-                "before that."
-              : "The browser has done this. The page may take a moment to "
-                "react: read it, or wait."}});
+        result.is_unconfirmed
+            ? Json({{"note",
+                     "The browser has done this, but the page is busy and has "
+                     "not dealt with it yet. Wait, then read it. Do not do it "
+                     "again before that."}})
+            : Json::object());
   }
   switch (*result.error) {
     case InputError::kUnknownTab:

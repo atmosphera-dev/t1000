@@ -241,8 +241,7 @@ TEST_F(SnapshotTest, Lists) {
       "- list\n"
       "  - listitem: One\n"
       "  - link \"Two\" [ref=e1]\n"
-      "  - listitem\n"
-      "    - text: Three\n"
+      "  - listitem: Three\n"
       "    - link \"3\" [ref=e2]\n");
 }
 
@@ -270,6 +269,82 @@ TEST_F(SnapshotTest, Tables) {
             "  - row\n"
             "    - cell: Milk\n"
             "    - button \"Buy\" [ref=e1]\n");
+}
+
+// As Hacker News: nobody knows what the place of a cell means there.
+TEST_F(SnapshotTest, ATableWithoutHeadersSaysOnlyWhatIsInIt) {
+  const auto cell = [this](Elements inside = {}) {
+    return New("cell", "", std::move(inside));
+  };
+  const auto row = [this](Elements cells) {
+    return New("row", "", std::move(cells));
+  };
+  EXPECT_EQ(
+      BodyOf({New("table", "",
+                  {row({cell({Text("1.")}),
+                        cell({Named("link", "News"), Named("link", "a.b")})}),
+                   row({cell(), cell({Text("by"), Named("link", "Ann")})}),
+                   row({cell()}), row({cell(), cell({Named("link", "More")})}),
+                   row({cell({Text("3")}), cell(), cell({Text("5")})})})}),
+      "- table\n"
+      "  - row\n"
+      "    - cell: 1.\n"
+      "    - link \"News\" [ref=e1]\n"
+      "    - link \"a.b\" [ref=e2]\n"
+      "  - row: by\n"
+      "    - link \"Ann\" [ref=e3]\n"
+      "  - link \"More\" [ref=e4]\n"
+      "  - row\n"
+      "    - cell: 3\n"
+      "    - cell\n"
+      "    - cell: 5\n");
+}
+
+TEST_F(SnapshotTest, OneThingStandsForTheListAroundIt) {
+  EXPECT_EQ(
+      BodyOf({New("list", "", {New("listItem", "", {Named("link", "Home")})}),
+              New("list", "", {New("listItem", "", {Text("One")})}),
+              New("list", "Steps",
+                  {New("listItem", "", {Named("link", "Next")})})}),
+      "- link \"Home\" [ref=e1]\n"
+      "- listitem: One\n"
+      "- list \"Steps\"\n"
+      "  - link \"Next\" [ref=e2]\n");
+}
+
+TEST_F(SnapshotTest, ItemsSayThemselvesThatTheyAreAList) {
+  const auto list = [this](const std::string& text) {
+    return New("list", "",
+               {New("listItem", "", {Text(text)}),
+                New("listItem", "", {Text("More")})});
+  };
+  EXPECT_EQ(BodyOf({list("One"), list("Two"),
+                    New("list", "",
+                        {New("listItem", "", {Text("A")}),
+                         New("listItem", "", {Text("B"), list("In B")})})}),
+            "- listitem: One\n"
+            "- listitem: More\n"
+            "- list\n"
+            "  - listitem: Two\n"
+            "  - listitem: More\n"
+            "- listitem: A\n"
+            "- listitem: B\n"
+            "  - listitem: In B\n"
+            "  - listitem: More\n");
+}
+
+TEST_F(SnapshotTest, ALinkWithoutANameSaysWhereItLeads) {
+  const auto link = [this](const std::string& url) {
+    return New("link").With([&](PageNode& node) { node.url = url; });
+  };
+  EXPECT_EQ(BodyOf({link("https://a.b/vote?id=1&how=up"), link("https://a.b/"),
+                    link("javascript:void(0)"),
+                    link("https://a.b/" + std::string(31, 'x'))}),
+            "- link [ref=e1] [to=\"vote\"]\n"
+            "- link [ref=e2] [to=\"a.b\"]\n"
+            "- link [ref=e3]\n"
+            "- link [ref=e4] [to=\"" +
+                std::string(30, 'x') + "...\"]\n");
 }
 
 TEST_F(SnapshotTest, PicturesAndGauges) {
@@ -503,6 +578,14 @@ TEST_F(SnapshotTest, FramesAppearInTheirPlace) {
             "  - button \"Inside\" [ref=e3]\n");
 }
 
+TEST_F(SnapshotTest, TheTextOfAFrameIsNotItsName) {
+  Element host =
+      New("iframe").With([](PageNode& node) { node.child_frame = "one"; });
+  Load({host}, {MakeFrame("one", Make(1, "rootWebArea", "", {Text("MIDDLE")}),
+                          "main")});
+  EXPECT_EQ(Body(), "- iframe\n  - text: MIDDLE\n");
+}
+
 // Options.
 
 TEST_F(SnapshotTest, OnlyWhatOneCanActOn) {
@@ -522,21 +605,22 @@ TEST_F(SnapshotTest, OnlyWhatOneCanActOn) {
 }
 
 TEST_F(SnapshotTest, NoDeeperThanAsked) {
-  Load({New("list", "",
+  Load({New("list", "Fruit",
             {New("listItem", "", {Text("a"), Named("link", "b")}),
              New("listItem", "", {Text("c")})}),
         Named("button", "Save")});
   options_.max_depth = 1;
   EXPECT_EQ(Body(),
-            "- list\n- button \"Save\" [ref=e1]\n\n4 lines nested deeper left "
-            "out. Read the page with a larger \"depth\", or one element with "
+            "- list \"Fruit\"\n- button \"Save\" [ref=e1]\n\n3 lines nested "
+            "deeper left out. Read the page with a larger \"depth\", or one "
+            "element with "
             "its reference as \"ref\".\n");
   options_.max_depth = 2;
-  EXPECT_EQ(
-      Body(),
-      "- list\n  - listitem\n  - listitem: c\n- button \"Save\" [ref=e1]\n\n2 "
-      "lines nested deeper left out. Read the page with a larger \"depth\", or "
-      "one element with its reference as \"ref\".\n");
+  EXPECT_EQ(Body(),
+            "- list \"Fruit\"\n  - listitem: a\n  - listitem: c\n"
+            "- button \"Save\" [ref=e1]\n\n1 line nested deeper left out. Read "
+            "the page with a larger \"depth\", or "
+            "one element with its reference as \"ref\".\n");
   options_.max_depth = 3;
   EXPECT_NE(Body().find("- link \"b\""), std::string::npos);
 }
@@ -700,6 +784,13 @@ TEST_F(SnapshotTest, FindsATextWhereverItStands) {
   EXPECT_EQ(find("Send"), "e3");
   EXPECT_EQ(find("Agree"), "none");
   EXPECT_EQ(find(""), "none") << "there is no plain text";
+  Load({New("list", "",
+            {New("listItem", "", {Text("One apple")}),
+             New("listItem", "", {Text("Two"), Named("link", "pears")})})});
+  EXPECT_EQ(FindElement(tree_, {"text", "Two"}, refs_)->text,
+            "- listitem: Two");
+  EXPECT_EQ(FindElement(tree_, {"text", "apple"}, refs_)->text,
+            "- listitem: One apple");
 }
 
 TEST_F(SnapshotTest, FindsWhatSomebodyMayHaveMeant) {

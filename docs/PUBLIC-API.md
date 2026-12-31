@@ -207,7 +207,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
-| `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below. `set-value` on a drop-down list or another list of options chooses the one with this text, or else with this value. If several can be chosen, the others stay |
+| `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | With `read` the page as `text`, and a `note` if there is something to say, for example that a click has hit something else; so for all of `page.` below. `set-value` on a drop-down list or another list of options chooses the one with this text, or else with this value. If several can be chosen, the others stay |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
 | `page.move` | `tab`, `x` and `y`, or `path` (a list of `x` and `y`), `held`?, `read`? | |
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
@@ -350,6 +350,20 @@ But if `can_accept` is `false`, for example because the address is not known, pe
 
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
 still says `accepted`.
+
+## The text of a page
+
+Each line is an element: its role, its name in quotes, its `ref`, its states in brackets, and
+after a colon its value or text. What is in it stands below, two spaces further in. Lines that
+would say nothing are left out:
+
+- In a table without header cells, only what is in the cells is told. An empty cell stays if the
+  row has several others. With header cells every cell is told, as its place has a meaning.
+- A list or a row around one other element is told as that element.
+- A `list` is not told if all in it are told as `listitem`, unless another list is right before it.
+
+A link without a name has the end of its address: `- link [ref=e7] [to="vote"]`. The text of a
+frame stands on a line of its own below `- iframe`.
 
 ## Reading after an action
 

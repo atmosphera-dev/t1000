@@ -66,8 +66,7 @@ TEST_F(InputCommandsTest, ActsOnAnElement) {
   const CallAnswer press = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
   EXPECT_FALSE(press);
   EXPECT_EQ(Sent(), Lines{"default main/2"});
-  EXPECT_NE(press.value()["note"].get<std::string>().find("read"),
-            std::string::npos);
+  EXPECT_EQ(press.value(), Json::object());
   const CallAnswer fill = Do(
       "page.act", {{"ref", "e2"}, {"action", "set-value"}, {"value", "Ann"}});
   EXPECT_EQ(Sent().back(), "set-value main/3 Ann");
@@ -173,7 +172,6 @@ TEST_F(CopyKeysTest, AnswersWhenTheCopyIsThere) {
     Copy(keys);
     ASSERT_TRUE(answer);
     EXPECT_EQ(answer.value()["copied"], true);
-    EXPECT_TRUE(answer.value().contains("note"));
     EXPECT_EQ(Ask("clipboard.read", {{"session", session_}}).value()["text"],
               keys);
   }

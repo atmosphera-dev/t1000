@@ -110,8 +110,7 @@ class DialogsTest(ApiTestCase):
         self.assertEqual(answer_and_log(), ["over"])
 
         # The next clicks say again what they have hit.
-        note = self.press("Far", "click")["note"]
-        self.assertIn("The browser has done this", note)
+        self.assertNotIn("note", self.press("Far", "click"))
         self.assert_dialog(self.press("Under", "click"), "alert", "Cover")
         self.on_tab("dialog.answer", accept=True)
         self.on_tab("page.run", script="cover.onclick = null")
