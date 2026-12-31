@@ -152,7 +152,8 @@ CommandDefinition WaitCommand(const SessionServices& services) {
         call.caller, options,
         [services, options, reply](const WaitResult& result) {
           CommandResult answer = DescribeWait(
-              options, result, services.journals->Read(options.session, 0));
+              options, result, services.journals->Read(options.session, 0),
+              services.sharing->Blindfold(options.session));
           answer.period = services.sharing->Period(options.session);
           reply(answer);
         });
@@ -298,14 +299,15 @@ CommandResult DescribeFound(const WaitOptions& options,
 
 CommandResult DescribeWait(const WaitOptions& options,
                            const WaitResult& result,
-                           const JournalPage& journal) {
+                           const JournalPage& journal,
+                           BlindfoldState blindfold) {
   switch (result.outcome) {
     case WaitOutcome::kFound:
       return DescribeFound(options, result);
     case WaitOutcome::kTimeout:
       return DescribeTimeout(options);
     case WaitOutcome::kBlindfolded:
-      return DescribeSharingError(SharingError::kBlindfolded);
+      return DescribeSharingError(SharingError::kBlindfolded, blindfold);
     case WaitOutcome::kSessionEnded:
       return SessionHasEnded(journal);
     case WaitOutcome::kPageError:

@@ -72,7 +72,8 @@ CommandDefinition SessionCommand(
       return reply(SessionHasEnded(services.journals->Read(call.session, 0)));
     }
     if (const auto error = action(*services.sharing, call)) {
-      return reply(DescribeSharingError(*error));
+      return reply(DescribeSharingError(
+          *error, services.sharing->Blindfold(call.session)));
     }
     reply(Succeeded(answer(*services.sharing, call)));
   };
@@ -85,6 +86,14 @@ Json DescribeControl(Sharing& sharing, const CommandCall& call) {
 
 Json BlindfoldIs(bool on) {
   return {{"blindfold", on}};
+}
+
+// Whether a person has given control back, and the caller does not know yet.
+bool HasJustGotControl(const SessionServices& services,
+                       const CommandCall& call) {
+  const ControlInfo last = services.sharing->Control(call.caller, call.session);
+  return last.state == ControlState::kGiven &&
+         services.told->IsNew(call.caller, call.session, last.end_entry);
 }
 
 CommandDefinition AskCommand(const SessionServices& services) {
@@ -109,6 +118,20 @@ CommandDefinition AskCommand(const SessionServices& services) {
         TextProperty("What the person should do, and when they are done. They "
                      "see only this and the page.")}},
       {"session", "reason"});
+  command.handler = [services, ask = std::move(command.handler)](
+                        const CommandCall& call, const CommandDone& reply) {
+    const bool was_given = HasJustGotControl(services, call);
+    ask(call, [reply, was_given](const CommandResult& asked) {
+      CommandResult result = asked;
+      if (was_given && !result.error) {
+        result.value["note"] =
+            "A person had control and has given it back since your last call. "
+            "Read the page first. If you do not need them any more, call "
+            "help.withdraw; otherwise wait with until \"help-ended\".";
+      }
+      reply(result);
+    });
+  };
   return command;
 }
 

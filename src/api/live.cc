@@ -272,7 +272,8 @@ std::optional<CommandResult> LiveTabs::Refuse(
   }
   if (const auto problem =
           services_.sharing->Check(caller, session, SessionUse::kSee)) {
-    return DescribeSharingError(*problem);
+    return DescribeSharingError(*problem,
+                                services_.sharing->Blindfold(session));
   }
   return std::nullopt;
 }

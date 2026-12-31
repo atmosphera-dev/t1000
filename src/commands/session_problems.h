@@ -19,7 +19,11 @@ CommandResult UnknownTab();
 CommandResult UnknownPopup();
 // |journal| is that of a session that has ended.
 CommandResult SessionHasEnded(const JournalPage& journal);
-CommandResult DescribeSharingError(SharingError error);
+// Says only what goes for the session as it is now.
+CommandResult DescribeSharingError(SharingError error,
+                                   BlindfoldState blindfold);
+// For a person who only watches.
+CommandResult NotInControl();
 CommandResult DescribePageError(PageError error);
 // See SessionActions::HasPrivateHistory().
 CommandResult PrivateHistoryLeft();

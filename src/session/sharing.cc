@@ -108,6 +108,19 @@ bool Sharing::HasBlindfold(const std::string& handle) const {
   return session && Blindfolded(*session);
 }
 
+BlindfoldState Sharing::Blindfold(const std::string& handle) const {
+  const Session* const session = Find(handle);
+  if (!session || !Blindfolded(*session)) {
+    return BlindfoldState::kOff;
+  }
+  if (IsForPeople(*session)) {
+    return session->control->holder ? BlindfoldState::kPersonInControl
+                                    : BlindfoldState::kPersonAsked;
+  }
+  return session->blindfold_by_person ? BlindfoldState::kLeftByPerson
+                                      : BlindfoldState::kOfAgent;
+}
+
 bool Sharing::MayHandOver(const Caller& caller,
                           const std::string& handle,
                           uint64_t period) const {

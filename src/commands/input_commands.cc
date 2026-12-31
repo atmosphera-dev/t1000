@@ -559,14 +559,14 @@ CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
                     "somebody has answered it.");
     case InputError::kExcluded:
       if (caller == CallerKind::kPerson) {
-        return AlwaysVisible(DescribeSharingError(SharingError::kNotInControl));
+        return AlwaysVisible(NotInControl());
       }
       return AlwaysVisible(Failed(
           "not-in-control",
           "A person has taken control, so the rest of this was not done. Wait "
           "with until \"help-ended\". Then read the page before you go on."));
     case InputError::kNotInControl:
-      return AlwaysVisible(DescribeSharingError(SharingError::kNotInControl));
+      return AlwaysVisible(NotInControl());
   }
   std::abort();
 }

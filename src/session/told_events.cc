@@ -52,6 +52,14 @@ uint64_t ToldEvents::LastAction(const Caller& caller,
   return found == positions_.end() ? 0 : found->second.action;
 }
 
+bool ToldEvents::IsNew(const Caller& caller,
+                       const std::string& session,
+                       uint64_t number) const {
+  const auto found = positions_.find(KeyOf(caller, session));
+  return found != positions_.end() && number > found->second.told &&
+         number > found->second.told_visible;
+}
+
 void ToldEvents::Forget(const Caller& caller) {
   std::erase_if(positions_, [&caller](const auto& position) {
     return std::get<0>(position.first) == caller.label &&

@@ -51,6 +51,21 @@ TEST_F(ToldEventsTest, TellsEachCallerOnceFromItsFirstCallOn) {
   EXPECT_EQ(New({"claude", CallerKind::kPerson}), Kinds{});
 }
 
+TEST_F(ToldEventsTest, KnowsWhatIsNews) {
+  Happen("before");
+  told_.Meet(kAgent, "s-1");
+  EXPECT_FALSE(told_.IsNew(kAgent, "s-1", 1));
+  Happen("a");
+  EXPECT_TRUE(told_.IsNew(kAgent, "s-1", 2));
+  EXPECT_FALSE(told_.IsNew(kOther, "s-1", 2)) << "a stranger";
+  New();
+  EXPECT_FALSE(told_.IsNew(kAgent, "s-1", 2));
+  sharing_->TurnBlindfoldOn(kAgent, "s-1");
+  Happen("crash", true);
+  New();
+  EXPECT_FALSE(told_.IsNew(kAgent, "s-1", 4)) << "told under the blindfold";
+}
+
 TEST_F(ToldEventsTest, TellsWhatABlindfoldHidWhenItIsOver) {
   told_.Meet(kAgent, "s-1");
   Happen("seen before");

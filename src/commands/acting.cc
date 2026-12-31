@@ -22,7 +22,8 @@ std::optional<CommandResult> CheckActing(const SessionServices& services,
   }
   if (const auto problem = services.sharing->Check(call.caller, call.session,
                                                    SessionUse::kAct)) {
-    return AlwaysVisible(DescribeSharingError(*problem));
+    return AlwaysVisible(DescribeSharingError(
+        *problem, services.sharing->Blindfold(call.session)));
   }
   actions.AgentActs(call.parameters.value("tab", ""));
   return std::nullopt;
