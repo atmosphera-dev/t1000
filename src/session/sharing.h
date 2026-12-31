@@ -25,27 +25,36 @@ enum class SessionUse {
 
 enum class SharingError {
   kBlindfolded,
-  kHelping,        // A help request is open, so agents hold their input.
-  kSetByPerson,    // Only a person, or giving back, lifts this blindfold.
-  kAlreadyAsked,   // The session has an open help request.
-  kNoHelpRequest,  // None is open.
-  kTakenByOther,   // Another person has the help request.
-  kNotTaken,       // By this caller.
-  kOtherRequest,   // The one meant is over, and there is another one.
+  kPersonInControl,  // So agents only look.
+  kHelpWanted,       // A person was asked to take control, so agents wait.
+  kNotInControl,     // This person only watches.
+  kSetByPerson,      // Only the person in control lifts this blindfold.
+  kAlreadyAsked,     // The session has an open request for help.
+  kNoHelpRequest,    // None is open.
+  kTakenByOther,     // Another person has control.
   kOnlyAgents,
   kOnlyPeople,
   kSessionEnded,
 };
 
-enum class HelpState { kNone, kWaiting, kTaken, kGivenBack, kWithdrawn };
+// Whose turn it is. The agents have control, but for the two in the middle.
+enum class ControlState {
+  kNone,       // No person has had it or was asked to take it.
+  kWaiting,    // An agent has asked a person to take it.
+  kTaken,      // A person has it.
+  kGiven,      // They have given it back.
+  kWithdrawn,  // The agent did not want to wait any more.
+};
 
-// The open help request of a session, or the last one.
-struct HelpInfo {
-  HelpState state = HelpState::kNone;
-  uint64_t number = 0;  // From 1 in each session.
+// The turn of a person that goes on, or the last one.
+struct ControlInfo {
+  ControlState state = ControlState::kNone;
+  // Of the request for help, from 1 in each session. If nobody has asked, these
+  // three are empty.
+  uint64_t request = 0;
   std::string reason;
   std::string asked_by;
-  std::string helper;  // Who has it, or had it at the end.
+  std::string holder;  // Who has control, or had it at the end.
   // Once it is over: what happened from the time it was first taken.
   std::vector<JournalEntry> actions;
   // How many entries of that time the journal no longer has.
@@ -54,10 +63,11 @@ struct HelpInfo {
   bool actions_hidden = false;
 };
 
-// How agents and people share the sessions: help requests and the blindfold.
-// Agents drive; a person helps when asked and can act at any time. Used on the
-// core thread only. All methods return at once, and those that return an error
-// have then changed nothing.
+// How agents and people share the sessions: who has control, and the blindfold.
+// One side at a time has control, and only that one acts. That is the agents
+// until a person takes it, asked for or not, and again once that person gives
+// it. Used on the core thread only. All methods return at once, and those that
+// return an error have then changed nothing.
 class Sharing {
  public:
   explicit Sharing(std::shared_ptr<SessionJournals> journals);
@@ -83,7 +93,7 @@ class Sharing {
                    uint64_t period) const;
 
   // The blindfold. Turning it on or off again is fine. One that an agent and a
-  // person have both turned on is the person's.
+  // person have both turned on is the person's. A person needs control for it.
   std::optional<SharingError> TurnBlindfoldOn(const Caller& caller,
                                               const std::string& session);
   std::optional<SharingError> TurnBlindfoldOff(const Caller& caller,
@@ -94,34 +104,35 @@ class Sharing {
   void ObserveBlindfolds(
       std::function<void(const std::string& session, bool on)> observer);
 
-  // Help. An agent asks, one person takes it and gives the session back, which
-  // also ends any blindfold. An agent can withdraw the request at any time.
+  // An agent asks a person to take control. If one has it already, they get to
+  // know why it is wanted. As long as nobody has taken it, any agent can
+  // withdraw the request.
   std::optional<SharingError> AskForHelp(const Caller& caller,
                                          const std::string& session,
                                          const std::string& reason);
-  std::optional<SharingError> TakeHelp(const Caller& caller,
-                                       const std::string& session);
-  // |request| is the number of the one that is meant. Without it: the open one.
-  std::optional<SharingError> GiveBack(
-      const Caller& caller,
-      const std::string& session,
-      std::optional<uint64_t> request = std::nullopt);
   std::optional<SharingError> WithdrawHelp(const Caller& caller,
                                            const std::string& session);
-  // About the latest request, or an empty answer.
-  HelpInfo Help(const Caller& caller, const std::string& session) const;
+  // A person takes control, also without having been asked, and gives it back,
+  // which also ends any blindfold.
+  std::optional<SharingError> TakeControl(const Caller& caller,
+                                          const std::string& session);
+  std::optional<SharingError> GiveControl(const Caller& caller,
+                                          const std::string& session);
+  // About the latest turn of a person, or an empty answer.
+  ControlInfo Control(const Caller& caller, const std::string& session) const;
 
-  // One request, which goes on to tell of itself when there are newer ones.
-  struct HelpRequest;
+  // One turn, which goes on to tell of itself when there are newer ones.
+  struct ControlRecord;
   // Null if there has been none, or the session has ended.
-  std::shared_ptr<const HelpRequest> LatestHelp(
+  std::shared_ptr<const ControlRecord> LatestControl(
       const std::string& session) const;
-  HelpInfo Help(const Caller& caller,
-                const std::string& session,
-                const HelpRequest& request) const;
+  ControlInfo Control(const Caller& caller,
+                      const std::string& session,
+                      const ControlRecord& record) const;
 
-  // The connection of |caller| is gone. What it had taken waits for somebody
-  // again.
+  // The connection of |caller| is gone. If they had been asked to take control,
+  // the request waits for somebody again. Otherwise the agents have it now. A
+  // blindfold stays: what the person has typed may still be there.
   void CallerGone(const Caller& caller);
 
   // The journal. Everything that a blindfold may hide goes in here, and callers
@@ -137,11 +148,10 @@ class Sharing {
   // The change is complete for everybody only when it returns, so what belongs
   // to it has to be done by then and not in a task of its own.
   void ObserveLifting(std::function<void(const std::string& session)> observer);
-  // |observer| is told at once when a person has taken a request for help, and
-  // when that request is over. If the person only leaves, it is still for
-  // people. The same goes for this one.
-  void ObserveHelping(
-      std::function<void(const std::string& session, bool helping)> observer);
+  // |observer| is told at once when a person has taken control, and with null
+  // when nobody of them has it any more. The same goes for this one.
+  void ObserveControl(std::function<void(const std::string& session,
+                                         const Caller* holder)> observer);
   JournalPage ReadJournal(const Caller& caller,
                           const std::string& session,
                           uint64_t after) const;
@@ -155,11 +165,14 @@ class Sharing {
   struct Session {
     uint64_t period = 0;  // See session/periods.h.
     bool blindfold_by_person = false;
-    std::shared_ptr<HelpRequest> help;  // The latest one, or null.
+    uint64_t requests = 0;                   // How many there have been.
+    std::shared_ptr<ControlRecord> control;  // The latest one, or null.
   };
 
   static bool Blindfolded(const Session& session);
-  static bool HelpIsOpen(const Session& session);
+  // Whether a person has control, or was asked to take it.
+  static bool IsForPeople(const Session& session);
+  static bool HasControl(const Session& session, const Caller& person);
 
   // Null if nobody has shared anything in the session yet.
   const Session* Find(const std::string& session) const;
@@ -170,16 +183,17 @@ class Sharing {
                      Session& session,
                      const Caller& caller);
   void TellOfBlindfold(const std::string& handle, bool on) const;
-  void EndHelp(const std::string& handle,
+  void EndTurn(const std::string& handle,
                Session& session,
-               HelpState state,
+               ControlState state,
                JournalEvent event);
+  void TellOfControl(const std::string& handle, const Caller* holder) const;
 
   const std::shared_ptr<SessionJournals> journals_;
   std::function<void(const std::string&, const JournalEvent&)> hidden_;
   std::vector<std::function<void(const std::string&, bool)>> blindfolds_;
   std::function<void(const std::string&)> lifted_;
-  std::function<void(const std::string&, bool)> helping_;
+  std::function<void(const std::string&, const Caller*)> control_;
   uint64_t changes_ = 0;
   std::map<std::string, Session> sessions_;
   // The last period of each ended session that had a blindfold.

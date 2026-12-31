@@ -243,6 +243,7 @@ class LiveInputTest : public LiveTest {
     GoTo("A page");
     Draw(1280, 800);
     id_ = Watch(ann_);
+    TakeControl();
     Said(kPerson);
     AcceptInput();
     said_before_ = Inputs().size();
@@ -489,7 +490,7 @@ TEST_F(LiveInputTest, KeepsThePastedTextUntilThePageHasIt) {
   Type("x", "KeyX");
   Send("input.paste", {{"text", "second"}});
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}},
+      kPerson, "control.give", {{"session", session_}},
       [&] {
         called = true;
         // Empties the clipboard.
@@ -511,7 +512,7 @@ TEST_F(LiveInputTest, GoesOnIfThePageDoesNotTakeAPaste) {
   bool called = false;
   Send("input.paste", {{"text", "p"}});
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}},
+      kPerson, "control.give", {{"session", session_}},
       [&called] { called = true; }, nullptr);
   AcceptInput();
   EXPECT_FALSE(called);
@@ -521,7 +522,7 @@ TEST_F(LiveInputTest, GoesOnIfThePageDoesNotTakeAPaste) {
   called = false;
   Send("input.paste", {{"text", "p"}});
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}},
+      kPerson, "control.give", {{"session", session_}},
       [&called] { called = true; }, nullptr);
   Pass(seconds(30));
   EXPECT_TRUE(called);
@@ -634,6 +635,46 @@ TEST_F(LiveInputTest, SaysWhatAnotherTabHasNotGotWhenATabCloses) {
             std::string::npos);
 }
 
+TEST_F(LiveInputTest, NeedsControl) {
+  GiveControl();
+  Pointer("move", 1);
+  Send("input.wheel", {{"picture", 1}, {"x", 1}, {"y", 1}, {"down", 5}});
+  Type("a", "KeyA");
+  Send("input.paste", {{"text", "hunter2"}});
+  AcceptInput();
+  EXPECT_EQ(Sent(), Lines{});
+  EXPECT_EQ(Noted(), Lines{});
+  for (const Json& failure : failures_) {
+    EXPECT_EQ(failure["code"], "not-in-control");
+  }
+  EXPECT_FALSE(failures_.empty());
+  EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}}).value(),
+            Json({{"empty", true}}));
+  // Nor does control of somebody else help.
+  TakeControl({"Ben", CallerKind::kPerson});
+  EXPECT_EQ(
+      Do(ann_, "input.text", {{"subscription", id_}, {"text", "x"}}).code(),
+      "not-in-control");
+}
+
+// What the person holds goes up, and what comes behind does not arrive.
+TEST_F(LiveInputTest, EndsWhenThePersonGivesControl) {
+  Key("down", "Shift", "ShiftLeft");
+  Pointer("down", 3);
+  AcceptInput();
+  Sent();
+  live_->CallInOrder(
+      kPerson, "control.give", {{"session", session_}},
+      [this] { GiveControl(); }, nullptr);
+  Type("a", "KeyA");
+  AcceptInput();
+  EXPECT_EQ(Sent(), (Lines{"up 3,0 left x1 S", "key up 16"}));
+  EXPECT_FALSE(failures_.empty());
+  for (const Json& failure : failures_) {
+    EXPECT_EQ(failure["code"], "not-in-control");
+  }
+}
+
 TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
   Pointer("down", 1);
   AcceptInput();
@@ -680,22 +721,20 @@ TEST_F(LiveInputTest, LetsGoOfAKeyWhoseReleaseMetAnotherPage) {
 }
 
 TEST_F(LiveInputTest, ACommandWaitsForTheInputBeforeIt) {
-  Ask("help.ask", {{"session", session_}, {"reason", "Type."}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
   Type("a", "KeyA");
   bool called = false;
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}},
+      kPerson, "control.give", {{"session", session_}},
       [&] {
         called = true;
         EXPECT_EQ(
-            CallAs(kPerson, "help.give-back", {{"session", session_}}).code(),
+            CallAs(kPerson, "control.give", {{"session", session_}}).code(),
             "");
       },
       nullptr);
   bool other = false;
   live_->CallInOrder(
-      kPerson, "help.give-back", Json::object(), [&other] { other = true; },
+      kPerson, "control.give", Json::object(), [&other] { other = true; },
       nullptr);
   Run();
   EXPECT_FALSE(called);
@@ -714,7 +753,7 @@ TEST_F(LiveInputTest, ACommandThatShowsAgentsThePageNeedsTheInputBeforeIt) {
     bool runs;
   };
   for (const Case& one :
-       {Case{"help.give-back", false}, Case{"blindfold.off", false},
+       {Case{"control.give", false}, Case{"blindfold.off", false},
         Case{"blindfold.on", true}, Case{"page.read", true}}) {
     Type("a", "KeyA");  // Nobody accepts it.
     bool called = false;
@@ -746,7 +785,7 @@ TEST_F(LiveInputTest, ALostMoveHoldsUpWhatLetsAgentsSee) {
   Pointer("move", 1);
   std::string code;
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}}, [] { FAIL(); },
+      kPerson, "control.give", {{"session", session_}}, [] { FAIL(); },
       [&code](const CommandResult& refusal) { code = refusal.error->code; });
   bool called = false;
   live_->CallInOrder(
@@ -765,7 +804,7 @@ TEST_F(LiveInputTest, WhatADialogCutsOffIsLost) {
   Type("a", "KeyA");  // It waits for the page.
   std::string code;
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}}, [] { FAIL(); },
+      kPerson, "control.give", {{"session", session_}}, [] { FAIL(); },
       [&code](const CommandResult& refusal) { code = refusal.error->code; });
   Engine().OnDialogOpened(1, {1, DialogKind::kAlert, "Hi", "http://a", ""});
   Run();
@@ -781,13 +820,13 @@ TEST_F(LiveInputTest, NothingWaitsAtTheEnd) {
   Type("a", "KeyA");
   int called = 0;
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"tab", tab_}}, [&called] { ++called; },
+      kPerson, "control.give", {{"tab", tab_}}, [&called] { ++called; },
       nullptr);
   EXPECT_EQ(called, 0);
   live_->StopWaiting();
   EXPECT_EQ(called, 1);
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"tab", tab_}}, [&called] { ++called; },
+      kPerson, "control.give", {{"tab", tab_}}, [&called] { ++called; },
       nullptr);
   EXPECT_EQ(called, 2);
 }
@@ -1064,7 +1103,7 @@ TEST_F(LiveInputTest, WaitsALittleAlsoAfterALateRead) {
   AcceptInput();
   bool called = false;
   live_->CallInOrder(
-      kPerson, "help.give-back", {{"session", session_}},
+      kPerson, "control.give", {{"session", session_}},
       [&called] { called = true; }, nullptr);
   Pass(milliseconds(1900));
   engine->sessions.at(0)->requests()->OnClipboardRead(

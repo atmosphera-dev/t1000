@@ -31,7 +31,6 @@ class Person {
   shown = PICTURE;
   failures = [];
   captured = [];
-  uses = []; // How much had been sent by then, for each.
 
   constructor() {
     this.surface = Object.assign(new EventTarget(), BOX, {
@@ -50,7 +49,6 @@ class Person {
       keyboard: this.keyboard,
       picture: () => this.shown,
       onFailed: (failure) => this.failures.push(failure),
-      onUse: () => this.uses.push(this.connection.sent.length),
     });
     this.input.attach();
   }
@@ -295,69 +293,6 @@ test("passes on a paste instead of its keys", () => {
   ]);
   paste(""); // Only a picture in the clipboard.
   assert.deepEqual(person.sent(), []);
-});
-
-test("tells of a use before anything of it is sent", () => {
-  const person = new Person();
-  const uses = (act) => {
-    person.connection.takeSent();
-    person.uses.length = 0;
-    act();
-    assert.ok(person.connection.sent.length > 0);
-    return person.uses;
-  };
-  assert.deepEqual(
-    uses(() => {
-      person.mouse("mousedown", { detail: 1 });
-      person.mouse("mouseup", { detail: 1 });
-    }),
-    [0],
-  );
-  assert.deepEqual(
-    uses(() => {
-      person.key("keydown", "a", "KeyA");
-      person.key("keyup", "a", "KeyA");
-    }),
-    [0],
-  );
-  const composed = { data: "\u00e9" };
-  assert.deepEqual(
-    uses(() => person.fire(person.keyboard, "compositionend", composed)),
-    [0],
-  );
-  const text = { inputType: "insertText", data: "x", isComposing: false };
-  assert.deepEqual(
-    uses(() => person.fire(person.keyboard, "input", text)),
-    [0],
-  );
-  const clipboardData = { getData: () => "pasted" };
-  assert.deepEqual(
-    uses(() => person.fire(person.keyboard, "paste", { clipboardData })),
-    [0],
-  );
-});
-
-test("does not take looking around for a use", () => {
-  const person = new Person();
-  person.mouse("pointermove");
-  const turn = { deltaX: 0, deltaY: 1, deltaMode: 0, ctrlKey: false };
-  person.fire(person.surface, "wheel", { ...HERE, ...turn });
-  // Also how the keyboard leaves the page.
-  for (const type of ["keydown", "keyup"]) {
-    person.key(type, "Control", "ControlLeft");
-    person.key(type, "Alt", "AltLeft");
-    person.key(type, "Shift", "ShiftLeft");
-  }
-  assert.equal(person.connection.takeSent().length, 8);
-  // Nothing of these reaches the page.
-  person.fire(person.keyboard, "paste", {
-    clipboardData: { getData: () => "" },
-  });
-  person.shown = null;
-  person.mouse("mousedown", { detail: 1 });
-  person.key("keydown", "a", "KeyA");
-  assert.deepEqual(person.connection.takeSent(), []);
-  assert.deepEqual(person.uses, []);
 });
 
 test("sends nothing without a picture", () => {

@@ -34,11 +34,11 @@ import {
   isAnswering,
   labelOf,
   listEntries,
+  mayAct,
+  needsControl,
   requestElsewhere,
   shownLogin,
-  stillCancelled,
   takesInput,
-  takesRequestByUse,
   titleOf,
   visibleSessions,
   wasLoginWrong,
@@ -83,12 +83,12 @@ const menu = new SessionMenu(byId("menu"), {
   },
 });
 const status = new StatusView(byId("status"), {
-  onHelp: () => {
+  onTake: () => {
     lostInput.forget(entry.session.session); // It is from before.
-    cancelledLogin = null; // Perhaps the help is about that.
-    sessions.take(entry.session.session);
+    cancelledLogin = null; // Perhaps they want control for that.
+    sessions.takeControl(entry.session.session);
   },
-  onGiveBack: () => letAgentSee("help.give-back", "giveBack"),
+  onGive: () => letAgentSee("control.give", "giveControl"),
   onBlindfold: (on) =>
     on
       ? sessions.turnBlindfoldOn(entry.session.session)
@@ -107,18 +107,14 @@ const addressView = new AddressView(byId("address"));
 const page = new PageView(byId("page"), {
   onLeave: () => status.focus(),
   onResize: (limits) => pictures?.setLimits(limits),
-  onUse() {
-    // Who goes on has seen it. While they help, it counts when they give back.
-    const { session, help } = entry?.session ?? {};
-    if (!help?.isMine && lostInput.textFor(session)) {
-      lostInput.forget(session);
-      render(sessions.state);
+  onTry() {
+    if (needsControl(describeSituation(sessions.state, entry))) {
+      status.pointOutTake();
     }
   },
 });
 const dialogView = new DialogView(byId("dialog"), {
   onAnswer(dialog, accept, text) {
-    helpByUse();
     return sessions.answerDialog(
       entry.session.session,
       entry.tab.tab,
@@ -132,7 +128,6 @@ const dialogView = new DialogView(byId("dialog"), {
 });
 const loginView = new LoginView(byId("login"), {
   onSignIn(login, user, password) {
-    helpByUse();
     return sessions.answerLogin(
       entry.session.session,
       entry.tab.tab,
@@ -155,22 +150,7 @@ const input = new PersonInput({
   keyboard: page.keyboard,
   picture: () => pictures?.current ?? null,
   onFailed: noteLostInput,
-  onUse: helpByUse,
 });
-
-// The person does something in the page. If the agent waits for help, that is it, and
-// they can give back as soon as they are done.
-async function helpByUse() {
-  if (!takesRequestByUse(describeSituation(sessions.state, entry))) {
-    return;
-  }
-  const before = cancelledLogin;
-  if (await sessions.takeByUse(entry.session.session)) {
-    // As with the button, but what they did has arrived first.
-    cancelledLogin = stillCancelled(before, cancelledLogin);
-    render(sessions.state);
-  }
-}
 
 function noteLostInput(failure) {
   // A lost connection says so itself.
@@ -209,9 +189,7 @@ function render(state) {
   });
   const tab = entry?.tab ?? null;
   const situation = describeSituation(state, entry);
-  const login = state.isKnown
-    ? shownLogin(situation, tab, cancelledLogin)
-    : null;
+  const login = state.isKnown ? shownLogin(tab, cancelledLogin) : null;
   const isOpen = takesInput(situation, entry, login);
 
   document.title = titleOf(visible);
@@ -230,12 +208,15 @@ function render(state) {
     input.detach();
   }
   const isFromPage = page.hasKeyboard;
+  const mayAnswer = mayAct(situation);
   page.render({ kind: situation.kind, tab, takesInput: isOpen });
   dialogView.render(state.isKnown ? (tab?.dialog ?? null) : null, {
+    mayAnswer,
     isAnswering: isAnswering(state, "dialog.answer", tab),
     isFromPage,
   });
   loginView.render(login, {
+    mayAnswer,
     isAnswering: isAnswering(state, "login.answer", tab),
     wasWrong: wasLoginWrong(state, tab),
     isFromPage,
@@ -348,6 +329,14 @@ async function loadSuffixes(failures = 0) {
 for (const kind of ["pointerdown", "pointerup", "keydown"]) {
   addEventListener(kind, () => player.allow(), { capture: true });
 }
+// Browsers keep a page that somebody has left for the way back, and its connection as
+// well. Then nobody is there to give control, and the agent would wait.
+addEventListener("pagehide", () => connection.close());
+addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) {
+    connection.open();
+  }
+});
 loadSuffixes();
 sessions.start();
 connection.open();

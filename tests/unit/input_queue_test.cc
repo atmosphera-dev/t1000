@@ -538,12 +538,14 @@ TEST_F(InputQueueTest, GetsThoseOutOfTheWayWhoAreExcluded) {
   EXPECT_EQ(Sent().size(), 2u) << "the key is down, and its character sent";
   input_->Exclude([](const std::string& caller) { return caller != "b"; });
   queue_->RunDue();
-  ExpectError(running, InputError::kExcluded);
+  EXPECT_FALSE(*running);
   ExpectError(waiting, InputError::kExcluded);
   EXPECT_FALSE(*other);
   AcceptAll();
+  ExpectOk(running);
   ExpectOk(other);
-  // All that they hold goes up before anything else happens.
+  // What has begun ends, and then all that they hold goes up before anything
+  // else happens.
   Texts sent = Sent();
   ASSERT_GE(sent.size(), 4u);
   std::sort(sent.begin(), sent.begin() + 3);
@@ -748,15 +750,16 @@ TEST_F(InputQueueTest, ReleasesOfTheExcludedDoNotInterruptAnother) {
   EXPECT_LT(place("key up 68"), std::ssize(sent));
 }
 
-TEST_F(InputQueueTest, AKeyWhoseReceiptIsStillToComeGoesUpAsWell) {
-  const Answer answer = Press("a");
+TEST_F(InputQueueTest, WhatHasBegunLeavesNoKeyDownForTheNextOne) {
+  const Answer answer = Press("a", KeyStroke::kDown);
   Draw();
   Reply();  // The focus.
-  EXPECT_EQ(Sent().size(), 2u);
+  Sent();
   input_->Exclude([](const std::string&) { return true; });
-  queue_->RunDue();
-  ExpectError(answer, InputError::kExcluded);
-  EXPECT_EQ(Sent(), Texts{"key up 65"});
+  EXPECT_TRUE(Sent().empty());
+  AcceptAll();
+  ExpectOk(answer);
+  EXPECT_EQ(Sent().back(), "key up 65");
 }
 
 TEST_F(InputQueueTest, AStepMayWaitForThePage) {

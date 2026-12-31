@@ -125,8 +125,8 @@ mod tests {
     fn tools() -> Tools {
         Tools::from_command_list(json!({"commands": [
             command("command.list", "internal"),
-            command("help.give-back", "agent"),
-            command("help.take", "person"),
+            command("page.look-up", "agent"),
+            command("control.take", "person"),
             command("tab.open", "agent"),
         ]}))
         .unwrap()
@@ -136,9 +136,9 @@ mod tests {
     fn only_commands_for_agents_become_tools() {
         let list = tools().list();
         let names: Vec<_> = list.iter().map(|tool| tool.name.as_ref()).collect();
-        assert_eq!(names, ["help_give-back", "tab_open"]);
-        assert_eq!(command_name(names[0]), "help.give-back");
-        assert!(!tools().contains("help_take"));
+        assert_eq!(names, ["page_look-up", "tab_open"]);
+        assert_eq!(command_name(names[0]), "page.look-up");
+        assert!(!tools().contains("control_take"));
         assert!(!tools().contains("tab.open"));
     }
 
@@ -147,7 +147,7 @@ mod tests {
         let tool = &tools().list()[0];
         assert_eq!(
             tool.description.as_deref(),
-            Some("Does help_give-back. Then use tab_open.")
+            Some("Does page_look-up. Then use tab_open.")
         );
         let schema = Value::Object((*tool.input_schema).clone());
         assert_eq!(
@@ -175,7 +175,7 @@ mod tests {
                 "tab.opened my.tab.open tab.open.now",
                 "tab.opened my.tab.open tab.open.now",
             ),
-            ("help.take command.list", "help.take command.list"),
+            ("control.take command.list", "control.take command.list"),
             ("caf\u{e9} \u{2026}", "caf\u{e9} \u{2026}"),
             ("", ""),
         ] {

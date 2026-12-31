@@ -62,40 +62,41 @@ CommandResult DescribeSharingError(SharingError error) {
       return Problem(
           "blindfolded",
           "A blindfold is on, so agents cannot see the page. If you turned it "
-          "on and are done, call blindfold.off. If a person is helping, wait "
-          "until they give the session back: wait with until \"help-ended\".");
-    case SharingError::kHelping:
+          "on and are done, call blindfold.off. If a person has control, wait "
+          "until they give it back: wait with until \"help-ended\". Otherwise "
+          "ask for one with help.ask.");
+    case SharingError::kPersonInControl:
+      return Problem("not-in-control",
+                     "A person has control. Wait with until \"help-ended\". "
+                     "Until then you "
+                     "can look, but not act.");
+    case SharingError::kHelpWanted:
       return Problem(
-          "helping",
-          "A person was asked for help here, so the page is theirs for now. "
-          "Wait until they give it back: wait with until \"help-ended\". To go "
-          "on without them, call help.withdraw.");
+          "not-in-control",
+          "A person was asked for help here, so this waits for them. Wait with "
+          "until \"help-ended\". To go on without them, call help.withdraw.");
+    case SharingError::kNotInControl:
+      return Problem("not-in-control",
+                     "You are only watching. Take control first, with "
+                     "control.take.");
     case SharingError::kSetByPerson:
       return Problem(
           "set-by-person",
-          "A person turned this blindfold on, so only a person can turn it "
-          "off. It also ends when they give the session back.");
+          "A person turned this blindfold on, so only a person can end it. It "
+          "ends when they give control back. If nobody has control, ask with "
+          "help.ask.");
     case SharingError::kAlreadyAsked:
       return Problem(
           "already-asked",
           "There is an open request for help in this session. See it with "
-          "help.status. To ask for something else, call help.withdraw first.");
+          "help.status. As long as nobody has taken control, help.withdraw "
+          "ends it.");
     case SharingError::kNoHelpRequest:
       return Problem("no-help-request",
                      "Nobody is asking for help in this session.");
     case SharingError::kTakenByOther:
       return Problem("taken-by-other",
-                     "Another person is helping already. See who with "
-                     "help.status.");
-    case SharingError::kNotTaken:
-      return Problem("not-taken",
-                     "Nobody has taken this request yet. Take it with "
-                     "help.take first.");
-    case SharingError::kOtherRequest:
-      return Problem("other-request",
-                     "The request that you gave back is over already. The "
-                     "agent has asked for something else since then, which is "
-                     "still open.");
+                     "Another person has control. See who with help.status.");
     case SharingError::kOnlyAgents:
       return Problem("only-agents", "Only agents can do this.");
     case SharingError::kOnlyPeople:

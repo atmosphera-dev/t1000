@@ -33,7 +33,7 @@ class TestingCommandsTest : public SessionCommandTest {
     if (!ref.empty()) {
       parameters["ref"] = ref;
     }
-    return CallAs(caller, "page.run", parameters);
+    return ActAs(caller, "page.run", parameters);
   }
 
   // Answers the latest command to the developer tools.
@@ -105,9 +105,9 @@ TEST_F(TestingCommandsTest, NeedsAPage) {
 }
 
 TEST_F(TestingCommandsTest, KeepsOutOfAPageThatHasSeenABlindfold) {
-  Blindfold(true, kPerson);
+  Blindfold(true);
   EXPECT_EQ(Run("1").code(), "blindfolded");
-  Blindfold(false, kPerson);
+  Blindfold(false);
   EXPECT_EQ(Run("1").code(), "private-page");
   const CallAnswer by_person = Run("1", kPerson);
   EXPECT_NE(by_person.code(), "private-page");
@@ -141,7 +141,7 @@ TEST_F(TestingCommandsTest, AnAgentReloadsAPrivatePageWithoutItsReferrer) {
   AnswerAllTools();
   DescribeAgain();
   const auto latest = [this] { return page().calls.back(); };
-  CallAs(kPerson, "tab.reload", {{"tab", tab_}});
+  ActAs(kPerson, "tab.reload", {{"tab", tab_}});
   EXPECT_EQ(latest(), "reload");
   Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
   SessionCommandTest::Run();
@@ -192,7 +192,7 @@ TEST_F(TestingCommandsTest, AReloadLeavesAloneWhatSomebodyElseHasOpened) {
     EXPECT_NE(script.find("location.replace(\"#top\")"), std::string::npos);
     EXPECT_NE(script.find("\"http://a/\""), std::string::npos)
         << "only there: " << script;
-    CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+    ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
     if (has_arrived) {
       load("http://b/");
     }
@@ -225,7 +225,7 @@ TEST_F(TestingCommandsTest, AReloadDoesNotGoOnUnderAPerson) {
     EXPECT_EQ(page().calls.back(), "go http://a/");
     const auto take_over = [this] {
       Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
-      CallAs(kPerson, "help.take", {{"session", session_}});
+      CallAs(kPerson, "control.take", {{"session", session_}});
     };
     if (step == 1) {
       take_over();
@@ -250,7 +250,7 @@ TEST_F(TestingCommandsTest, AReloadDoesNotGoOnUnderAPerson) {
     EXPECT_EQ(page().calls.back(), "go http://a/") << "and no reload";
     EXPECT_NE(answer.code(), "none");
     EXPECT_EQ(answer.code(), Ask("tab.reload", {{"tab", tab_}}).code());
-    CallAs(kPerson, "help.give-back", {{"session", session_}});
+    CallAs(kPerson, "control.give", {{"session", session_}});
   }
 }
 
@@ -330,7 +330,7 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceAPersonHelps) {
   const CallAnswer waiting = Run("buy()");
   EXPECT_EQ(waiting.code(), "none");
   Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
+  CallAs(kPerson, "control.take", {{"session", session_}});
   Pass(std::chrono::seconds(5));
   EXPECT_NE(waiting.code(), "none");
   EXPECT_NE(waiting.code(), "");
@@ -432,7 +432,7 @@ TEST_F(TestingCommandsTest, KeepsOutOfAPopupThatWaitedUnderABlindfold) {
   Arrive("differentDocument");  // Its opener is not private any more.
   EXPECT_NE(Run("1").code(), "private-page");
   const CallAnswer accepted =
-      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+      ActAs(kPerson, "popup.accept", {{"popup", popup}});
   Engine().OnViewReady(2);
   Engine().OnNavigationComplete(2, 0, 9, 200);
   SessionCommandTest::Run();
@@ -455,7 +455,7 @@ TEST_F(TestingCommandsTest, KeepsOutOfPagesThatBelongToAPrivateOne) {
       Ask("events.read", {{"session", session_}, {"after", 0}}).value();
   const std::string popup = events["list"].back()["popup"];
   const CallAnswer accepted =
-      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+      ActAs(kPerson, "popup.accept", {{"popup", popup}});
   Engine().OnViewReady(2);
   Engine().OnNavigationComplete(2, 0, 9, 200);
   SessionCommandTest::Run();
@@ -549,8 +549,8 @@ TEST_F(EmulateCommandTest, NamesTheOneWhoWantedItLast) {
   const size_t first = page().tools_commands[1].size();
   Ask("tab.emulate", {{"tab", tab_}, {"color_scheme", "dark"}});
   const size_t second = page().tools_commands[1].size();
-  CallAs(kPerson, "tab.emulate",
-         {{"tab", tab_}, {"color_scheme", "dark"}, {"touch", true}});
+  ActAs(kPerson, "tab.emulate",
+        {{"tab", tab_}, {"color_scheme", "dark"}, {"touch", true}});
   const auto asked = page().tools_commands.at(1);
   ASSERT_LT(first, second);
   ASSERT_LT(second, asked.size());
@@ -733,11 +733,11 @@ class LoginCommandTest : public TestingCommandsTest {
     Answer(Json::object());
   }
   CallAnswer LogIn(const Json& login, const Caller& caller = kPerson) {
-    return CallAs(caller, "login.answer",
-                  {{"tab", tab_},
-                   {"login", login},
-                   {"user", "ann"},
-                   {"password", "hunter2"}});
+    return ActAs(caller, "login.answer",
+                 {{"tab", tab_},
+                  {"login", login},
+                  {"user", "ann"},
+                  {"password", "hunter2"}});
   }
   bool HasSent(const std::string& text) {
     const auto& asked = page().tools_commands.at(1);
@@ -830,7 +830,7 @@ TEST_F(LoginCommandTest, GivesItOnlyToWhomTheCallerHasSeen) {
 TEST_F(LoginCommandTest, SaysIfItIsNotKnownWhetherItWasRight) {
   const CallAnswer unsent = LogIn(Meet().error().details["login"]);
   Listen();
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
   Engine().OnNavigationComplete(1, ++request_, 0, kNavigationAborted);
   SessionCommandTest::Run();
   EXPECT_EQ(unsent.code(), "login-interrupted");
@@ -852,7 +852,7 @@ TEST_F(LoginCommandTest, ANewerNavigationEndsItBeforeTheToolsAreReady) {
   const CallAnswer late = LogIn(Meet().error().details["login"]);
   const size_t before = page().calls.size();
   const CallAnswer other =
-      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+      ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
   EXPECT_EQ(late.code(), "login-interrupted");
   EXPECT_EQ(late.error().details["sent"], false);
   AnswerTools();
@@ -891,7 +891,7 @@ TEST_F(LoginCommandTest, AnAgentsLoginDoesNotGoOnUnderAPerson) {
   const Json login = Meet().error().details["login"];
   const CallAnswer late = LogIn(login, kAgent);
   Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
+  CallAs(kPerson, "control.take", {{"session", session_}});
   const size_t before = page().calls.size();
   AnswerTools();
   EXPECT_EQ(page().calls.size(), before) << page().calls.back();
@@ -915,7 +915,7 @@ TEST_F(LoginCommandTest, AnAgentsLoginIsNotGivenOnceAPersonHelps) {
   const CallAnswer late = LogIn(login, kAgent);
   Listen();
   Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
+  CallAs(kPerson, "control.take", {{"session", session_}});
   Challenge("Shop");
   End(401);
   Pass(std::chrono::seconds(2));
@@ -985,7 +985,7 @@ TEST_F(LoginCommandTest, StoppingEndsALoginThatHasNotBegun) {
   const Json login = Meet().error().details["login"];
   const CallAnswer late = LogIn(login);
   const size_t before = page().calls.size();
-  const CallAnswer stopped = CallAs(kPerson, "tab.stop", {{"tab", tab_}});
+  const CallAnswer stopped = ActAs(kPerson, "tab.stop", {{"tab", tab_}});
   EXPECT_EQ(stopped.value()["was_loading"], true);
   EXPECT_EQ(late.code(), "login-interrupted");
   AnswerTools();
@@ -999,7 +999,7 @@ TEST_F(LoginCommandTest, KeepsTheLoginIfTheBrowserTakesNoAddress) {
   const Json login = Meet().error().details["login"];
   page().accepts_urls = false;
   EXPECT_NE(
-      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}}).code(),
+      ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}}).code(),
       "");
   page().accepts_urls = true;
   const CallAnswer answer = LogIn(login);
@@ -1013,7 +1013,7 @@ TEST_F(LoginCommandTest, KeepsTheLoginIfTheBrowserTakesNoAddress) {
 // Else its address would be told as if somebody had asked for it just now.
 TEST_F(LoginCommandTest, AFindingThatHasNotBegunEndsWithTheBlindfold) {
   Blindfold(true, kPerson);
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://a/private"}});
+  ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://a/private"}});
   End(kNavigationNeedsLogin);
   emitted_.clear();
   Blindfold(false, kPerson);
@@ -1033,7 +1033,7 @@ TEST_F(LoginCommandTest, AFindingThatHasNotBegunEndsWithTheBlindfold) {
 // The same if the load itself ends only after that.
 TEST_F(LoginCommandTest, ALoadFromUnderABlindfoldIsNotRepeatedAfterIt) {
   Blindfold(true, kPerson);
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://a/private"}});
+  ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://a/private"}});
   Blindfold(false, kPerson);
   emitted_.clear();
   const size_t before = page().calls.size();
@@ -1059,7 +1059,7 @@ TEST_F(LoginCommandTest, FindsWhoAsksWhenAPersonReloadsAfterABlindfold) {
   SessionCommandTest::Run();
   describes_again_ = false;
   Blindfold(false, kPerson);
-  const CallAnswer met = CallAs(kPerson, "tab.reload", {{"tab", tab_}});
+  const CallAnswer met = ActAs(kPerson, "tab.reload", {{"tab", tab_}});
   End(kNavigationNeedsLogin);
   Engine().OnNavigationState(1, {"http://a/in", false, false, false});
   SessionCommandTest::Run();

@@ -214,7 +214,7 @@ async fn wrapper_goes_on_when_t1000_starts_again() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
-async fn a_person_helps() {
+async fn a_person_helps_and_takes_control() {
     let pages = Pages::start().await;
     let home = Home::new();
     let t1000 = home.start_t1000_with_person().await;
@@ -227,21 +227,36 @@ async fn a_person_helps() {
     let page = json!({"tab": tab, "url": pages.url("/")});
     let error = agent.error("tab_goto", page.clone()).await;
     assert!(error.contains("help_withdraw"), "{error}");
-    assert!(error.ends_with("(error: helping)"), "{error}");
+    assert!(error.ends_with("(error: not-in-control)"), "{error}");
     let until_ended = json!({"tab": tab, "until": "help-ended"});
     let work = async {
-        agent.as_person("help.take", in_session.clone()).await;
+        agent.as_person("control.take", in_session.clone()).await;
         assert_eq!(
             agent.as_person("tab.goto", page.clone()).await["title"],
             "A page"
         );
-        agent.as_person("help.give-back", in_session.clone()).await;
+        agent.as_person("control.give", in_session.clone()).await;
     };
     let (ended, ()) = tokio::join!(agent.result("wait", until_ended), work);
-    assert_eq!(ended["state"], "given-back");
-    assert_eq!(ended["helper"], "Ann");
+    assert_eq!(ended["state"], "given");
+    assert_eq!(ended["holder"], "Ann");
     assert_eq!(ended["actions"][0]["event"], "page.loaded");
-    // The session is the agent's again.
+    // The agent has control again.
+    assert_eq!(
+        agent.result("tab_goto", page.clone()).await["title"],
+        "A page"
+    );
+
+    // Nobody has asked this time.
+    agent.as_person("control.take", in_session.clone()).await;
+    let error = agent.error("tab_goto", page.clone()).await;
+    assert!(
+        error.starts_with("A person has control. Wait with until \"help-ended\"."),
+        "{error}"
+    );
+    agent.as_person("control.give", in_session.clone()).await;
+    let status = agent.result("help_status", in_session).await;
+    assert_eq!(status["state"], "given");
     assert_eq!(agent.result("tab_goto", page).await["title"], "A page");
     t1000.stop().await;
 }
@@ -266,14 +281,14 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
     let private_tab = &opened["tab"];
     agent.result("blindfold_on", in_session.clone()).await;
 
-    // Nobody has asked for help, so the agent may still act.
+    agent.as_person("control.take", in_session.clone()).await;
     let private = json!({"tab": private_tab, "url": pages.url("/private"), "read": true});
     let private = agent.text_as_person("tab.goto", private).await;
     let copy = reference(&private, "button \"Copy it");
     let copy = json!({"tab": private_tab, "ref": copy, "action": "press"});
     let copy_it = async || {
         let other = json!({"session": session, "text": "something else"});
-        agent.result("clipboard_write", other).await;
+        agent.as_person("clipboard.write", other).await;
         agent.as_person("page.act", copy.clone()).await;
         for attempt in 0.. {
             let copied = agent
@@ -295,16 +310,12 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
     ] {
         told.push(agent.call(tool, arguments).await);
     }
-    let see = json!({"tab": tab});
-    for attempt in 0.. {
-        let page = agent.text_as_person("page.read", see.clone()).await;
-        assert!(!page.contains(SECRET), "{page}");
-        if page.contains("Got <>") {
-            break;
-        }
-        assert!(attempt < 100, "{page}");
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    for refused in &told {
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
     }
+    let see = json!({"tab": tab});
+    let page = agent.text_as_person("page.read", see.clone()).await;
+    assert!(!page.contains(SECRET), "{page}");
 
     // The person gets it both ways, after copying it again. One after the other:
     // the button takes the focus, and a busy page gets to the keys only later.
@@ -327,7 +338,7 @@ async fn only_a_person_pastes_what_they_copied_in_private() {
         let home_page = json!({"tab": tab, "url": pages.url("/")});
         agent.as_person("tab.goto", home_page).await;
     }
-    agent.result("blindfold_off", in_session.clone()).await;
+    agent.as_person("control.give", in_session.clone()).await;
     told.push(agent.call("events_read", in_session).await);
     told.push(agent.call("page_read", see).await);
     let told = serde_json::to_string(&told).unwrap();
@@ -458,6 +469,7 @@ async fn an_agent_finds_its_way() {
     // A person goes elsewhere in private. The agent hears where they end.
     let in_session = json!({"session": session});
     agent.result("blindfold_on", in_session.clone()).await;
+    agent.as_person("control.take", in_session.clone()).await;
     let goto = |path| agent.as_person("tab.goto", json!({"tab": tab, "url": pages.url(path)}));
     goto("/account").await;
     let private = agent.as_person("session.list", json!({})).await;
@@ -470,7 +482,8 @@ async fn an_agent_finds_its_way() {
     let refused = agent.error("page_read", in_tab.clone()).await;
     assert!(refused.ends_with("(error: blindfolded)"), "{refused}");
     let mut told = vec![refused];
-    let hidden = agent.result("blindfold_off", in_session.clone()).await;
+    agent.as_person("control.give", in_session.clone()).await;
+    let hidden = agent.result("help_status", in_session.clone()).await;
     told.push(hidden.to_string());
     let now = all_of("page_read", in_tab).await;
     assert!(now.contains(&pages.url("/shop")), "{now}");
@@ -498,7 +511,7 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     agent.result("blindfold_on", in_session.clone()).await;
     let help = json!({"session": session, "reason": "Get the statement."});
     agent.result("help_ask", help).await;
-    agent.as_person("help.take", in_session.clone()).await;
+    agent.as_person("control.take", in_session.clone()).await;
     let private = json!({"tab": tab, "url": pages.url("/private"), "read": true});
     let page = agent.text_as_person("tab.goto", private).await;
     let press = |name| {
@@ -529,7 +542,7 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     }
     let form = json!({"tab": tab, "url": pages.url("/form")});
     agent.as_person("tab.goto", form).await;
-    agent.as_person("help.give-back", in_session.clone()).await;
+    agent.as_person("control.give", in_session.clone()).await;
 
     let download = json!({"session": session, "download": 1});
     let mut told = Vec::new();
@@ -598,7 +611,7 @@ async fn a_blindfold_hides_what_the_person_does() {
     agent.result("blindfold_on", in_session.clone()).await;
     let help = json!({"session": session, "reason": "Log in."});
     agent.result("help_ask", help).await;
-    agent.as_person("help.take", in_session.clone()).await;
+    agent.as_person("control.take", in_session.clone()).await;
     let account = json!({"tab": tab, "url": pages.url("/account")});
     let seen = agent.as_person("tab.goto", account).await;
     assert_eq!(seen["title"], SECRET);
@@ -642,7 +655,7 @@ async fn a_blindfold_hides_what_the_person_does() {
     }
     let home_page = json!({"tab": tab, "url": pages.url("/")});
     agent.as_person("tab.goto", home_page).await;
-    agent.as_person("help.give-back", in_session.clone()).await;
+    agent.as_person("control.give", in_session.clone()).await;
     // Waits until it is certain what the page shows now. The list does not.
     agent.page("page_read", json!({"tab": tab})).await;
     for (tool, arguments) in looks {
@@ -660,7 +673,7 @@ async fn a_blindfold_hides_what_the_person_does() {
     let heard = agent.heard().await;
     assert!(!heard.contains(SECRET), "{heard}");
     assert!(!heard.contains("account"), "{heard}");
-    assert!(heard.contains("help.given-back"), "{heard}");
+    assert!(heard.contains("control.given"), "{heard}");
     // The plugin does not hear its own answers, which hold all the others.
     let again = agent.heard().await;
     assert!(!again.contains("\"command\":\"person.heard\""), "{again}");
@@ -995,7 +1008,7 @@ async fn an_agent_records_itself() {
     agent.result("blindfold_on", in_session.clone()).await;
     let help = json!({"session": session, "reason": "Your real name, please."});
     agent.result("help_ask", help).await;
-    agent.as_person("help.take", in_session.clone()).await;
+    agent.as_person("control.take", in_session.clone()).await;
     let secret = act(&page, name, "set-value", Some(SECRET));
     agent.as_person("page.act", secret).await;
     tokio::time::sleep(a_moment).await;
@@ -1006,7 +1019,7 @@ async fn an_agent_records_itself() {
     let ann = act(&page, name, "set-value", Some("Ann"));
     agent.as_person("page.act", ann).await;
     tokio::time::sleep(a_moment).await;
-    agent.as_person("help.give-back", in_session.clone()).await;
+    agent.as_person("control.give", in_session.clone()).await;
 
     let page = agent
         .page("page_read", json!({"tab": tab, "full": true}))
@@ -1128,6 +1141,7 @@ async fn a_recording_tells_what_went_wrong() {
 
     // The same for a person, who has something to hide.
     agent.result("blindfold_on", in_session.clone()).await;
+    agent.as_person("control.take", in_session.clone()).await;
     let pay = press(&page, "Pay");
     agent.as_person("page.act", pay).await;
     // What a person does returns before the page has dealt with it.
@@ -1141,7 +1155,7 @@ async fn a_recording_tells_what_went_wrong() {
     .await;
     agent.as_person("dialog.answer", yes).await;
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    agent.result("blindfold_off", in_session.clone()).await;
+    agent.as_person("control.give", in_session.clone()).await;
 
     // Where a link and the way back lead.
     let links = json!({"tab": tab, "url": pages.url("/links"), "read": true});

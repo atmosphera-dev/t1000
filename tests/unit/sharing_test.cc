@@ -24,26 +24,26 @@ namespace t1000 {
 void PrintTo(SharingError error, std::ostream* out) {
   switch (error) {
     T1000_PRINT_NAME(SharingError, kBlindfolded);
-    T1000_PRINT_NAME(SharingError, kHelping);
+    T1000_PRINT_NAME(SharingError, kPersonInControl);
+    T1000_PRINT_NAME(SharingError, kHelpWanted);
+    T1000_PRINT_NAME(SharingError, kNotInControl);
     T1000_PRINT_NAME(SharingError, kSetByPerson);
     T1000_PRINT_NAME(SharingError, kAlreadyAsked);
     T1000_PRINT_NAME(SharingError, kNoHelpRequest);
     T1000_PRINT_NAME(SharingError, kTakenByOther);
-    T1000_PRINT_NAME(SharingError, kNotTaken);
-    T1000_PRINT_NAME(SharingError, kOtherRequest);
     T1000_PRINT_NAME(SharingError, kOnlyAgents);
     T1000_PRINT_NAME(SharingError, kOnlyPeople);
     T1000_PRINT_NAME(SharingError, kSessionEnded);
   }
 }
 
-void PrintTo(HelpState state, std::ostream* out) {
+void PrintTo(ControlState state, std::ostream* out) {
   switch (state) {
-    T1000_PRINT_NAME(HelpState, kNone);
-    T1000_PRINT_NAME(HelpState, kWaiting);
-    T1000_PRINT_NAME(HelpState, kTaken);
-    T1000_PRINT_NAME(HelpState, kGivenBack);
-    T1000_PRINT_NAME(HelpState, kWithdrawn);
+    T1000_PRINT_NAME(ControlState, kNone);
+    T1000_PRINT_NAME(ControlState, kWaiting);
+    T1000_PRINT_NAME(ControlState, kTaken);
+    T1000_PRINT_NAME(ControlState, kGiven);
+    T1000_PRINT_NAME(ControlState, kWithdrawn);
   }
 }
 
@@ -91,10 +91,10 @@ class SharingTest : public testing::Test {
     EXPECT_EQ(sharing_.AskForHelp(kAgent, kSession, "captcha"), std::nullopt);
   }
   void Take(const Caller& caller = kPerson) {
-    EXPECT_EQ(sharing_.TakeHelp(caller, kSession), std::nullopt);
+    EXPECT_EQ(sharing_.TakeControl(caller, kSession), std::nullopt);
   }
-  void GiveBack(const Caller& caller = kPerson) {
-    EXPECT_EQ(sharing_.GiveBack(caller, kSession), std::nullopt);
+  void Give(const Caller& caller = kPerson) {
+    EXPECT_EQ(sharing_.GiveControl(caller, kSession), std::nullopt);
   }
   void Withdraw() {
     EXPECT_EQ(sharing_.WithdrawHelp(kAgent, kSession), std::nullopt);
@@ -105,8 +105,8 @@ class SharingTest : public testing::Test {
     sharing_.Note(kSession, sharing_.Period(kSession), {kind, "t-1", {}});
   }
 
-  HelpInfo Help(const Caller& caller = kAgent) const {
-    return sharing_.Help(caller, kSession);
+  ControlInfo Control(const Caller& caller = kAgent) const {
+    return sharing_.Control(caller, kSession);
   }
   Kinds Read(const Caller& caller, uint64_t after = 0) const {
     return KindsOf(sharing_.ReadJournal(caller, kSession, after).entries);
@@ -118,14 +118,14 @@ class SharingTest : public testing::Test {
   Sharing sharing_{journals_};
 };
 
-TEST_F(SharingTest, EverythingIsAllowedWhenNothingIsShared) {
+TEST_F(SharingTest, AgentsHaveControlFromTheStart) {
   for (const Caller& caller : {kAgent, kPerson}) {
     EXPECT_EQ(See(caller), std::nullopt);
-    EXPECT_EQ(Act(caller), std::nullopt);
     EXPECT_TRUE(sharing_.MayHandOver(caller, kSession, 0));
   }
+  EXPECT_EQ(Act(kAgent), std::nullopt);
   EXPECT_EQ(Record(), std::nullopt);
-  EXPECT_EQ(Help().state, HelpState::kNone);
+  EXPECT_EQ(Control().state, ControlState::kNone);
 }
 
 // The blindfold.
@@ -143,12 +143,13 @@ TEST_F(SharingTest, ABlindfoldStopsAgentsFromSeeingAndAnyRecording) {
 }
 
 TEST_F(SharingTest, ABlindfoldBelongsToOneSession) {
-  On(kPerson);
+  On(kAgent);
   EXPECT_EQ(sharing_.Check(kAgent, "s-2", SessionUse::kSee), std::nullopt);
   EXPECT_EQ(sharing_.Period("s-2"), 0u);
 }
 
-TEST_F(SharingTest, AnyAgentOrPersonLiftsTheBlindfoldOfAnAgent) {
+TEST_F(SharingTest, AnyAgentAndThePersonInControlLiftTheBlindfoldOfAnAgent) {
+  Take();
   for (const Caller& caller : {kAgent, kOtherAgent, kPerson}) {
     On(kAgent);
     Off(caller);
@@ -156,15 +157,21 @@ TEST_F(SharingTest, AnyAgentOrPersonLiftsTheBlindfoldOfAnAgent) {
   }
 }
 
-TEST_F(SharingTest, OnlyAPersonLiftsTheBlindfoldOfAPerson) {
+TEST_F(SharingTest, OnlyThePersonInControlTurnsTheirBlindfoldOnAndOff) {
+  EXPECT_EQ(sharing_.TurnBlindfoldOn(kPerson, kSession), kNotInControl);
+  EXPECT_EQ(See(kAgent), std::nullopt);
+  Take();
   On(kPerson);
   EXPECT_EQ(sharing_.TurnBlindfoldOff(kAgent, kSession), kSetByPerson);
+  EXPECT_EQ(sharing_.TurnBlindfoldOff(kOtherPerson, kSession), kNotInControl);
+  EXPECT_EQ(sharing_.TurnBlindfoldOn(kOtherPerson, kSession), kNotInControl);
   EXPECT_EQ(See(kAgent), kBlindfolded);
-  Off(kOtherPerson);
+  Off(kPerson);
   EXPECT_EQ(See(kAgent), std::nullopt);
 }
 
 TEST_F(SharingTest, ABlindfoldThatBothTurnedOnIsThePersons) {
+  Take();
   On(kAgent);
   On(kPerson);
   On(kAgent);
@@ -191,6 +198,7 @@ TEST_F(SharingTest, TurningTheBlindfoldOnOrOffAgainIsFine) {
 TEST_F(SharingTest, DropsForAgentsWhatWasOnItsWayWhenABlindfoldStarted) {
   const uint64_t asked = sharing_.Period(kSession);
   EXPECT_TRUE(sharing_.MayHandOver(kAgent, kSession, asked));
+  Take();
   On(kPerson);
   EXPECT_FALSE(sharing_.MayHandOver(kAgent, kSession, asked));
   EXPECT_TRUE(sharing_.MayHandOver(kPerson, kSession, asked));
@@ -215,14 +223,14 @@ TEST_F(SharingTest, NeverHandsOverWhatBelongsToABlindfoldedPeriod) {
 
 TEST_F(SharingTest, NeverTellsWhatHappenedUnderABlindfold) {
   Happen("before");
-  On(kPerson);
+  On(kAgent);
   Happen("typed");
   sharing_.Note(kSession, sharing_.Period(kSession),
                 {"tab.crashed", "t-1", {}, true});
   const JournalPage during = sharing_.ReadJournal(kAgent, kSession, 0);
   EXPECT_EQ(KindsOf(during.entries), (Kinds{"blindfold.on", "tab.crashed"}));
   EXPECT_EQ(during.withheld, 1u) << "it can read \"before\" afterwards";
-  Off(kPerson);
+  Off(kAgent);
   Happen("after");
   const JournalPage page = sharing_.ReadJournal(kAgent, kSession, 0);
   EXPECT_EQ(KindsOf(page.entries),
@@ -247,7 +255,7 @@ TEST_F(SharingTest, DropsAnEventOfAnotherPeriod) {
 
 TEST_F(SharingTest, SaysInTheJournalWhoDidWhat) {
   On(kAgent);
-  Off(kPerson);
+  Take();
   const auto entries = sharing_.ReadJournal(kAgent, kSession, 0).entries;
   EXPECT_EQ(entries.at(0).event.details.at("by"), "claude");
   EXPECT_EQ(entries.at(0).event.details.at("by_kind"), "agent");
@@ -268,50 +276,80 @@ TEST_F(SharingTest, TellsObserversWhenABlindfoldStartsAndEnds) {
   EXPECT_EQ(seen, (Kinds{"blindfold.on", "blindfold.off"}));
 }
 
-// Help.
+// Control.
 
-TEST_F(SharingTest, AgentsHoldTheirInputFromAskingUntilTheEnd) {
-  Ask();
-  EXPECT_EQ(Act(kAgent), kHelping);
-  EXPECT_EQ(Act(kOtherAgent), kHelping);
+TEST_F(SharingTest, APersonTakesControlWithoutBeingAsked) {
+  EXPECT_EQ(Act(kPerson), kNotInControl);
+  Take();
   EXPECT_EQ(Act(kPerson), std::nullopt);
+  EXPECT_EQ(Act(kOtherPerson), kNotInControl);
+  EXPECT_EQ(Act(kAgent), kPersonInControl);
+  EXPECT_EQ(Act(kOtherAgent), kPersonInControl);
   EXPECT_EQ(See(kAgent), std::nullopt) << "it can watch and learn";
+  EXPECT_EQ(See(kOtherPerson), std::nullopt);
+  ControlInfo control = Control();
+  EXPECT_EQ(control.state, ControlState::kTaken);
+  EXPECT_EQ(control.request, 0u);
+  EXPECT_EQ(control.reason, "");
+  EXPECT_EQ(control.asked_by, "");
+  EXPECT_EQ(control.holder, "viewer 1");
+  Happen("clicked");
+  Give();
+  EXPECT_EQ(Act(kPerson), kNotInControl);
+  EXPECT_EQ(Act(kAgent), std::nullopt);
+  control = Control();
+  EXPECT_EQ(control.state, ControlState::kGiven);
+  EXPECT_EQ(KindsOf(control.actions), Kinds{"clicked"});
+  const auto entries = sharing_.ReadJournal(kAgent, kSession, 0).entries;
+  EXPECT_EQ(KindsOf(entries),
+            (Kinds{"control.taken", "clicked", "control.given"}));
+  EXPECT_FALSE(entries.at(0).event.details.contains("request"));
+}
+
+TEST_F(SharingTest, NobodyActsWhileARequestWaits) {
+  Ask();
+  EXPECT_EQ(Act(kAgent), kHelpWanted);
+  EXPECT_EQ(Act(kOtherAgent), kHelpWanted);
+  EXPECT_EQ(Act(kPerson), kNotInControl);
+  EXPECT_EQ(See(kAgent), std::nullopt);
   EXPECT_EQ(Record(), std::nullopt);
   Take();
-  EXPECT_EQ(Act(kAgent), kHelping);
-  EXPECT_EQ(Act(kOtherPerson), std::nullopt) << "a person can always act";
-  GiveBack();
+  EXPECT_EQ(Act(kAgent), kPersonInControl);
+  EXPECT_EQ(Act(kPerson), std::nullopt);
+  Give();
   EXPECT_EQ(Act(kAgent), std::nullopt);
 }
 
 TEST_F(SharingTest, ShowsTheRequest) {
   Ask();
-  HelpInfo help = Help(kPerson);
-  EXPECT_EQ(help.state, HelpState::kWaiting);
-  EXPECT_EQ(help.number, 1u);
-  EXPECT_EQ(help.reason, "captcha");
-  EXPECT_EQ(help.asked_by, "claude");
-  EXPECT_EQ(help.helper, "");
+  ControlInfo control = Control(kPerson);
+  EXPECT_EQ(control.state, ControlState::kWaiting);
+  EXPECT_EQ(control.request, 1u);
+  EXPECT_EQ(control.reason, "captcha");
+  EXPECT_EQ(control.asked_by, "claude");
+  EXPECT_EQ(control.holder, "");
   Take();
-  help = Help(kOtherPerson);
-  EXPECT_EQ(help.state, HelpState::kTaken);
-  EXPECT_EQ(help.helper, "viewer 1");
+  control = Control(kOtherPerson);
+  EXPECT_EQ(control.state, ControlState::kTaken);
+  EXPECT_EQ(control.holder, "viewer 1");
   const auto entries = sharing_.ReadJournal(kPerson, kSession, 0).entries;
   EXPECT_EQ(entries.at(0).event.details.at("reason"), "captcha");
+  EXPECT_EQ(entries.at(1).event.details.at("request"), "1");
 }
 
-TEST_F(SharingTest, OnePersonAtATimeTakesARequest) {
-  EXPECT_EQ(sharing_.TakeHelp(kPerson, kSession), kNoHelpRequest);
-  Ask();
-  EXPECT_EQ(sharing_.TakeHelp(kAgent, kSession), kOnlyPeople);
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession), kNotTaken);
+TEST_F(SharingTest, OnePersonAtATimeHasControl) {
+  EXPECT_EQ(sharing_.TakeControl(kAgent, kSession), kOnlyPeople);
+  EXPECT_EQ(sharing_.GiveControl(kPerson, kSession), kNotInControl);
   Take();
   Take();
-  EXPECT_EQ(sharing_.TakeHelp(kOtherPerson, kSession), kTakenByOther);
-  EXPECT_EQ(sharing_.GiveBack(kOtherPerson, kSession), kTakenByOther);
-  EXPECT_EQ(sharing_.GiveBack(kAgent, kSession), kOnlyPeople);
-  EXPECT_EQ(Help().helper, "viewer 1");
-  EXPECT_EQ(Read(kAgent), (Kinds{"help.asked", "help.taken"}));
+  EXPECT_EQ(sharing_.TakeControl(kOtherPerson, kSession), kTakenByOther);
+  EXPECT_EQ(sharing_.GiveControl(kOtherPerson, kSession), kNotInControl);
+  EXPECT_EQ(sharing_.GiveControl(kAgent, kSession), kOnlyPeople);
+  EXPECT_EQ(Control().holder, "viewer 1");
+  EXPECT_EQ(Read(kAgent), Kinds{"control.taken"});
+  Give();
+  EXPECT_EQ(sharing_.GiveControl(kPerson, kSession), kNotInControl);
+  Take(kOtherPerson);
 }
 
 TEST_F(SharingTest, HasOneOpenRequestAtATime) {
@@ -320,24 +358,51 @@ TEST_F(SharingTest, HasOneOpenRequestAtATime) {
   EXPECT_EQ(sharing_.AskForHelp(kOtherAgent, kSession, "x"), kAlreadyAsked);
   Take();
   EXPECT_EQ(sharing_.AskForHelp(kAgent, kSession, "x"), kAlreadyAsked);
-  EXPECT_EQ(Help().reason, "captcha");
+  EXPECT_EQ(Control().reason, "captcha");
 }
 
-TEST_F(SharingTest, GivingBackTellsWhatHappenedSinceItWasTaken) {
+TEST_F(SharingTest, AnAgentCanAskThePersonWhoHasControl) {
+  Take();
+  Happen("clicked");
+  Ask();
+  EXPECT_EQ(Control().state, ControlState::kTaken);
+  EXPECT_EQ(Control().holder, "viewer 1");
+  EXPECT_EQ(Control().reason, "captcha");
+  Happen("typed");
+  Give();
+  EXPECT_EQ(Control().state, ControlState::kGiven);
+  EXPECT_EQ(KindsOf(Control().actions), (Kinds{"clicked", "typed"}));
+}
+
+TEST_F(SharingTest, TellsAtOnceWhoHasControl) {
+  Kinds holders;
+  sharing_.ObserveControl([&holders](const std::string&, const Caller* holder) {
+    holders.push_back(holder ? holder->label : "agents");
+  });
+  Ask();
+  EXPECT_EQ(holders, Kinds{});
+  Take();
+  Give();
+  Take(kOtherPerson);
+  sharing_.CallerGone(kOtherPerson);
+  EXPECT_EQ(holders, (Kinds{"viewer 1", "agents", "viewer 2", "agents"}));
+}
+
+TEST_F(SharingTest, GivingControlTellsWhatHappenedSinceItWasTaken) {
   Ask();
   Happen("too early");
   Take();
   Happen("clicked");
   Happen("typed");
-  EXPECT_TRUE(Help().actions.empty()) << "not over yet";
-  GiveBack();
+  EXPECT_TRUE(Control().actions.empty()) << "not over yet";
+  Give();
   Happen("too late");
-  const HelpInfo help = Help();
-  EXPECT_EQ(help.state, HelpState::kGivenBack);
-  EXPECT_EQ(help.helper, "viewer 1");
-  EXPECT_EQ(KindsOf(help.actions), (Kinds{"clicked", "typed"}));
-  EXPECT_FALSE(help.actions_hidden);
-  EXPECT_EQ(help.actions_dropped, 0u);
+  const ControlInfo control = Control();
+  EXPECT_EQ(control.state, ControlState::kGiven);
+  EXPECT_EQ(control.holder, "viewer 1");
+  EXPECT_EQ(KindsOf(control.actions), (Kinds{"clicked", "typed"}));
+  EXPECT_FALSE(control.actions_hidden);
+  EXPECT_EQ(control.actions_dropped, 0u);
 }
 
 TEST_F(SharingTest, SaysHowManyActionsWereTooMany) {
@@ -346,29 +411,29 @@ TEST_F(SharingTest, SaysHowManyActionsWereTooMany) {
   for (size_t i = 0; i < SessionJournals::kMaxEntries + 4; ++i) {
     Happen("typed");
   }
-  GiveBack();
+  Give();
   // Giving back is an entry, too.
-  EXPECT_EQ(Help().actions_dropped, 5u);
-  EXPECT_EQ(Help().actions.size(), SessionJournals::kMaxEntries - 1);
+  EXPECT_EQ(Control().actions_dropped, 5u);
+  EXPECT_EQ(Control().actions.size(), SessionJournals::kMaxEntries - 1);
   for (size_t i = 0; i < 2 * SessionJournals::kMaxEntries; ++i) {
     Happen("later");
   }
-  EXPECT_TRUE(Help().actions.empty());
-  EXPECT_EQ(Help().actions_dropped, SessionJournals::kMaxEntries + 4);
+  EXPECT_TRUE(Control().actions.empty());
+  EXPECT_EQ(Control().actions_dropped, SessionJournals::kMaxEntries + 4);
 }
 
-TEST_F(SharingTest, GivingBackLiftsAnyBlindfoldAndTellsNothingOfIt) {
+TEST_F(SharingTest, GivingControlLiftsAnyBlindfoldAndTellsNothingOfIt) {
   for (const Caller& setter : {kAgent, kPerson}) {
     Ask();
     Take();
     Happen("clicked");
     On(setter);
     Happen("typed password");
-    GiveBack();
+    Give();
     EXPECT_EQ(See(kAgent), std::nullopt) << setter.label;
-    const HelpInfo help = Help();
-    EXPECT_EQ(KindsOf(help.actions), Kinds{"clicked"});
-    EXPECT_TRUE(help.actions_hidden);
+    const ControlInfo control = Control();
+    EXPECT_EQ(KindsOf(control.actions), Kinds{"clicked"});
+    EXPECT_TRUE(control.actions_hidden);
   }
 }
 
@@ -379,99 +444,89 @@ TEST_F(SharingTest, SaysThatPartWasHiddenWheneverTheBlindfoldWasOn) {
   Happen("typed password");
   Off(kPerson);
   Happen("clicked");
-  GiveBack();
-  EXPECT_EQ(KindsOf(Help().actions), Kinds{"clicked"});
-  EXPECT_TRUE(Help().actions_hidden);
+  Give();
+  EXPECT_EQ(KindsOf(Control().actions), Kinds{"clicked"});
+  EXPECT_TRUE(Control().actions_hidden);
 
   Ask();
   On(kAgent);
   Off(kAgent);
   Take();
-  GiveBack();
-  EXPECT_FALSE(Help().actions_hidden) << "it was over before anybody helped";
+  Give();
+  EXPECT_FALSE(Control().actions_hidden) << "it was over before that";
 }
 
 TEST_F(SharingTest, ALaterBlindfoldHidesTheActionsWhileItIsOn) {
   Ask();
   Take();
   Happen("clicked");
-  GiveBack();
+  Give();
   On(kAgent);
-  EXPECT_TRUE(Help().actions.empty());
-  EXPECT_TRUE(Help().actions_hidden);
-  EXPECT_EQ(KindsOf(Help(kPerson).actions), Kinds{"clicked"});
+  EXPECT_TRUE(Control().actions.empty());
+  EXPECT_TRUE(Control().actions_hidden);
+  EXPECT_EQ(KindsOf(Control(kPerson).actions), Kinds{"clicked"});
   Off(kAgent);
-  EXPECT_EQ(KindsOf(Help().actions), Kinds{"clicked"});
+  EXPECT_EQ(KindsOf(Control().actions), Kinds{"clicked"});
 }
 
-TEST_F(SharingTest, AnAgentCanWithdrawTheRequestAtAnyTime) {
+TEST_F(SharingTest, AnAgentWithdrawsOnlyWhatNobodyHasTaken) {
   EXPECT_EQ(sharing_.WithdrawHelp(kAgent, kSession), kNoHelpRequest);
   Ask();
   EXPECT_EQ(sharing_.WithdrawHelp(kPerson, kSession), kOnlyAgents);
   Withdraw();
   EXPECT_EQ(Act(kAgent), std::nullopt);
-  EXPECT_EQ(Help().state, HelpState::kWithdrawn);
-  EXPECT_TRUE(Help().actions.empty());
-  EXPECT_EQ(sharing_.TakeHelp(kPerson, kSession), kNoHelpRequest);
+  EXPECT_EQ(Control().state, ControlState::kWithdrawn);
+  EXPECT_TRUE(Control().actions.empty());
 
   Ask();
-  EXPECT_EQ(Help().number, 2u);
+  EXPECT_EQ(Control().request, 2u);
   Take();
-  Happen("clicked");
-  Withdraw();
-  EXPECT_EQ(Act(kAgent), std::nullopt);
-  EXPECT_EQ(KindsOf(Help().actions), Kinds{"clicked"});
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession), kNoHelpRequest);
+  EXPECT_EQ(sharing_.WithdrawHelp(kAgent, kSession), kPersonInControl);
+  EXPECT_EQ(Act(kPerson), std::nullopt);
+  Give();
+  Take();
+  EXPECT_EQ(sharing_.WithdrawHelp(kAgent, kSession), kPersonInControl);
 }
 
-TEST_F(SharingTest, GivingBackOneRequestDoesNotEndTheNext) {
-  Ask();
-  Take();
-  Withdraw();
-  Ask();
-  On(kPerson);
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 1), kOtherRequest);
-  // The same person has taken it already.
-  Take();
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 1), kOtherRequest);
-  EXPECT_EQ(Help().state, HelpState::kTaken);
-  EXPECT_EQ(See(kAgent), kBlindfolded);
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 2), std::nullopt);
-  EXPECT_EQ(Help().state, HelpState::kGivenBack);
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession, 2), kNoHelpRequest);
-  EXPECT_EQ(See(kAgent), std::nullopt);
-}
-
-TEST_F(SharingTest, WithdrawingIsNotGivingBackSoABlindfoldStays) {
-  Ask();
-  Take();
-  On(kPerson);
-  Withdraw();
-  EXPECT_EQ(See(kAgent), kBlindfolded);
-  EXPECT_EQ(sharing_.TurnBlindfoldOff(kAgent, kSession), kSetByPerson);
-}
-
-TEST_F(SharingTest, ARequestWaitsAgainWhenItsHelperIsGone) {
+TEST_F(SharingTest, ARequestWaitsAgainWhenThePersonIsGone) {
   Ask();
   Take();
   Happen("clicked");
   On(kPerson);
   sharing_.CallerGone(kOtherPerson);
   sharing_.CallerGone({kPerson.label, CallerKind::kAgent});
-  EXPECT_EQ(Help().state, HelpState::kTaken);
+  EXPECT_EQ(Control().state, ControlState::kTaken);
   sharing_.CallerGone(kPerson);
-  EXPECT_EQ(Help().state, HelpState::kWaiting);
-  EXPECT_EQ(Help().helper, "");
-  EXPECT_EQ(Act(kAgent), kHelping);
+  EXPECT_EQ(Control().state, ControlState::kWaiting);
+  EXPECT_EQ(Control().holder, "");
+  EXPECT_EQ(Act(kAgent), kHelpWanted);
   EXPECT_EQ(See(kAgent), kBlindfolded);
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession), kNotTaken);
+  EXPECT_EQ(sharing_.GiveControl(kPerson, kSession), kNotInControl);
   Take(kOtherPerson);
-  GiveBack(kOtherPerson);
+  Give(kOtherPerson);
   EXPECT_EQ(See(kAgent), std::nullopt);
-  EXPECT_EQ(KindsOf(Help().actions), Kinds{"clicked"});
-  EXPECT_EQ(Read(kAgent), (Kinds{"help.asked", "help.taken", "clicked",
-                                 "blindfold.on", "help.left", "help.taken",
-                                 "blindfold.off", "help.given-back"}));
+  EXPECT_EQ(KindsOf(Control().actions), Kinds{"clicked"});
+  EXPECT_EQ(Read(kAgent),
+            (Kinds{"help.asked", "control.taken", "clicked", "blindfold.on",
+                   "control.left", "control.taken", "blindfold.off",
+                   "control.given"}));
+}
+
+TEST_F(SharingTest, AgentsHaveControlAgainWhenAPersonNobodyAskedIsGone) {
+  Take();
+  Happen("clicked");
+  On(kPerson);
+  sharing_.CallerGone(kPerson);
+  EXPECT_EQ(Control().state, ControlState::kGiven);
+  EXPECT_EQ(Act(kAgent), std::nullopt);
+  EXPECT_EQ(Act(kPerson), kNotInControl);
+  EXPECT_EQ(Read(kPerson), (Kinds{"control.taken", "clicked", "blindfold.on",
+                                  "control.left"}));
+  // What they have typed may still be there. Whoever takes control ends it.
+  EXPECT_EQ(See(kAgent), kBlindfolded);
+  Take(kOtherPerson);
+  Give(kOtherPerson);
+  EXPECT_EQ(See(kAgent), std::nullopt);
 }
 
 TEST_F(SharingTest, CountsTheBlindfoldsOfAllSessions) {
@@ -496,13 +551,13 @@ TEST_F(SharingTest, AnythingSharedEndsWithTheSession) {
   Take();
   On(kPerson);
   sharing_.EndSession(kSession, {"session.ended", "", {}, true});
-  EXPECT_EQ(Help().state, HelpState::kNone);
+  EXPECT_EQ(Control().state, ControlState::kNone);
   EXPECT_EQ(Read(kAgent), Kinds{"session.ended"});
   EXPECT_EQ(sharing_.TurnBlindfoldOn(kAgent, kSession), kSessionEnded);
   EXPECT_EQ(sharing_.TurnBlindfoldOff(kPerson, kSession), kSessionEnded);
   EXPECT_EQ(sharing_.AskForHelp(kAgent, kSession, "x"), kSessionEnded);
-  EXPECT_EQ(sharing_.TakeHelp(kPerson, kSession), kSessionEnded);
-  EXPECT_EQ(sharing_.GiveBack(kPerson, kSession), kSessionEnded);
+  EXPECT_EQ(sharing_.TakeControl(kPerson, kSession), kSessionEnded);
+  EXPECT_EQ(sharing_.GiveControl(kPerson, kSession), kSessionEnded);
   EXPECT_EQ(sharing_.WithdrawHelp(kAgent, kSession), kSessionEnded);
   sharing_.CallerGone(kPerson);
   Happen("late");

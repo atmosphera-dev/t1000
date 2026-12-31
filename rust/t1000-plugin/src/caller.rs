@@ -19,7 +19,7 @@ pub struct Caller {
 pub enum CallerKind {
     /// A program that works by itself.
     Agent,
-    /// Somebody who looks at a session, and may help.
+    /// Somebody who watches a session, and may take control.
     Person,
 }
 

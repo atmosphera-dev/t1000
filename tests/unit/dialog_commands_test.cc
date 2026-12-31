@@ -41,7 +41,7 @@ class DialogCommandsTest : public SessionCommandTest {
                     const Caller& caller = kAgent) {
     Json parameters = {{"tab", tab_}, {"accept", accept}};
     parameters.update(more);
-    return CallAs(caller, "dialog.answer", parameters);
+    return ActAs(caller, "dialog.answer", parameters);
   }
   // The engine tells that the dialog is over, and the page has dealt with it.
   void Finish() {
@@ -207,8 +207,8 @@ TEST_F(DialogCommandsTest, EverybodyHearsWhatBecameOfIt) {
 
 TEST_F(DialogCommandsTest, ADialogFromUnderABlindfoldIsForPeople) {
   describes_again_ = false;
-  Blindfold(true, kPerson);
   const CallAnswer click = Ask("page.click", Click());
+  Blindfold(true, kPerson);
   OpenDialogOf(DialogKind::kPrompt, "PIN of Ann?");
   ASSERT_TRUE(click);
   EXPECT_TRUE(click.value().contains("not_told"));

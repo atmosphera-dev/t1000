@@ -220,27 +220,26 @@ void InputQueue::ReleaseCaller(const std::string& caller) {
 
 void InputQueue::Exclude(std::function<bool(const std::string&)> excluded) {
   excluded_ = std::move(excluded);
+  if (!excluded_) {
+    return;
+  }
   DropWaiting(
       [this](const Operation& operation) { return IsExcluded(operation); },
       InputError::kExcluded);
-  if (running_ && IsExcluded(*running_)) {
-    NoteUnconfirmedHold();
-  }
   std::set<std::string> holding;
   for (const Hold& hold : holds_) {
-    if (excluded_ && excluded_(hold.caller)) {
+    if (excluded_(hold.caller)) {
       holding.insert(hold.caller);
     }
+  }
+  if (running_ && IsExcluded(*running_)) {
+    gone_.insert(running_->caller);  // Once it has ended.
+    holding.erase(running_->caller);
   }
   for (const std::string& caller : holding) {
     ReleaseHolds(caller);
   }
-  if (running_ && IsExcluded(*running_)) {
-    running_->releases.clear();  // They are among those.
-    Finish(InputError::kExcluded);
-  } else {
-    StartNext();
-  }
+  StartNext();
 }
 
 void InputQueue::Suspend(EngineViewId view) {

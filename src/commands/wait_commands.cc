@@ -121,9 +121,9 @@ CommandDefinition WaitCommand(const SessionServices& services) {
       "this role and text is there. \"gone\": it is not there. \"changed\": "
       "the "
       "element ref looks different, or is gone. \"event\": this event has come "
-      "since your last action. \"help-ended\": the request for help is over; "
-      "the state in the answer says whether the person gave the session back "
-      "(\"given-back\") or an agent withdrew the request (\"withdrawn\").");
+      "since your last action. \"help-ended\": no person has control or is "
+      "asked to take it; the state in the answer says whether a person gave it "
+      "back (\"given\") or an agent withdrew the request (\"withdrawn\").");
   until["enum"] = ConditionNames();
   command.schema = ObjectSchema(
       {{"until", std::move(until)},
@@ -237,21 +237,24 @@ CommandResult DescribeTimeout(const WaitOptions& options) {
                 ". See with events.read what happened.";
       break;
     case WaitFor::kHelpEnded:
-      message = "The person has not given the session back within " + time +
-                ". Wait again, or go on without them with help.withdraw.";
+      message = "No person has given control back within " + time +
+                ". Wait again. If nobody has taken it yet, help.withdraw lets "
+                "you go on without them.";
       break;
   }
   return Failed("timeout", message);
 }
 
-CommandResult DescribeEndOfHelp(const HelpInfo& help) {
-  CommandResult result = Succeeded(HelpJson(help));
+CommandResult DescribeEndOfHelp(const ControlInfo& help) {
+  CommandResult result = Succeeded(ControlJson(help));
   std::set<uint64_t> told;
   for (const JournalEntry& action : help.actions) {
     told.insert(action.number);
   }
   result.tells = [told = std::move(told)](const JournalEntry& entry) {
-    return entry.event.kind.starts_with("help.") || told.contains(entry.number);
+    const std::string& kind = entry.event.kind;
+    return kind.starts_with("help.") || kind.starts_with("control.") ||
+           told.contains(entry.number);
   };
   return result;
 }

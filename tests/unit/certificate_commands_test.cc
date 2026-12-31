@@ -59,8 +59,7 @@ class CertificateCommandsTest : public SessionCommandTest {
   }
   CallAnswer StartGoingTo(const CertificateQuestion& question,
                           const Caller& caller = kAgent) {
-    return CallAs(caller, "tab.goto",
-                  {{"tab", tab_}, {"url", UrlOf(question)}});
+    return ActAs(caller, "tab.goto", {{"tab", tab_}, {"url", UrlOf(question)}});
   }
   // The engine asks only once about what was accepted. So a later load comes
   // without a question.
@@ -106,16 +105,16 @@ class CertificateCommandsTest : public SessionCommandTest {
                     const std::string& address,
                     const std::string& fingerprint = kOne,
                     const Caller& caller = kAgent) {
-    return CallAs(caller, "certificate.accept",
-                  {{"session", session_},
-                   {"host", host},
-                   {"port", 443},
-                   {"address", address},
-                   {"fingerprint", fingerprint}});
+    return ActAs(caller, "certificate.accept",
+                 {{"session", session_},
+                  {"host", host},
+                  {"port", 443},
+                  {"address", address},
+                  {"fingerprint", fingerprint}});
   }
 
   Json TabFor(const Caller& caller) {
-    return CallAs(caller, "session.list").value()["sessions"][0]["tabs"][0];
+    return ActAs(caller, "session.list").value()["sessions"][0]["tabs"][0];
   }
 
   // The data of all events with this name, for agents or for people.

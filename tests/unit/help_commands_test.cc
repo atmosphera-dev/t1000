@@ -34,17 +34,17 @@ TEST_F(HelpCommandsTest, APersonHelpsAndTheAgentHearsWhatTheyDid) {
   EXPECT_FALSE(ended);
   EXPECT_EQ(Ask("help.status", InSession()).value()["state"], "waiting");
 
-  EXPECT_EQ(CallAs(kPerson, "help.take", InSession()).value()["asked_by"],
+  EXPECT_EQ(CallAs(kPerson, "control.take", InSession()).value()["asked_by"],
             "claude");
   const CallAnswer taken = Ask("help.status", InSession());
   EXPECT_EQ(taken.value()["state"], "taken");
-  EXPECT_EQ(taken.value()["helper"], "Ann");
-  EXPECT_EQ(EventsWith(taken), Names{"help.taken"});
+  EXPECT_EQ(taken.value()["holder"], "Ann");
+  EXPECT_EQ(EventsWith(taken), Names{"control.taken"});
   Happen("input.click");
   EXPECT_FALSE(ended);
-  EXPECT_EQ(CallAs(kPerson, "help.give-back", InSession()).code(), "");
+  EXPECT_EQ(CallAs(kPerson, "control.give", InSession()).code(), "");
   ASSERT_EQ(ended.code(), "");
-  EXPECT_EQ(ended.value()["state"], "given-back");
+  EXPECT_EQ(ended.value()["state"], "given");
   ASSERT_EQ(ended.value()["actions"].size(), 1u);
   EXPECT_EQ(ended.value()["actions"][0]["event"], "input.click");
   // All of it is in the answer already.
@@ -56,43 +56,85 @@ TEST_F(HelpCommandsTest, UnderABlindfoldTheAgentHearsOnlyThatItIsOver) {
   AskForHelp();
   const CallAnswer ended =
       Ask("wait", {{"tab", tab_}, {"until", "help-ended"}});
-  CallAs(kPerson, "help.take", InSession());
+  CallAs(kPerson, "control.take", InSession());
   Happen("input.text");
-  CallAs(kPerson, "help.give-back", InSession());
+  CallAs(kPerson, "control.give", InSession());
   ASSERT_EQ(ended.code(), "");
-  EXPECT_EQ(ended.value()["state"], "given-back");
+  EXPECT_EQ(ended.value()["state"], "given");
   EXPECT_FALSE(ended.value().contains("actions"));
   EXPECT_NE(ended.value()["note"].get<std::string>().find("blindfold hides"),
             std::string::npos);
   EXPECT_EQ(services.sharing->HasBlindfold(session_), false);
 }
 
-TEST_F(HelpCommandsTest, NamesTheRequestThatIsGivenBack) {
+TEST_F(HelpCommandsTest, EventsNameTheRequest) {
   AskForHelp();
   Ask("help.withdraw", InSession());
   EXPECT_EQ(AskForHelp().value()["request"], 2);
-  EXPECT_EQ(CallAs(kPerson, "help.take", InSession()).value()["request"], 2);
-  EXPECT_EQ(
-      CallAs(kPerson, "session.list").value()["sessions"][0]["help"]["request"],
-      2);
-  const auto give_back = [this](const Json& request) {
-    return CallAs(kPerson, "help.give-back",
-                  {{"session", session_}, {"request", request}})
-        .code();
-  };
-  EXPECT_EQ(give_back(1), "other-request");
-  EXPECT_EQ(give_back("2"), "bad-parameters");
-  EXPECT_EQ(give_back(2.5), "bad-parameters");
-  EXPECT_EQ(Ask("help.status", InSession()).value()["state"], "taken");
-  EXPECT_EQ(give_back(2), "");
-  // All events of a request have its number, too.
+  EXPECT_EQ(CallAs(kPerson, "control.take", InSession()).value()["request"], 2);
+  const Json listed = CallAs(kPerson, "session.list").value()["sessions"][0];
+  EXPECT_EQ(listed["control"]["request"], 2);
+  GiveControl();
+  TakeControl();  // Nobody has asked for this one.
   std::vector<int> numbers;
   for (const Event& event : emitted_) {
-    if (event.name.starts_with("help.")) {
-      numbers.push_back(event.data["request"]);
+    if (event.name.starts_with("help.") || event.name.starts_with("control.")) {
+      numbers.push_back(event.data.value("request", 0));
     }
   }
-  EXPECT_EQ(numbers, (std::vector<int>{1, 1, 2, 2, 2}));
+  EXPECT_EQ(numbers, (std::vector<int>{1, 1, 2, 2, 2, 0}));
+}
+
+TEST_F(HelpCommandsTest, APersonTakesControlWhileTheAgentWorks) {
+  EXPECT_EQ(
+      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}}).code(),
+      "not-in-control");
+  EXPECT_EQ(CallAs(kPerson, "control.take", InSession()).value(),
+            Json({{"state", "taken"},
+                  {"holder", "Ann"},
+                  {"note",
+                   "A person has control. Wait with until "
+                   "\"help-ended\"."}}));
+  const CallAnswer refused =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/"}});
+  EXPECT_EQ(refused.code(), "not-in-control");
+  EXPECT_TRUE(refused.error().message.starts_with(
+      "A person has control. Wait with until \"help-ended\"."));
+  EXPECT_EQ(Ask("help.withdraw", InSession()).code(), "not-in-control");
+  const CallAnswer ended =
+      Ask("wait", {{"session", session_}, {"until", "help-ended"}});
+  Happen("input.click");
+  EXPECT_FALSE(ended);
+  EXPECT_EQ(CallAs(kPerson, "control.give", InSession()).value()["state"],
+            "given");
+  ASSERT_EQ(ended.code(), "");
+  EXPECT_EQ(ended.value()["state"], "given");
+  EXPECT_FALSE(ended.value().contains("reason"));
+  EXPECT_EQ(ended.value()["actions"][0]["event"], "input.click");
+  GoTo("A page");
+}
+
+// As somebody who signs in and is done then.
+TEST_F(HelpCommandsTest, WhatAPersonHasBegunGoesOnWhenTheyGiveControl) {
+  TakeControl();
+  CallAnswer going;
+  registry_->Call("mcp", kPerson, "tab.goto",
+                  {{"tab", tab_}, {"url", "http://b/"}}, going.Function());
+  registry_->Call("mcp", kPerson, "control.give", InSession(),
+                  [](const CommandResult&) {});
+  Run();
+  Load("Theirs");
+  EXPECT_EQ(going.value()["title"], "Theirs");
+}
+
+TEST_F(HelpCommandsTest, WaitingEndsWhenThePersonLeaves) {
+  TakeControl();
+  const CallAnswer ended =
+      Ask("wait", {{"session", session_}, {"until", "help-ended"}});
+  LetGoOf(services, kPerson);
+  Run();
+  EXPECT_EQ(ended.value()["state"], "given");
+  GoTo("A page");
 }
 
 TEST_F(HelpCommandsTest, AnAgentCanGoOnWithoutHelp) {
@@ -100,13 +142,16 @@ TEST_F(HelpCommandsTest, AnAgentCanGoOnWithoutHelp) {
   EXPECT_EQ(AskForHelp().code(), "already-asked");
   const CallAnswer refused =
       Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/"}});
-  EXPECT_EQ(refused.code(), "helping");
+  EXPECT_EQ(refused.code(), "not-in-control");
   EXPECT_NE(refused.error().message.find("help.withdraw"), std::string::npos);
   EXPECT_EQ(Ask("help.withdraw", InSession()).value()["state"], "withdrawn");
   GoTo("A page");
 }
 
 TEST_F(HelpCommandsTest, OnlyAPersonEndsTheBlindfoldOfAPerson) {
+  EXPECT_EQ(CallAs(kPerson, "blindfold.on", InSession()).code(),
+            "not-in-control");
+  TakeControl();
   EXPECT_EQ(CallAs(kPerson, "blindfold.on", InSession()).value()["blindfold"],
             true);
   EXPECT_EQ(Ask("blindfold.off", InSession()).code(), "set-by-person");
@@ -127,19 +172,20 @@ TEST_F(HelpCommandsTest, NeedsASession) {
   }
 }
 
-TEST(HelpJsonTest, SaysWhatIsMissing) {
-  EXPECT_EQ(HelpJson({}), Json({{"state", "none"}}));
-  HelpInfo help;
-  help.state = HelpState::kWithdrawn;
-  help.number = 1;
-  help.reason = "x";
-  help.asked_by = "claude";
-  EXPECT_EQ(HelpJson(help), Json({{"state", "withdrawn"},
-                                  {"request", 1},
-                                  {"reason", "x"},
-                                  {"asked_by", "claude"}}));
-  help.actions_dropped = 3;
-  EXPECT_EQ(HelpJson(help)["note"], "The first 3 of their actions are lost.");
+TEST(ControlJsonTest, SaysWhatIsMissing) {
+  EXPECT_EQ(ControlJson({}), Json({{"state", "none"}}));
+  ControlInfo control;
+  control.state = ControlState::kWithdrawn;
+  control.request = 1;
+  control.reason = "x";
+  control.asked_by = "claude";
+  EXPECT_EQ(ControlJson(control), Json({{"state", "withdrawn"},
+                                        {"request", 1},
+                                        {"reason", "x"},
+                                        {"asked_by", "claude"}}));
+  control.actions_dropped = 3;
+  EXPECT_EQ(ControlJson(control)["note"],
+            "The first 3 of their actions are lost.");
 }
 
 }  // namespace

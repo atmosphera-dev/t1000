@@ -3,6 +3,8 @@
 //
 // The page the person watches: its picture, and what has the keyboard for it.
 
+import { isTyping } from "./overlay.js";
+
 // While somebody drags the edge of the window, there is no need for a picture of
 // every size on the way.
 const RESIZE_PAUSE_MS = 150;
@@ -96,9 +98,9 @@ export class PageView {
 
   // |onLeave()| hears that the person wants the keyboard back, or that the page
   // cannot have it any more. |onResize({maxWidth, maxHeight})| hears how many pixels
-  // of the screen the picture has, now and whenever that changes. |onUse()| hears
-  // that the person clicks or presses a key.
-  constructor(element, { onLeave, onResize, onUse }) {
+  // of the screen the picture has, now and whenever that changes. |onTry()| hears
+  // that the person clicks or types there, also when the page takes no input.
+  constructor(element, { onLeave, onResize, onTry }) {
     this.#frame = element.querySelector(".frame");
     this.#message = element.querySelector(".message");
     this.surface = element.querySelector("canvas");
@@ -108,8 +110,15 @@ export class PageView {
     const resized = paced(() => onResize(this.limits()), RESIZE_PAUSE_MS);
     new ResizeObserver(resized).observe(this.#frame);
     watchDensity(resized);
-    this.surface.addEventListener("mousedown", onUse);
-    this.keyboard.addEventListener("keydown", onUse);
+    this.#frame.addEventListener("pointerdown", onTry);
+    addEventListener("keydown", (event) => {
+      // Without input, a click into the page leaves the keyboard with nobody.
+      const isForPage =
+        event.target === document.body || this.#frame.contains(event.target);
+      if (isForPage && (isTyping(event) || event.key === "Enter")) {
+        onTry();
+      }
+    });
     const keys = new LeavingKeys();
     this.keyboard.addEventListener("keydown", (event) => keys.press(event));
     this.keyboard.addEventListener("blur", () => keys.forget());

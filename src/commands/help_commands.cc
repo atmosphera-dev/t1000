@@ -17,34 +17,34 @@
 namespace t1000 {
 namespace {
 
-const char* StateName(HelpState state) {
+const char* StateName(ControlState state) {
   switch (state) {
-    case HelpState::kNone:
+    case ControlState::kNone:
       return "none";
-    case HelpState::kWaiting:
+    case ControlState::kWaiting:
       return "waiting";
-    case HelpState::kTaken:
+    case ControlState::kTaken:
       return "taken";
-    case HelpState::kGivenBack:
-      return "given-back";
-    case HelpState::kWithdrawn:
+    case ControlState::kGiven:
+      return "given";
+    case ControlState::kWithdrawn:
       return "withdrawn";
   }
   return "unknown";
 }
 
-// What to know about a request in this state, or "".
-std::string NoteOn(const HelpInfo& help) {
-  switch (help.state) {
-    case HelpState::kWaiting:
-      return "Nobody has taken it yet. Wait with until \"help-ended\".";
-    case HelpState::kTaken:
-      return "Somebody is on it. Wait with until \"help-ended\".";
-    case HelpState::kGivenBack:
-      return "The session is yours again. Read the page before you act: "
-             "references may have changed.";
-    case HelpState::kNone:
-    case HelpState::kWithdrawn:
+// What to know about a turn in this state, or "".
+std::string NoteOn(ControlState state) {
+  switch (state) {
+    case ControlState::kWaiting:
+      return "Nobody has taken control yet. Wait with until \"help-ended\".";
+    case ControlState::kTaken:
+      return "A person has control. Wait with until \"help-ended\".";
+    case ControlState::kGiven:
+      return "You have control again. Read the page before you act: references "
+             "may have changed.";
+    case ControlState::kNone:
+    case ControlState::kWithdrawn:
       break;
   }
   return "";
@@ -79,8 +79,8 @@ CommandDefinition SessionCommand(
   return command;
 }
 
-Json DescribeHelp(Sharing& sharing, const CommandCall& call) {
-  return HelpJson(sharing.Help(call.caller, call.session));
+Json DescribeControl(Sharing& sharing, const CommandCall& call) {
+  return ControlJson(sharing.Control(call.caller, call.session));
 }
 
 Json BlindfoldIs(bool on) {
@@ -96,13 +96,13 @@ CommandDefinition AskCommand(const SessionServices& services) {
       "type a real password or something else private, call blindfold.on "
       "first. "
       "Then wait with until \"help-ended\"; meanwhile you can look, but not "
-      "act.",
+      "act. If a person has control already, this tells them why.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.AskForHelp(call.caller, call.session,
                                   call.parameters["reason"]);
       },
-      DescribeHelp);
+      DescribeControl);
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
        {"reason",
@@ -115,13 +115,14 @@ CommandDefinition AskCommand(const SessionServices& services) {
 CommandDefinition StatusCommand(const SessionServices& services) {
   CommandDefinition command = SessionCommand(
       "help.status",
-      "Tells how the last request for help stands, and when it is over, what "
-      "the person did.",
+      "Tells who has control: whether a person was asked for help or has "
+      "taken control by themselves, and once they have given it back, what "
+      "they did.",
       services,
       [](Sharing&, const CommandCall&) {
         return std::optional<SharingError>();
       },
-      DescribeHelp);
+      DescribeControl);
   command.page_use = PageUse::kFilter;
   return command;
 }
@@ -129,55 +130,45 @@ CommandDefinition StatusCommand(const SessionServices& services) {
 CommandDefinition WithdrawCommand(const SessionServices& services) {
   return SessionCommand(
       "help.withdraw",
-      "Ends the open request for help, also while a person works on it. You "
-      "can "
-      "act again. Use it when nobody comes or you no longer need help.",
+      "Ends a request for help that nobody has taken yet. You can act again. A "
+      "person who has control keeps it until they give it back.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.WithdrawHelp(call.caller, call.session);
       },
       [](Sharing&, const CommandCall&) {
-        return Json{{"state", StateName(HelpState::kWithdrawn)}};
+        return Json{{"state", StateName(ControlState::kWithdrawn)}};
       });
 }
 
 CommandDefinition TakeCommand(const SessionServices& services) {
   CommandDefinition command = SessionCommand(
-      "help.take",
-      "Takes the open request for help. The agent does not act until you give "
-      "the session back with help.give-back.",
+      "control.take",
+      "Takes control of the session, also without a request for help. Agents "
+      "do not act until you give it back with control.give. Without control "
+      "you "
+      "can only watch.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
-        return sharing.TakeHelp(call.caller, call.session);
+        return sharing.TakeControl(call.caller, call.session);
       },
-      DescribeHelp);
+      DescribeControl);
   command.audience = Audience::kPerson;
   return command;
 }
 
-CommandDefinition GiveBackCommand(const SessionServices& services) {
+CommandDefinition GiveCommand(const SessionServices& services) {
   CommandDefinition command = SessionCommand(
-      "help.give-back",
-      "Gives the session back to the agent when you are done. This also ends "
-      "any blindfold.",
+      "control.give",
+      "Gives control back to the agents when you are done. This also ends any "
+      "blindfold.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
-        std::optional<uint64_t> request;
-        if (call.parameters.contains("request")) {
-          request = call.parameters["request"];
-        }
-        return sharing.GiveBack(call.caller, call.session, request);
+        return sharing.GiveControl(call.caller, call.session);
       },
       [](Sharing&, const CommandCall&) {
-        return Json{{"state", StateName(HelpState::kGivenBack)}};
+        return Json{{"state", StateName(ControlState::kGiven)}};
       });
-  command.schema = ObjectSchema(
-      {{"session", SessionProperty()},
-       {"request",
-        NumberProperty("The number of the request you are done with, from "
-                       "help.status or an event. If another one is open by "
-                       "then, it stays open. Without it: the open one.")}},
-      {"session"});
   command.audience = Audience::kPerson;
   return command;
 }
@@ -188,8 +179,8 @@ CommandDefinition BlindfoldOnCommand(const SessionServices& services) {
       "Hides this session from all agents, you as well: no page, picture, "
       "event, clipboard or file from now until the blindfold ends, and nothing "
       "of that time afterwards. Turn it on before a person types something "
-      "private. It ends with blindfold.off, or when a helper gives the session "
-      "back.",
+      "private. It ends with blindfold.off, or when a person gives control "
+      "back. A person needs control for this.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.TurnBlindfoldOn(call.caller, call.session);
@@ -212,26 +203,28 @@ CommandDefinition BlindfoldOffCommand(const SessionServices& services) {
 
 }  // namespace
 
-Json HelpJson(const HelpInfo& help) {
-  Json json = {{"state", StateName(help.state)}};
-  if (help.state == HelpState::kNone) {
+Json ControlJson(const ControlInfo& control) {
+  Json json = {{"state", StateName(control.state)}};
+  if (control.state == ControlState::kNone) {
     return json;
   }
-  json["request"] = help.number;
-  json["reason"] = help.reason;
-  json["asked_by"] = help.asked_by;
-  if (!help.helper.empty()) {
-    json["helper"] = help.helper;
+  if (control.request > 0) {
+    json["request"] = control.request;
+    json["reason"] = control.reason;
+    json["asked_by"] = control.asked_by;
   }
-  if (!help.actions.empty()) {
-    json["actions"] = EventsJson(help.actions);
+  if (!control.holder.empty()) {
+    json["holder"] = control.holder;
   }
-  std::string note = NoteOn(help);
-  if (help.actions_hidden) {
+  if (!control.actions.empty()) {
+    json["actions"] = EventsJson(control.actions);
+  }
+  std::string note = NoteOn(control.state);
+  if (control.actions_hidden) {
     note += " A blindfold hides some or all of what the person did.";
   }
-  if (help.actions_dropped > 0) {
-    note += " The first " + std::to_string(help.actions_dropped) +
+  if (control.actions_dropped > 0) {
+    note += " The first " + std::to_string(control.actions_dropped) +
             " of their actions are lost.";
   }
   if (!note.empty()) {
@@ -243,8 +236,8 @@ Json HelpJson(const HelpInfo& help) {
 void RegisterHelpCommands(CommandRegistry& registry,
                           const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
-       {AskCommand, StatusCommand, WithdrawCommand, TakeCommand,
-        GiveBackCommand, BlindfoldOnCommand, BlindfoldOffCommand}) {
+       {AskCommand, StatusCommand, WithdrawCommand, TakeCommand, GiveCommand,
+        BlindfoldOnCommand, BlindfoldOffCommand}) {
     if (registry.Register(create(services))) {
       std::abort();
     }
