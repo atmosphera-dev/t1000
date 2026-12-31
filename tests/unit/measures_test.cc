@@ -74,6 +74,7 @@ class MeasurePageTest : public testing::Test {
     EXPECT_EQ(tools_.Parameters()["frameId"], "F");
     tools_.Answer({{"executionContextId", 7}});
     EXPECT_EQ(tools_.Parameters()["contextId"], 7);
+    EXPECT_EQ(tools_.Parameters()["awaitPromise"], true) << "it may wait";
   }
 
   FakeTools tools_;

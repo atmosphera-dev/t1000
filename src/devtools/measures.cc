@@ -17,7 +17,7 @@ constexpr size_t kMostScripts = 10;
 // The browser keeps these entries for whoever asks later. The page decides how
 // long its names and addresses are, so all of them are cut here. It runs in a
 // world of its own, where the page cannot give it other functions.
-constexpr const char* kMeasure = R"js((() => {
+constexpr const char* kMeasure = R"js((async () => {
   const cut = (text, most) => String(text ?? '').slice(0, most);
   const entriesOf = type => {
     const observer = new PerformanceObserver(() => {});
@@ -35,10 +35,24 @@ constexpr const char* kMeasure = R"js((() => {
     return cut(cut(element.localName, 50) + (id ? '#' + cut(id, 50) : '') +
         classes.slice(0, 3).map(name => '.' + name).join(''), 150);
   };
-  const page = performance.getEntriesByType('navigation')[0];
-  const paint =
+  const findPaint = () =>
       performance.getEntriesByName('first-contentful-paint', 'paint')[0];
-  const largest = entriesOf('largest-contentful-paint').at(-1);
+  const findLargest = () => entriesOf('largest-contentful-paint').at(-1);
+  const page = performance.getEntriesByType('navigation')[0];
+  // What is painted first counts as the largest until the rest is there, some
+  // frames later. So it has to stay the largest for a moment.
+  const isSettled = () => {
+    const paint = findPaint();
+    const last = Math.max(paint?.startTime ?? 0, page?.loadEventEnd ?? 0,
+                          findLargest()?.startTime ?? 0);
+    return !paint || performance.now() - last >= 200;
+  };
+  const end = performance.now() + 1000;
+  while (!isSettled() && performance.now() < end) {
+    await new Promise(done => setTimeout(done, 20));
+  }
+  const paint = findPaint();
+  const largest = findLargest();
   const frames = entriesOf('long-animation-frame');
   const functions = new Map();
   const numberOf = (...function_) => {
@@ -157,6 +171,7 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
     Ask("Runtime.evaluate",
         {{"expression", kMeasure},
          {"contextId", context},
+         {"awaitPromise", true},
          {"returnByValue", true},
          {"silent", true}},
         [](Measurer& self, const Json& result) {
