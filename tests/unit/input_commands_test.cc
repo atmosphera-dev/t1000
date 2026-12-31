@@ -305,6 +305,24 @@ TEST_F(InputCommandsTest, TheAgentsInputWaitsUntilThePersonGivesControl) {
   EXPECT_FALSE(Sent().empty());
 }
 
+TEST_F(InputCommandsTest, SaysToEachSideHowToGetControlBack) {
+  TakeControl();
+  Do("page.press", {{"keys", "a"}}, kPerson);
+  const CallAnswer mine = Do("page.press", {{"keys", "b"}}, kPerson);
+  GiveControl();
+  AcceptInput();
+  EXPECT_EQ(mine.code(), "not-in-control");
+  EXPECT_NE(mine.error().message.find("control.take"), std::string::npos)
+      << mine.error().message;
+  Do("page.press", {{"keys", "c"}});
+  const CallAnswer agents = Do("page.press", {{"keys", "d"}});
+  TakeControl();
+  AcceptInput();
+  EXPECT_EQ(agents.code(), "not-in-control");
+  EXPECT_NE(agents.error().message.find("help-ended"), std::string::npos)
+      << agents.error().message;
+}
+
 TEST_F(InputCommandsTest, AnAgentLearnsWhatAPersonDid) {
   TakeControl();
   Do("page.act", {{"ref", "e2"}, {"action", "set-value"}, {"value", "Ann"}},
@@ -352,7 +370,8 @@ TEST(DescribeInputTest, HasACodeForEveryError) {
       {InputError::kCallerGone, "cancelled"},
   };
   for (const auto& [error, code] : codes) {
-    EXPECT_EQ(DescribeInput({error, "x"}).error->code, code);
+    EXPECT_EQ(DescribeInput({error, "x"}, CallerKind::kAgent).error->code,
+              code);
   }
 }
 

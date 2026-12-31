@@ -251,9 +251,13 @@ CommandResult DescribeEndOfHelp(const ControlInfo& help) {
   for (const JournalEntry& action : help.actions) {
     told.insert(action.number);
   }
-  result.tells = [told = std::move(told)](const JournalEntry& entry) {
+  // There can be another turn already. The answer says nothing of that one.
+  result.tells = [told = std::move(told),
+                  end = help.end_entry](const JournalEntry& entry) {
     const std::string& kind = entry.event.kind;
-    return kind.starts_with("help.") || kind.starts_with("control.") ||
+    const bool is_about_control =
+        kind.starts_with("help.") || kind.starts_with("control.");
+    return (is_about_control && entry.number <= end) ||
            told.contains(entry.number);
   };
   return result;

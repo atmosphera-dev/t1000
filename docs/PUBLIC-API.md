@@ -188,7 +188,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected`; `ad_problem` if the browser has refused to hide all advertisements |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a request is open |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`, and `ad_blocking`: `aggressive`, `standard` if the browser has refused that, or `none` if the configuration has turned it off. `graphics`: `draws` is `card` with the `card`, like `/dev/dri/renderD128`, or `cpu` with the reason as `why`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |

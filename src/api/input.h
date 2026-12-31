@@ -200,6 +200,10 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   void Released(const std::string& tab, const LiveAction& action);
   // Lets go of everything in all tabs.
   void LetGo();
+  // The same if the person has given control since something was held: the page
+  // was told then that it is up, and what they let go of while they only
+  // watched has not come here.
+  void LetGoOfEarlierTurn();
 
   const SessionServices services_;
   const Caller caller_;
@@ -212,6 +216,8 @@ class LiveInput : public std::enable_shared_from_this<LiveInput> {
   bool paste_was_read_ = false;
   bool advancing_ = false;
   std::map<std::string, Held> held_;  // By tab.
+  // The one that |held_| is from.
+  std::shared_ptr<const Sharing::ControlRecord> turn_;
   InputNotes notes_;
   uint64_t notes_added_ = 0;
 };

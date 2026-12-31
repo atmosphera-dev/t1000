@@ -16,7 +16,7 @@ void RegisterInputCommands(CommandRegistry& registry,
                            const SessionServices& services);
 
 // Without an error it says that the page may not have reacted yet.
-CommandResult DescribeInput(const InputResult& result);
+CommandResult DescribeInput(const InputResult& result, CallerKind caller);
 
 }  // namespace t1000
 

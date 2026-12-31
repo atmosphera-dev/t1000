@@ -188,5 +188,18 @@ TEST(ControlJsonTest, SaysWhatIsMissing) {
             "The first 3 of their actions are lost.");
 }
 
+// The answer is about the turn that is over, and says nothing of the next one.
+TEST_F(HelpCommandsTest, AnAgentThatWaitedHearsOfTheNextTurn) {
+  TakeControl();
+  const CallAnswer waiting =
+      Ask("wait", {{"session", session_}, {"until", "help-ended"}});
+  // Before the answer leaves.
+  EXPECT_FALSE(services.sharing->GiveControl(kPerson, session_));
+  EXPECT_FALSE(services.sharing->TakeControl(kPerson, session_));
+  Run();
+  EXPECT_EQ(waiting.value()["state"], "given");
+  EXPECT_EQ(EventsWith(waiting), std::vector<std::string>{"control.taken"});
+}
+
 }  // namespace
 }  // namespace t1000

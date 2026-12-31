@@ -551,8 +551,9 @@ void LiveInput::EndPaste(uint64_t paste) {
 void LiveInput::Start(Item item) {
   // Before Resolve(), which remembers what it has seen.
   if (const auto error = WhyNotNow(item.period)) {
-    return Fail(item, DescribeInput({*error, ""}), true);
+    return Fail(item, DescribeInput({*error, ""}, caller_.kind), true);
   }
+  LetGoOfEarlierTurn();
   item.action = Resolve(item);
   if (std::holds_alternative<NoInput>(item.action)) {
     if (item.done) {
@@ -673,7 +674,7 @@ void LiveInput::Done(const Item& item, const InputResult& result) {
       result.cut_off ? std::optional(InputError::kDialogOpen) : result.error;
   if (error) {
     // A page that has gone takes nothing with it but this.
-    Fail(item, DescribeInput({*error, result.detail}),
+    Fail(item, DescribeInput({*error, result.detail}, caller_.kind),
          *error != InputError::kPageChanged);
     return Advance();
   }
@@ -770,6 +771,14 @@ void LiveInput::LetGo() {
     services_.manager->ReleaseInput(session_, InputCaller(caller_));
   }
   notes_.LetGo();
+}
+
+void LiveInput::LetGoOfEarlierTurn() {
+  auto turn = services_.sharing->LatestControl(session_);
+  if (turn != turn_) {
+    turn_ = std::move(turn);
+    LetGo();
+  }
 }
 
 }  // namespace t1000
