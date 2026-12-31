@@ -212,7 +212,8 @@ is new.
 
 `network_list` shows what the page loads, `network_read` the headers and the content of
 one request. T1000 hears of requests only from the first call of one of these tools on,
-so `tab_reload` after that shows the page from its start. A request with a status that
+so **an empty first list does not mean that there were no requests**; its `note` says so,
+and `tab_reload` after that shows the page from its start. A request with a status that
 stays `pending` has an answer which the page's script has not read to its end. Requests that were under way
 while a blindfold was on are not shown to agents.
 After a blindfold agents get `...` for the values of the headers `Cookie`, `Set-Cookie`,
