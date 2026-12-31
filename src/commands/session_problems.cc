@@ -141,6 +141,11 @@ CommandResult DescribePageError(PageError error) {
                      "The session or the tab was closed. Open a new one.");
     case PageError::kPrivateHistory:
       return PrivateHistoryLeft();
+    case PageError::kNoAnswer:
+      return Failed("no-answer",
+                    "The page did not say in time what it is like now. It may "
+                    "be too busy. Try again, or load it anew with "
+                    "tab.reload.");
     case PageError::kUnknownReference:
       return Failed("unknown-reference",
                     "This tab never had an element with this reference. Read "

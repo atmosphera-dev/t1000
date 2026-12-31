@@ -42,8 +42,10 @@ class LateAction {
              CommandDone reply);
 
   const CommandDone& reply() const { return reply_; }
-  // To ask in the tasks of |actions|, see session/types.h.
-  MayAct AskAgain(SessionActions& actions) const;
+  // To ask in the tasks of |actions|, see session/types.h. |also| gives the
+  // reason if it may not begin for another one.
+  using Refusal = std::function<std::optional<CommandResult>()>;
+  MayAct AskAgain(SessionActions& actions, Refusal also = nullptr) const;
 
  private:
   const SessionServices services_;

@@ -877,7 +877,7 @@ Commands have more codes. Those of the commands above:
 
 | Command | Codes |
 |---|---|
-| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `not-in-control`, `private-history`, and with a `tab` `dialog-open` |
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `not-in-control`, `private-history`, with a `tab` `dialog-open`, and `no-answer` if it needs to know what the page is like now and the page does not say |
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |

@@ -214,6 +214,7 @@ enum class PageError {
   kClosed,    // The session or the tab was closed.
   // See SessionActions::HasPrivateHistory().
   kPrivateHistory,
+  kNoAnswer,  // The engine does not say what the page is like now.
   // About the reference:
   kUnknownReference,
   kStaleReference,  // The element is gone. Take a new snapshot.

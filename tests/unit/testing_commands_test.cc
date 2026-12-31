@@ -362,6 +362,36 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceABlindfoldHasBegun) {
   }
 }
 
+// Whether the blindfold is over again when the page comes.
+class ElementScriptTest : public TestingCommandsTest,
+                          public testing::WithParamInterface<bool> {};
+INSTANTIATE_TEST_SUITE_P(IsOver, ElementScriptTest, testing::Bool());
+
+// It waits for the page as it is now, because the engine had paused.
+TEST_P(ElementScriptTest, DoesNotBeginAfterABlindfoldHasBegun) {
+  Ask("page.read", {{"tab", tab_}});
+  Pass(std::chrono::seconds(2));
+  Show(elements_);
+  ASSERT_TRUE(page().paused_pages.contains(1));
+  const CallAnswer answer = Run("steal()", kAgent, "e1");
+  EXPECT_EQ(answer.code(), "none") << "it waits for the page";
+  EXPECT_FALSE(page().paused_pages.contains(1));
+  Blindfold(true, kPerson);
+  EXPECT_EQ(answer.code(), "blindfolded");
+  EXPECT_NE(answer.error().message.find("was not run"), std::string::npos);
+  if (GetParam()) {
+    Blindfold(false, kPerson);
+  }
+  Pass(std::chrono::milliseconds(1));
+  Show(elements_);
+  AnswerAllTools();
+  DescribeAgain();
+  Pass(std::chrono::seconds(5));
+  for (const std::string& command : page().tools_commands.at(1)) {
+    EXPECT_EQ(command.find("steal()"), std::string::npos) << command;
+  }
+}
+
 // It waits for what was typed before. That may lead to another page.
 TEST_F(TestingCommandsTest, RunsNoScriptInThePageAfterItsOwn) {
   Draw(1280, 800);
