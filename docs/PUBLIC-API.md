@@ -699,7 +699,8 @@ of all channels come first, then the second ones, and so on.
 
 Play the pieces one after the other, and wait for about 0.1 seconds before the first one, as
 some take longer to arrive than others. If `time_us` is later than the end of the piece
-before, the tab was silent in between, or a piece got lost. T1000 keeps at most half a
+before, the tab was silent in between, or a piece got lost: on a busy machine the browser
+itself leaves out some 10 ms now and then, and `missing` does not count those. T1000 keeps at most half a
 second for a client that does not take it, and then leaves out the oldest. What is already on
 its way through the network does not count, so leave out what comes too late to be played.
 

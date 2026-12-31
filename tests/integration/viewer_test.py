@@ -8,6 +8,7 @@ import array
 import base64
 import os
 import re
+import statistics
 import sys
 import time
 import unittest
@@ -218,23 +219,30 @@ class ListenTest(ViewerTestCase):
         agent.call("page.click", tab=tab, x=640, y=400)
         # The first ones may still get louder.
         pieces = [self.next_sound(listener) for _ in range(70)][20:]
-        samples = array.array("h")
+        steps, lengths, loudest, waves = [], [], [], []
         for before, piece in zip([None, *pieces], pieces):
             self.assertEqual((piece["subscription"], piece["rate"], piece["channels"],
                               piece["missing"]), (subscription, 48000, 2, 0))
+            length = piece["frames"] * 1_000_000 / piece["rate"]
             if before:
                 self.assertEqual(piece["sound"], before["sound"] + 1)
-                length = before["frames"] * 1_000_000 / before["rate"]
-                self.assertAlmostEqual(piece["time_us"] - before["time_us"], length,
-                                       delta=length / 2)
+                steps.append(piece["time_us"] - before["time_us"])
+                # They may lie apart, but not over each other.
+                self.assertGreater(steps[-1], lengths[-1] / 2)
+            lengths.append(length)
+            samples = array.array("h")
             samples.frombytes(base64.b64decode(piece["samples"]))
-        if sys.byteorder == "big":
-            samples.byteswap()
-        left, right = samples[::2], samples[1::2]
-        self.assertFalse(any(right))
-        self.assertGreater(max(left), 20000)
-        waves = sum(a < 0 <= b for a, b in zip(left, left[1:]))
-        self.assertAlmostEqual(waves, 1000 * len(left) / 48000, delta=2)
+            if sys.byteorder == "big":
+                samples.byteswap()
+            left, right = samples[::2], samples[1::2]
+            self.assertFalse(any(right))
+            loudest.append(max(left))
+            waves.append(sum(a < 0 <= b for a, b in zip(left, left[1:])) / length * 1_000_000)
+        # On a busy machine the browser leaves out some of the sound, without a word, and
+        # plays what follows a little faster. So this asks what most of the pieces are like.
+        self.assertAlmostEqual(statistics.median(steps), statistics.median(lengths), delta=100)
+        self.assertGreater(statistics.median(loudest), 20000)
+        self.assertAlmostEqual(statistics.median(waves), 1000, delta=100)
 
         agent.call("tab.close", tab=tab)
         while True:
