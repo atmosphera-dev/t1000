@@ -584,5 +584,19 @@ TEST_F(TabFeedTest, ServesManyThreads) {
   }
 }
 
+TEST(TabFeedFollowersTest, KnowsWhetherSomebodyFollows) {
+  TabFeed feed("t-1");
+  EXPECT_FALSE(feed.IsFollowed());
+  const SubscriberId watching = feed.Subscribe([] {});
+  EXPECT_TRUE(feed.IsFollowed());
+  feed.Unsubscribe(watching);
+  EXPECT_FALSE(feed.IsFollowed());
+  const SubscriberId listening =
+      feed.Listen([](const std::shared_ptr<const Sound>&) {});
+  EXPECT_TRUE(feed.IsFollowed());
+  feed.StopListening(listening);
+  EXPECT_FALSE(feed.IsFollowed());
+}
+
 }  // namespace
 }  // namespace t1000

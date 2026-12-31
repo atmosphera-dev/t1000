@@ -12,6 +12,7 @@
 #include "commands/session_services.h"
 #include "session/caller.h"
 #include "session/journal.h"
+#include "session/session_agents.h"
 #include "session/sharing.h"
 #include "session/types.h"
 
@@ -19,7 +20,7 @@ namespace t1000 {
 
 // Adds "session.open", "session.list", "session.close", "tab.open", "tab.close"
 // and "tab.goto". The registry must not have them yet.
-void RegisterSessionCommands(CommandRegistry& registry,
+void RegisterSessionCommands(const std::shared_ptr<CommandRegistry>& registry,
                              const SessionServices& services);
 
 // Emits every new entry of the journals as an event of its kind, and what a
@@ -49,6 +50,7 @@ CommandResult DescribeClosedTab(const CloseResult& closed);
 // Without the titles of pages that |caller| may not see.
 CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                                const Sharing& sharing,
+                               const SessionAgents& agents,
                                const Caller& caller);
 // An entry without a number has not been written down.
 Event DescribeJournalEntry(const std::string& session,

@@ -1360,6 +1360,73 @@ TEST_F(SessionManagerTest, ZeroTurnsIdleClosingOff) {
   EXPECT_FALSE(Asked(0, "close"));
 }
 
+TEST_F(SessionManagerTest, ASessionThatIsLeftBehindClosesSooner) {
+  using std::chrono::minutes;
+  const std::string session = OpenSession();
+  OpenSession();
+  Pass(minutes(20));
+  manager_->SetLeftBehind(session, true);
+  Pass(minutes(10) - seconds(1));
+  EXPECT_FALSE(Asked(0, "close")) << "it was in use until 30 minutes ago";
+  Pass(seconds(1));
+  EXPECT_TRUE(Asked(0, "close"));
+  EXPECT_FALSE(Asked(1, "close"));
+}
+
+TEST_F(SessionManagerTest, ASessionThatSomebodyTakesOverStays) {
+  const std::string session = OpenSession();
+  manager_->SetLeftBehind(session, true);
+  Pass(std::chrono::minutes(29));
+  manager_->SetLeftBehind(session, false);
+  Pass(hours(7));
+  EXPECT_FALSE(Asked(0, "close"));
+  Pass(hours(1));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, WhoWatchesKeepsASessionThatIsLeftBehind) {
+  using std::chrono::minutes;
+  const std::string session = OpenSession();
+  const auto watcher = Watch(session);
+  manager_->SetLeftBehind(session, true);
+  Pass(hours(20));
+  EXPECT_FALSE(Asked(0, "close"));
+  Unwatch(watcher);
+  Pass(minutes(30));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, SoDoesARecordingUntilItEnds) {
+  using std::chrono::minutes;
+  const std::string session = OpenSession();
+  const std::shared_ptr<TabFeed> feed = FeedOf(OpenTab(session));
+  const SubscriberId recorder = feed->Subscribe([] {});
+  manager_->SetLeftBehind(session, true);
+  Pass(minutes(100));
+  EXPECT_FALSE(Asked(0, "close"));
+  feed->Unsubscribe(recorder);
+  Pass(minutes(30));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, ARecordingKeepsNoSessionLongerThanAnyOther) {
+  const std::string session = OpenSession();
+  const std::shared_ptr<TabFeed> feed = FeedOf(OpenTab(session));
+  feed->Subscribe([] {});
+  manager_->SetLeftBehind(session, true);
+  Pass(hours(9));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, ZeroAlsoKeepsASessionThatIsLeftBehind) {
+  SessionManagerOptions options;
+  options.idle_timeout = seconds(0);
+  Create(options);
+  manager_->SetLeftBehind(OpenSession(), true);
+  Pass(hours(10000));
+  EXPECT_FALSE(Asked(0, "close"));
+}
+
 // Shutting down.
 
 TEST_F(SessionManagerTest, ShutdownClosesAllSessionsAtTheSameTime) {

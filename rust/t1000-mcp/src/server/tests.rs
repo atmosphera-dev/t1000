@@ -38,6 +38,7 @@ type Client = RunningService<RoleClient, ClientConfig>;
 struct TestCore {
     held: mpsc::Sender<Done>,
     cancelled: mpsc::Sender<u64>,
+    left: mpsc::Sender<String>,
     lists: Mutex<u32>,
 }
 
@@ -86,6 +87,10 @@ impl Core for TestCore {
             }
             "test.fail" => done(Err(r#"{"code":"no-disk","message":"Use test.echo."}"#)),
             "test.hold" => self.held.send(done).unwrap(),
+            "caller.leave" => {
+                self.left.send(caller.unwrap().label.clone()).unwrap();
+                done(Ok("{}"));
+            }
             other => panic!("{other} was called"),
         }
         Some(HELD)
@@ -100,6 +105,7 @@ struct Fixture {
     server: Server,
     held: mpsc::Receiver<Done>,
     cancelled: mpsc::Receiver<u64>,
+    left: mpsc::Receiver<String>,
 }
 
 impl Fixture {
@@ -110,9 +116,11 @@ impl Fixture {
     fn start_with(settings: &Settings) -> Self {
         let (sender, held) = mpsc::channel();
         let (cancel_sender, cancelled) = mpsc::channel();
+        let (left_sender, left) = mpsc::channel();
         let core = TestCore {
             held: sender,
             cancelled: cancel_sender,
+            left: left_sender,
             lists: Mutex::new(0),
         };
         let server = Server::start(core, settings, TOKEN.to_owned()).unwrap();
@@ -120,7 +128,19 @@ impl Fixture {
             server,
             held,
             cancelled,
+            left,
         }
+    }
+
+    /// Says for the client `id` that it is there, until the stream is dropped.
+    async fn stay(&self, id: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(self.address()).await.unwrap();
+        let request = format!(
+            "GET {PRESENCE_PATH} HTTP/1.1\r\nHost: localhost\r\n{id}\
+             Authorization: Bearer {TOKEN}\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        stream
     }
 
     fn address(&self) -> String {
@@ -161,10 +181,23 @@ fn current() -> ClientLifecycleMode {
 }
 
 async fn connect(url: &str, name: &str, lifecycle: ClientLifecycleMode) -> Client {
-    let headers = HashMap::from([(
+    connect_with(url, name, lifecycle, None).await
+}
+
+async fn connect_with(
+    url: &str,
+    name: &str,
+    lifecycle: ClientLifecycleMode,
+    id: Option<&'static str>,
+) -> Client {
+    let mut headers = HashMap::from([(
         HeaderName::from_static("user-agent"),
         HeaderValue::from_str(&format!("{name}/1.0 (test)")).unwrap(),
     )]);
+    headers.extend(id.map(|id| {
+        let name = HeaderName::from_static("t1000-client-id");
+        (name, HeaderValue::from_static(id))
+    }));
     let transport = StreamableHttpClientTransport::from_config(
         StreamableHttpClientTransportConfig::with_uri(url)
             .auth_header(TOKEN)
@@ -299,6 +332,50 @@ fn call_that_the_client_gives_up_is_cancelled() {
     fixture.server.stop();
 }
 
+async fn read_some(stream: &mut TcpStream) -> String {
+    let mut buffer = [0; 1000];
+    let count = timeout(PATIENCE, stream.read(&mut buffer)).await;
+    String::from_utf8_lossy(&buffer[..count.unwrap().unwrap()]).into_owned()
+}
+
+#[test]
+fn t1000_hears_when_a_client_is_gone() {
+    let fixture = Fixture::start();
+    run_client(async {
+        let mut one = fixture.stay("t1000-client-id: x\r\n").await;
+        assert!(read_some(&mut one).await.contains("200"));
+        let client = connect_with(fixture.server.url(), "a", current(), Some("x")).await;
+        let echo = call(&client, "test_echo").await.unwrap();
+        assert_eq!(caller_in(&echo), "a #1");
+        assert!(fixture.left.try_recv().is_err(), "it is still there");
+        drop(one);
+        assert_eq!(arrival(&fixture.left).await, "a #1");
+
+        let mut nobody = fixture.stay("").await;
+        assert!(read_some(&mut nobody).await.contains("400"));
+    });
+    fixture.server.stop();
+}
+
+#[test]
+fn a_client_that_stays_does_not_hold_up_the_end() {
+    let fixture = Fixture::start();
+    run_client(async {
+        let mut client = fixture.stay("t1000-client-id: x\r\n").await;
+        assert!(read_some(&mut client).await.contains("200"));
+        let Fixture { server, left, .. } = fixture;
+        let stopped = tokio::task::spawn_blocking(move || server.stop());
+        let mut rest = Vec::new();
+        timeout(PATIENCE, client.read_to_end(&mut rest))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(rest.ends_with(b"0\r\n\r\n"), "the answer came to its end");
+        stopped.await.unwrap();
+        assert!(left.try_recv().is_err(), "T1000 ends, not the client");
+    });
+}
+
 #[test]
 fn only_requests_with_the_token_get_in() {
     let fixture = Fixture::start();
@@ -420,6 +497,7 @@ fn address_that_does_not_work_is_named() {
     let core = TestCore {
         held: sender,
         cancelled,
+        left: mpsc::channel().0,
         lists: Mutex::new(0),
     };
     let settings = Settings {

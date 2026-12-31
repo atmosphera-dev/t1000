@@ -330,6 +330,7 @@ struct Session {
   std::map<EnginePopupId, Popup> popups;
   TaskQueue::TimePoint last_use;
   std::set<WatcherId> watchers;
+  bool is_left_behind = false;  // See SessionAgents.
   std::optional<TaskQueue::TaskId> idle_timer;
   std::optional<TaskQueue::TaskId> close_timer;
   std::vector<CloseDone> closers;
@@ -467,7 +468,7 @@ class SessionManager::State final : public SessionActions,
         PointerOptions{options.pointer.value_or(options_.pointer),
                        session.options.seed});
     session.last_use = core_->Now();
-    StartIdleTimer(session, options_.idle_timeout);
+    StartIdleTimer(session, IdleLimit(session));
   }
 
   void ListSessions(
@@ -1189,7 +1190,8 @@ class SessionManager::State final : public SessionActions,
         "dialog.answered", handle, DescribeAnswer(*open, answer, caller),
         PeriodToTell({open->period, open->period}, PeriodOf(session->handle))};
     const DialogResult result{std::nullopt,
-                              NameOfAnswer(open->dialog.kind, answer.accept)};
+                              NameOfAnswer(open->dialog.kind, answer.accept),
+                              TextEntered(open->dialog, answer)};
     // What the page does next at once, like asking again, is told before.
     tab->dialog_answers.push_back(
         Within(options_.page_limit, [this, handle, done, result] {
@@ -1972,6 +1974,18 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  void SetLeftBehind(const std::string& handle, bool is_left) {
+    Session* const session = FindSession(handle);
+    if (!session) {
+      return;
+    }
+    session->is_left_behind = is_left;
+    if (session->idle_timer) {  // None while somebody watches.
+      StopTimer(session->idle_timer);
+      CheckIdle(*session);
+    }
+  }
+
   void AddWatcher(const std::string& handle,
                   const std::function<void(std::optional<WatcherId>)>& done) {
     Session* const session = FindSession(handle);
@@ -1991,7 +2005,7 @@ class SessionManager::State final : public SessionActions,
       }
       if (session.watchers.empty() && session.state != LifeState::kClosing) {
         session.last_use = core_->Now();
-        StartIdleTimer(session, options_.idle_timeout);
+        StartIdleTimer(session, IdleLimit(session));
       }
       return;
     }
@@ -4286,6 +4300,8 @@ class SessionManager::State final : public SessionActions,
         ReadLines(page, root, header, options, tab.refs));
     ReadPageResult result;
     result.page_state = page.sequence();
+    result.is_new_tab =
+        !page.Root() && LatestPage(tab) == 0 && tab.requests.empty();
     size_t known_lines = 0;
     if (page.Root() && !options.reader.empty() && options.root.empty() &&
         !options.interactive_only && options.max_depth == 0) {
@@ -4506,6 +4522,23 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  // How long nobody has to use it before it closes. Zero: never.
+  TaskQueue::Duration IdleLimit(const Session& session) const {
+    return session.is_left_behind
+               ? std::min(options_.idle_timeout, options_.left_timeout)
+               : options_.idle_timeout;
+  }
+
+  // One that is left behind goes on for as long as any other if somebody takes
+  // its pictures or its sound, which the agent has started, like a recording.
+  bool IsWorthKeeping(const Session& session) const {
+    return session.is_left_behind &&
+           core_->Now() - session.last_use < options_.idle_timeout &&
+           std::any_of(
+               session.tabs.begin(), session.tabs.end(),
+               [](const auto& tab) { return tab.second.feed->IsFollowed(); });
+  }
+
   void StartIdleTimer(Session& session, TaskQueue::Duration delay) {
     if (options_.idle_timeout > TaskQueue::Duration::zero()) {
       session.idle_timer = StartTimer(
@@ -4518,9 +4551,11 @@ class SessionManager::State final : public SessionActions,
   void CheckIdle(Session& session) {
     session.idle_timer.reset();
     const TaskQueue::Duration left =
-        session.last_use + options_.idle_timeout - core_->Now();
+        session.last_use + IdleLimit(session) - core_->Now();
     if (left > TaskQueue::Duration::zero()) {
       StartIdleTimer(session, left);
+    } else if (IsWorthKeeping(session)) {
+      StartIdleTimer(session, options_.left_timeout);
     } else {
       BeginClose(session, EndReason::kIdle);
     }
@@ -5013,6 +5048,12 @@ std::string SessionManager::AddressForAgents(const std::string& tab) const {
 
 void SessionManager::Touch(const std::string& handle) {
   core_->Post([state = state_, handle] { state->Touch(handle); });
+}
+
+void SessionManager::SetLeftBehind(const std::string& session, bool is_left) {
+  core_->Post([state = state_, session, is_left] {
+    state->SetLeftBehind(session, is_left);
+  });
 }
 
 void SessionManager::AddWatcher(

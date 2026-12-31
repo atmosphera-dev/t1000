@@ -20,7 +20,11 @@ Debug build into `build/rust/debug/`.
 | Claude Code | `claude mcp add --scope user t1000 -- /path/to/t1000-mcp-stdio` |
 | Codex | `codex mcp add t1000 -- /path/to/t1000-mcp-stdio` |
 | Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}` |
-| OpenCode 2 | `opencode mcp add t1000 --global -- /path/to/t1000-mcp-stdio`, or in `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"]}}}}` |
+| OpenCode 2 | In `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"], "codemode": false}}}}` |
+
+In OpenCode `"codemode": false` matters: without it the model is not shown T1000's tools, only that
+there are some, and has to guess their names and parameters. It costs about 10,000 tokens once in each conversation.
+`opencode mcp add` does not set it, so add it to the entry that this writes.
 
 `claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in
 folders in which you have started it before. OpenCode's list can still be empty right
@@ -53,8 +57,8 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
 
 ## The usual way
 
-1. `session_open`, then `tab_open` with the session it returns.
-2. `tab_goto` with `"read": true` returns the page as text:
+1. `session_open`, then `tab_open` with the session it returns, a `url` and `"read": true`.
+2. This returns the tab, and the page as text. So does `tab_goto` for the next page:
 
    ```
    Page: "Sign up"
@@ -79,8 +83,11 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    + - alert: Please enter your name
      ... 10 lines as before
    ```
-4. `session_close` at the end. A session stays open when its client is gone, until
-   nobody has used it for 8 hours.
+4. `session_close` at the end. Otherwise a session stays open until nobody has used it for 8
+   hours, or for 30 minutes if the agent that opened it is gone, no other agent has used it,
+   and nobody watches or records it. T1000 knows that an agent is gone when its
+   `t1000-mcp-stdio` has ended; of agents that connect over HTTP it does not. `session_list`
+   says with `yours` which sessions the agent has opened itself.
 
 An agent gets the whole page only once. From then on `page_read` and `"read": true` tell what is
 new (`+`), changed (`~`) and gone (`x`) since it last read the page; all other lines are as
@@ -103,7 +110,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | Tool | What it does |
 |---|---|
 | `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
-| `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
+| `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport. `tab_open` can go to a page at once |
 | `tab_emulate` | Lets a tab pretend a dark theme, a slow network, another language and more |
 | `tab_goto` | Goes to a URL |
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |

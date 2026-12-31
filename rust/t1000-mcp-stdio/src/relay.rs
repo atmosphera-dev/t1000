@@ -48,6 +48,11 @@ pub async fn run(
     let (input_lines, lines) = mpsc::channel(1);
     tokio::spawn(read_lines(input, MESSAGE_LIMIT, input_lines));
 
+    let connection = Arc::new(connection);
+    let staying = tokio::spawn({
+        let connection = connection.clone();
+        async move { connection.stay().await }
+    });
     let relay = Arc::new(Relay {
         connection,
         output: output_lines,
@@ -58,6 +63,7 @@ pub async fn run(
         () = client_left => false,
         () = relay.output.closed() => false,
     };
+    staying.abort();
     drop(relay);
     writer.await??;
     if finished {
@@ -71,7 +77,7 @@ pub async fn run(
 }
 
 struct Relay {
-    connection: Connection,
+    connection: Arc<Connection>,
     output: mpsc::Sender<String>,
     introduction: Mutex<Introduction>,
 }

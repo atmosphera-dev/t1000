@@ -17,6 +17,8 @@ namespace {
 
 // More than anybody reads. Chromium cuts the text of a dialog long before.
 constexpr size_t kMostSuggestion = 100000;
+// All of it is in the details, but not every client shows these.
+constexpr size_t kMostInMessage = 500;
 
 // Not told once more with |result|, which has it already.
 CommandResult WithoutItsEvent(CommandResult result, const OpenDialog& open) {
@@ -55,6 +57,30 @@ CommandResult DescribeDialogError(DialogError error) {
   std::abort();
 }
 
+CommandResult DescribeAnswered(const DialogResult& result) {
+  if (result.error) {
+    return DescribeDialogError(*result.error);
+  }
+  Json answered = {{"answer", result.answer}};
+  if (result.entered) {
+    answered["entered"] = Shortened(*result.entered, kMostSuggestion);
+  }
+  return Succeeded(std::move(answered));
+}
+
+// As "a prompt that says \"Your name?\"".
+std::string SayWhat(const PageDialog& dialog) {
+  if (dialog.kind == DialogKind::kLeave) {
+    return "a dialog that asks whether to leave the page";
+  }
+  const std::string name = (dialog.kind == DialogKind::kAlert ? "an " : "a ") +
+                           std::string(NameOf(dialog.kind));
+  return dialog.text.empty()
+             ? name + " without a text"
+             : name + " that says \"" + Shortened(dialog.text, kMostInMessage) +
+                   "\"";
+}
+
 CommandDefinition AnswerCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "dialog.answer";
@@ -62,8 +88,9 @@ CommandDefinition AnswerCommand(const SessionServices& services) {
       "Answers a dialog that the page has opened: an alert, a confirm, a "
       "prompt, or the question whether to leave the page. The page stands "
       "still until then. What the dialog says is in the result of the call "
-      "that led to it, and in the event dialog.opened. If the page opens "
-      "another one at once, that is in the result.";
+      "that led to it, and in the event dialog.opened. The result has what was "
+      "entered into a prompt. If the page opens another dialog at once, that "
+      "is in the result, too.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"accept",
@@ -91,11 +118,10 @@ CommandDefinition AnswerCommand(const SessionServices& services) {
         [tab = call.parameters["tab"],
          dialog = call.parameters.value("dialog", ""), caller = call.caller,
          answer, reply](SessionActions& actions) {
-          actions.AnswerDialog(
-              tab, dialog, caller, answer, [reply](const DialogResult& result) {
-                reply(result.error ? DescribeDialogError(*result.error)
-                                   : Succeeded({{"answer", result.answer}}));
-              });
+          actions.AnswerDialog(tab, dialog, caller, answer,
+                               [reply](const DialogResult& result) {
+                                 reply(DescribeAnswered(result));
+                               });
         },
         // It does not lead back to anything, and the page says nothing before.
         [](SessionActions&) { return std::string(); });
@@ -137,9 +163,9 @@ CommandResult DescribeDialogOpen(const OpenDialog& open, const Caller& caller) {
     return DescribeDialogError(DialogError::kPrivate);
   }
   return Failed("dialog-open",
-                "The page has opened a dialog and stands still until somebody "
-                "answers it. Do that with dialog.answer, then go on. The "
-                "details have what it says.",
+                "The page has opened " + SayWhat(open.dialog) +
+                    ", and stands still until somebody answers it. Do that "
+                    "with dialog.answer, then go on.",
                 DialogJson(open));
 }
 

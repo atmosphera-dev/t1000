@@ -170,7 +170,8 @@ CommandDefinition RunCommand(const SessionServices& services) {
           // could look on.
           if (const auto problem =
                   sharing->Check(by, session, SessionUse::kSee)) {
-            return reply(AlwaysVisible(DescribeSharingError(*problem)));
+            return reply(AlwaysVisible(
+                DescribeSharingError(*problem, sharing->Blindfold(session))));
           }
           if (by.kind == CallerKind::kAgent &&
               sharing->Period(session) != period) {
@@ -759,8 +760,8 @@ CommandResult DescribeMeasures(const MeasurePageResult& result) {
     AddText(value["largest"], "url", largest->url);
   }
   value["times"] = std::move(times);
-  if (measures.script_bytes) {
-    value["memory"]["script_bytes"] = std::llround(*measures.script_bytes);
+  if (measures.script_memory) {
+    value["memory"]["script_memory"] = std::llround(*measures.script_memory);
   }
   if (!measures.loaded_ms) {
     value["note"] = "The page is still loading, so this will change.";

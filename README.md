@@ -94,6 +94,9 @@ are allowed:
 }
 ```
 
+A session that only one agent has used closes after 30 minutes without use, if that agent is gone and nobody
+watches or records it. With `"idle_timeout_minutes": 0` no session closes by itself.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | It was stopped by a signal |

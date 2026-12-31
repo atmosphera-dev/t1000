@@ -82,6 +82,10 @@ impl Client {
         self.input = None;
     }
 
+    pub async fn kill(mut self) {
+        self.process.kill().await.unwrap();
+    }
+
     pub fn close_output(self) -> (ChildStdin, Child, ChildStderr) {
         (self.input.unwrap(), self.process, self.errors)
     }

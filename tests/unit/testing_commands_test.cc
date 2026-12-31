@@ -1179,7 +1179,7 @@ TEST_F(TestingCommandsTest, MeasuresAPage) {
   const Json value = answer.value();
   EXPECT_EQ(value["times"], Json({{"first_byte", 12}, {"largest_paint", 80}}));
   EXPECT_EQ(value["largest"], Json({{"element", "img.big"}}));
-  EXPECT_EQ(value["memory"], Json({{"elements", 9}, {"script_bytes", 1000}}));
+  EXPECT_EQ(value["memory"], Json({{"elements", 9}, {"script_memory", 1000}}));
   EXPECT_EQ(value["shifts"]["score"], 0);
   EXPECT_TRUE(value.contains("note")) << "it has not loaded yet";
 

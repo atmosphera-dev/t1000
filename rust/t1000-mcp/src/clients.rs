@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Tells clients with the same name apart.
+//! Tells clients with the same name apart, and knows which ones are still there.
 
 use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
+    collections::{BTreeSet, HashMap},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use axum::http::header::HeaderMap;
@@ -15,16 +15,24 @@ const CLIENT_ID: &str = "t1000-client-id";
 const LONGEST_ID: usize = 64;
 
 /// All there is to know a client by.
-#[derive(Eq, Hash, PartialEq)]
-enum Identity {
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Identity {
     Id(String),
     /// MCP has nothing else that tells clients without an ID apart.
     Name(String),
 }
 
+struct Client {
+    number: usize,
+    /// All it was called by since it came, or came back.
+    labels: BTreeSet<String>,
+    /// How many connections it holds open to say that it is there.
+    presences: usize,
+}
+
 /// The clients, in the order they came.
 #[derive(Default)]
-pub struct Clients(Mutex<HashMap<Identity, usize>>);
+pub struct Clients(Mutex<HashMap<Identity, Client>>);
 
 impl Clients {
     /// `Claude Code #2` for the second client. The number at the end is that of
@@ -34,14 +42,48 @@ impl Clients {
             Some(id) => Identity::Id(id.to_owned()),
             None => Identity::Name(name.to_owned()),
         };
-        format!("{name} #{}", self.number(identity))
+        let mut clients = self.lock();
+        let client = find(&mut clients, identity);
+        let label = format!("{name} #{}", client.number);
+        client.labels.insert(label.clone());
+        label
     }
 
-    fn number(&self, identity: Identity) -> usize {
-        let mut numbers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let next = numbers.len() + 1;
-        *numbers.entry(identity).or_insert(next)
+    /// The client opens a connection that lasts as long as it does. Only one with
+    /// an ID can: a name says nothing about who is still there.
+    pub fn arrive(&self, headers: &HeaderMap) -> Option<Identity> {
+        let identity = Identity::Id(client_id(headers)?.to_owned());
+        find(&mut self.lock(), identity.clone()).presences += 1;
+        Some(identity)
     }
+
+    /// Such a connection has ended.
+    pub fn part(&self, identity: &Identity) {
+        if let Some(client) = self.lock().get_mut(identity) {
+            client.presences -= 1;
+        }
+    }
+
+    /// The labels of a client that has not come back, once.
+    pub fn take_gone(&self, identity: &Identity) -> BTreeSet<String> {
+        match self.lock().get_mut(identity) {
+            Some(client) if client.presences == 0 => std::mem::take(&mut client.labels),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<Identity, Client>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn find(clients: &mut HashMap<Identity, Client>, identity: Identity) -> &mut Client {
+    let number = clients.len() + 1;
+    clients.entry(identity).or_insert(Client {
+        number,
+        labels: BTreeSet::new(),
+        presences: 0,
+    })
 }
 
 fn client_id(headers: &HeaderMap) -> Option<&str> {
@@ -75,6 +117,31 @@ mod tests {
         for unusable in ["", &"x".repeat(LONGEST_ID + 1)] {
             assert_eq!(clients.label("a", Some(&with_id(unusable))), "a #1");
         }
+    }
+
+    #[test]
+    fn client_is_gone_when_its_last_connection_has_ended() {
+        let clients = Clients::default();
+        let headers = with_id("x");
+        let first = clients.arrive(&headers).unwrap();
+        clients.label("a", Some(&headers));
+        clients.label("b", Some(&headers));
+        assert!(clients.take_gone(&first).is_empty(), "it is there");
+        let second = clients.arrive(&headers).unwrap();
+        clients.part(&first);
+        assert!(clients.take_gone(&first).is_empty(), "it has come back");
+        clients.part(&second);
+        let labels = ["a #1".to_owned(), "b #1".to_owned()];
+        assert_eq!(clients.take_gone(&second), labels.into());
+        assert!(clients.take_gone(&second).is_empty(), "once");
+        assert_eq!(clients.label("a", Some(&headers)), "a #1");
+        assert!(!clients.take_gone(&second).is_empty(), "it was used again");
+    }
+
+    #[test]
+    fn client_without_an_id_cannot_say_that_it_is_there() {
+        let clients = Clients::default();
+        assert_eq!(clients.arrive(&HeaderMap::new()), None);
     }
 
     #[test]

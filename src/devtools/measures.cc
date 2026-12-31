@@ -198,7 +198,7 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
   void ReadMemory() {
     Ask("Performance.getMetrics", Json::object(),
         [](Measurer& self, const Json& result) {
-          self.measures_.script_bytes = MetricOf(result, "JSHeapUsedSize");
+          self.measures_.script_memory = MetricOf(result, "JSHeapUsedSize");
           self.Measured();
         });
   }

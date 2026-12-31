@@ -24,6 +24,28 @@ const char* WhyItEnded(const std::string& reason) {
   return reason == "shutdown" ? "T1000 was stopped" : "it was closed";
 }
 
+// What an agent can do about it.
+std::string DescribeBlindfold(BlindfoldState blindfold) {
+  switch (blindfold) {
+    case BlindfoldState::kPersonInControl:
+      return "A person has control, and a blindfold hides the page until they "
+             "give it back. Wait with until \"help-ended\".";
+    case BlindfoldState::kPersonAsked:
+      return "A blindfold hides the page, and a person was asked for help "
+             "here. Wait with until \"help-ended\".";
+    case BlindfoldState::kLeftByPerson:
+      return "A person has turned on a blindfold and is gone. Ask for one with "
+             "help.ask, then wait with until \"help-ended\".";
+    case BlindfoldState::kOfAgent:
+      return "An agent has turned on a blindfold, so no agent sees the page. "
+             "If nothing private is on it any more, end it with "
+             "blindfold.off.";
+    case BlindfoldState::kOff:
+      break;
+  }
+  return "A blindfold was on until just now. Call this again.";
+}
+
 }  // namespace
 
 CommandResult UnknownSession() {
@@ -56,35 +78,28 @@ CommandResult SessionHasEnded(const JournalPage& journal) {
                                       ". Open a new one with session.open.");
 }
 
-CommandResult DescribeSharingError(SharingError error) {
+CommandResult DescribeSharingError(SharingError error,
+                                   BlindfoldState blindfold) {
   switch (error) {
     case SharingError::kBlindfolded:
-      return Problem(
-          "blindfolded",
-          "A blindfold is on, so agents cannot see the page. If you turned it "
-          "on and are done, call blindfold.off. If a person has control, wait "
-          "until they give it back: wait with until \"help-ended\". Otherwise "
-          "ask for one with help.ask.");
+      return Problem("blindfolded", DescribeBlindfold(blindfold));
     case SharingError::kPersonInControl:
-      return Problem("not-in-control",
-                     "A person has control. Wait with until \"help-ended\". "
-                     "Until then you "
-                     "can look, but not act.");
+      return Problem(
+          "not-in-control",
+          blindfold == BlindfoldState::kOff
+              ? "A person has control. Wait with until \"help-ended\". Until "
+                "then you can look, but not act."
+              : DescribeBlindfold(blindfold));
     case SharingError::kHelpWanted:
       return Problem(
           "not-in-control",
           "A person was asked for help here, so this waits for them. Wait with "
           "until \"help-ended\". To go on without them, call help.withdraw.");
     case SharingError::kNotInControl:
-      return Problem("not-in-control",
-                     "You are only watching. Take control first, with "
-                     "control.take.");
+      return NotInControl();
     case SharingError::kSetByPerson:
-      return Problem(
-          "set-by-person",
-          "A person turned this blindfold on, so only a person can end it. It "
-          "ends when they give control back. If nobody has control, ask with "
-          "help.ask.");
+      return Problem("set-by-person", "Only a person can end this blindfold. " +
+                                          DescribeBlindfold(blindfold));
     case SharingError::kAlreadyAsked:
       return Problem(
           "already-asked",
@@ -105,6 +120,12 @@ CommandResult DescribeSharingError(SharingError error) {
       return SessionHasEnded({});
   }
   std::abort();
+}
+
+CommandResult NotInControl() {
+  return Problem("not-in-control",
+                 "You are only watching. Take control first, with "
+                 "control.take.");
 }
 
 CommandResult DescribePageError(PageError error) {
