@@ -20,7 +20,11 @@ Debug build into `build/rust/debug/`.
 | Claude Code | `claude mcp add --scope user t1000 -- /path/to/t1000-mcp-stdio` |
 | Codex | `codex mcp add t1000 -- /path/to/t1000-mcp-stdio` |
 | Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}` |
-| OpenCode 2 | `opencode mcp add t1000 --global -- /path/to/t1000-mcp-stdio`, or in `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"]}}}}` |
+| OpenCode 2 | In `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"], "codemode": false}}}}` |
+
+In OpenCode `"codemode": false` matters: without it the model is not shown T1000's tools, only that
+there are some, and has to guess their names and parameters. It costs about 10,000 tokens once in each conversation.
+`opencode mcp add` does not set it, so add it to the entry that this writes.
 
 `claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in
 folders in which you have started it before. OpenCode's list can still be empty right
