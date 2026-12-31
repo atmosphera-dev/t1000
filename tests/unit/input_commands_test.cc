@@ -17,6 +17,7 @@ namespace t1000 {
 namespace {
 
 using std::chrono::milliseconds;
+using std::chrono::seconds;
 using Lines = std::vector<std::string>;
 
 class InputCommandsTest : public SessionCommandTest {
@@ -232,6 +233,110 @@ TEST_F(InputCommandsTest, ReturnsThePageOnceItHasReacted) {
   Pass(milliseconds(100));
   EXPECT_NE(press.value()["text"].get<std::string>().find("Thank you"),
             std::string::npos);
+}
+
+// The page asks its server for what it shows then.
+class ReactionTest : public InputCommandsTest {
+ protected:
+  void SetUp() override {
+    InputCommandsTest::SetUp();
+    engine->sessions[0]->refuses_tools = false;
+    tools_ = engine->sessions[0]->tools_commands[1].size();
+  }
+  void Say(const Json& message) {
+    engine->sessions[0]->tools.at(1).back()->OnToolsMessage(message.dump());
+    Run();
+  }
+  // Whatever the tools were asked since.
+  void AnswerTools() {
+    const auto& asked = engine->sessions[0]->tools_commands[1];
+    for (; tools_ < asked.size(); ++tools_) {
+      Say({{"id", Json::parse(asked[tools_])["id"]},
+           {"result", {{"result", {{"value", nullptr}}}}}});
+    }
+  }
+  CallAnswer Press() {
+    const CallAnswer press =
+        Do("page.act", {{"ref", "e1"}, {"action", "press"}, {"read", true}});
+    for (int i = 0; i < 5; ++i) {
+      AnswerTools();
+      AcceptInput();
+    }
+    return press;
+  }
+  void Begin(const std::string& id) {
+    Say({{"method", "Network.requestWillBeSent"},
+         {"params", {{"requestId", id}, {"type", "Fetch"}}}});
+  }
+  void End(const std::string& id) {
+    Say({{"method", "Network.loadingFinished"},
+         {"params", {{"requestId", id}}}});
+  }
+  static bool Has(const CallAnswer& answer, const std::string& text) {
+    return answer && answer.value()["text"].get<std::string>().find(text) !=
+                         std::string::npos;
+  }
+
+  size_t tools_ = 0;
+};
+
+TEST_F(ReactionTest, WaitsForTheRequestsOfTheAction) {
+  Begin("before");
+  const CallAnswer press = Press();
+  Pass(milliseconds(100));
+  Begin("1");
+  Pass(milliseconds(1000));
+  EXPECT_FALSE(press);
+  End("1");
+  Pass(milliseconds(200));
+  EXPECT_FALSE(press);
+  Show({Make(4, "heading", "Thank you")});
+  Pass(milliseconds(299));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(1));
+  EXPECT_TRUE(Has(press, "Thank you"));
+}
+
+TEST_F(ReactionTest, WaitsNoLongerThanThreeSeconds) {
+  const CallAnswer press = Press();
+  Begin("1");
+  Pass(milliseconds(2999));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(1));
+  EXPECT_TRUE(press);
+}
+
+TEST_F(ReactionTest, WaitsForADescriptionThatIsNotFromBefore) {
+  const std::vector<Element> before = {Make(2, "button", "Buy")};
+  Show(before);
+  Show(before, seconds(1));  // It takes a second to get here now.
+  const CallAnswer press = Press();
+  Pass(milliseconds(400));
+  // From before the action.
+  Show(before, seconds(1));
+  Pass(milliseconds(400));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(400));
+  Show({Make(4, "heading", "Thank you")}, seconds(1));
+  Pass(milliseconds(300));
+  EXPECT_FALSE(press) << "it was sent right after the action";
+  Pass(milliseconds(600));
+  Show({Make(4, "heading", "Thank you, Ann")}, seconds(1));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(300));
+  EXPECT_TRUE(Has(press, "Thank you, Ann"));
+}
+
+TEST_F(ReactionTest, GivesUpOnAPageThatSaysNothingMore) {
+  Show({Make(2, "button", "Buy")});
+  Show({Make(2, "button", "Buy")}, milliseconds(500));
+  const CallAnswer press = Press();
+  Pass(milliseconds(300));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(999));
+  EXPECT_FALSE(press);
+  Pass(milliseconds(1));
+  EXPECT_TRUE(press) << "after the quiet time and twice the way";
 }
 
 TEST_F(InputCommandsTest, UsesTheMouseAndTheKeyboard) {

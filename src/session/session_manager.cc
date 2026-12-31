@@ -10,6 +10,7 @@
 #include <set>
 #include <utility>
 
+#include "devtools/action_requests.h"
 #include "devtools/arrivals.h"
 #include "devtools/channel.h"
 #include "devtools/console.h"
@@ -188,6 +189,11 @@ struct Leaving {
   std::optional<TaskQueue::TaskId> timer;
 };
 
+struct RequestWatch {
+  ActionRequests requests;
+  TaskQueue::TimePoint ended{};
+};
+
 struct Tab {
   std::string handle;
   EngineViewId view = 0;
@@ -283,6 +289,10 @@ struct Tab {
   std::shared_ptr<NetworkLog> network;   // These are the same.
   std::shared_ptr<PageListening> listening;
   std::map<ToolsFollowerId, ToolsFollower> tools_followers;
+  std::map<RequestWatchId, RequestWatch> request_watches;
+  // See PageActivity.
+  TaskQueue::TimePoint described{};
+  TaskQueue::Duration lag{};
   // Its page was there while a blindfold was on.
   bool is_private = false;
   uint64_t times_private = 0;  // That it, or one near it, has become private.
@@ -311,6 +321,8 @@ struct Popup {
 struct Session {
   std::string handle;
   uint64_t number = 0;  // Grows with every session.
+  // Of the fastest description, with the difference of the clocks in it.
+  std::optional<TaskQueue::Duration> least_way;
   SessionOptions options;
   LifeState state = LifeState::kStarting;
   EndReason end_reason = EndReason::kClosed;  // Once it is closing.
@@ -1624,6 +1636,58 @@ class SessionManager::State final : public SessionActions,
   bool HasLoadedPage(const std::string& handle) {
     const Tab* const tab = FindTab(handle).second;
     return tab && IsPageHere(*tab) && !IsLoading(*tab);
+  }
+
+  void WatchRequests(RequestWatchId id, const std::string& handle) {
+    Tab* const tab = FindTab(handle).second;
+    if (!tab || tab->state != LifeState::kOpen) {
+      return;
+    }
+    tab->request_watches[id];
+    // It costs little, so it stays on. Whoever listens wants more of it.
+    if (!tab->listening || !tab->listening->uses_tools()) {
+      tab->tools->Call("Network.enable", NetworkBuffers(), nullptr);
+    }
+  }
+
+  void StopWatchingRequests(const std::string& handle, RequestWatchId id) {
+    if (Tab* const tab = FindTab(handle).second) {
+      tab->request_watches.erase(id);
+    }
+  }
+
+  PageActivity ActivityOf(const std::string& handle, RequestWatchId id) {
+    PageActivity activity;
+    activity.is_loaded = HasLoadedPage(handle);
+    const Tab* const tab = FindTab(handle).second;
+    if (!tab) {
+      return activity;
+    }
+    activity.described = tab->described;
+    activity.lag = tab->lag;
+    const auto watch = tab->request_watches.find(id);
+    if (watch != tab->request_watches.end()) {
+      activity.has_open_requests = watch->second.requests.has_open();
+      activity.requests_ended = watch->second.ended;
+    }
+    return activity;
+  }
+
+  // Followers are told last: one of them may destroy the manager.
+  void HearOfRequests(Session& session,
+                      Tab& tab,
+                      const std::string& method,
+                      const Json& parameters) {
+    bool have_ended = false;
+    for (auto& [id, watch] : tab.request_watches) {
+      if (watch.requests.Hear(method, parameters)) {
+        watch.ended = core_->Now();
+        have_ended = true;
+      }
+    }
+    if (have_ended) {
+      ShowPage(session, tab);
+    }
   }
 
   void FollowPage(PageFollowerId id,
@@ -3489,6 +3553,7 @@ class SessionManager::State final : public SessionActions,
         if (const auto kind = same.page_loads.Hear(method, parameters)) {
           PageLoadedAnew(now, same, *kind);
         }
+        HearOfRequests(now, same, method, parameters);
       });
     };
     listener.lost = [this, in_tab](uint64_t count) {
@@ -3759,11 +3824,24 @@ class SessionManager::State final : public SessionActions,
     return crash.id;
   }
 
+  // The two clocks differ by some unknown time. The fastest description of all
+  // tells it well enough.
+  void NoteDescription(Session& session, Tab& tab, uint64_t sent_us) {
+    using std::chrono::microseconds;
+    const TaskQueue::TimePoint now = core_->Now();
+    const TaskQueue::Duration took =
+        now.time_since_epoch() - microseconds(sent_us);
+    session.least_way = std::min(session.least_way.value_or(took), took);
+    tab.lag = took - *session.least_way;
+    tab.described = now - tab.lag;
+  }
+
   void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
     const bool complete = update.complete;
     const std::optional<int64_t> sent =
         update.clock ? update.clock->ToMachineTime(update.capture_time_us)
                      : std::nullopt;
+    NoteDescription(session, tab, update.capture_time_us);
     const PageTree::Outcome outcome = tab.page.Apply(std::move(update));
     if (outcome == PageTree::Outcome::kDoesNotFit) {
       PageUpdateLost(session, tab);
@@ -4912,6 +4990,28 @@ void SessionManager::HasLoadedPage(const std::string& tab,
                                    std::function<void(bool)> done) {
   core_->Post([state = state_, tab, done = std::move(done)] {
     done(state->HasLoadedPage(tab));
+  });
+}
+
+RequestWatchId SessionManager::WatchRequests(const std::string& tab) {
+  const RequestWatchId id = state_->NewId();
+  core_->Post([state = state_, id, tab] { state->WatchRequests(id, tab); });
+  return id;
+}
+
+void SessionManager::StopWatchingRequests(const std::string& tab,
+                                          RequestWatchId watch) {
+  core_->Post([state = state_, tab, watch] {
+    state->StopWatchingRequests(tab, watch);
+  });
+}
+
+void SessionManager::AskForActivity(
+    const std::string& tab,
+    RequestWatchId watch,
+    std::function<void(const PageActivity&)> done) {
+  core_->Post([state = state_, tab, watch, done = std::move(done)] {
+    done(state->ActivityOf(tab, watch));
   });
 }
 

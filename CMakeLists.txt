@@ -123,6 +123,7 @@ add_library(t1000_core STATIC
   src/config/config.cc
   src/core/task_queue.cc
   src/core/utf8.cc
+  src/devtools/action_requests.cc
   src/devtools/arrivals.cc
   src/devtools/channel.cc
   src/devtools/console.cc

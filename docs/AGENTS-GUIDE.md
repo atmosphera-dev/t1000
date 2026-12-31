@@ -91,7 +91,8 @@ name of their client.
 [PUBLIC-API.md](PUBLIC-API.md#reading-a-page-again) has the details.
 
 A ref means the same element until that is gone from the page. A result says that
-the browser has done something, not that the page has reacted to it: use `wait`
+the browser has done something, not that the page has reacted to it. With `"read": true` it
+waits for the page's reaction, for at most 3 seconds; for all that takes longer use `wait`
 where that takes time.
 
 What an agent has typed and clicked is in the page before its next `page_act` begins.

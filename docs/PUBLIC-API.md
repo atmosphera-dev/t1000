@@ -351,6 +351,13 @@ But if `can_accept` is `false`, for example because the address is not known, pe
 T1000 does not hear if a site shows a trusted certificate later in the same session. The tab then
 still says `accepted`.
 
+## Reading after an action
+
+An action with `read` answers once the page has not changed for 0.3 seconds. If the action has
+made the page ask a server for a document, a script, a style or data, it waits for the answers,
+and on a large page that never stands still for a description that is newer than the action. That
+takes at most 3 seconds, or 5 if the page is loading. For what takes longer, use `wait`.
+
 ## Reading a page again
 
 Whoever reads a page for the first time gets all of it. After that, `page.read` and every

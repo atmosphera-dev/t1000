@@ -52,6 +52,7 @@ add_executable(t1000_core_tests
   unit/api_sound_test.cc
   unit/api_unix_server_test.cc
   unit/api_websocket_test.cc
+  unit/action_requests_test.cc
   unit/arrivals_test.cc
   unit/base64_test.cc
   unit/blindfold_times_test.cc

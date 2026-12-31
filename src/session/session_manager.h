@@ -256,6 +256,15 @@ class SessionManager {
   // called in the same task, so that nothing can happen in between.
   void HasLoadedPage(const std::string& tab, std::function<void(bool)> done);
 
+  // From now on the requests count that the page begins, see PageActivity.
+  // Those who follow the page are shown it when the last open one has ended.
+  RequestWatchId WatchRequests(const std::string& tab);
+  void StopWatchingRequests(const std::string& tab, RequestWatchId watch);
+  // |done| is called in the same task, as above. |watch| may be 0.
+  void AskForActivity(const std::string& tab,
+                      RequestWatchId watch,
+                      std::function<void(const PageActivity&)> done);
+
   // Shows |follower| the page as it is now and after every change, until it
   // returns true, on the core thread. There is nothing to show while the tab
   // has no page. It must not block, but may call or destroy the manager. If

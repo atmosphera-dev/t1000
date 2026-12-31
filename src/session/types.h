@@ -246,6 +246,21 @@ struct PageView {
   bool loading = false;
 };
 
+using RequestWatchId = uint64_t;
+
+// What a page does and how well we know it.
+struct PageActivity {
+  bool is_loaded = false;  // It is here and not on its way to another one.
+  // Of those since WatchRequests():
+  bool has_open_requests = false;
+  TaskQueue::TimePoint requests_ended{};  // The last one.
+  // When the engine sent the latest description, and how much longer that took
+  // to get here than the fastest one of this session. A large page that never
+  // stands still can be seconds ahead of what we know.
+  TaskQueue::TimePoint described{};
+  TaskQueue::Duration lag{};
+};
+
 using PageFollowerId = uint64_t;
 // Returns true when it has seen enough.
 using PageFollower = std::function<bool(const PageView&)>;
