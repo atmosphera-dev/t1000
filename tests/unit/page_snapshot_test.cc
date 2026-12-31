@@ -725,6 +725,19 @@ TEST_F(SnapshotTest, FindsWhatSomebodyMayHaveMeant) {
   EXPECT_EQ(similar("", "Buy"), Names{});
 }
 
+// Whoever waits for a change of it must not hear of one from before.
+TEST_F(SnapshotTest, WhatSomebodyMayHaveMeantIsToldAsItIsNow) {
+  Element button = Named("button", "Buy");
+  Load({button});
+  const std::string ref = FindElement(tree_, {"button", ""}, refs_)->ref;
+  button.node.name = "Sold";
+  Load({button});
+  EXPECT_TRUE(refs_.Resolve(tree_, ref).changed);
+  EXPECT_EQ(FindSimilar(tree_, {"link", "Sold"}, 3, refs_),
+            std::vector<std::string>{"a button \"Sold\" [ref=" + ref + "]"});
+  EXPECT_FALSE(refs_.Resolve(tree_, ref).changed);
+}
+
 TEST_F(SnapshotTest, FindsAnElementWithAVeryLongLine) {
   Element email = New("textField", "Email");
   email.node.placeholder = std::string(31000, 'x');

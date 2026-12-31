@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/utf8.h"
 #include "devtools/fields.h"
 #include "devtools/inbox.h"
 #include "devtools/last_expression.h"
@@ -100,8 +101,9 @@ Prepared WithReturn(const std::string& script, const LastStatement& last) {
                     script.substr(last.start, last.end - last.start) + "\n)";
   prepared.line =
       static_cast<int>(std::count(before.begin(), before.end(), '\n')) + 1;
-  prepared.column = static_cast<int>(before.size() - (before.rfind('\n') + 1));
-  ++prepared.column;
+  // The browser counts in UTF-16.
+  prepared.column =
+      static_cast<int>(CountUtf16(before.substr(before.rfind('\n') + 1))) + 1;
   return prepared;
 }
 

@@ -140,9 +140,10 @@ CommandDefinition RunCommand(const SessionServices& services) {
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"script",
-        TextProperty("An expression, like \"document.title\", or statements. "
-                     "The result is the last expression, as in a console, or "
-                     "what they return. Both can await promises.")},
+        TextProperty(
+            "An expression, like \"document.title\", or statements. "
+            "The result is that of the last one if it is an "
+            "expression, or what they return. Both can await promises.")},
        {"ref", TextProperty("An element that page.read has shown, like "
                             "\"e12\". The script has it as \"element\".")},
        {"seconds", std::move(seconds)},

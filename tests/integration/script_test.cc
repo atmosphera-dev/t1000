@@ -205,6 +205,8 @@ TEST_F(ScriptTest, SaysWhereAScriptFails) {
   result = Run("const a = {}; a.b.c;");
   EXPECT_EQ(result.script.line, 1);
   EXPECT_EQ(result.script.column, 19);
+  result = Run("const s = '\U0001F600'; const a = {}; a.b.c;");
+  EXPECT_EQ(result.script.column, 35) << "counted as the browser does";
   result = Run("const a = {};\na\n  .b.c;");
   EXPECT_EQ(result.script.line, 3);
   EXPECT_EQ(result.script.column, 6);

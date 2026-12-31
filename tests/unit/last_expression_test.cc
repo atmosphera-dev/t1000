@@ -50,6 +50,8 @@ TEST(LastExpressionTest, LooksIntoNothing) {
   EXPECT_EQ(Find("const a = ';\\';'; a"), Strings{"a"});
   EXPECT_EQ(Find("x = `;${b({c: `}`})};\n`; a"), Strings{"a"});
   EXPECT_EQ(Find("x = /[/;'\"]\\/;/g; a / b / c"), Strings{"a / b / c"});
+  EXPECT_EQ(Find("let n = 1; n++ / 2; 42"), Strings{"42"});
+  EXPECT_EQ(Find("n-- / 2; 1 + /[/]/.length"), Strings{"1 + /[/]/.length"});
   EXPECT_EQ(Find("a; f(() => { b;\nc })"), Strings{"f(() => { b;\nc })"});
   EXPECT_EQ(Find("a; b /* ;\n*/ + c // ; d"), Strings{"b /* ;\n*/ + c"});
 }

@@ -938,7 +938,9 @@ std::vector<std::string> FindSimilar(const PageTree& tree,
   for (const Item* const item : found) {
     told.push_back(NameItem(*item));
     if (NeedsRef(*item)) {
-      told.back() += " [ref=" + refs.RefFor(tree, item->place) + "]";
+      const std::string ref = refs.RefFor(tree, item->place);
+      refs.Told(tree, ref);
+      told.back() += " [ref=" + ref + "]";
     }
   }
   return told;

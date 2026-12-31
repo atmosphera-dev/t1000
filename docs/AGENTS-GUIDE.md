@@ -176,8 +176,9 @@ the answer of `session_open` says that the browser has refused to be that strict
 
 `page_run` runs JavaScript in the page and returns the result as JSON. An expression
 like `document.querySelectorAll("li").length` returns its value; statements have that of
-their last expression, as in a console, or `return` one. `await` works in both. With a
-`ref` the script has that element as `element`. If the script fails, the error says where.
+the last one if it is an expression, as in `const a = 1; a + 1`, or `return` one. `await`
+works in both. With a `ref` the script has that element as `element`. If the script fails,
+the error says where.
 If a blindfold begins before a script has ended, the call ends at once and nothing of
 the result is told. But the script itself cannot be stopped: one that waits for
 something goes on, and can still change the page.

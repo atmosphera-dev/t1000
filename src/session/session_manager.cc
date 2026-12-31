@@ -2761,9 +2761,11 @@ class SessionManager::State final : public SessionActions,
                                        const ElementOperation& operation,
                                        const InputStep& set) {
     struct Wanted {
-      std::string option;    // Its reference, once it is known.
-      int32_t by_value = 0;  // Its number in the frame of the list, or 0.
+      std::string option;      // Its reference, once it is known.
+      OptionByValue by_value;  // If none reads like that.
       bool is_field = false;
+      bool takes_several = false;
+      bool is_chosen = false;  // There is nothing to do.
     };
     const auto wanted = std::make_shared<Wanted>();
     const auto element = [&](ElementStep step) {
@@ -2777,7 +2779,7 @@ class SessionManager::State final : public SessionActions,
     const auto on_option = [this, session, view, wanted](ElementStep step) {
       return [this, session, view, wanted,
               step = std::move(step)]() -> StepResult {
-        return wanted->is_field
+        return wanted->is_field || wanted->is_chosen
                    ? NothingToDo()
                    : WithElement(session, view, wanted->option, step)();
       };
@@ -2791,6 +2793,10 @@ class SessionManager::State final : public SessionActions,
               if (place.node->restriction == Restriction::kDisabled) {
                 return InputResult{InputError::kUnsupported, "it is disabled"};
               }
+              if (place.node->restriction == Restriction::kReadOnly) {
+                return InputResult{InputError::kUnsupported, "it is read-only"};
+              }
+              wanted->takes_several = TakesSeveral(place);
               const NodePlace option =
                   OptionThatReads(OptionsOf(tree, place), text);
               return option ? choose(option) : NothingToDo();
@@ -2806,8 +2812,9 @@ class SessionManager::State final : public SessionActions,
                         }
                         FindOptionByValue(
                             tab.tools, PathTo(tab.page, list.place),
-                            operation.value, [wanted, done](int32_t node) {
-                              wanted->by_value = node;
+                            operation.value,
+                            [wanted, done](const OptionByValue& found) {
+                              wanted->by_value = found;
                               done();
                             });
                         return true;
@@ -2822,14 +2829,37 @@ class SessionManager::State final : public SessionActions,
               }
               const std::vector<NodePlace> options = OptionsOf(tree, place);
               for (const NodePlace& option : options) {
-                if (option.node->id == wanted->by_value &&
+                if (option.node->id == wanted->by_value.node &&
                     option.frame == place.frame) {
                   return choose(option);
                 }
               }
-              return InputResult{InputError::kUnknownOption,
-                                 DescribeOptions(options, text)};
+              return InputResult{
+                  InputError::kUnknownOption,
+                  DescribeOptions(options, text) +
+                      (wanted->by_value.is_out_of_reach
+                           ? " It is in a frame from another site, where an "
+                             "option is known only by its text."
+                           : "")};
             }),
+            UntilTold(session, view,
+                      [this, session, view, wanted](
+                          InputArrivals&, std::function<void()> done) {
+                        const Tab& tab = sessions_.at(session).tabs.at(view);
+                        const RefResult option = Resolve(tab, wanted->option);
+                        if (wanted->is_field || !wanted->takes_several ||
+                            option.state != RefState::kFound) {
+                          return false;
+                        }
+                        AskWhetherChosen(
+                            tab.tools, PathTo(tab.page, option.place),
+                            [wanted, done, told = option.place.node->selected](
+                                std::optional<bool> is_chosen) {
+                              wanted->is_chosen = is_chosen.value_or(told);
+                              done();
+                            });
+                        return true;
+                      }),
             on_option(ForChoice(ElementAction::kFocus)),
             on_option([](const PageTree& tree, NodePlace place) {
               StepResult result = ActOn(tree, place, {});
