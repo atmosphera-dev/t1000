@@ -11,13 +11,12 @@ const EVENTS = [
   "dialog.",
   "login.",
   "help.",
+  "control.",
   "blindfold.",
 ];
 
 // The answer was for something that is not there any more.
 const IS_BEHIND = ["no-dialog", "other-dialog", "no-login", "login-changed"];
-// Somebody else was faster, or the agent has just withdrawn its request.
-const IS_TOO_LATE = ["taken-by-other", "no-help-request"];
 
 function newTab(tab) {
   return {
@@ -49,22 +48,17 @@ function newSession(session, name) {
     session,
     name,
     blindfold: false,
-    help: null,
+    control: null,
     hasWithdrawn: false,
     tabs: [],
   };
 }
 
-// An open request for help, with its number. |helper| is null until somebody takes
-// it. |isMine|: this connection has.
-function newHelp({ request, reason, askedBy }, helper, caller) {
-  return {
-    request,
-    reason,
-    askedBy,
-    helper,
-    isMine: helper !== null && helper === caller,
-  };
+// The turn of a person. |holder| has control, or is null while an agent waits for
+// somebody who takes it. |reason| says what for, or is "" if nobody has asked.
+// |isMine|: this connection has control.
+function newControl(reason, holder, caller) {
+  return { reason, holder, isMine: holder !== null && holder === caller };
 }
 
 // The answer to "session.list" as sessions of the state. |caller| is the name of
@@ -73,10 +67,10 @@ export function readSessions({ sessions }, caller) {
   return sessions.map((known) => ({
     ...newSession(known.session, known.name),
     blindfold: known.blindfold,
-    help: known.help
-      ? newHelp(
-          { ...known.help, askedBy: known.help.asked_by },
-          known.help.helper ?? null,
+    control: known.control
+      ? newControl(
+          known.control.reason ?? "",
+          known.control.holder ?? null,
           caller,
         )
       : null,
@@ -151,18 +145,21 @@ const TAB_CHANGES = {
 };
 
 const SESSION_CHANGES = {
-  "help.asked": (_, { request, reason, by }) => ({
-    help: newHelp({ request, reason, askedBy: by }, null, null),
+  // It can also be for the person who has control already.
+  "help.asked": ({ control }, { reason }, caller) => ({
+    control: newControl(reason, control?.holder ?? null, caller),
     hasWithdrawn: false,
   }),
-  "help.taken": ({ help }, { by }, caller) => ({
-    help: help && newHelp(help, by, caller),
+  "help.withdrawn": () => ({ control: null, hasWithdrawn: true }),
+  "control.taken": ({ control }, { by }, caller) => ({
+    control: newControl(control?.reason ?? "", by, caller),
+    hasWithdrawn: false,
   }),
-  "help.left": ({ help }) => ({
-    help: help && newHelp(help, null, null),
+  "control.given": () => ({ control: null }),
+  // A request waits for somebody else then.
+  "control.left": ({ control }, { request }) => ({
+    control: request ? newControl(control?.reason ?? "", null, null) : null,
   }),
-  "help.given-back": () => ({ help: null }),
-  "help.withdrawn": () => ({ help: null, hasWithdrawn: true }),
   // Links and the page itself also lead to other addresses.
   "tab.address": (_, data) =>
     hasJustAsked(data) ? { hasWithdrawn: false } : {},
@@ -217,8 +214,8 @@ export function applyEvent(sessions, name, data, caller) {
 //   isKnown     false until T1000 has told what there is, also after the
 //               connection was lost: the sessions are then those from before
 //   isBehind    events were lost, and T1000 has not told yet what there is now
-//   sessions    a list of |session|, |name|, |blindfold|, |help| and |tabs|, see
-//               newSession(), newHelp() and newTab()
+//   sessions    a list of |session|, |name|, |blindfold|, |control| and |tabs|,
+//               see newSession(), newControl() and newTab()
 //   pending     the actions that T1000 has not answered yet, as {method, session},
 //               and |tab| if it is about one
 //   failure     why the last action failed: the same, with |code| and |message|, or
@@ -269,38 +266,23 @@ export class Sessions {
     this.#early = null;
   }
 
-  // Takes the request for help. The agent waits from then on.
-  take(session) {
-    return this.#act("help.take", session);
-  }
-
-  // The same, because the person begins to use the page. What they do next comes after
-  // it, and arrives in any case. They have not asked for this, so nothing is said if it
-  // is too late: the state tells who helps.
-  takeByUse(session) {
-    return this.#send(
-      "help.take",
-      session,
-      { session },
-      { quiet: IS_TOO_LATE },
-    );
+  // The agent waits from then on.
+  takeControl(session) {
+    return this.#act("control.take", session);
   }
 
   // Also ends the blindfold. T1000 first carries out all input that was sent before.
-  // What of it has failed is known by then, and |mayGoOn()| says whether to give back
-  // all the same. It is about the request that is open now, not about one that the
-  // agent makes meanwhile.
-  giveBack(session, mayGoOn) {
-    const known = this.#state.sessions.find((one) => one.session === session);
-    const request = known?.help?.request;
-    return this.#act("help.give-back", session, mayGoOn, { request });
+  // What of it has failed is known by then, and |mayGoOn()| says whether to give
+  // control all the same.
+  giveControl(session, mayGoOn) {
+    return this.#act("control.give", session, mayGoOn);
   }
 
   turnBlindfoldOn(session) {
     return this.#act("blindfold.on", session);
   }
 
-  // As giveBack(): agents see the page again.
+  // As giveControl(): agents see the page again.
   turnBlindfoldOff(session, mayGoOn) {
     return this.#act("blindfold.off", session, mayGoOn);
   }
@@ -385,18 +367,12 @@ export class Sessions {
     }
   }
 
-  #act(method, session, mayGoOn = null, more = {}) {
-    return this.#send(method, session, { session, ...more }, { mayGoOn });
+  #act(method, session, mayGoOn = null) {
+    return this.#send(method, session, { session }, mayGoOn);
   }
 
-  // |session| is the one that it is about. A failure with a code in |quiet| is not
-  // told.
-  async #send(
-    method,
-    session,
-    parameters,
-    { mayGoOn = null, quiet = [] } = {},
-  ) {
+  // |session| is the one that it is about.
+  async #send(method, session, parameters, mayGoOn = null) {
     const { tab } = parameters;
     const action = { method, session, ...(tab && { tab }) };
     this.#change({ pending: [...this.#state.pending, action], failure: null });
@@ -413,7 +389,7 @@ export class Sessions {
         isDone = true;
       }
     } catch ({ code, message }) {
-      failure = quiet.includes(code) ? null : { ...action, code, message };
+      failure = { ...action, code, message };
     }
     if (IS_BEHIND.includes(failure?.code)) {
       this.#list(); // The end of the one that is shown got lost.

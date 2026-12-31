@@ -553,7 +553,7 @@ TEST_F(ViewerNewsTest, KeepsAddressesFromUnderABlindfoldForPeople) {
   emitted_.clear();
   people_heard_.clear();
   // The person accepts it when agents may see again.
-  CallAs(kPerson, "popup.accept", {{"popup", popup}});
+  ActAs(kPerson, "popup.accept", {{"popup", popup}});
   Engine().OnViewReady(2);
   Run();
   EXPECT_EQ(News(emitted_), std::vector<std::string>{"tab.opened"});
@@ -630,17 +630,17 @@ TEST_F(ViewerNewsTest, TellsOnlyPeopleOfTroubleUnderABlindfold) {
 
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   OpenTab();
-  EXPECT_FALSE(List().contains("help"));
+  EXPECT_FALSE(List().contains("control"));
   Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
-  EXPECT_EQ(List()["help"], Json({{"state", "waiting"},
-                                  {"request", 1},
-                                  {"reason", "Log in."},
-                                  {"asked_by", "claude"}}));
-  CallAs(kPerson, "help.take", {{"session", session_}});
-  EXPECT_EQ(List()["help"]["state"], "taken");
-  EXPECT_EQ(List()["help"]["helper"], "Ann");
-  CallAs(kPerson, "help.give-back", {{"session", session_}});
-  EXPECT_FALSE(List().contains("help"));
+  EXPECT_EQ(List()["control"], Json({{"state", "waiting"},
+                                     {"request", 1},
+                                     {"reason", "Log in."},
+                                     {"asked_by", "claude"}}));
+  CallAs(kPerson, "control.take", {{"session", session_}});
+  EXPECT_EQ(List()["control"]["state"], "taken");
+  EXPECT_EQ(List()["control"]["holder"], "Ann");
+  CallAs(kPerson, "control.give", {{"session", session_}});
+  EXPECT_FALSE(List().contains("control"));
 }
 
 TEST(DescribeSessionsTest, NamesEveryState) {

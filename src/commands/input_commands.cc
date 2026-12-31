@@ -558,11 +558,11 @@ CommandResult DescribeInput(const InputResult& result) {
                     "somebody has answered it.");
     case InputError::kExcluded:
       return AlwaysVisible(Failed(
-          "helping",
-          "A person has begun to help here, so this was stopped. Some of it "
-          "may have reached the page. Wait until they give the session back: "
-          "wait with until \"help-ended\". Then read the page before you go "
-          "on."));
+          "not-in-control",
+          "A person has taken control, so the rest of this was not done. Wait "
+          "with until \"help-ended\". Then read the page before you go on."));
+    case InputError::kNotInControl:
+      return AlwaysVisible(DescribeSharingError(SharingError::kNotInControl));
   }
   std::abort();
 }

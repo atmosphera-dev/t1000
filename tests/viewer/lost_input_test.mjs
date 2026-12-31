@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { LostInput, describeLostInput } from "../../viewer/lost_input.js";
 
 const BUSY = { code: "no-answer", message: "Read the page." };
-const GIVE_BACK = "help.give-back";
+const GIVE = "control.give";
 
 test("speaks to people, and not to agents", () => {
   const text = (code) => describeLostInput({ code, message: "Too long." });
@@ -14,6 +14,7 @@ test("speaks to people, and not to agents", () => {
   assert.match(text("blindfold-changed"), /^Somebody turned/);
   assert.match(text("dialog-open"), /^The page opened a dialog/);
   assert.match(text("login-needed"), /^The page wanted a login/);
+  assert.match(text("not-in-control"), /^You did not have control/);
   for (const code of ["unknown-subscription", "no-picture", "closed"]) {
     assert.match(text(code), /^The page was not there/);
   }
@@ -25,32 +26,32 @@ test("speaks to people, and not to agents", () => {
 
 test("stops the first try after something was lost", () => {
   const lost = new LostInput();
-  assert.equal(lost.mayDo(GIVE_BACK, "s"), true);
+  assert.equal(lost.mayDo(GIVE, "s"), true);
   assert.equal(lost.textFor("s"), "");
   lost.note("s", BUSY);
   assert.equal(lost.textFor("s"), describeLostInput(BUSY));
-  assert.equal(lost.mayDo(GIVE_BACK, "s"), false);
-  assert.match(lost.textFor("s"), /^Not given back\. The page did not take/);
+  assert.equal(lost.mayDo(GIVE, "s"), false);
   assert.match(
     lost.textFor("s"),
-    /press "Give back to the agent" once more\.$/,
+    /^You still have control\. The page did not take/,
   );
-  assert.equal(lost.mayDo(GIVE_BACK, "s"), true);
+  assert.match(lost.textFor("s"), /press "Give control" once more\.$/);
+  assert.equal(lost.mayDo(GIVE, "s"), true);
 });
 
 test("stops again if more was lost since", () => {
   const lost = new LostInput();
   lost.note("s", BUSY);
-  lost.mayDo(GIVE_BACK, "s");
+  lost.mayDo(GIVE, "s");
   lost.note("s", { code: "page-changed", message: "" });
   assert.match(lost.textFor("s"), /^The page changed/);
-  assert.equal(lost.mayDo(GIVE_BACK, "s"), false);
+  assert.equal(lost.mayDo(GIVE, "s"), false);
 });
 
 test("takes each way to let agents see for itself", () => {
   const lost = new LostInput();
   lost.note("s", BUSY);
-  assert.equal(lost.mayDo(GIVE_BACK, "s"), false);
+  assert.equal(lost.mayDo(GIVE, "s"), false);
   assert.equal(lost.mayDo("blindfold.off", "s"), false);
   assert.match(lost.textFor("s"), /^The blindfold is still on\./);
   assert.equal(lost.mayDo("blindfold.off", "s"), true);
@@ -59,9 +60,9 @@ test("takes each way to let agents see for itself", () => {
 test("keeps sessions apart, and forgets", () => {
   const lost = new LostInput();
   lost.note("s", BUSY);
-  assert.equal(lost.mayDo(GIVE_BACK, "other"), true);
+  assert.equal(lost.mayDo(GIVE, "other"), true);
   assert.equal(lost.textFor("other"), "");
   lost.forget("s");
-  assert.equal(lost.mayDo(GIVE_BACK, "s"), true);
+  assert.equal(lost.mayDo(GIVE, "s"), true);
   assert.equal(lost.textFor("s"), "");
 });

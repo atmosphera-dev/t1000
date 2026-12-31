@@ -87,36 +87,23 @@ const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta"];
 // after detach(), and after the person has gone to another tab. Without a picture
 // there is nothing to refer to: then |subscription| is null, and the code
 // "no-picture".
-//
-// |onUse()| hears that the person uses the page, right before a click, a key or a text
-// is sent. What it sends comes before that. Moving the mouse, scrolling and keys like
-// Shift alone are no use.
 export class PersonInput {
   #connection;
   #surface;
   #keyboard;
   #picture;
   #onFailed;
-  #onUse;
   #attached = null; // An AbortController.
   #keys = new Map(); // What is down: names by code.
   #buttons = new Map(); // What is down: clicks by name.
   #place = null; // Where the mouse was last.
 
-  constructor({
-    connection,
-    surface,
-    keyboard,
-    picture,
-    onFailed = () => {},
-    onUse = () => {},
-  }) {
+  constructor({ connection, surface, keyboard, picture, onFailed = () => {} }) {
     this.#connection = connection;
     this.#surface = surface;
     this.#keyboard = keyboard;
     this.#picture = picture;
     this.#onFailed = onFailed;
-    this.#onUse = onUse;
     connection.listen({
       changed: () => this.#forgetHeld(), // T1000 has let go of it.
       message: (method, params) => this.#onMessage(method, params),
@@ -158,7 +145,7 @@ export class PersonInput {
   }
 
   // Lets go of what is held. What was sent before still arrives, and a command
-  // that is called next, like "help.give-back", comes after it.
+  // that is called next, like "control.give", comes after it.
   detach() {
     if (!this.#attached) {
       return;
@@ -178,13 +165,6 @@ export class PersonInput {
         ...params,
       })
     );
-  }
-
-  // Without a picture nothing gets to the page.
-  #tellUse() {
-    if (this.#picture() !== null) {
-      this.#onUse();
-    }
   }
 
   // The person has clicked or typed, and there is no picture. If that is so because
@@ -210,7 +190,6 @@ export class PersonInput {
     if (picture === null) {
       return this.#missPicture();
     }
-    this.#tellUse();
     const { subscription } = picture;
     try {
       await this.#connection.call(method, { subscription, text });
@@ -255,7 +234,6 @@ export class PersonInput {
     if (button) {
       const clicks = clicksIn(event.detail);
       this.#place = { clientX: event.clientX, clientY: event.clientY };
-      this.#tellUse();
       if (this.#sendPointer("down", this.#place, { button, clicks })) {
         this.#buttons.set(button, clicks);
       } else {
@@ -298,9 +276,6 @@ export class PersonInput {
     }
     event.preventDefault();
     const { key, code } = event;
-    if (!MODIFIERS.includes(key)) {
-      this.#tellUse();
-    }
     if (this.#send("input.key", { action: "down", key, code })) {
       this.#keys.set(code || key, { key, code });
     } else {

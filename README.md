@@ -3,10 +3,10 @@
 T1000 is an agent-first headless browser built on
 [Alloy](https://github.com/atmosphera-dev/alloy). AI agents drive it over MCP
 to do work on the web and to test web development. It has no windows of its own;
-people can watch, and help when the agent asks.
+people can watch, and take control whenever they want to.
 
 **Status:** early development. Agents can browse over MCP: read and use pages, take
-screenshots, and exchange files with them. People can watch and help in a page that T1000
+screenshots, and exchange files with them. People can watch and take control in a page that T1000
 serves.
 
 ## Check your machine
@@ -219,11 +219,11 @@ set `api.websocket.enabled`. T1000 then writes its address and an access token t
 `listen`, `port`, `token_file`, `hosts` and `origins`, with the meaning described under
 "Use it from other machines" above. It has no TLS either.
 
-With the WebSocket on, T1000 also serves the page for people who watch and help, at the
+With the WebSocket on, T1000 also serves the page for people who watch and take control, at the
 same port. `t1000 viewer` prints its link. Whoever has the link can use all sessions, as
-the token is in it. The page shows what an agent sees, says when it asks for help, and
-passes on clicks and keys. While you help, you can blindfold the agent, for example to type
-a password.
+the token is in it. The page shows what an agent sees, and says when it asks for help.
+To click or type, take control: the agent then waits until you give it back. Meanwhile you can
+blindfold the agent, for example to type a password.
 
 ## Record what happens
 

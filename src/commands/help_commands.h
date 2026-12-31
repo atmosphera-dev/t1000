@@ -10,13 +10,13 @@
 namespace t1000 {
 
 // Adds "help.ask", "help.status", "help.withdraw", "blindfold.on" and
-// "blindfold.off", and for people "help.take" and "help.give-back".
+// "blindfold.off", and for people "control.take" and "control.give".
 void RegisterHelpCommands(CommandRegistry& registry,
                           const SessionServices& services);
 
-// {"state", "reason", "asked_by", "helper", "actions", "note"}, without what
-// there is not.
-Json HelpJson(const HelpInfo& help);
+// {"state", "request", "reason", "asked_by", "holder", "actions", "note"},
+// without what there is not.
+Json ControlJson(const ControlInfo& control);
 
 }  // namespace t1000
 

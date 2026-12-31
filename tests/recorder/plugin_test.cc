@@ -801,6 +801,7 @@ TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
   const std::string recording = StartRecording();
   GoTo("http://a/", "Shop", kRed);
   Blindfold(true);
+  CallAsPerson("control.take", session);
   const uint64_t period = services_.sharing->Period(session_);
   const Pending going =
       Begin("tab.goto", {{"tab", tab_}, {"url", secret_url}}, kAnn);
@@ -826,6 +827,7 @@ TEST_F(RecorderPluginTest, KeepsNothingOfWhatAPersonDoesInPrivate) {
   EXPECT_TRUE(Get(accepting).contains("tab"));
   CallAsPerson("clipboard.read", session);
   CallAsPerson("events.read", session);
+  CallAsPerson("control.give", session);
   CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
   StopRecording();
   EXPECT_FALSE(IsAnywhere(kSecret));

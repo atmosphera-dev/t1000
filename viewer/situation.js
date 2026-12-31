@@ -21,8 +21,8 @@ export function listEntries(sessions) {
   );
 }
 
-function isWaiting({ help }) {
-  return help !== null && help.helper === null;
+function isWaiting({ control }) {
+  return control !== null && control.holder === null;
 }
 
 // The entry to show, or null if there is none: the one with |id| as long as it is
@@ -67,23 +67,25 @@ const NOTHING = {
   text: "",
   reason: "", // In the words of the agent.
   showsCommand: false, // How to get another link.
-  action: null, // "help" or "give-back"
-  blindfold: null, // Whether it is on, or null if it is of no interest.
+  action: null, // "take" or "give"
+  blindfold: null, // Whether it is on, or null if it is not for this person.
   // The person has asked for this already, and it has not happened yet. What the
   // state shows has happened, also if the answer of T1000 is still on its way.
   isActing: false, // |action|
   isTurning: false, // The other setting of |blindfold|.
 };
 
-const METHODS = { help: "help.take", "give-back": "help.give-back" };
+const METHODS = { take: "control.take", give: "control.give" };
 
-const CAN_ACT = "You can watch, and click or type in the page at any time.";
+const HOW_TO_ACT = "To click or type, take control.";
+const WATCHING = `You are watching. ${HOW_TO_ACT}`;
 const HAS_CRASHED =
-  "Its page has crashed. You can click and type again once it has opened an " +
-  "address.";
-const DID_NOT_LOAD = "The last address did not load. " + CAN_ACT;
-const AFTER_WITHDRAWAL =
-  "It withdrew its request and goes on by itself. " + CAN_ACT;
+  "Its page has crashed. It comes back when somebody opens an address in it.";
+const DID_NOT_LOAD = `The last address did not load. ${HOW_TO_ACT}`;
+const AFTER_WITHDRAWAL = `It withdrew its request and goes on by itself. ${HOW_TO_ACT}`;
+const IS_BLINDFOLDED =
+  "It sees nothing while the blindfold is on. To end that, take control and " +
+  "give it back.";
 
 function describeConnection({ connection, problem, sessions }) {
   if (connection === "refused") {
@@ -110,56 +112,52 @@ function describeConnection({ connection, problem, sessions }) {
   return { kind: "connecting", title: "Connecting" };
 }
 
-function describeSession({ help, blindfold, hasWithdrawn }, tab) {
-  if (help === null) {
+function describeSession({ control, blindfold, hasWithdrawn }, tab) {
+  if (control === null) {
     return {
       kind: "watching",
-      title: hasWithdrawn
-        ? "The agent no longer needs help"
-        : "The agent is working",
+      title: "The agent has control",
       text: blindfold
-        ? "It sees nothing of this session until you take the blindfold off."
+        ? IS_BLINDFOLDED
         : tab?.crashed
           ? HAS_CRASHED
           : hasWithdrawn
             ? AFTER_WITHDRAWAL
             : (tab?.loadError ?? null) !== null
               ? DID_NOT_LOAD
-              : CAN_ACT,
-      // Without this, nobody could end one that is left over.
-      blindfold: blindfold || null,
+              : WATCHING,
+      action: "take",
     };
   }
-  if (help.isMine) {
+  if (control.isMine) {
     return {
-      kind: "helping",
-      title: "You are helping",
-      reason: help.reason,
+      kind: "control",
+      title: "You have control",
+      reason: control.reason,
       text: blindfold
-        ? "The agent waits and sees nothing until you give back."
+        ? "The agent waits and sees nothing until you give control."
         : "The agent waits and can see the page.",
       blindfold,
-      action: "give-back",
+      action: "give",
     };
   }
-  if (help.helper !== null) {
+  if (control.holder !== null) {
     return {
       kind: "other",
-      title: "Somebody else is helping",
-      reason: help.reason,
-      text: "You can watch until they give back.",
+      title: "Somebody else has control",
+      text: "You are watching.",
     };
   }
   return {
     kind: "asked",
     title: "The agent needs your help",
-    reason: help.reason,
-    action: "help",
+    reason: control.reason,
+    action: "take",
   };
 }
 
 // What is going on, for the entry that is shown. |kind| is "connecting", "lost",
-// "refused", "empty", "watching", "asked", "helping" or "other".
+// "refused", "empty", "watching", "asked", "control" or "other".
 export function describeSituation(state, entry) {
   if (!state.isKnown) {
     return { ...NOTHING, ...describeConnection(state) };
@@ -180,20 +178,11 @@ export function describeSituation(state, entry) {
   const now = { ...NOTHING, ...describeSession(entry.session, entry.tab) };
   return {
     ...now,
-    // Who still gives back one request does not take the next.
-    isActing:
-      now.action !== null &&
-      (isPending(METHODS[now.action]) || isPending("help.give-back")),
+    isActing: now.action !== null && isPending(METHODS[now.action]),
     isTurning:
       now.blindfold !== null &&
       isPending(now.blindfold ? "blindfold.off" : "blindfold.on"),
   };
-}
-
-// Whether the person takes the request for help by using the page. Whoever does what
-// the agent waits for is helping, also without the button.
-export function takesRequestByUse({ action, isActing }) {
-  return action === "help" && !isActing;
 }
 
 // Whether the address of |tab| may be another one than that of the page on the
@@ -202,20 +191,11 @@ export function isAddressChanging({ isBehind }, tab, picture) {
   return isBehind || (picture !== null && picture.document !== tab.document);
 }
 
-// The login to ask the person for, or null. |cancelled| is one that they do not want
-// to answer: then they see what the browser shows without it. Nor is it for somebody
-// who only watches while another person helps.
-export function shownLogin({ kind }, tab, cancelled) {
+// The login that the page needs, or null. |cancelled| is one that the person does not
+// want to answer: then they see what the browser shows without it.
+export function shownLogin(tab, cancelled) {
   const login = tab?.login ?? null;
-  const isTheirs = kind !== "other" && login?.login !== cancelled;
-  return isTheirs ? login : null;
-}
-
-// The login that stays cancelled now that the person has taken a request for help, which
-// may be about it. |before| is the one that was cancelled when they began to: if they
-// have cancelled another one since, they do not want that again.
-export function stillCancelled(before, now) {
-  return now === before ? null : now;
+  return login?.login === cancelled ? null : login;
 }
 
 // Whether the person has sent something for |tab| that is not answered yet.
@@ -229,18 +209,24 @@ export function wasLoginWrong({ failure }, tab) {
   return failure?.code === "wrong-login" && failure.tab === tab?.tab;
 }
 
-// Whether what the person does goes to the page. |login| is from shownLogin(). Not while they let the agent see
-// it again: what they type then is not for the agent.
+// Whether the person can answer what the page asks, and change what agents see. Not
+// while they let the agent see it again: what they type then is not for the agent.
+export function mayAct({ kind, blindfold, isActing, isTurning }) {
+  return kind === "control" && !isActing && !(blindfold === true && isTurning);
+}
+
+// Whether what the person does goes to the page. |login| is from shownLogin().
 export function takesInput(situation, entry, login = null) {
-  const { kind, action, blindfold, isActing, isTurning } = situation;
-  const isShowing =
-    (action === "give-back" && isActing) || (blindfold === true && isTurning);
   return (
-    ["watching", "asked", "helping"].includes(kind) &&
+    mayAct(situation) &&
     entry.tab !== null &&
     !entry.tab.crashed &&
     !entry.tab.dialog &&
-    login === null &&
-    !isShowing
+    login === null
   );
+}
+
+// Whether somebody who tries to use the page has to take control first.
+export function needsControl({ action, isActing }) {
+  return action === "take" && !isActing;
 }

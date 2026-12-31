@@ -53,17 +53,18 @@ export class LoginView {
     this.#overlay.onEnter(password, () => this.#signIn());
   }
 
-  // |login| is one of the state, or null. |isAnswering|: T1000 has not said yet what
-  // came of it. |wasWrong|: the server did not take what the person has sent last.
+  // |login| is one of the state, or null. |mayAnswer|: not somebody who only watches.
+  // |isAnswering|: T1000 has not said yet what came of it. |wasWrong|: the server did not take what the person has sent last.
   // |isFromPage|: the page had the keyboard until now.
-  render(login, { isAnswering, wasWrong, isFromPage }) {
+  render(login, { mayAnswer, isAnswering, wasWrong, isFromPage }) {
     const part = this.#part;
+    const isOff = !mayAnswer || isAnswering;
     for (const button of [part.yes, part.no]) {
-      button.setAttribute("aria-disabled", isAnswering);
+      button.setAttribute("aria-disabled", isOff);
     }
     // It keeps the keyboard, so that nothing goes on to the page.
-    part.user.readOnly = isAnswering;
-    part.password.readOnly = isAnswering;
+    part.user.readOnly = isOff;
+    part.password.readOnly = isOff;
     const isWrong = wasWrong && this.#tried === login?.login;
     const problem = isWrong ? "This is not right. Try again." : "";
     if (part.wrong.textContent !== problem) {

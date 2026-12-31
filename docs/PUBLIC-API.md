@@ -188,7 +188,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected`; `ad_problem` if the browser has refused to hide all advertisements |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `help` (as `help.status`, without `actions`) while a request is open |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a request is open |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`, and `ad_blocking`: `aggressive`, `standard` if the browser has refused that, or `none` if the configuration has turned it off. `graphics`: `draws` is `card` with the `card`, like `/dev/dri/renderD128`, or `cpu` with the reason as `why`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
@@ -230,10 +230,10 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
 | `help.ask` | `session`, `reason` | As `help.status`. For agents |
-| `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given-back` or `withdrawn`), `request` (its number in this session), `reason`, `asked_by`, `helper`, `actions`, `note` |
-| `help.withdraw` | `session` | `state`. For agents |
-| `help.take` | `session` | As `help.status`. For people |
-| `help.give-back` | `session`, `request`? | `state`. For people |
+| `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given` or `withdrawn`), `request` (its number in this session), `reason`, `asked_by`, `holder`, `actions`, `note`. If a person has taken control without being asked, there is no `request`, `reason` or `asked_by` |
+| `help.withdraw` | `session` | `state`. For agents, as long as nobody has taken control |
+| `control.take` | `session` | As `help.status`. For people |
+| `control.give` | `session` | `state`. For people |
 | `blindfold.on` | `session` | `blindfold`: `true` |
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
@@ -433,14 +433,23 @@ without details then, and `tab.close` only `still_open`: a person has to answer,
 
 `t1000 check --url` answers by itself: OK to an `alert`, Cancel to a `confirm` or `prompt`.
 
-## Help and the blindfold
+## Control and the blindfold
 
-A person helps an agent that has asked: `help.take`, then the commands above, then
-`help.give-back`. Until then agents get the error `helping` when they act.
+One side at a time has control of a session, and only that one acts. At first the agents have
+it. A person takes it with `control.take`, also without having been asked, and gives it back
+with `control.give`. Everybody can look all the time.
 
-Name the `request` when you give back. An agent can withdraw it and ask for something else
-before your `help.give-back` arrives. That then fails as `other-request`, and neither the new
-request nor its blindfold ends.
+- **While a person has control**, agents get the error `not-in-control` when they act. What an
+  agent has begun ends first; what still waits does not begin. `wait` with `until`
+  `help-ended` ends when control is theirs again, and `help.status` says then what the person did.
+- **Without control a person only watches.** Clicks, keys and scrolling, answers to dialogs and
+  logins, the blindfold, and all other commands with the `page_use` `act` end as
+  `not-in-control`. One person at a time has control; the others get `taken-by-other`.
+- **An agent asks** a person to take control with `help.ask`, and waits from then on. It can
+  withdraw that until somebody has taken control. If a person has control already, the
+  request tells them what the agent needs.
+
+A person needs control to turn the blindfold on or off, and it ends when they give control.
 
 While a session has a blindfold, agents get nothing of its pages, and nothing of that time
 afterwards. Commands that show something end as `blindfolded`; those that do something
@@ -459,8 +468,9 @@ arrives later comes on top of it. T1000 has the browser confirm that the history
 Until then agents can do nothing in the tab, and after 5 seconds their calls end as
 `private-history`. They can open another tab.
 
-If the client that has taken a request leaves, the request is open again, and the keys
-and buttons the client held are released.
+If the client that has control leaves, the agents have control again. If they had asked for
+help, the request is open again instead. A blindfold stays in both cases, until somebody takes
+control and gives it. The keys and buttons that the client held are released.
 
 ## Events
 
@@ -498,7 +508,7 @@ connection gets no events.
 | `login.needed` | `session`, `tab`, `login`, `origin`, `realm`, `unencrypted`?: a server wants a user name and a password by HTTP before it shows the page. Until then the tab only has an error page of the browser. T1000 has loaded the page a second time to learn who that is. `realm` is what the server calls the place, shortened if that is long. `unencrypted` is `true` if others in the network can read what is sent there |
 | `login.ended` | `session`, `tab`, `login`: nobody can answer that one any more, because the tab has the page or goes elsewhere |
 | `input.login` | `session`, `tab`, `by`, `by_kind`, `origin`: a person has logged in there with `login.answer`: the browser has given it to the server, and that has shown the page. Without the user name and the password |
-| `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and for `help.` the number of the `request`: `help.asked` (with `reason`), `help.taken`, `help.left`, `help.given-back`, `help.withdrawn`, `blindfold.on`, `blindfold.off` |
+| `control.*`, `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and the number of the `request` if there is one: `help.asked` (with `reason`), `help.withdrawn`, `control.taken`, `control.given`, `control.left` (the client has gone), `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
 | `caller.gone` | `label`, `kind`. A connection to this API has ended |
@@ -735,7 +745,7 @@ the tab the person is looking at, so all of them have its `subscription`. Leave 
 - **Paste** puts the text into the clipboard of the session and presses Control+v there. Do not
   send the keys of the person's own Control+v as well.
 
-Everything arrives in the order in which it was sent, also with commands like `help.give-back`
+Everything arrives in the order in which it was sent, also with commands like `control.give`
 in between, and nothing of an agent gets into the middle of it. If the page is slow, moves and
 turns of the wheel that still wait are put together. Clicks, keys and text never are.
 After an `input.paste`, such a command and another paste wait until the page has the text,
@@ -743,8 +753,8 @@ a quarter of a second as a rule, and 2 seconds if the page does not want it.
 
 What is held when the client leaves or the subscription ends is let go of; input that was sent
 before `pictures.unsubscribe` still arrives. If the client leaves, what still waits is dropped,
-also commands that wait behind input: after a `help.give-back` like that, the request for help
-is open again and a blindfold stays. If your window loses
+also commands that wait behind input: it counts as leaving
+then, and a blindfold stays. If your window loses
 the keyboard, send `up` for the keys that are down.
 
 If something could not be passed on, this comes, because there is no answer that could say so:
@@ -771,7 +781,7 @@ release of a key or a button that was lost. The codes are those of `page.click` 
 before the page did. It was meant for the time before that, so it goes nowhere. Your own
 `blindfold.on` and `blindfold.off` keep their place among your input, and end nothing.
 
-`help.give-back` and `blindfold.off` let agents see the page again, so they need the input
+`control.give` and `blindfold.off` let agents see the page again, so they need the input
 before them: if some of it fails while they wait for it, they are not carried out either,
 and have the same `code` in their error. Look at the page, and call them again.
 
@@ -782,17 +792,16 @@ letters come together as one text, and the steps of a moving mouse are left out.
 ## A viewer, step by step
 
 1. Connect, and say `hello` with the `kind` `person`.
-2. `events.subscribe` with `session.`, `tab.`, `page.`, `help.` and `blindfold.`, then
+2. `events.subscribe` with `session.`, `tab.`, `page.`, `help.`, `control.` and `blindfold.`, then
    `session.list`. Events that came in between may tell what the list has already.
-3. Show the sessions by `name`, with the `title` and `url` of their tabs. A `help` in the list,
-   or the event `help.asked`, says where somebody is wanted, and why.
+3. Show the sessions by `name`, with the `title` and `url` of their tabs. A `control` in the
+   list whose `state` is `waiting`, or the event `help.asked`, says where somebody is wanted, and why.
 4. `pictures.subscribe` for the tab the person chooses, and draw what comes. `sound.subscribe`
    if they want to hear it.
-5. `help.take`. Now the agent waits. Pass on what the person does as `input.`. If they begin
-   without saying that they help, send `help.take` right before their first click or key: it is
-   carried out first, and the input arrives also if somebody else was faster.
+5. `control.take`, whenever the person wants to, asked or not. Now the agent waits. Pass on what
+   the person does as `input.`, and nothing before that: without control all of it fails.
 6. `blindfold.on` hides the session from agents while the person types something private.
-7. `help.give-back` with the `request`. This also ends the blindfold.
+7. `control.give`. This also ends the blindfold.
 
 [examples/t1000_client.py](examples/t1000_client.py) can take pictures on the Unix socket.
 
@@ -843,7 +852,7 @@ Commands have more codes. Those of the commands above:
 
 | Command | Codes |
 |---|---|
-| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `helping`, `private-history`, and with a `tab` `dialog-open` |
+| All with `session`, `tab` or `popup` | `unknown-session`, `unknown-tab`, `unknown-popup`, `not-ready`, `closed`, `session-ended`, `blindfolded`, `blindfold-changed`, `not-in-control`, `private-history`, and with a `tab` `dialog-open` |
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
@@ -860,7 +869,7 @@ Commands have more codes. Those of the commands above:
 | `download.read`, `download.remove` | `unknown-download`, `not-complete` |
 | `files.answer`, `files.refuse` | `unknown-picker`, `no-files`, `too-many-files`, `bad-name`, `same-name`, `several-folders`, `too-deep` |
 | `clipboard.write` | `too-large` |
-| `help.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-taken`, `other-request`, `set-by-person`, `only-agents`, `only-people` |
+| `help.*`, `control.*`, `blindfold.*` | `already-asked`, `no-help-request`, `taken-by-other`, `not-in-control`, `set-by-person`, `only-agents`, `only-people` |
 | `certificate.accept` | `unknown-certificate`, `cannot-accept`, `only-people` |
 | `dialog.answer` | `no-dialog`, `other-dialog`, `dialog-open` |
 | `tab.goto` | `certificate-refused`, `network-error` (`details.status` is Chromium's number), `login-needed` (`details` as in `login.needed`; without them if the tab has gone on before T1000 knew), `aborted`, `crashed`, `superseded`, `stopped`, `url-rejected` |

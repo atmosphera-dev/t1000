@@ -168,11 +168,12 @@ class PointerTest(viewer_test.ViewerTestCase):
         viewer = self.connect("viewer", "person")
         person = viewer_test.Person(self, viewer, tab)
         viewer.call("events.subscribe", prefixes=["input."])
+        viewer.call("control.take", session=session)
         viewer.call("blindfold.on", session=session)
         person.click(1000, 50)
         while viewer.next_event()["name"] != "input.click":
             pass
-        viewer.call("blindfold.off", session=session)
+        viewer.call("control.give", session=session)
         # A page from under a blindfold is not for scripts, so it has to load again.
         self.go(agent, tab, "/boxes")
         agent.call("page.click", tab=tab, x=10, y=50)

@@ -88,7 +88,7 @@ function errorFrom(answer) {
 //   "connecting"  for the first time
 //   "open"
 //   "lost"        and trying again. What the connection had is gone: its
-//                 subscriptions, the help it had taken, the keys it held
+//                 subscriptions, the control it had, the keys it held
 //   "refused"     for good; |problem| says why, for example a wrong token
 //
 // Listeners are objects with any of these methods:

@@ -59,7 +59,7 @@ struct WaitResult {
   // For kElement, and for kElementChanged unless the element is gone.
   std::optional<FoundElement> element;
   std::optional<JournalEntry> event;  // For kEvent.
-  std::optional<HelpInfo> help;       // For kHelpEnded.
+  std::optional<ControlInfo> help;    // For kHelpEnded.
   // Of the page as it was seen last, as in ReadPageResult. 0 if it was not.
   uint64_t page_state = 0;
 };

@@ -95,7 +95,7 @@ body {
   outline-color: var(--ask);
 }
 
-.frame[data-kind="helping"] {
+.frame[data-kind="control"] {
   outline-color: var(--you);
 }
 
@@ -208,14 +208,16 @@ body {
   gap: 10px;
 }
 
-.overlay .no {
+.overlay .no,
+#status[data-kind="watching"] .take {
   color: var(--text);
   background: var(--back);
   outline: 1px solid var(--line);
   outline-offset: -1px;
 }
 
-.overlay .no:focus-visible {
+.overlay .no:focus-visible,
+#status[data-kind="watching"] .take:focus-visible {
   outline: 2px solid var(--you);
   outline-offset: 2px;
 }
@@ -293,7 +295,7 @@ body {
   border-color: var(--ask);
 }
 
-#status[data-kind="helping"] blockquote {
+#status[data-kind="control"] blockquote {
   border-color: var(--you);
 }
 
@@ -315,7 +317,7 @@ button {
   border-radius: 6px;
 }
 
-button.help {
+button.take {
   background: var(--ask);
 }
 

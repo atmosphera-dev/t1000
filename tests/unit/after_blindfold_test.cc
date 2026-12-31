@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -28,10 +29,26 @@ class AfterBlindfoldTest : public SessionCommandTest {
 
   // Input that has reached the page.
   void Press(const Caller& caller, const std::string& keys = "Control+v") {
-    const CallAnswer answer =
-        CallAs(caller, "page.press", {{"tab", tab_}, {"keys", keys}});
-    AcceptInput();
-    EXPECT_EQ(answer.code(), "");
+    const auto press = [&] {
+      const CallAnswer answer =
+          CallAs(caller, "page.press", {{"tab", tab_}, {"keys", keys}});
+      AcceptInput();
+      EXPECT_EQ(answer.code(), "");
+    };
+    caller.kind == CallerKind::kPerson ? ComeAndGo(press) : press();
+  }
+  // A person does something, and leaves without giving control, so that a
+  // blindfold stays.
+  void ComeAndGo(const std::function<void()>& act) {
+    const bool had_control = HasControl(kPerson);
+    if (!had_control) {
+      TakeControl();
+    }
+    act();
+    if (!had_control) {
+      services.sharing->CallerGone(kPerson);
+      Run();
+    }
   }
 
   // What the page would paste.
@@ -133,6 +150,7 @@ TEST_F(AfterBlindfoldTest, AgentsFindNoDownloadOfThatTime) {
               "unknown-download");
   }
   // People see all of it. The events about their calls do not tell it.
+  TakeControl();
   const CallAnswer all_of_them = CallAs(kPerson, "download.list", In());
   EXPECT_EQ(all_of_them.value()["downloads"].size(), 5u);
   EXPECT_EQ(
@@ -140,6 +158,7 @@ TEST_F(AfterBlindfoldTest, AgentsFindNoDownloadOfThatTime) {
       kSecret);
   EXPECT_EQ(CallAs(kPerson, "download.remove", In({{"download", 5}})).code(),
             "");
+  GiveControl();
   // Both know of the first one.
   Ask("download.remove", In({{"download", 1}}));
   const std::string all = AllForAgents(before);
@@ -166,7 +185,7 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
  protected:
   void TurnOn() {
     EXPECT_EQ(Ask("help.ask", In({{"reason", "Log in."}})).code(), "");
-    EXPECT_EQ(CallAs(kPerson, "help.take", In()).code(), "");
+    EXPECT_EQ(CallAs(kPerson, "control.take", In()).code(), "");
     Blindfold(true, GetParam().by_person ? kPerson : kAgent);
   }
   void TurnOff() {
@@ -231,10 +250,10 @@ INSTANTIATE_TEST_SUITE_P(
         WayOut{"AgentTurnsItOff", false, {{"blindfold.off", kAgent}}},
         WayOut{"PersonTurnsItOff", true, {{"blindfold.off", kPerson}}},
         WayOut{"PersonTurnsOffAnAgents", false, {{"blindfold.off", kPerson}}},
-        WayOut{"PersonGivesBack", true, {{"help.give-back", kPerson}}},
+        WayOut{"PersonGivesBack", true, {{"control.give", kPerson}}},
         WayOut{"PersonGivesBackWithAnAgents",
                false,
-               {{"help.give-back", kPerson}}}),
+               {{"control.give", kPerson}}}),
     [](const testing::TestParamInfo<WayOut>& one) { return one.param.name; });
 
 // A page may ask for it at any moment, also right behind the change.
@@ -245,16 +264,15 @@ TEST_F(AfterBlindfoldTest, ThePrivateClipboardIsGoneInTheSameTask) {
     Press(kPerson);
     EXPECT_EQ(Pasted(), kSecret);
   };
+  sharing.TakeControl(kPerson, session_);
   sharing.TurnBlindfoldOn(kPerson, session_);
   copy();
   sharing.TurnBlindfoldOff(kPerson, session_);
   EXPECT_EQ(Pasted(), "");
 
-  sharing.AskForHelp(kAgent, session_, "Log in.");
-  sharing.TakeHelp(kPerson, session_);
   sharing.TurnBlindfoldOn(kAgent, session_);
   copy();
-  sharing.GiveBack(kPerson, session_);
+  sharing.GiveControl(kPerson, session_);
   EXPECT_EQ(Pasted(), "");
 }
 
@@ -333,7 +351,7 @@ TEST_F(AfterBlindfoldTest, WhateverAnAgentDoesToATabCounts) {
     Press(kPerson);
     Copy(kSecret);
     EXPECT_EQ(Pasted(), kSecret);
-    CallAs(kPerson, command, parameters);
+    ComeAndGo([&] { CallAs(kPerson, command, parameters); });
     EXPECT_EQ(Pasted(), kSecret) << command;
     Ask(command, parameters);
     EXPECT_EQ(Pasted(), "") << command;
@@ -348,7 +366,8 @@ TEST_F(AfterBlindfoldTest, AnAgentPastesWhatItWroteUnderIt) {
   Ask("clipboard.write", In({{"text", "mine"}}));
   Press(kAgent);
   EXPECT_EQ(Pasted(), "mine");
-  CallAs(kPerson, "clipboard.write", In({{"text", kSecret}}));
+  ComeAndGo(
+      [this] { CallAs(kPerson, "clipboard.write", In({{"text", kSecret}})); });
   Press(kAgent);
   EXPECT_EQ(Pasted(), "");
   // What the agent marks and copies on a page it cannot see, is not its own.
@@ -369,11 +388,11 @@ TEST_F(AfterBlindfoldTest, TheEndOfTheSessionLeavesNoClipboard) {
   }
 }
 
-TEST_F(AfterBlindfoldTest, WithdrawingARequestDoesNotEndTheBlindfold) {
+TEST_F(AfterBlindfoldTest, AnAgentCannotEndTheBlindfoldOfAPerson) {
   Ask("help.ask", In({{"reason", "Log in."}}));
   Blindfold(true, kPerson);
   Copy(kSecret);
-  EXPECT_EQ(Ask("help.withdraw", In()).code(), "");
+  EXPECT_EQ(Ask("help.withdraw", In()).code(), "not-in-control");
   EXPECT_EQ(Ask("blindfold.off", In()).code(), "set-by-person");
   EXPECT_EQ(CallAs(kPerson, "clipboard.read", In()).value()["text"], kSecret);
 }
@@ -408,6 +427,7 @@ TEST_F(AfterBlindfoldTest, ErrorsOfAPersonDoNotTellOfItEither) {
       {"download.read", In({{"download", 1}, {"offset", 99}})},
       {"download.read", In({{"download", 2}})},
       {"files.answer", In({{"picker", 1}, {"files", two}})}};
+  TakeControl();
   for (const auto& [command, parameters] : calls) {
     const size_t before = emitted_.size();
     const size_t before_for_people = people_heard_.size();
@@ -440,7 +460,7 @@ TEST_F(AfterBlindfoldTest, AgentsCannotAnswerAFilePickerOfThatTime) {
   EXPECT_EQ(Ask("files.refuse", In({{"picker", 2}})).code(), "unknown-picker");
   EXPECT_EQ(answers, 0);
   EXPECT_EQ(
-      CallAs(kPerson, "files.answer", In({{"picker", 2}, {"files", files}}))
+      ActAs(kPerson, "files.answer", In({{"picker", 2}, {"files", files}}))
           .code(),
       "");
   EXPECT_EQ(answers, 1);
@@ -556,7 +576,7 @@ TEST_F(AfterBlindfoldTest, TheListOfSessionsIsNotOlderThanTheEndOfABlindfold) {
   // Between the look at the sessions and the answer.
   core_->Post([this] {
     core_->Post(
-        [this] { services.sharing->TurnBlindfoldOff(kPerson, session_); });
+        [this] { services.sharing->TurnBlindfoldOff(kAgent, session_); });
   });
   Run();
   ASSERT_TRUE(answer);

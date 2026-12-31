@@ -50,6 +50,8 @@ const std::vector<CommandCase> kCommands = {
     {"clipboard.write", PageUse::kAct, {{"session", "SESSION"}, {"text", "x"}}},
     {"command.list", PageUse::kNone, Json::object()},
     {"console.read", PageUse::kSee, {{"tab", "TAB"}}},
+    {"control.give", PageUse::kNone, {{"session", "SESSION"}}, "only-people"},
+    {"control.take", PageUse::kNone, {{"session", "SESSION"}}, "only-people"},
     {"dialog.answer",
      PageUse::kAct,
      {{"tab", "TAB"}, {"accept", true}},
@@ -73,9 +75,7 @@ const std::vector<CommandCase> kCommands = {
     {"help.ask",
      PageUse::kNone,
      {{"session", "SESSION"}, {"reason", "Log in."}}},
-    {"help.give-back", PageUse::kNone, {{"session", "SESSION"}}, "only-people"},
     {"help.status", PageUse::kFilter, {{"session", "SESSION"}}},
-    {"help.take", PageUse::kNone, {{"session", "SESSION"}}, "only-people"},
     {"help.withdraw",
      PageUse::kNone,
      {{"session", "SESSION"}},
@@ -236,12 +236,19 @@ class SessionGuardTest : public SessionCommandTest,
 
   std::string popup_;
 
-  void TurnOn() {
+  // A person has turned it on and left, so that agents may act.
+  void TurnOnAtOnce() {
+    services.sharing->TakeControl(kPerson, session_);
     services.sharing->TurnBlindfoldOn(kPerson, session_);
+    services.sharing->CallerGone(kPerson);
+  }
+  void TurnOn() {
+    TurnOnAtOnce();
     Run();
   }
   void TurnOff() {
-    services.sharing->TurnBlindfoldOff(kPerson, session_);
+    services.sharing->TakeControl(kPerson, session_);
+    services.sharing->GiveControl(kPerson, session_);
     Run();
     DescribeAgain();
   }
@@ -285,7 +292,7 @@ TEST_P(SessionGuardTest, TellsNothingIfABlindfoldStartsBeforeTheAnswer) {
   size_t before = 0;
   core_->Post([&] {
     before = emitted_.size();
-    services.sharing->TurnBlindfoldOn(kPerson, session_);
+    TurnOnAtOnce();
   });
   Run();
   if (answer.code() == "none") {
@@ -315,32 +322,30 @@ TEST_P(SessionGuardTest, TellsNothingOfABlindfoldThatIsOver) {
   EXPECT_FALSE(EmittedSecret(before));
 }
 
-TEST_P(SessionGuardTest, OnlyActionsWaitForAPersonWhoHelps) {
+TEST_P(SessionGuardTest, OnlyActionsWaitForAPerson) {
   services.sharing->AskForHelp(kAgent, session_, "Log in.");
   const CallAnswer answer = Ask(GetParam().name, Parameters());
   FinishWork();
   ASSERT_TRUE(answer);
-  EXPECT_EQ(answer.code() == "helping", GetParam().page_use == PageUse::kAct);
+  EXPECT_EQ(answer.code() == "not-in-control",
+            GetParam().page_use == PageUse::kAct);
 }
 
 // Between the check of a call and its work there is a task or more.
-TEST_P(SessionGuardTest, NoActionTakesEffectOnceAPersonHelps) {
+TEST_P(SessionGuardTest, NoActionTakesEffectOnceAPersonHasControl) {
   const auto& session = *engine->sessions[0];
   const auto calls = session.calls;
   const size_t inputs = session.inputs.size();
   CallAnswer answer;
   registry_->Call("mcp", kAgent, GetParam().name, Parameters(),
                   answer.Function());
-  core_->Post([&] {
-    services.sharing->AskForHelp({"codex"}, session_, "Log in.");
-    services.sharing->TakeHelp(kPerson, session_);
-  });
+  core_->Post([&] { services.sharing->TakeControl(kPerson, session_); });
   Run();
   if (GetParam().page_use != PageUse::kAct) {
-    EXPECT_NE(answer.code(), "helping");
+    EXPECT_NE(answer.code(), "not-in-control");
     return;
   }
-  EXPECT_EQ(answer.code(), "helping");
+  EXPECT_EQ(answer.code(), "not-in-control");
   EXPECT_EQ(session.calls, calls);
   EXPECT_EQ(session.inputs.size(), inputs);
   EXPECT_EQ(CallAs(kPerson, "clipboard.read", {{"session", session_}})
@@ -397,15 +402,15 @@ TEST_F(SessionGuardRulesTest, TheListAboveHasEveryCommand) {
   EXPECT_EQ(found, expected);
 }
 
-TEST_F(SessionGuardRulesTest, PeopleSeeAndActAllTheTime) {
-  EXPECT_EQ(Ask("help.ask", {{"session", session_}, {"reason", "x"}}).code(),
-            "");
+TEST_F(SessionGuardRulesTest, PeopleSeeAllTheTimeAndActWithControl) {
   Blindfold(true);
   const Json list = CallAs(kPerson, "session.list").value()["sessions"];
   EXPECT_EQ(list[0]["blindfold"], true);
   EXPECT_EQ(list[0]["tabs"][0]["title"], "Shop");
-  const CallAnswer page =
-      CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  const Json bank = {{"tab", tab_}, {"url", "http://b/"}};
+  EXPECT_EQ(CallAs(kPerson, "tab.goto", bank).code(), "not-in-control");
+  TakeControl();
+  const CallAnswer page = CallAs(kPerson, "tab.goto", bank);
   Load("Bank");
   EXPECT_EQ(page.value()["title"], "Bank");
 }
@@ -481,7 +486,7 @@ TEST_F(SessionGuardRulesTest, PeopleHearWhatABlindfoldHides) {
 
 TEST_F(SessionGuardRulesTest, LetsGoOfACallerThatHasLeft) {
   Ask("help.ask", {{"session", session_}, {"reason", "x"}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
+  CallAs(kPerson, "control.take", {{"session", session_}});
   // Holds a button, as a viewer does while somebody drags.
   Draw(1280, 800);
   services.manager->SendInput(tab_, InputCaller(kPerson),
@@ -576,12 +581,13 @@ TEST_F(SessionGuardRulesTest, NewsThatAPluginPassesOnAreNotLost) {
 
 TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
   // Somebody else has loaded a page before.
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
   Load("Bank");
   engine->sessions[0]->accepts_urls = false;
   const CallAnswer refused = Ask("tab.goto", {{"tab", tab_}, {"url", "x"}});
   EXPECT_EQ(refused.code(), "url-rejected");
-  EXPECT_EQ(EventsWith(refused), Names{"page.loaded"});
+  EXPECT_EQ(EventsWith(refused),
+            (Names{"control.taken", "control.given", "page.loaded"}));
   // The page goes on to another one by itself before it is read. That one is in
   // the answer, so both loads are news.
   engine->sessions[0]->accepts_urls = true;
@@ -599,7 +605,7 @@ TEST_F(SessionGuardRulesTest, ANavigationTellsOnlyOfItsOwnLoad) {
 }
 
 TEST_F(SessionGuardRulesTest, ALoadJustBeforeANavigationIsNews) {
-  CallAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
+  ActAs(kPerson, "tab.goto", {{"tab", tab_}, {"url", "http://b/"}});
   // The load ends when the call has come and the page has not been left yet.
   // Its event is written down only after the call has begun.
   CallAnswer answer;
@@ -609,8 +615,9 @@ TEST_F(SessionGuardRulesTest, ALoadJustBeforeANavigationIsNews) {
   Run();
   Load("Mine");
   ASSERT_EQ(answer.value()["status"], 200);
-  ASSERT_EQ(EventsWith(answer), Names{"page.loaded"});
-  EXPECT_EQ(answer.value()["events"][0]["status"], 404);
+  ASSERT_EQ(EventsWith(answer),
+            (Names{"control.taken", "control.given", "page.loaded"}));
+  EXPECT_EQ(answer.value()["events"][2]["status"], 404);
 }
 
 TEST_F(SessionGuardRulesTest, ALateAnswerDoesNotBringBackWhoHasLeft) {
@@ -649,9 +656,10 @@ TEST_F(SessionGuardRulesTest, AnswersDoNotRepeatWhatTheyTell) {
   Load("Bank");
   EXPECT_EQ(EventsWith(again), Names{});
   EXPECT_EQ(EventsWith(Ask("blindfold.on", {{"session", session_}})), Names{});
-  CallAs(kPerson, "blindfold.off", {{"session", session_}});
+  TakeControl();
+  GiveControl();
   EXPECT_EQ(EventsWith(Ask("help.status", {{"session", session_}})),
-            Names{"blindfold.off"});
+            (Names{"control.taken", "blindfold.off", "control.given"}));
 }
 
 }  // namespace

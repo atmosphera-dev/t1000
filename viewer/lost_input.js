@@ -33,6 +33,11 @@ export function describeLostInput({ code, message }) {
         "Somebody turned the blindfold on or off, so what you did last did " +
         "not reach the page. Do it again."
       );
+    case "not-in-control":
+      return (
+        "You did not have control at that moment, so what you did last did not " +
+        "reach the page."
+      );
     case "no-answer":
     case "no-page":
     case "refused":
@@ -46,9 +51,9 @@ export function describeLostInput({ code, message }) {
 }
 
 const LETS_AGENTS_SEE = {
-  "help.give-back": {
-    refusal: "Not given back.",
-    decision: 'If the page is right, press "Give back to the agent" once more.',
+  "control.give": {
+    refusal: "You still have control.",
+    decision: 'If the page is right, press "Give control" once more.',
   },
   "blindfold.off": {
     refusal: "The blindfold is still on.",
@@ -56,7 +61,7 @@ const LETS_AGENTS_SEE = {
   },
 };
 
-// By session, as giving back is about all of its tabs.
+// By session, as control is about all of its tabs.
 export class LostInput {
   #sessions = new Map(); // {failure, refused}
 

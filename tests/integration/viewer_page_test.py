@@ -99,14 +99,14 @@ class ViewerPageTest(ViewerTestCase):
 
     def take(self):
         self.browser.click_on("take")
-        self.wait("viewer.state.sessions[0].help.isMine")
+        self.wait("viewer.state.sessions[0].control.isMine")
 
     def assert_no_errors(self):
         # Asking brings the errors that are still on their way.
         self.assertEqual(self.browser.run("viewer.failures"), [])
         self.assertEqual(self.browser.errors, [])
 
-    def test_a_person_helps(self):
+    def test_a_person_takes_control(self):
         service = self.serve_viewer()
         agent, session, _ = self.ask("/form?next=%2Fhome%3Fa%3D1&empty=",
                                      "<b>Greet</b> the world.")
@@ -133,12 +133,12 @@ class ViewerPageTest(ViewerTestCase):
         self.browser.paste("W\u00f6rld")
         self.wait_for_color(LIME)
         self.browser.key("Enter", "Enter", "\r")
-        self.browser.click_on("give-back")
-        self.wait("viewer.state.sessions[0].help === null")
+        self.browser.click_on("give")
+        self.wait("viewer.state.sessions[0].control === null")
         self.wait_for_color(RED)
 
         given = agent.call("help.status", session=session)
-        self.assertEqual(given["state"], "given-back")
+        self.assertEqual(given["state"], "given")
         done = [(action["event"], action.get("text") or action.get("keys") or
                  action.get("count")) for action in given["actions"]
                 if action["event"].startswith("input.")]
@@ -149,7 +149,7 @@ class ViewerPageTest(ViewerTestCase):
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_a_blindfold_ends_when_the_session_is_given_back(self):
+    def test_a_blindfold_ends_when_control_is_given(self):
         service = self.serve_viewer()
         self.server.pages["/form"] = FORM
         agent, _, tab = self.ask("/form", "Log in.")
@@ -162,8 +162,8 @@ class ViewerPageTest(ViewerTestCase):
         self.assert_fails("blindfolded", agent.call, "page.read", tab=tab)
         self.browser.click(*self.place(400, 120))
         self.wait_for_color(BLUE)
-        self.browser.click_on("give-back")
-        self.wait("!viewer.state.sessions[0].blindfold && !viewer.state.sessions[0].help")
+        self.browser.click_on("give")
+        self.wait("!viewer.state.sessions[0].blindfold && !viewer.state.sessions[0].control")
         agent.call("page.read", tab=tab)
         self.assert_no_errors()
         self.assert_stops(service)

@@ -41,6 +41,7 @@ enum class InputError {
   kNoAnswer,     // From the engine, in time.
   kCallerGone,
   kExcluded,          // See InputQueue::Exclude().
+  kNotInControl,      // A person who only watches. See Sharing.
   kBlindfoldChanged,  // It was meant for a time that is over. See Sharing.
   kDialogOpen,        // See InputQueue::Suspend().
 };
@@ -144,9 +145,9 @@ class InputQueue : public std::enable_shared_from_this<InputQueue> {
   void ReleaseCaller(const std::string& caller);
 
   // From now on nothing gets through of the callers for whom |excluded| is
-  // true. What they are doing or waiting for ends at once with an error, and
-  // what they hold is released before any other operation begins. One of
-  // another caller that is already running ends first. Null lets all in again.
+  // true. What they are waiting for ends at once with an error. What is already
+  // running ends first, or half of it would stay in the page. Then what they
+  // hold is released before any other operation begins. Null lets all in again.
   void Exclude(std::function<bool(const std::string& caller)> excluded);
 
   // The page in the view has opened a dialog, and takes nothing until that is

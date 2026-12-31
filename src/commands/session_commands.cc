@@ -245,8 +245,8 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   command.name = "session.close";
   command.description =
       "Closes a session with all of its tabs, and returns once it is gone. "
-      "Closing it again is not an error. If a person is helping there, this "
-      "ends their help, and what they did on the page is lost.";
+      "Closing it again is not an error. If a person has control there, "
+      "what they did on the page is lost.";
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -294,8 +294,8 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
       "error. If the page asks whether to leave it, the tab stays, and the "
       "result says that it is still open and has the dialog: answer it with "
       "dialog.answer, or call this once more to close the tab all the same. If "
-      "a person is helping there, the page they work on is lost, but they "
-      "still help until they give the session back.";
+      "a person has control there, the page they work on is lost, but they "
+      "keep control until they give it back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -866,10 +866,11 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
              .count()}};
     AddWhetherProtected(session.protection, session.allow_unprotected, shown);
     AddAdProblem(session.ad_blocking, shown);
-    const HelpInfo help = sharing.Help(caller, session.session);
-    if (help.state == HelpState::kWaiting || help.state == HelpState::kTaken) {
-      shown["help"] = HelpJson(help);
-      shown["help"].erase("note");  // For agents who have asked.
+    const ControlInfo control = sharing.Control(caller, session.session);
+    if (control.state == ControlState::kWaiting ||
+        control.state == ControlState::kTaken) {
+      shown["control"] = ControlJson(control);
+      shown["control"].erase("note");  // For agents who have asked.
     }
     list.push_back(std::move(shown));
   }

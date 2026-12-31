@@ -16,7 +16,7 @@ export class StatusView {
   #part;
 
   // |onBlindfold(on)| hears what the person wants it to be.
-  constructor(element, { onHelp, onGiveBack, onBlindfold }) {
+  constructor(element, { onTake, onGive, onBlindfold }) {
     this.#element = element;
     this.#part = {
       title: element.querySelector("h1"),
@@ -25,13 +25,13 @@ export class StatusView {
       command: element.querySelector(".command"),
       blindfold: element.querySelector(".blindfold"),
       blindfoldSwitch: element.querySelector(".blindfold > input"),
-      help: element.querySelector(".help"),
-      giveBack: element.querySelector(".give-back"),
+      take: element.querySelector(".take"),
+      give: element.querySelector(".give"),
       failure: element.querySelector(".failure"),
     };
-    const { help, giveBack, blindfoldSwitch } = this.#part;
-    this.#onClick(help, onHelp);
-    this.#onClick(giveBack, onGiveBack);
+    const { take, give, blindfoldSwitch } = this.#part;
+    this.#onClick(take, onTake);
+    this.#onClick(give, onGive);
     this.#onClick(blindfoldSwitch, () => onBlindfold(blindfoldSwitch.checked));
     // It shows what is true, not what somebody wishes: T1000 has to answer first.
     blindfoldSwitch.addEventListener("click", (event) =>
@@ -52,14 +52,24 @@ export class StatusView {
     part.command.hidden = !situation.showsCommand;
     part.blindfold.hidden = situation.blindfold === null;
     part.blindfoldSwitch.checked = situation.blindfold === true;
-    part.help.hidden = situation.action !== "help";
-    part.giveBack.hidden = situation.action !== "give-back";
-    part.help.setAttribute("aria-disabled", situation.isActing);
-    part.giveBack.setAttribute("aria-disabled", situation.isActing);
+    part.take.hidden = situation.action !== "take";
+    part.give.hidden = situation.action !== "give";
+    part.take.setAttribute("aria-disabled", situation.isActing);
+    part.give.setAttribute("aria-disabled", situation.isActing);
     part.blindfoldSwitch.setAttribute("aria-disabled", situation.isTurning);
     if (this.#element.contains(focused) && focused.closest("[hidden]")) {
       this.focus(); // The button that had it is gone.
     }
+  }
+
+  // Somebody tries to use the page without control: the button that they need lights up
+  // for a moment.
+  pointOutTake() {
+    const { take } = this.#part;
+    take.scrollIntoView({ block: "nearest" });
+    const lit = { boxShadow: "0 0 0 4px var(--you)" };
+    const unlit = { boxShadow: "0 0 0 4px transparent" };
+    take.animate([lit, { ...lit, offset: 0.7 }, unlit], 1000);
   }
 
   // Gives the keyboard to the panel. The next Tab goes to the first control.

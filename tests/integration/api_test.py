@@ -259,16 +259,16 @@ class ApiTest(ApiTestCase):
         agent.call("help.ask", session=session, reason="Log in.")
         for client in (agent, watcher):
             client.call("events.subscribe", prefixes=[""])
-        helper.call("help.take", session=session)
+        helper.call("control.take", session=session)
         self.assertEqual(helper.call("tab.goto", tab=tab, url=self.server.url("/"))["title"],
                          TITLE)
-        self.assert_fails("helping", agent.call, "tab.goto", tab=tab, url="http://a/")
+        self.assert_fails("not-in-control", agent.call, "tab.goto", tab=tab, url="http://a/")
         # Who helped is gone, so somebody else can take the request.
         helper.close()
 
         def events_until_gone(client):
             events = []
-            while not {"caller.gone", "help.left"} <= {event["name"] for event in events}:
+            while not {"caller.gone", "control.left"} <= {event["name"] for event in events}:
                 events.append(client.next_event())
             return events
 
@@ -280,8 +280,8 @@ class ApiTest(ApiTestCase):
         self.assertNotIn("page.loaded", [event["name"] for event in hidden])
         self.assertNotIn(json.dumps(TITLE), json.dumps(hidden))
         self.assertNotIn(self.server.url("/"), json.dumps(hidden))
-        self.assertEqual(watcher.call("help.take", session=session)["state"], "taken")
-        self.assertEqual(watcher.call("help.give-back", session=session)["state"], "given-back")
+        self.assertEqual(watcher.call("control.take", session=session)["state"], "taken")
+        self.assertEqual(watcher.call("control.give", session=session)["state"], "given")
         self.assert_stops(service)
 
     def test_no_title_from_under_a_blindfold_comes_late(self):
@@ -384,6 +384,8 @@ class ApiTest(ApiTestCase):
         session, tab = self.open_tab(agent)
         person = self.connect_web()
         person.call("events.subscribe", prefixes=["session."])
+        self.assert_fails("not-in-control", person.call, "tab.goto", tab=tab, url="http://a/")
+        person.call("control.take", session=session)
         self.assertEqual(person.call("tab.goto", tab=tab, url=self.server.url("/")),
                          {"status": 200, "title": TITLE})
         agent.call("session.close", session=session)
@@ -410,7 +412,8 @@ class ApiTest(ApiTestCase):
     def test_the_websocket_ends_with_the_service(self):
         service = self.serve_api(api={"websocket": {"enabled": True}})
         person = self.connect_web()
-        _, tab = self.open_tab(person)
+        session, tab = self.open_tab(person)
+        person.call("control.take", session=session)
         person.start("tab.goto", tab=tab, url=self.server.url("/held"))
         self.assertTrue(self.server.held.wait(HANG_SECONDS))
         service.process.send_signal(signal.SIGTERM)
