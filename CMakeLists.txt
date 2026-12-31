@@ -96,6 +96,7 @@ add_library(t1000_core STATIC
   src/certificates/session_certificates.cc
   src/commands/acting.cc
   src/commands/base64.cc
+  src/commands/caller_commands.cc
   src/commands/certificate_commands.cc
   src/commands/click_note.cc
   src/commands/command.cc
@@ -195,6 +196,7 @@ add_library(t1000_core STATIC
   src/session/open_dialog.cc
   src/session/journal_feed.cc
   src/session/page_settled.cc
+  src/session/session_agents.cc
   src/session/session_manager.cc
   src/session/sharing.cc
   src/session/shown_pictures.cc

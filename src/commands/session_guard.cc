@@ -46,6 +46,9 @@ class SessionCall final : public GuardedCall {
         is_about_private_dialog_(IsAboutPrivateDialog()) {
     if (!session_.empty()) {
       services_.told->Meet(caller_, session_);
+      if (!for_plugin_) {
+        services_.agents->Used(caller_, session_);
+      }
     }
   }
   SessionCall(const SessionCall&) = delete;
@@ -71,7 +74,7 @@ class SessionCall final : public GuardedCall {
       const auto problem = refusal ? services_.sharing->Check(caller_, session_,
                                                               SessionUse::kSee)
                                    : std::nullopt;
-      return problem ? DescribeSharingError(*problem) : refusal;
+      return problem ? Describe(*problem) : refusal;
     }
     if (services_.journals->HasEnded(session_)) {
       return SessionHasEnded(services_.journals->Read(session_, 0));
@@ -80,7 +83,7 @@ class SessionCall final : public GuardedCall {
         caller_, session_,
         use == PageUse::kSee ? SessionUse::kSee : SessionUse::kAct);
     if (problem) {
-      return DescribeSharingError(*problem);
+      return Describe(*problem);
     }
     if (use == PageUse::kAct) {
       services_.told->Act(caller_, session_);
@@ -107,7 +110,8 @@ class SessionCall final : public GuardedCall {
   }
 
   CommandResult Filter(CommandResult result) const override {
-    if (use_ == PageUse::kNone || result.always_visible ||
+    const bool shows_page = use_ != PageUse::kNone || result.shows_page;
+    if (!shows_page || result.always_visible ||
         caller_.kind == CallerKind::kPerson) {
       return result;
     }
@@ -119,9 +123,8 @@ class SessionCall final : public GuardedCall {
         !services_.sharing->Check(caller_, session_, SessionUse::kSee)) {
       return result;
     }
-    return use_ == PageUse::kSee
-               ? DescribeSharingError(SharingError::kBlindfolded)
-               : NotTold();
+    return use_ == PageUse::kSee ? Describe(SharingError::kBlindfolded)
+                                 : NotTold();
   }
 
   void AddEvents(CommandResult& result) override {
@@ -152,6 +155,11 @@ class SessionCall final : public GuardedCall {
   }
 
  private:
+  CommandResult Describe(SharingError problem) const {
+    return DescribeSharingError(problem,
+                                services_.sharing->Blindfold(session_));
+  }
+
   // What a person says to a dialog from under a blindfold is private, too.
   bool IsAboutPrivateDialog() const {
     const auto dialog =

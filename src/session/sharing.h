@@ -46,6 +46,15 @@ enum class ControlState {
   kWithdrawn,  // The agent did not want to wait any more.
 };
 
+// Whose a blindfold is that is on now, and so what ends it.
+enum class BlindfoldState {
+  kOff,
+  kPersonInControl,  // It ends when they give control back.
+  kPersonAsked,      // Somebody was asked to take control.
+  kLeftByPerson,     // A person has turned it on and is gone.
+  kOfAgent,          // An agent has turned it on, and nobody was asked.
+};
+
 // The turn of a person that goes on, or the last one.
 struct ControlInfo {
   ControlState state = ControlState::kNone;
@@ -88,6 +97,7 @@ class Sharing {
   uint64_t Changes() const { return changes_; }
   bool AnyBlindfold() const;
   bool HasBlindfold(const std::string& session) const;
+  BlindfoldState Blindfold(const std::string& session) const;
   // Whether |caller| may see now what belongs to |period|. For agents, not if
   // there has been a blindfold since, also after the end of the session.
   bool MayHandOver(const Caller& caller,

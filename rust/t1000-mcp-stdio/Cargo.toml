@@ -20,4 +20,4 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 tempfile = "3"
 tokio = { version = "1.55", features = ["net", "process"] }
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["io"] }

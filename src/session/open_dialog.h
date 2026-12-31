@@ -40,7 +40,8 @@ enum class DialogError {
 
 struct DialogResult {
   std::optional<DialogError> error;
-  std::string answer;  // See NameOfAnswer().
+  std::string answer;                    // See NameOfAnswer().
+  std::optional<std::string> entered{};  // Into a prompt.
 };
 
 // "alert", "confirm", "prompt" or "leave".
@@ -48,6 +49,10 @@ const char* NameOf(DialogKind kind);
 // "ok" or "cancel"; about leaving, "leave" or "stay". An alert has only one
 // button.
 const char* NameOfAnswer(DialogKind kind, bool accept);
+
+// What gets into a prompt, or nothing for any other answer or dialog.
+std::optional<std::string> TextEntered(const PageDialog& dialog,
+                                       const DialogAnswer& answer);
 
 // The start of a |text| that is longer than |most| bytes, with "...".
 std::string Shortened(const std::string& text, size_t most);

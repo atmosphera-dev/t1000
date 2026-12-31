@@ -65,7 +65,7 @@ TEST_F(MeasuresTest, KnowsTimesAndTheLargestPaint) {
   EXPECT_LE(*measures.first_paint_ms, measures.largest_paint->at_ms);
   EXPECT_EQ(measures.largest_paint->element, "h1#big.wide.loud");
   EXPECT_EQ(measures.shift_score, 0);
-  EXPECT_GT(measures.script_bytes.value_or(0), 10000);
+  EXPECT_GT(measures.script_memory.value_or(0), 10000);
   EXPECT_EQ(measures.elements, 6u);  // html, head, title, body, p, h1.
 }
 

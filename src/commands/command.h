@@ -34,6 +34,9 @@ struct CommandResult {
   // It says nothing about a page or about what a person did there, so a
   // blindfold does not hide it.
   bool always_visible = false;
+  // It tells of a page although its command has PageUse::kNone, because that
+  // has called another one. So it is filtered as the answer to an action.
+  bool shows_page = false;
   // The period (see Sharing) it is from. Nothing: the one the call started in.
   std::optional<uint64_t> period;
   // It has something from under a blindfold in it, for a person (see

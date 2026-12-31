@@ -10,6 +10,7 @@
 #include "core/task_queue.h"
 #include "session/caller.h"
 #include "session/journal.h"
+#include "session/session_agents.h"
 #include "session/session_manager.h"
 #include "session/sharing.h"
 #include "session/shown_pictures.h"
@@ -29,6 +30,7 @@ struct SessionServices {
   std::shared_ptr<Sharing> sharing;
   std::shared_ptr<ShownPictures> shown;
   std::shared_ptr<ToldEvents> told;
+  std::shared_ptr<SessionAgents> agents;
   std::shared_ptr<Waits> waits;
   std::shared_ptr<RunningCalls> running;
 };
@@ -41,7 +43,8 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
 
 // |caller| has left for good: a request for help that it had taken is open
 // again, the keys and buttons that it held are released, what it has let tabs
-// pretend ends, and nobody remembers what it has read. On the core thread.
+// pretend ends, nobody remembers what it has read, and the sessions that only
+// it has used do not stay open for long. On the core thread.
 void LetGoOf(const SessionServices& services, const Caller& caller);
 
 }  // namespace t1000

@@ -85,6 +85,8 @@ class TabFeed final : public EngineViewStream {
   SubscriberId Listen(SoundTaker take);
   void StopListening(SubscriberId listener);
   bool HasEnded() const;
+  // Whether somebody takes its pictures or listens to it, like a recording.
+  bool IsFollowed() const;
 
   // The tab has ended. Lets go of its pictures; others may still hold them.
   void End();

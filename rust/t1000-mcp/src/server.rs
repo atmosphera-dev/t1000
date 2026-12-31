@@ -10,6 +10,7 @@ use std::{
 
 use axum::{
     Router,
+    body::Body,
     extract::{Request, State},
     http::{
         StatusCode,
@@ -18,6 +19,7 @@ use axum::{
     },
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
+    routing::get,
     serve::ListenerExt,
 };
 use rmcp::{
@@ -36,13 +38,14 @@ use t1000_plugin::{Caller, CallerKind};
 use tokio::{
     runtime::{Builder, Runtime},
     task::JoinHandle,
-    time::timeout,
+    time::{sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     clients::Clients,
     core::{CommandError, Core, run},
+    presence::body_until,
     result::{describe_error, describe_result},
     settings::Settings,
     tools::{Tools, command_name},
@@ -50,6 +53,15 @@ use crate::{
 
 const INSTRUCTIONS: &str = include_str!("instructions.txt");
 const PATH: &str = "/mcp";
+/// Below the address of the service: `t1000-mcp-stdio` keeps a request to it open.
+const PRESENCE_PATH: &str = "/mcp/presence";
+/// How long a client may be away before it counts as gone: its network may have
+/// failed for a moment.
+const ABSENCE: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_secs(60)
+};
 /// As much as `t1000-mcp-stdio` relays.
 const REQUEST_LIMIT: usize = 64 * 1024 * 1024;
 /// How long answers may take to leave when T1000 stops. Every call has its answer
@@ -78,7 +90,7 @@ impl Server {
             .map_err(|error| format!("cannot start threads: {error}"))?;
         let closing = CancellationToken::new();
         let ending = CancellationToken::new();
-        let router = router(core, settings, token, ending.clone());
+        let router = router(core, settings, token, &closing, ending.clone());
         let entered = runtime.enter();
         let listener = tokio::net::TcpListener::from_std(listener)
             .map_err(|error| format!("cannot use the socket: {error}"))?
@@ -150,13 +162,19 @@ fn router(
     core: impl Core,
     settings: &Settings,
     token: String,
+    closing: &CancellationToken,
     ending: CancellationToken,
 ) -> Router {
-    let agent_side = AgentSide(Arc::new(Shared {
+    let shared = Arc::new(Shared {
         core: Box::new(core),
         tools: Mutex::default(),
         clients: Clients::default(),
-    }));
+    });
+    let presence = Presences {
+        shared: shared.clone(),
+        closing: closing.clone(),
+    };
+    let agent_side = AgentSide(shared);
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_allowed_hosts(settings.allowed_hosts())
@@ -171,7 +189,40 @@ fn router(
     );
     Router::new()
         .route_service(PATH, service)
+        .route(PRESENCE_PATH, get(stay).with_state(presence))
         .layer(from_fn_with_state(Arc::from(token), require_token))
+}
+
+#[derive(Clone)]
+struct Presences {
+    shared: Arc<Shared>,
+    closing: CancellationToken,
+}
+
+/// Answers for as long as the client is there.
+async fn stay(State(presence): State<Presences>, headers: HeaderMap) -> Result<Body, StatusCode> {
+    let Presences { shared, closing } = presence;
+    let client = shared.clients.arrive(&headers);
+    let client = client.ok_or(StatusCode::BAD_REQUEST)?;
+    let ended = CancellationToken::new();
+    let body = body_until(closing.clone(), ended.clone());
+    tokio::spawn(async move {
+        ended.cancelled().await;
+        shared.clients.part(&client);
+        tokio::select! {
+            () = sleep(ABSENCE) => {}
+            () = closing.cancelled() => return,
+        }
+        for label in shared.clients.take_gone(&client) {
+            let caller = Caller {
+                label,
+                kind: CallerKind::Agent,
+            };
+            // The only thing that can go wrong is that T1000 shuts down.
+            let _ = run(&*shared.core, Some(&caller), "caller.leave", "{}").await;
+        }
+    });
+    Ok(body)
 }
 
 async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
@@ -264,7 +315,7 @@ impl Shared {
         let parameters = Value::Object(request.arguments.unwrap_or_default()).to_string();
         let result = run(&*self.core, Some(caller), &command, &parameters).await;
         Ok(match result {
-            Ok(result) => describe_result(result),
+            Ok(result) => describe_result(result, &tools),
             Err(error) => describe_error(error, &tools),
         }
         .into())

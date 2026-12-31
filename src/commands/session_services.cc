@@ -19,6 +19,19 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
   services.sharing = std::make_shared<Sharing>(services.journals);
   services.shown = std::make_shared<ShownPictures>(services.manager);
   services.told = std::make_shared<ToldEvents>(services.sharing);
+  services.agents = std::make_shared<SessionAgents>(
+      [manager = std::weak_ptr(services.manager)](const std::string& session,
+                                                  bool is_left) {
+        if (const auto alive = manager.lock()) {
+          alive->SetLeftBehind(session, is_left);
+        }
+      });
+  services.manager->AddObserver(
+      [agents = services.agents](const SessionEvent& event) {
+        if (event.kind == SessionEvent::Kind::kSessionEnded) {
+          agents->Ended(event.session);
+        }
+      });
   services.waits = std::make_shared<Waits>(core, services.manager,
                                            services.journals, services.sharing);
   services.running = std::make_shared<RunningCalls>();
@@ -68,6 +81,7 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
 void LetGoOf(const SessionServices& services, const Caller& caller) {
   services.sharing->CallerGone(caller);
   services.told->Forget(caller);
+  services.agents->Gone(caller);
   services.manager->ReleaseAllInput(InputCaller(caller));
   services.manager->EndEmulations(InputCaller(caller));
   services.manager->ForgetReader(InputCaller(caller));

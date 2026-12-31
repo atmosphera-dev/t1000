@@ -126,7 +126,7 @@ TEST_F(MeasurePageTest, ReadsWhatThePageKnows) {
   EXPECT_EQ(measures_.scripts[0].name, "work");
   EXPECT_EQ(measures_.scripts[0].ms, 130);
   EXPECT_EQ(measures_.scripts[1].ms, 30);
-  EXPECT_EQ(measures_.script_bytes, 4096);
+  EXPECT_EQ(measures_.script_memory, 4096);
   EXPECT_EQ(measures_.elements, 12u);
 }
 
@@ -160,7 +160,7 @@ TEST_F(MeasurePageTest, DoesNotWaitForLongAlsoIfThePageIsBusy) {
   tools_.Pass(std::chrono::milliseconds(1));
   EXPECT_EQ(state_, State::kDone);
   EXPECT_EQ(measures_.largest_paint->element, "h1");
-  EXPECT_EQ(measures_.script_bytes, 4096);
+  EXPECT_EQ(measures_.script_memory, 4096);
   tools_.Answer({{"result", {{"type", "object"}}}});  // Too late.
 }
 

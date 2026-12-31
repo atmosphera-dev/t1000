@@ -272,7 +272,8 @@ std::optional<CommandResult> LiveTabs::Refuse(
   }
   if (const auto problem =
           services_.sharing->Check(caller, session, SessionUse::kSee)) {
-    return DescribeSharingError(*problem);
+    return DescribeSharingError(*problem,
+                                services_.sharing->Blindfold(session));
   }
   return std::nullopt;
 }
@@ -438,8 +439,10 @@ void LiveTabs::Listen(const LiveClient& client,
   subscription.stream = std::make_shared<SoundStream>(
       services_.core, feed, client.local, id, std::move(host));
   subscription.watch = t1000::Watch::Start(services_.manager, session);
-  done(Succeeded({{"subscription", id}}));
+  // First, or whoever plays something at the answer is not heard. It comes in
+  // later tasks, so behind the answer.
   subscription.stream->Start();
+  done(Succeeded({{"subscription", id}}));
   services_.manager->StartSound(tab);
 }
 

@@ -42,6 +42,11 @@ class ToldEvents {
   // first Meet() if there was none. 0 for a stranger.
   uint64_t LastAction(const Caller& caller, const std::string& session) const;
 
+  // Whether entry |number| is news for |caller|. False for a stranger.
+  bool IsNew(const Caller& caller,
+             const std::string& session,
+             uint64_t number) const;
+
   // It will not come back.
   void Forget(const Caller& caller);
 

@@ -54,7 +54,7 @@ struct PageMeasures {
   double blocked_ms = 0;  // How long users had to wait, beyond 50 ms each time.
   std::vector<BusyScript> scripts;  // The busiest ones, the busiest first.
 
-  std::optional<double> script_bytes;  // Memory of all scripts.
+  std::optional<double> script_memory;  // Memory of all scripts.
   size_t elements = 0;
 };
 

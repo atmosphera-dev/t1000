@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -158,8 +159,8 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
           "machines that cannot provide it."}}},
        {"pointer", std::move(pointer)},
        {"seed", std::move(seed)}});
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 CommandDone reply) {
+  command.handler = [services](const CommandCall& call,
+                               const CommandDone& reply) {
     SessionOptions options;
     options.storage = call.parameters.value("storage", "") == "stateless"
                           ? StorageMode::kStateless
@@ -169,8 +170,14 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
         call.parameters.value("allow_unprotected", false);
     options.seed = call.parameters.value("seed", uint64_t{0});
     options.pointer = FindPointerStyle(call.parameters.value("pointer", ""));
-    manager->OpenSession(options,
-                         Answer(std::move(reply), DescribeOpenedSession));
+    services.manager->OpenSession(
+        options, [agents = services.agents, caller = call.caller,
+                  reply](const OpenSessionResult& opened) {
+          if (!opened.error) {
+            agents->Opened(caller, opened.session);
+          }
+          reply(DescribeOpenedSession(opened));
+        });
   };
   return command;
 }
@@ -180,8 +187,8 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
   command.name = "session.list";
   command.description =
       "Lists all sessions and their tabs, in the order they were opened. Use "
-      "it "
-      "to find a handle again.";
+      "it to find a handle again. It says of each session whether it is yours: "
+      "in the others somebody else may be at work.";
   command.schema = ObjectSchema(Json::object());
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call, CommandDone reply) {
@@ -190,8 +197,8 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
          // Before the look at the sessions, so that it is not older than this.
          changes = services.sharing->Changes()](
             const std::vector<SessionInfo>& sessions) {
-          CommandResult result =
-              DescribeSessions(sessions, *services.sharing, caller);
+          CommandResult result = DescribeSessions(sessions, *services.sharing,
+                                                  *services.agents, caller);
           result.period = changes;
           reply(result);
         });
@@ -263,25 +270,91 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   return command;
 }
 
-CommandDefinition OpenTabCommand(const SessionServices& services) {
+// The tab is there whatever came of the page, so the caller has to know it.
+CommandResult WithTab(CommandResult gone, const std::string& tab) {
+  gone.shows_page = true;
+  if (!gone.error) {
+    gone.value["tab"] = tab;
+    return gone;
+  }
+  gone.error->message += " The tab is open all the same: " + tab + ".";
+  if (!gone.error->details.is_object()) {
+    gone.error->details = Json::object();
+  }
+  gone.error->details["tab"] = tab;
+  return gone;
+}
+
+// Calls tab.goto for the caller of |call|, and with that everything that goes
+// for it. If nobody waits for |call| any more, that ends as well.
+void GoInNewTab(CommandRegistry& registry,
+                const CommandCall& call,
+                const std::string& tab,
+                const std::shared_ptr<std::optional<uint64_t>>& going,
+                const CommandDone& reply) {
+  Json parameters = {{"tab", tab}, {"url", call.parameters["url"]}};
+  if (call.parameters.contains("read")) {
+    parameters["read"] = call.parameters["read"];
+  }
+  *going = registry.Call(
+      call.plugin, call.for_plugin ? std::nullopt : std::optional(call.caller),
+      "tab.goto", std::move(parameters),
+      [tab, reply](const CommandResult& gone) { reply(WithTab(gone, tab)); });
+}
+
+CommandDefinition OpenTabCommand(
+    const SessionServices& services,
+    const std::weak_ptr<CommandRegistry>& registry) {
   const TabOptions standard;
   CommandDefinition command;
   command.name = "tab.open";
   command.description =
-      "Opens an empty tab in a session and returns its handle. Go to a page "
-      "with tab.goto.";
-  command.schema =
-      ObjectSchema({{"session", SessionProperty()},
-                    {"width", SizeProperty("Width", standard.width)},
-                    {"height", SizeProperty("Height", standard.height)}},
-                   {"session"});
-  command.handler = [manager = services.manager](const CommandCall& call,
-                                                 CommandDone reply) {
+      "Opens a tab in a session and returns its handle. With url it also goes "
+      "to that page and answers like tab.goto. Without, the tab is empty.";
+  command.schema = ObjectSchema(
+      {{"session", SessionProperty()},
+       {"url", TextProperty("Go to this page. A complete URL, with its "
+                            "scheme.")},
+       {"read", FlagProperty("With url: also return the page, as page.read "
+                             "does.")},
+       {"width", SizeProperty("Width", standard.width)},
+       {"height", SizeProperty("Height", standard.height)}},
+      {"session"});
+  command.handler = [services, registry](const CommandCall& call,
+                                         const CommandDone& reply) {
     TabOptions options;
     options.width = call.parameters.value("width", options.width);
     options.height = call.parameters.value("height", options.height);
-    manager->OpenTab(call.parameters["session"], options,
-                     Answer(std::move(reply), DescribeOpenedTab));
+    const bool goes = call.parameters.contains("url");
+    // Before there is a tab that nobody has a use for.
+    const auto problem = goes ? services.sharing->Check(
+                                    call.caller, call.session, SessionUse::kAct)
+                              : std::nullopt;
+    if (problem) {
+      return reply(DescribeSharingError(
+          *problem, services.sharing->Blindfold(call.session)));
+    }
+    const auto going = std::make_shared<std::optional<uint64_t>>();
+    call.at_end([registry, plugin = call.plugin, going] {
+      const auto calls = *going ? registry.lock() : nullptr;
+      if (calls) {
+        calls->Cancel(plugin, **going);
+      }
+    });
+    CommandCall later = call;
+    later.at_end = nullptr;  // Only while this runs.
+    services.manager->OpenTab(
+        call.parameters["session"], options,
+        [registry, call = std::move(later), going, goes,
+         reply](const OpenTabResult& opened) {
+          const auto calls = goes && !opened.error ? registry.lock() : nullptr;
+          if (!calls) {
+            return reply(DescribeOpenedTab(opened));
+          }
+          if (!call.is_open || call.is_open()) {
+            GoInNewTab(*calls, call, opened.tab, going, reply);
+          }
+        });
   };
   return command;
 }
@@ -808,6 +881,7 @@ CommandResult DescribeClosedTab(const CloseResult& closed) {
 
 CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
                                const Sharing& sharing,
+                               const SessionAgents& agents,
                                const Caller& caller) {
   Json list = Json::array();
   bool has_private = false;
@@ -866,6 +940,9 @@ CommandResult DescribeSessions(const std::vector<SessionInfo>& sessions,
              .count()}};
     AddWhetherProtected(session.protection, session.allow_unprotected, shown);
     AddAdProblem(session.ad_blocking, shown);
+    if (caller.kind == CallerKind::kAgent) {
+      shown["yours"] = agents.HasOpened(caller, session.session);
+    }
     const ControlInfo control = sharing.Control(caller, session.session);
     if (control.state == ControlState::kWaiting ||
         control.state == ControlState::kTaken) {
@@ -890,16 +967,20 @@ Event DescribeJournalEntry(const std::string& session,
   return event;
 }
 
-void RegisterSessionCommands(CommandRegistry& registry,
+void RegisterSessionCommands(const std::shared_ptr<CommandRegistry>& registry,
                              const SessionServices& services) {
   for (CommandDefinition (*const create)(const SessionServices&) :
        {OpenSessionCommand, ListSessionsCommand, ProtectionCommand,
-        CloseSessionCommand, OpenTabCommand, CloseTabCommand,
-        AnswerLoginCommand, GoToUrlCommand, GoBackCommand, GoForwardCommand,
-        ReloadCommand, StopCommand}) {
-    if (registry.Register(create(services))) {
+        CloseSessionCommand, CloseTabCommand, AnswerLoginCommand,
+        GoToUrlCommand, GoBackCommand, GoForwardCommand, ReloadCommand,
+        StopCommand}) {
+    if (registry->Register(create(services))) {
       std::abort();
     }
+  }
+  // Weak, because the registry keeps this.
+  if (registry->Register(OpenTabCommand(services, registry))) {
+    std::abort();
   }
 }
 

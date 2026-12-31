@@ -5,6 +5,7 @@
 #include <future>
 #include <utility>
 
+#include "commands/caller_commands.h"
 #include "commands/session_guard.h"
 #include "serve/core_commands.h"
 
@@ -43,8 +44,7 @@ Service::Service(const MakeEngine& make_engine,
           events_,
           LiveTabs::Create(sessions_, *events_, pictures_.queue()),
           [sessions = sessions_, events = events_](const Caller& caller) {
-            LetGoOf(sessions, caller);
-            events->Emit(DescribeGoneCaller(caller));
+            SayGone(sessions, *events, caller);
           },
           std::move(log)) {
   RegisterCoreCommands(registry_, sessions_, events_);

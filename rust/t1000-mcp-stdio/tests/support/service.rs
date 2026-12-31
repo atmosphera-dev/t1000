@@ -3,15 +3,19 @@
 //! A small MCP service in the place of T1000, with the same checks.
 
 use std::{
-    fs,
+    fs, io,
     os::unix::fs::PermissionsExt,
     path::Path,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll},
     thread::{self, JoinHandle},
     time::Duration,
 };
 
-use axum::{extract::Request, http::StatusCode, middleware::Next, response::IntoResponse};
+use axum::{
+    body::Body, extract::Request, http::StatusCode, middleware::Next, response::IntoResponse,
+};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -25,11 +29,13 @@ use rmcp::{
 };
 use serde_json::json;
 use tokio::{
+    io::{AsyncRead, ReadBuf},
     net::TcpListener,
     runtime::Builder,
     sync::{Notify, Semaphore, oneshot},
     time::timeout,
 };
+use tokio_util::io::ReaderStream;
 
 pub const LARGE_RESULT_BYTES: usize = 5 * 1024 * 1024;
 
@@ -153,6 +159,9 @@ struct Guard {
 impl Guard {
     /// Refuses everybody without the token and notes who asks for what.
     async fn check(self, request: Request, next: Next) -> impl IntoResponse {
+        if request.uri().path() == "/mcp/presence" {
+            return self.stay(&request).into_response();
+        }
         if header(&request, "authorization") != format!("Bearer {}", self.token) {
             self.journal.add("refused");
             return StatusCode::UNAUTHORIZED.into_response();
@@ -168,6 +177,37 @@ impl Guard {
         let status = response.status().as_u16();
         self.journal.add(format!("{http_method} {status}"));
         response
+    }
+}
+
+impl Guard {
+    /// An answer that goes on for as long as the client is there.
+    fn stay(&self, request: &Request) -> impl IntoResponse + use<> {
+        if header(request, "authorization") != format!("Bearer {}", self.token) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        assert_eq!(header(request, "t1000-client-id").len(), 32);
+        self.journal.add("client is there");
+        Body::from_stream(ReaderStream::new(Staying(self.journal.clone()))).into_response()
+    }
+}
+
+/// Never has anything to read. Notes when nobody reads it any more.
+struct Staying(Journal);
+
+impl AsyncRead for Staying {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+impl Drop for Staying {
+    fn drop(&mut self) {
+        self.0.add("client is gone");
     }
 }
 

@@ -158,6 +158,11 @@ bool TabFeed::HasEnded() const {
   return !pool_;
 }
 
+bool TabFeed::IsFollowed() const {
+  std::lock_guard lock(mutex_);
+  return !subscribers_.empty() || !listeners_.empty();
+}
+
 void TabFeed::End() {
   std::vector<std::function<void()>> notify;
   Listeners listeners;

@@ -13,10 +13,12 @@ namespace t1000 {
 void RegisterWaitCommands(CommandRegistry& registry,
                           const SessionServices& services);
 
-// What "wait" says about the end of a wait. |journal| is that of the session.
+// What "wait" says about the end of a wait. |journal| and |blindfold| are those
+// of the session.
 CommandResult DescribeWait(const WaitOptions& options,
                            const WaitResult& result,
-                           const JournalPage& journal);
+                           const JournalPage& journal,
+                           BlindfoldState blindfold);
 
 }  // namespace t1000
 

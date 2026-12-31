@@ -128,6 +128,7 @@ add_executable(t1000_core_tests
   unit/schema_test.cc
   unit/script_test.cc
   unit/service_test.cc
+  unit/session_agents_test.cc
   unit/session_clock_test.cc
   unit/session_commands_test.cc
   unit/session_files_test.cc

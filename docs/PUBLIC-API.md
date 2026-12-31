@@ -188,10 +188,10 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected`; `ad_problem` if the browser has refused to hide all advertisements |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, for agents `yours` (whether this one has opened it), and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`, and `ad_blocking`: `aggressive`, `standard` if the browser has refused that, or `none` if the configuration has turned it off. `graphics`: `draws` is `card` with the `card`, like `/dev/dri/renderD128`, or `cpu` with the reason as `why`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
-| `tab.open` | `session`, `width`?, `height`? | `tab` |
+| `tab.open` | `session`, `url`?, `read`?, `width`?, `height`? | `tab`. With `url` also what `tab.goto` returns. If that fails, the tab is open all the same, and the error has it in `details`, too |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |
@@ -202,7 +202,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.resize` | `tab`, `width`, `height`, `scale`? | |
 | `tab.close` | `tab` | `forced`; or, if the page asks whether to leave it, `still_open`: `true` and the `dialog`. See "Dialogs" |
 | `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
-| `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`; or the next `dialog`. See "Dialogs" |
+| `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`, and for a prompt `entered`, the text that was; or the next `dialog`. See "Dialogs" |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
@@ -215,12 +215,12 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements: then its value is that of the last one if it is an expression, or what they `return`. `value`: that value as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |
-| `page.measure` | `tab` | `times` in milliseconds since the load began: `first_byte`, `first_paint`, `ready` (the document), `loaded`, `largest_paint`; those that have not happened are missing. Right after a page was painted, the answer waits until its largest part has stayed the same for 0.2 seconds, at most 1 second. `largest`: `element` and `url` of the largest picture or text. `shifts`: `score` (as in "cumulative layout shift") and the `worst` ones with `score`, `ms` and `elements`. `scripts`: `blocked_ms` (how long the page could not answer its user) and the `busiest` functions with `name`, `url`, `ms` and `times`. `memory`: `script_bytes`, `elements` (how many) |
+| `page.measure` | `tab` | `times` in milliseconds since the load began: `first_byte`, `first_paint`, `ready` (the document), `loaded`, `largest_paint`; those that have not happened are missing. Right after a page was painted, the answer waits until its largest part has stayed the same for 0.2 seconds, at most 1 second. `largest`: `element` and `url` of the largest picture or text. `shifts`: `score` (as in "cumulative layout shift") and the `worst` ones with `score`, `ms` and `elements`. `scripts`: `blocked_ms` (how long the page could not answer its user) and the `busiest` functions with `name`, `url`, `ms` and `times`. `memory`: `script_memory` (bytes that the page's scripts use while they run, not their size), `elements` (how many) |
 | `element.read` | `tab`, `ref`, `styles`? (CSS properties, like `color, margin-top`), `characters`? | `html`, and for a long one `cut` and `characters` (of all of it). `box`: `x`, `y`, `width` and `height` in CSS pixels with the border, and `margin`, `border` and `padding` if there are any. `styles`: for each property `value`, `rule` (the selector, `style` for the attribute of that name, or `attributes` for others like `width`), `at` (address and line) and `inherited` |
 | `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
 | `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `bytes`, `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
 | `network.read` | `tab`, `request`, `part`? (`headers`, `sent` or `received`), `characters`? | For `headers` the request as above, with the headers `sent` and `received`. For the others `text` or `base64`, and for a long text `cut` and `characters` (of all of it) |
-| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for. For `element`, `role` can be left out, and `text` as a role is plain text and that of headings, links and buttons, but not of a checkbox, for example. If the element does not come, the error names up to three that are like it |
+| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for. Without `seconds` it waits for 30, and for 60 until `help-ended`. For `element`, `role` can be left out, and `text` as a role is plain text and that of headings, links and buttons, but not of a checkbox, for example. If the element does not come, the error names up to three that are like it |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
 | `download.read` | `session`, `download`, `offset`?, `size`? | `text` or `base64`, `offset`, `file_size`, and if there is more, `next_offset` |
@@ -237,6 +237,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `blindfold.on` | `session` | `blindfold`: `true` |
 | `blindfold.off` | `session` | `blindfold`: `false` |
 | `command.list` | | `commands` |
+| `caller.leave` | | Says that nothing more will come from the caller, for programs that call for others. T1000 does the same when a connection to this API ends. Sessions that only this agent has used close after 30 minutes without use |
 
 These come with the recorder, which is a plugin and can be turned off.
 [RECORDING.md](RECORDING.md) says what a recording has in it. A
@@ -532,7 +533,7 @@ connection gets no events.
 | `control.*`, `help.*`, `blindfold.*` | `session`, `by`, `by_kind`, and the number of the `request` if there is one: `help.asked` (with `reason`), `help.withdrawn`, `control.taken`, `control.given`, `control.left` (the client has gone), `blindfold.on`, `blindfold.off` |
 | `call.started` | `call` (a number), `plugin`, `caller` (`label` and `kind`), `command`, `parameters`, `page_use` (`none`, `filter`, `see` or `act`: what the command has to do with a page) if there is such a command, and `session` if the parameters name one |
 | `call.finished` | `call`, `duration_ms`, and `result` or `error` (`code`, `message`, `details`). Agents get `"hidden": true` instead of `parameters`, `result` and `error` in both if a blindfold hides them |
-| `caller.gone` | `label`, `kind`. A connection to this API has ended |
+| `caller.gone` | `label`, `kind`. A connection to this API has ended, or an MCP client that was connected with `t1000-mcp-stdio` |
 | `events.dropped` | `count`. See "Read all the time" |
 
 Plugins can add events, which start with the plugin's name. The `call.` events tell of

@@ -11,11 +11,15 @@ use crate::{core::CommandError, tools::Tools};
 /// of their own. The rest becomes text as well, and structured content, but not
 /// together with a page's text or a picture: some clients show the model only the
 /// structured content if there is any.
-pub fn describe_result(result: Value) -> CallToolResult {
+/// Only `note` is in T1000's own words, so only there commands get the names of tools.
+pub fn describe_result(result: Value, tools: &Tools) -> CallToolResult {
     let mut rest = match result {
         Value::Object(members) => members,
         _ => JsonObject::new(),
     };
+    if let Some(Value::String(note)) = rest.get_mut("note") {
+        *note = tools.in_words_of_tools(note);
+    }
     let text = take_text(&mut rest);
     let image = take_image(&mut rest);
     let is_only_data = text.is_none() && image.is_none() && !rest.is_empty();
@@ -72,7 +76,8 @@ mod tests {
     use super::*;
 
     fn described(result: Value) -> Value {
-        let mut described = serde_json::to_value(describe_result(result)).unwrap();
+        let tools = Tools::default();
+        let mut described = serde_json::to_value(describe_result(result, &tools)).unwrap();
         described.as_object_mut().unwrap().remove("resultType");
         described
     }
@@ -129,12 +134,26 @@ mod tests {
         );
     }
 
-    #[test]
-    fn error_says_what_to_do() {
-        let tools = Tools::from_command_list(json!({"commands": [
+    fn with_tab_open() -> Tools {
+        Tools::from_command_list(json!({"commands": [
             {"name": "tab.open", "description": "", "schema": {}, "audience": "agent"},
         ]}))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn note_has_the_names_of_the_tools_and_nothing_else_has() {
+        let result = json!({"title": "Use tab.open", "note": "Use tab.open."});
+        let described = describe_result(result, &with_tab_open());
+        assert_eq!(
+            described.structured_content,
+            Some(json!({"title": "Use tab.open", "note": "Use tab_open."}))
+        );
+    }
+
+    #[test]
+    fn error_says_what_to_do() {
+        let tools = with_tab_open();
         let error = CommandError {
             code: "unknown-tab".to_owned(),
             message: "Open one with tab.open.".to_owned(),

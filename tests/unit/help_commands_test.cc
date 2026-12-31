@@ -114,6 +114,57 @@ TEST_F(HelpCommandsTest, APersonTakesControlWhileTheAgentWorks) {
   GoTo("A page");
 }
 
+TEST_F(HelpCommandsTest, SaysOnlyWhatGoesForTheBlindfoldThatIsOn) {
+  const auto why = [this](const char* command) {
+    const bool is_in_tab = command == std::string("page.read");
+    return Ask(command, is_in_tab ? Json{{"tab", tab_}} : InSession())
+        .error()
+        .message;
+  };
+  const std::string in_control =
+      "A person has control, and a blindfold hides the page until they give it "
+      "back. Wait with until \"help-ended\".";
+  Blindfold(true, kPerson);
+  EXPECT_EQ(why("page.read"), in_control);
+  EXPECT_EQ(why("blindfold.off"),
+            "Only a person can end this blindfold. " + in_control);
+  const CallAnswer refused =
+      Ask("tab.goto", {{"tab", tab_}, {"url", "http://a/"}});
+  EXPECT_EQ(refused.code(), "not-in-control");
+  EXPECT_EQ(refused.error().message, in_control);
+
+  LetGoOf(services, kPerson);
+  Run();
+  EXPECT_EQ(why("page.read"),
+            "A person has turned on a blindfold and is gone. Ask for one with "
+            "help.ask, then wait with until \"help-ended\".");
+  AskForHelp();
+  EXPECT_EQ(why("blindfold.off"),
+            "Only a person can end this blindfold. A blindfold hides the page, "
+            "and a person was asked for help here. Wait with until "
+            "\"help-ended\".");
+  TakeControl();
+  GiveControl();
+
+  Blindfold(true);
+  EXPECT_EQ(why("page.read"),
+            "An agent has turned on a blindfold, so no agent sees the page. If "
+            "nothing private is on it any more, end it with blindfold.off.");
+}
+
+TEST_F(HelpCommandsTest, AskingRightAfterAPersonWasThereSaysSo) {
+  TakeControl();
+  GiveControl();
+  const std::string note = AskForHelp().value()["note"];
+  EXPECT_TRUE(note.starts_with(
+      "A person had control and has given it back since your last call."))
+      << note;
+  Ask("help.withdraw", InSession());
+  EXPECT_EQ(AskForHelp().value()["note"],
+            "Nobody has taken control yet. Wait with until \"help-ended\".")
+      << "it knows now";
+}
+
 // As somebody who signs in and is done then.
 TEST_F(HelpCommandsTest, WhatAPersonHasBegunGoesOnWhenTheyGiveControl) {
   TakeControl();

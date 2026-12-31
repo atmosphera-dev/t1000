@@ -22,6 +22,7 @@ namespace t1000 {
 namespace {
 
 constexpr int kStandardSeconds = 30;
+constexpr int kStandardSecondsForHelp = 60;  // People take longer.
 constexpr size_t kMaxEventsRead = 200;
 
 struct Condition {
@@ -105,8 +106,11 @@ WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
                       : told.LastAction(call.caller, call.session);
   // More than anybody waits, and still a time that can be counted.
   constexpr uint64_t kMostSeconds = std::numeric_limits<int32_t>::max();
-  options.time_limit = std::chrono::seconds(std::min(
-      given.value("seconds", uint64_t{kStandardSeconds}), kMostSeconds));
+  options.time_limit = std::chrono::seconds(
+      std::min(given.value("seconds", options.what == WaitFor::kHelpEnded
+                                          ? uint64_t{kStandardSecondsForHelp}
+                                          : uint64_t{kStandardSeconds}),
+               kMostSeconds));
   return options;
 }
 
@@ -142,7 +146,9 @@ CommandDefinition WaitCommand(const SessionServices& services) {
                                 "Without it: those since your last action.")},
        {"seconds", NumberProperty("How long to wait at most. 0 just looks. "
                                   "Without it: " +
-                                  std::to_string(kStandardSeconds) + ".")}},
+                                  std::to_string(kStandardSeconds) + ", and " +
+                                  std::to_string(kStandardSecondsForHelp) +
+                                  " for \"help-ended\".")}},
       {"until"});
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call,
@@ -155,7 +161,8 @@ CommandDefinition WaitCommand(const SessionServices& services) {
         call.caller, options,
         [services, options, reply](const WaitResult& result) {
           CommandResult answer = DescribeWait(
-              options, result, services.journals->Read(options.session, 0));
+              options, result, services.journals->Read(options.session, 0),
+              services.sharing->Blindfold(options.session));
           answer.period = services.sharing->Period(options.session);
           reply(answer);
         });
@@ -316,14 +323,15 @@ CommandResult DescribeFound(const WaitOptions& options,
 
 CommandResult DescribeWait(const WaitOptions& options,
                            const WaitResult& result,
-                           const JournalPage& journal) {
+                           const JournalPage& journal,
+                           BlindfoldState blindfold) {
   switch (result.outcome) {
     case WaitOutcome::kFound:
       return DescribeFound(options, result);
     case WaitOutcome::kTimeout:
       return DescribeTimeout(options, result);
     case WaitOutcome::kBlindfolded:
-      return DescribeSharingError(SharingError::kBlindfolded);
+      return DescribeSharingError(SharingError::kBlindfolded, blindfold);
     case WaitOutcome::kSessionEnded:
       return SessionHasEnded(journal);
     case WaitOutcome::kPageError:

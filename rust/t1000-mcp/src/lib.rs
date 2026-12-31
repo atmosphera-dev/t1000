@@ -6,6 +6,7 @@
 mod access;
 mod clients;
 mod core;
+mod presence;
 mod result;
 mod server;
 mod settings;

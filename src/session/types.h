@@ -37,6 +37,9 @@ namespace t1000 {
 struct SessionManagerOptions {
   // A session closes after this long without use. Zero: never.
   std::chrono::steady_clock::duration idle_timeout = std::chrono::hours(8);
+  // The same for a session that is left behind, see SessionAgents, if this is
+  // shorter.
+  std::chrono::steady_clock::duration left_timeout = std::chrono::minutes(30);
   // How long pages may delay the end of a session.
   std::chrono::steady_clock::duration close_limit = std::chrono::seconds(10);
   // Zero: no limit.
@@ -218,6 +221,8 @@ struct ReadPageResult {
   uint64_t page_state = 0;
   bool is_another = false;  // Than the page that was expected.
   bool is_changes = false;  // |text| is only what has changed.
+  // The tab has not been to a page and is not on its way to one.
+  bool is_new_tab = false;
   // Null if nobody remembers it. Without a word that it has arrived, the reader
   // gets the whole page the next time.
   std::shared_ptr<Receipt> receipt{};
