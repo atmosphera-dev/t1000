@@ -274,6 +274,7 @@ ControlInfo Sharing::Control(const Caller& caller,
   if (record.holder) {
     info.holder = record.holder->label;
   }
+  info.end_entry = record.end_entry;
   if (record.IsOpen() || !record.taken_period) {
     return info;
   }

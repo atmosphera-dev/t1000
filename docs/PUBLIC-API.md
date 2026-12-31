@@ -188,7 +188,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | Command | Parameters | Result |
 |---|---|---|
 | `session.open` | `storage`? (`memory` or `stateless`), `name`?, `allow_unprotected`?, `pointer`?, `seed`? | `session`, `seed` (see [The mouse](#the-mouse)), `protected`, and if that is `false`, `why_unprotected`; `ad_problem` if the browser has refused to hide all advertisements |
-| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a request is open |
+| `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`, and `ad_blocking`: `aggressive`, `standard` if the browser has refused that, or `none` if the configuration has turned it off. `graphics`: `draws` is `card` with the `card`, like `/dev/dri/renderD128`, or `cpu` with the reason as `why`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `width`?, `height`? | `tab` |
@@ -494,7 +494,7 @@ connection gets no events.
 | `tab.ended` | `session`, `tab`, `reason`, `engine_reason` |
 | `tab.crashed` | `session`, `tab`. The tab can go to a new URL |
 | `tab.cursor` | `session`, `tab`, `cursor`: a CSS name like `pointer`, or `custom` |
-| `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0) or `error` (Chromium's number) |
+| `page.loaded`, `page.failed` | `session`, `tab`, and `status` (HTTP, or 0 if there is none, as for a link straight to a film or a sound file) or `error` (Chromium's number) |
 | `certificate.accepted` | `session`, `tab` (not for a call), `scheme`, `host`, `port`, `address`, `fingerprint`, `problems` (as one text), and the `rule` that accepts it, or `by` and `by_kind`. Once in a session for each of them |
 | `certificate.refused` | `session`, `tab`, `scheme`, `host`, `port`, `address`, `fingerprint`, `problems`, `for` (`page` or `resource`), `can_accept` (`yes`, `no` or `only-people`), and `warning` for a public name at a local address |
 | `popup.offered`, `popup.ended` | `session`, `tab`, `popup`; the first also `url` |

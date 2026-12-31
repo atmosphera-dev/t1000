@@ -246,6 +246,96 @@ class ListenTest(ViewerTestCase):
         self.assert_stops(service)
 
 
+MEDIA = Path(__file__).parent / "media"
+LINKS = """<!doctype html><title>links</title><style>a { position: absolute; left: 0; width: 100%%;
+height: 100px }</style><a href="%s" style="top: 0">open</a>"""
+
+
+class MediaTest(ViewerTestCase):
+    """Links straight to a film or a sound file, see src/session/aborted_load.h."""
+
+    def setUp(self):
+        super().setUp()
+        for name, kind in (("film.webm", "video/webm"), ("film.mp4", "video/mp4"),
+                           ("sound.mp3", "audio/mpeg")):
+            content = (MEDIA / name).read_bytes()
+            self.server.files["/" + name] = (kind, content, {})
+            self.server.files["/saved/" + name] = (
+                kind, content, {"Content-Disposition": f'attachment; filename="{name}"'})
+
+    def check_player(self, agent, tab, name):
+        """The page with the player is there, is seen, plays and is heard."""
+        page = agent.call("page.read", tab=tab, full=True)["text"]
+        self.assertIn("- video", page)
+        self.assertNotIn("Still loading.", page)
+        self.assertTrue(agent.call("page.run", tab=tab, script="""new Promise(done => {
+            const player = document.querySelector("video");
+            const look = () => player.currentTime > 0.2 ? done(true) : setTimeout(look, 20);
+            look();
+        })""")["value"])
+        listener = self.connect("listener")
+        if name.startswith("film"):
+            self.watch(listener, tab)
+            while True:
+                about, pixels = listener.next_picture()
+                red, green, blue = color_at(about, pixels, 640, 400)
+                if red < 30 and green > 220 and blue < 30:
+                    break
+            listener.close()
+            listener = self.connect("listener")
+        listener.call("sound.subscribe", tab=tab)
+        while not listener.others:
+            listener.receive()
+        self.assertEqual(listener.others[0]["method"], "sound")
+        listener.close()
+
+    def test_opens_a_page_with_a_player(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        agent.call("events.subscribe", prefixes=["page.", "download."])
+        for name in ("film.webm", "film.mp4", "sound.mp3"):
+            with self.subTest(name):
+                _, tab = self.open_tab(agent)
+                url = self.server.url("/" + name)
+                self.assertEqual(agent.call("tab.goto", tab=tab, url=url)["status"], 0)
+                event = agent.next_event()
+                self.assertEqual((event["name"], event["data"]["status"]), ("page.loaded", 0))
+                self.check_player(agent, tab, name)
+                # The same address once more, in both ways.
+                self.assertEqual(agent.call("tab.reload", tab=tab)["status"], 0)
+                self.assertEqual(agent.call("tab.goto", tab=tab, url=url)["status"], 0)
+                self.check_player(agent, tab, name)
+                # A link to it.
+                self.server.pages["/links"] = LINKS % name
+                agent.call("tab.goto", tab=tab, url=self.server.url("/links"))
+                agent.events.clear()
+                agent.call("page.click", tab=tab, x=100, y=50)
+                event = agent.next_event()
+                self.assertEqual((event["name"], event["data"]["status"]), ("page.loaded", 0))
+                self.check_player(agent, tab, name)
+                agent.call("tab.close", tab=tab)
+                agent.events.clear()
+        self.assert_stops(service)
+
+    def test_an_attachment_stays_a_download(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        agent.call("events.subscribe", prefixes=["page.", "download."])
+        _, tab = self.open_tab(agent)
+        for number, name in enumerate(("film.webm", "film.mp4", "sound.mp3"), 1):
+            with self.subTest(name):
+                # Also from a page with a player.
+                self.assert_fails("aborted", agent.call, "tab.goto", tab=tab,
+                                  url=self.server.url("/saved/" + name))
+                while (event := agent.next_event())["name"] != "download.ended":
+                    self.assertEqual(event["name"], "download.started")
+                self.assertEqual((event["data"]["name"], event["data"]["state"]),
+                                 (name, "complete"))
+                agent.call("tab.goto", tab=tab, url=self.server.url("/" + name))
+                self.assertEqual(agent.next_event()["name"], "page.loaded")
+        self.assert_stops(service)
+
+
 class Person:
     """The smallest viewer: shows one tab, and passes on what a person does there."""
 

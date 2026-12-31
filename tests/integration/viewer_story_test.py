@@ -16,6 +16,7 @@ from api_test import T1000Error
 from certificates_test import SecureServer, make_certificate
 from check_test import HANG_SECONDS
 from chromium import Chromium
+from serve_test import WITH_RUST
 from viewer_page_test import free_port
 from viewer_test import ViewerTestCase
 
@@ -391,6 +392,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_no_errors()
         self.assert_stops(service)
 
+    @unittest.skipUnless(WITH_RUST, "built without the Rust parts")
     def test_an_agent_over_mcp_and_a_person_take_turns(self):
         service = self.serve_api(mcp={"enabled": True}, api={"websocket": {"enabled": True}})
         agent = McpAgent(json.loads(self.access_file().read_text()))

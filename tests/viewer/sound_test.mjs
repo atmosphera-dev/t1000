@@ -90,6 +90,21 @@ test("keeps the length of a gap", () => {
   near(place.at, 5.47);
 });
 
+test("keeps a short silence, however long the pieces are", () => {
+  const schedule = new Schedule(RATE);
+  const length = 0.04;
+  const first = schedule.place(5, 1000, length * RATE);
+  const second = schedule.place(5.05, 1000 + length + 0.01, length * RATE);
+  assert.equal(second.follows, false);
+  near(second.at, first.at + length + 0.01);
+  const third = schedule.place(5.09, 1000 + 2 * length + 0.012, length * RATE);
+  assert.equal(third.follows, true, "2 ms are rounding");
+  // Nor is a whole piece left out because its time is a little early.
+  const early = schedule.place(5.12, 1000 + 3 * length + 0.002, length * RATE);
+  assert.equal(early.follows, true);
+  near(early.at, third.at + length);
+});
+
 test("leaves out what comes too late, and is on time again", () => {
   const arrivals = new Arrivals();
   arrivals.come(100);

@@ -67,8 +67,10 @@ std::vector<LayoutShift> WorstShifts(std::vector<LayoutShift> shifts,
 std::vector<BusyScript> BusiestScripts(const std::vector<BusyScript>& runs,
                                        size_t most);
 
-// |done| gets the state of the answer that was missing, or kDone.
+// |done| gets the state of the answer that was missing, or kDone. Right after
+// the page has painted something, that comes a little later, see below.
 void MeasurePage(
+    const std::shared_ptr<TaskQueue>& core,
     const std::shared_ptr<ToolsChannel>& channel,
     std::function<void(ToolsAnswer::State, const PageMeasures&)> done);
 

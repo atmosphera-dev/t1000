@@ -684,6 +684,74 @@ TEST_F(SessionManagerTest, TellsAnAbortedLoadFromANetworkError) {
   EXPECT_TRUE(events_.empty()) << "nobody knows that anything crashed";
 }
 
+// Alloy says that its load was aborted, see AbortedLoad.
+TEST_F(SessionManagerTest, AFilmIsAPageWithoutAStatus) {
+  const std::string tab = OpenTab(OpenSession());
+  NavigationState state;
+  state.is_loading = true;
+  Tell(state);
+  const auto answer = GoTo(tab);
+  state.url = "http://a/film.mp4";
+  Tell(state);
+  Complete(0, 1, 1, 3, kNavigationAborted);
+  EXPECT_FALSE(answer);
+  EXPECT_TRUE(events_.empty());
+  state.is_loading = false;
+  Tell(state);
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(EndedAs(*answer, NavigationOutcome::kLoaded));
+  EXPECT_EQ(answer->status, 0);
+  EXPECT_EQ(answer->document, 3u);
+  ASSERT_EQ(Kinds(),
+            std::vector<SessionEvent::Kind>{SessionEvent::Kind::kPageLoaded});
+  EXPECT_EQ(events_[0].status, 0);
+  // Loading it again tells no new address.
+  const auto again = Move(tab, PageMove::kReload);
+  state.is_loading = true;
+  Tell(state);
+  Complete(0, 1, 2, 4, kNavigationAborted);
+  EXPECT_FALSE(again);
+  state.is_loading = false;
+  Tell(state);
+  ASSERT_TRUE(again);
+  EXPECT_TRUE(EndedAs(*again, NavigationOutcome::kLoaded));
+  // And a download from there is none.
+  const auto download = GoTo(tab);
+  Complete(0, 1, 3, 5, kNavigationAborted);
+  ASSERT_TRUE(download);
+  EXPECT_TRUE(EndedAs(*download, NavigationOutcome::kAborted));
+}
+
+TEST_F(SessionManagerTest, AnAbortedLoadDoesNotWaitForever) {
+  const std::string tab = OpenTab(OpenSession());
+  NavigationState state;
+  state.is_loading = true;
+  const auto arrive = [&](const std::string& url) {
+    const auto answer = GoTo(tab);
+    state.url = url;
+    Tell(state);
+    return answer;
+  };
+  const auto silent = arrive("http://a/1");
+  Complete(0, 1, 1, 1, kNavigationAborted);
+  EXPECT_FALSE(silent);
+  Pass(seconds(1));
+  ASSERT_TRUE(silent);
+  EXPECT_TRUE(EndedAs(*silent, NavigationOutcome::kAborted));
+  // The page leads on.
+  const auto leads = arrive("http://a/2");
+  Complete(0, 1, 2, 2, kNavigationAborted);
+  Complete(0, 1, 0, 3, 200);
+  ASSERT_TRUE(leads);
+  EXPECT_TRUE(EndedAs(*leads, NavigationOutcome::kAborted));
+  // Somebody wanted it to end.
+  const auto stopped = arrive("http://a/3");
+  StopLoading(tab);
+  Complete(0, 1, 3, 4, kNavigationAborted);
+  ASSERT_TRUE(stopped);
+  EXPECT_TRUE(EndedAs(*stopped, NavigationOutcome::kStopped));
+}
+
 // Going back and forward, loading again, and stopping.
 
 TEST_F(SessionManagerTest, GoesBackAndForwardAndLoadsAgain) {

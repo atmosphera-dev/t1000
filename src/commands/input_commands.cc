@@ -132,17 +132,18 @@ void ReplyToInput(const SessionServices& services,
                   const InputResult& result,
                   const CommandDone& reply) {
   if (!call.parameters.value("read", false)) {
-    return reply(DescribeInput(result));
+    return reply(DescribeInput(result, call.caller.kind));
   }
-  ReadSettledPage(services, call.parameters["tab"], call.caller,
-                  [reply, result](const ReadPageResult& read) {
-                    CommandResult page = DescribePage(read);
-                    if (!page.error && result.is_unconfirmed) {
-                      // The text may be from before it.
-                      page.value["note"] = DescribeInput(result).value["note"];
-                    }
-                    reply(page);
-                  });
+  ReadSettledPage(
+      services, call.parameters["tab"], call.caller,
+      [reply, result, kind = call.caller.kind](const ReadPageResult& read) {
+        CommandResult page = DescribePage(read);
+        if (!page.error && result.is_unconfirmed) {
+          // The text may be from before it.
+          page.value["note"] = DescribeInput(result, kind).value["note"];
+        }
+        reply(page);
+      });
 }
 
 CommandDefinition InputCommand(const char* name,
@@ -169,7 +170,7 @@ CommandDefinition InputCommand(const char* name,
          [services, call, reply, period, before,
           look](const InputResult& result) {
            if (result.error) {
-             return reply(DescribeInput(result));
+             return reply(DescribeInput(result, call.caller.kind));
            }
            if (call.caller.kind == CallerKind::kPerson) {
              services.sharing->Note(call.session, period,
@@ -489,7 +490,7 @@ CommandDefinition DragCommand(const SessionServices& services) {
 
 }  // namespace
 
-CommandResult DescribeInput(const InputResult& result) {
+CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
   if (!result.error) {
     return Succeeded(
         {{"note",
@@ -557,6 +558,9 @@ CommandResult DescribeInput(const InputResult& result) {
                     "The page has opened a dialog and takes no input until "
                     "somebody has answered it.");
     case InputError::kExcluded:
+      if (caller == CallerKind::kPerson) {
+        return AlwaysVisible(DescribeSharingError(SharingError::kNotInControl));
+      }
       return AlwaysVisible(Failed(
           "not-in-control",
           "A person has taken control, so the rest of this was not done. Wait "

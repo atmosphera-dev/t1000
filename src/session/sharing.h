@@ -61,6 +61,8 @@ struct ControlInfo {
   uint64_t actions_dropped = 0;
   // A blindfold hides some of it, or may do so.
   bool actions_hidden = false;
+  // The number of the journal's entry that tells of the end, or 0.
+  uint64_t end_entry = 0;
 };
 
 // How agents and people share the sessions: who has control, and the blindfold.

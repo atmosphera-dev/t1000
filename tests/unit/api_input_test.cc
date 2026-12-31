@@ -675,6 +675,33 @@ TEST_F(LiveInputTest, EndsWhenThePersonGivesControl) {
   }
 }
 
+// They let go of the key while they only watch, so nothing of that comes.
+TEST_F(LiveInputTest, NothingIsHeldWhenThePersonTakesControlAgain) {
+  Key("down", "Control", "ControlLeft");
+  Key("down", "AltGraph", "AltRight");
+  Pointer("down", 3);
+  Sent();
+  GiveControl();
+  Sent();
+  Noted();
+  TakeControl();
+  Type("a", "KeyA");
+  EXPECT_EQ(Sent(), (Lines{"key down 65", "char 97", "key up 65"}));
+  Pointer("up", 5);
+  Sent();
+  EXPECT_EQ(Noted(), Lines{R"(input.type {"text":"a"})"});
+}
+
+TEST_F(LiveInputTest, WhatIsHeldStaysSoWhenAnAgentAsksForHelp) {
+  Key("down", "Control", "ControlLeft");
+  Sent();
+  EXPECT_EQ(
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}}).code(),
+      "");
+  Type("a", "KeyA");
+  EXPECT_EQ(Sent(), (Lines{"key down 65 C", "key up 65 C"}));
+}
+
 TEST_F(LiveInputTest, SaysOnceWhatIsLostAndLetsGo) {
   Pointer("down", 1);
   AcceptInput();

@@ -436,7 +436,8 @@ TEST(NastyMessagesTest, LookingAtAnElementStandsThem) {
 }
 
 TEST(NastyMessagesTest, MeasuringStandsThem) {
-  const Json page = Json::parse(R"json({"firstByte": 5, "ready": 6,
+  const Json page =
+      Json::parse(R"json({"settled": true, "firstByte": 5, "ready": 6,
       "largest": {"at": 1, "element": "p", "url": ""},
       "shifts": [{"at": 1, "score": 0.1, "elements": ["p"]}], "blocked": 1,
       "scripts": [{"url": "", "name": "f", "ms": 1}], "elements": 3})json");
@@ -446,7 +447,7 @@ TEST(NastyMessagesTest, MeasuringStandsThem) {
                  Json::object(),
                  {{"metrics", {{{"name", "JSHeapUsedSize"}, {"value", 1}}}}}},
                 [](FakeTools& tools) -> std::shared_ptr<void> {
-                  MeasurePage(tools.channel,
+                  MeasurePage(tools.queue, tools.channel,
                               [told = HasToBeTold()](ToolsAnswer::State,
                                                      const PageMeasures&) {
                                 *told = true;

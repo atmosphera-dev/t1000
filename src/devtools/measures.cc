@@ -3,6 +3,7 @@
 #include "devtools/measures.h"
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <utility>
 
@@ -14,10 +15,17 @@ namespace {
 constexpr size_t kMostShifts = 5;
 constexpr size_t kMostScripts = 10;
 
+// What is painted first counts as the largest until the rest is there, some
+// frames later. So it has to stay the largest for a moment, but not for longer
+// than |kMostPatience|. A page that is busy cannot be asked in between, so its
+// own clock would not do.
+constexpr TaskQueue::Duration kMostPatience = std::chrono::seconds(1);
+constexpr TaskQueue::Duration kAskAgain = std::chrono::milliseconds(50);
+
 // The browser keeps these entries for whoever asks later. The page decides how
 // long its names and addresses are, so all of them are cut here. It runs in a
 // world of its own, where the page cannot give it other functions.
-constexpr const char* kMeasure = R"js((async () => {
+constexpr const char* kMeasure = R"js((() => {
   const cut = (text, most) => String(text ?? '').slice(0, most);
   const entriesOf = type => {
     const observer = new PerformanceObserver(() => {});
@@ -35,24 +43,12 @@ constexpr const char* kMeasure = R"js((async () => {
     return cut(cut(element.localName, 50) + (id ? '#' + cut(id, 50) : '') +
         classes.slice(0, 3).map(name => '.' + name).join(''), 150);
   };
-  const findPaint = () =>
-      performance.getEntriesByName('first-contentful-paint', 'paint')[0];
-  const findLargest = () => entriesOf('largest-contentful-paint').at(-1);
   const page = performance.getEntriesByType('navigation')[0];
-  // What is painted first counts as the largest until the rest is there, some
-  // frames later. So it has to stay the largest for a moment.
-  const isSettled = () => {
-    const paint = findPaint();
-    const last = Math.max(paint?.startTime ?? 0, page?.loadEventEnd ?? 0,
-                          findLargest()?.startTime ?? 0);
-    return !paint || performance.now() - last >= 200;
-  };
-  const end = performance.now() + 1000;
-  while (!isSettled() && performance.now() < end) {
-    await new Promise(done => setTimeout(done, 20));
-  }
-  const paint = findPaint();
-  const largest = findLargest();
+  const paint =
+      performance.getEntriesByName('first-contentful-paint', 'paint')[0];
+  const largest = entriesOf('largest-contentful-paint').at(-1);
+  const last = Math.max(paint?.startTime ?? 0, page?.loadEventEnd ?? 0,
+                        largest?.startTime ?? 0);
   const frames = entriesOf('long-animation-frame');
   const functions = new Map();
   const numberOf = (...function_) => {
@@ -61,6 +57,7 @@ constexpr const char* kMeasure = R"js((async () => {
     return functions.get(key);
   };
   return {
+    settled: !paint || performance.now() - last >= 200,
     firstByte: page?.responseStart,
     ready: page?.domContentLoadedEventEnd,
     loaded: page?.loadEventEnd,
@@ -146,8 +143,12 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
  public:
   using Done = std::function<void(ToolsAnswer::State, const PageMeasures&)>;
 
-  Measurer(std::shared_ptr<ToolsChannel> channel, Done done)
-      : channel_(std::move(channel)), done_(std::move(done)) {}
+  Measurer(std::shared_ptr<TaskQueue> core,
+           std::shared_ptr<ToolsChannel> channel,
+           Done done)
+      : core_(std::move(core)),
+        channel_(std::move(channel)),
+        done_(std::move(done)) {}
 
   void Start() {
     Ask("Page.getFrameTree", Json::object(),
@@ -163,22 +164,23 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
     Ask("Page.createIsolatedWorld",
         {{"frameId", frame}, {"worldName", kToolsWorld}},
         [](Measurer& self, const Json& result) {
-          self.Measure(IntOf(result, "executionContextId"));
+          self.context_ = IntOf(result, "executionContextId");
+          self.Measure();
         });
   }
 
-  void Measure(int context) {
+  void Measure() {
     Ask("Runtime.evaluate",
         {{"expression", kMeasure},
-         {"contextId", context},
-         {"awaitPromise", true},
+         {"contextId", context_},
          {"returnByValue", true},
          {"silent", true}},
         [](Measurer& self, const Json& result) {
           const Json& page = Inside(result, {"result", "value"});
           if (!page.is_object()) {
-            return self.done_(ToolsAnswer::State::kRefused, {});
+            return self.Tell(ToolsAnswer::State::kRefused, {});
           }
+          self.is_settled_ = page.value("settled", Json()) != false;
           self.measures_ = ReadMeasures(page);
           self.MeasureMemory();
         });
@@ -197,8 +199,33 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
     Ask("Performance.getMetrics", Json::object(),
         [](Measurer& self, const Json& result) {
           self.measures_.script_bytes = MetricOf(result, "JSHeapUsedSize");
-          self.done_(ToolsAnswer::State::kDone, self.measures_);
+          self.Measured();
         });
+  }
+
+  void Measured() {
+    if (is_settled_) {
+      return Tell(ToolsAnswer::State::kDone, measures_);
+    }
+    if (!is_patient_) {
+      is_patient_ = true;
+      core_->PostDelayed(kMostPatience, [self = shared_from_this()] {
+        self->Tell(ToolsAnswer::State::kDone, self->latest_);
+      });
+    }
+    latest_ = measures_;
+    core_->PostDelayed(kAskAgain, [self = shared_from_this()] {
+      if (self->done_) {
+        self->Measure();
+      }
+    });
+  }
+
+  // Once.
+  void Tell(ToolsAnswer::State state, const PageMeasures& measures) {
+    if (done_) {
+      std::exchange(done_, nullptr)(state, measures);
+    }
   }
 
   void Ask(const std::string& method, Json parameters, Next next) {
@@ -206,15 +233,20 @@ class Measurer : public std::enable_shared_from_this<Measurer> {
                    [self = shared_from_this(),
                     next = std::move(next)](const ToolsAnswer& answer) {
                      if (answer.state != ToolsAnswer::State::kDone) {
-                       return self->done_(answer.state, {});
+                       return self->Tell(answer.state, {});
                      }
                      next(*self, answer.result);
                    });
   }
 
+  const std::shared_ptr<TaskQueue> core_;
   const std::shared_ptr<ToolsChannel> channel_;
-  const Done done_;
+  Done done_;  // Null once it was called.
+  int context_ = 0;
   PageMeasures measures_;
+  bool is_settled_ = false;
+  bool is_patient_ = false;  // The time for that runs.
+  PageMeasures latest_;      // All of them, if they are not settled.
 };
 
 }  // namespace
@@ -272,9 +304,10 @@ std::vector<BusyScript> BusiestScripts(const std::vector<BusyScript>& runs,
 }
 
 void MeasurePage(
+    const std::shared_ptr<TaskQueue>& core,
     const std::shared_ptr<ToolsChannel>& channel,
     std::function<void(ToolsAnswer::State, const PageMeasures&)> done) {
-  std::make_shared<Measurer>(channel, std::move(done))->Start();
+  std::make_shared<Measurer>(core, channel, std::move(done))->Start();
 }
 
 }  // namespace t1000
