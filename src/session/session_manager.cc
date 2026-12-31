@@ -240,6 +240,7 @@ struct Tab {
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
   PageNeed page_need;
+  std::optional<TaskQueue::TaskId> page_need_timer;  // To ask again.
   size_t element_inputs = 0;  // Not over yet, and they need |page|.
   ElementRefs refs;
   SeenPages seen;  // By those who have read the page.
@@ -767,7 +768,14 @@ class SessionManager::State final : public SessionActions,
     const auto run = [=, this] {
       RunScriptNow(handle, caller, options, may_act, done);
     };
-    options.ref.empty() ? run() : WhenUpToDate(handle, run);
+    if (options.ref.empty()) {
+      return run();
+    }
+    WhenUpToDate(handle, run, [this, done](PageError error) {
+      RunScriptResult none;
+      none.page_error = error;
+      Report(done, none);
+    });
   }
 
   void RunScriptNow(const std::string& handle,
@@ -1360,8 +1368,13 @@ class SessionManager::State final : public SessionActions,
                    const std::string& caller,
                    const ReadElementOptions& options,
                    const std::function<void(const ReadElementResult&)>& done) {
-    WhenUpToDate(handle,
-                 [=, this] { ReadElementNow(handle, caller, options, done); });
+    WhenUpToDate(
+        handle, [=, this] { ReadElementNow(handle, caller, options, done); },
+        [this, done](PageError error) {
+          ReadElementResult none;
+          none.page_error = error;
+          Report(done, none);
+        });
   }
 
   void ReadElementNow(
@@ -1792,6 +1805,10 @@ class SessionManager::State final : public SessionActions,
       const auto state = weak.lock();
       if (Tab* const same = state ? state->FindTab(handle).second : nullptr) {
         --same->element_inputs;
+        if (result.error == InputError::kNoAnswer &&
+            same->page_need.is_behind()) {
+          same->page_need.GotNoAnswer(state->core_->Now());
+        }
       }
       told(result);
     };
@@ -3910,11 +3927,16 @@ class SessionManager::State final : public SessionActions,
   void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
     const bool complete = update.complete;
     // Somebody has gone to a new page, and may want to see it next.
-    const bool is_needed =
-        IsPageNeeded(tab) || update.document != tab.page.document();
+    const bool is_needed = !session.engine->CanPausePages() ||
+                           IsPageNeeded(tab) ||
+                           update.document != tab.page.document();
     const std::optional<int64_t> sent =
         update.clock ? update.clock->ToMachineTime(update.capture_time_us)
                      : std::nullopt;
+    const std::optional<TaskQueue::TimePoint> made =
+        sent ? std::optional<TaskQueue::TimePoint>(
+                   std::chrono::microseconds(*sent))
+             : std::nullopt;
     NoteDescription(session, tab, update.capture_time_us);
     const PageTree::Outcome outcome = tab.page.Apply(std::move(update));
     if (outcome == PageTree::Outcome::kDoesNotFit) {
@@ -3924,11 +3946,9 @@ class SessionManager::State final : public SessionActions,
     }
     if (outcome == PageTree::Outcome::kApplied) {
       tab.refs.Follow(tab.page);
-      Obey(tab.page_need.Described(complete, is_needed, core_->Now()), session,
-           tab);
-      if (tab.aftermath && sent &&
-          TaskQueue::TimePoint(std::chrono::microseconds(*sent)) >
-              tab.aftermath->lifted &&
+      Obey(tab.page_need.Described({complete, made, is_needed}, core_->Now()),
+           session, tab);
+      if (tab.aftermath && made && *made > tab.aftermath->lifted &&
           tab.page.geometry() > tab.aftermath->geometry) {
         tab.aftermath->described = true;
         EndAftermath(session, tab);
@@ -4380,18 +4400,43 @@ class SessionManager::State final : public SessionActions,
     Obey(tab.page_need.Needed(core_->Now()), session, tab);
   }
 
-  static void Obey(PageNeed::Wish wish, const Session& session, Tab& tab) {
-    if (wish == PageNeed::Wish::kPause) {
-      session.engine->PausePage(tab.view);
-      tab.page_requested = false;  // Nothing comes of that any more.
-    } else if (wish == PageNeed::Wish::kResume) {
-      session.engine->ResumePage(tab.view);
+  void Obey(PageNeed::Wish wish, const Session& session, Tab& tab) {
+    switch (wish) {
+      case PageNeed::Wish::kNone:
+        return;
+      case PageNeed::Wish::kPause:
+        session.engine->PausePage(tab.view);
+        tab.page_requested = false;  // Nothing comes of that any more.
+        return;
+      case PageNeed::Wish::kResume:
+        session.engine->ResumePage(tab.view);
+        return AskAgainForPage(session, tab);
+      case PageNeed::Wish::kTellTimes:
+        return session.engine->StartClock(tab.view);
     }
+  }
+
+  // If the engine has not told the page by then and somebody still waits.
+  void AskAgainForPage(const Session& session, Tab& tab) {
+    StopTimer(tab.page_need_timer);
+    tab.page_need_timer =
+        StartTimer(PageNeed::kPatience, session.handle,
+                   [view = tab.view](State& state, Session& late) {
+                     const auto found = late.tabs.find(view);
+                     if (found == late.tabs.end()) {
+                       return;
+                     }
+                     found->second.page_need_timer.reset();
+                     if (found->second.page_need.is_behind() &&
+                         IsPageNeeded(found->second)) {
+                       state.NeedPage(late, found->second);
+                     }
+                   });
   }
 
   // From now on, what is here counts as all of the page.
   static void MakeDo(Tab& tab) {
-    if (IsPageHere(tab)) {
+    if (IsPageUpToDate(tab)) {
       tab.incomplete_document = tab.page.document();
     }
   }
@@ -4418,7 +4463,9 @@ class SessionManager::State final : public SessionActions,
            (!lags_behind && tab.page.HasAllFrames());
   }
 
-  // Calls |read| once the page is known, or |page_limit| has passed.
+  // Calls |read| once the page is known, or |page_limit| has passed and at
+  // least some of it is. What is known from before a pause of the engine is not
+  // the page.
   void WithPage(const std::string& handle,
                 std::function<void(Session&, Tab&)> read,
                 std::function<void(PageError)> refuse) {
@@ -4437,8 +4484,11 @@ class SessionManager::State final : public SessionActions,
 
   // For what needs an element of the page, but not all of it: calls |go| at
   // once, unless what is known is from before a pause of the engine. Also if
-  // there is no such tab, which |go| has to find out.
-  void WhenUpToDate(const std::string& handle, std::function<void()> go) {
+  // there is no such tab, which |go| has to find out. |refuse| gets the error
+  // if the page does not come.
+  void WhenUpToDate(const std::string& handle,
+                    std::function<void()> go,
+                    std::function<void(PageError)> refuse) {
     const auto [session, tab] = FindTab(handle);
     if (!tab || tab->state != LifeState::kOpen) {
       return go();
@@ -4447,9 +4497,9 @@ class SessionManager::State final : public SessionActions,
     if (!tab->page_need.is_behind()) {
       return go();
     }
-    AddReader(
-        *session, *tab,
-        {[go](Session&, Tab&) { go(); }, [go](PageError) { go(); }, true});
+    AddReader(*session, *tab,
+              {[go = std::move(go)](Session&, Tab&) { go(); },
+               std::move(refuse), true});
   }
 
   void AddReader(Session& session, Tab& tab, PageReader reader) {
@@ -4465,7 +4515,7 @@ class SessionManager::State final : public SessionActions,
     tab.readers[id] = std::move(reader);
   }
 
-  // Makes do with what is known.
+  // Makes do with what is known, if it is of the page as it is now.
   void StopWaiting(Session& session, Tab& tab, uint64_t reader) {
     const auto found = tab.readers.find(reader);
     if (found == tab.readers.end()) {
@@ -4477,6 +4527,9 @@ class SessionManager::State final : public SessionActions,
     if (tab.aftermath) {  // What is here may be private.
       late.refuse(tab.has_private_history ? PageError::kPrivateHistory
                                           : PageError::kNotReady);
+    } else if (tab.page_need.is_behind()) {
+      tab.page_need.GotNoAnswer(core_->Now());
+      late.refuse(PageError::kNoAnswer);
     } else {
       late.read(session, tab);
     }
@@ -4657,6 +4710,7 @@ class SessionManager::State final : public SessionActions,
     }
     StopTimer(tab.follow_timer);
     StopTimer(tab.last_words_timer);
+    StopTimer(tab.page_need_timer);
     for (const auto& [id, follower] : std::exchange(tab.followers, {})) {
       EndFollower(follower, PageError::kClosed);
     }

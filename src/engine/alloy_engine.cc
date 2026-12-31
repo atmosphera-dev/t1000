@@ -666,8 +666,8 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  // Alloy 0.3.6 cannot pause, so it goes on telling. Its answer to this is a
-  // complete update as well.
+  // Alloy 0.3.6 cannot pause, so it goes on telling.
+  bool CanPausePages() const override { return false; }
   void PausePage(EngineViewId) override {}
   void ResumePage(EngineViewId view) override { RequestPage(view); }
 

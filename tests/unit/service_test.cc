@@ -80,6 +80,7 @@ class TestSession final : public EngineSession {
   bool SendToTools(EngineViewId, const std::string&) override { return false; }
   void CloseTools(EngineViewId) override {}
   void RequestPage(EngineViewId) override {}
+  bool CanPausePages() const override { return true; }
   void PausePage(EngineViewId) override {}
   void ResumePage(EngineViewId) override {}
   void DescribeAgain(EngineViewId) override {}

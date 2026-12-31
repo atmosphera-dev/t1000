@@ -17,6 +17,7 @@
 #include "page_builder.h"
 #include "print_input.h"
 #include "print_types.h"
+#include "session/page_need.h"
 
 namespace t1000 {
 namespace {
@@ -1565,7 +1566,16 @@ class PageReadingTest : public SessionManagerTest {
     Complete(0, 1, ++request_, document, 200);
   }
 
+  // The engine made the update |made_ago_|, if it can tell the time.
   void Send(PageUpdate update) {
+    if (session_clock_) {
+      Pass(std::chrono::milliseconds(1));
+      update.clock = session_clock_;
+      update.capture_time_us = static_cast<uint64_t>(
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              (queue_->Now() - made_ago_).time_since_epoch())
+              .count());
+    }
     Engine(0, [&](auto& events) { events.OnPageUpdate(1, update); });
   }
 
@@ -1600,6 +1610,8 @@ class PageReadingTest : public SessionManagerTest {
   std::string session_;
   std::string tab_;
   uint64_t request_ = 0;
+  std::shared_ptr<SessionClock> session_clock_;  // Or null.
+  TaskQueue::Duration made_ago_{};
 };
 
 TEST_F(PageReadingTest, DoesNotTakeTheViewOfThePageBefore) {
@@ -2974,6 +2986,8 @@ class PausedPageTest : public PageInputTest {
  protected:
   void SetUp() override {
     PageInputTest::SetUp();
+    session_clock_ = std::make_shared<SessionClock>();
+    session_clock_->Set(0, 0);
     LoadWith({Make(2, "button", "Save")});
   }
 
@@ -3006,6 +3020,30 @@ TEST_F(PausedPageTest, PausesWhatChangesForNobody) {
   EXPECT_EQ(CountCalls("pause page"), 1u);
 }
 
+TEST_F(PausedPageTest, PausesOnlyIfItWillKnowTheAnswer) {
+  session_clock_ = nullptr;
+  Pass(seconds(2));
+  Change({Make(2, "button", "One")});
+  EXPECT_FALSE(IsPaused()) << "nobody could tell old from new";
+  EXPECT_EQ(CountCalls("start clock"), 1u);
+  session_clock_ = std::make_shared<SessionClock>();
+  session_clock_->Set(0, 0);
+  Change({Make(2, "button", "Two")});
+  EXPECT_TRUE(IsPaused());
+}
+
+TEST_F(PausedPageTest, AnEngineThatCannotPauseIsNotAsked) {
+  fake(0).can_pause = false;
+  Pass(seconds(2));
+  session_clock_ = nullptr;
+  Change({Make(2, "button", "One")});
+  Change({Make(2, "button", "Two")});
+  EXPECT_EQ(CountCalls("pause page") + CountCalls("start clock"), 0u);
+  const auto answer = Read();
+  ASSERT_TRUE(answer);
+  EXPECT_TRUE(Shows(*answer, "Two"));
+}
+
 TEST_F(PausedPageTest, APageThatStandsStillIsReadAtOnce) {
   Pass(hours(1));
   const auto answer = Read();
@@ -3029,12 +3067,46 @@ TEST_F(PausedPageTest, AReaderGetsThePageAsItIsNow) {
   Pause();
 }
 
-TEST_F(PausedPageTest, AReaderMakesDoIfTheEngineIsSilent) {
+TEST_F(PausedPageTest, WhatWasOnItsWayIsNotThePageAsItIsNow) {
+  Read();
   Pause();
   const auto answer = Read();
-  Pass(seconds(5));
+  made_ago_ = seconds(1);
+  Describe(1, {Make(2, "button", "Old")});
+  EXPECT_FALSE(answer) << "it is complete, but from before the question";
+  made_ago_ = {};
+  Describe(1, {Make(2, "button", "New")});
   ASSERT_TRUE(answer);
-  EXPECT_TRUE(Shows(*answer, "Save"));
+  EXPECT_TRUE(Shows(*answer, "New"));
+}
+
+TEST_F(PausedPageTest, ThePageOfBeforeIsNoAnswerIfTheEngineIsSilent) {
+  Read();
+  Pause();
+  const auto page = Read();
+  Answer<ReadElementResult> element;
+  ReadElementOptions options;
+  options.ref = "e1";
+  manager_->ReadElement(tab_, "agent", options, element.Function());
+  Run();
+  for (int i = 0; i < 4; ++i) {
+    Pass(seconds(1));
+  }
+  EXPECT_FALSE(page);
+  EXPECT_GT(CountCalls("resume page"), 1u) << "the first one may be lost";
+  Pass(seconds(1));
+  ASSERT_TRUE(page);
+  EXPECT_EQ(page->error, PageError::kNoAnswer);
+  EXPECT_FALSE(Shows(*page, "Save"));
+  ASSERT_TRUE(element);
+  EXPECT_EQ(element->page_error, PageError::kNoAnswer);
+  // It answers after all, before anybody asks again.
+  Pass(seconds(2));
+  Describe(1, {Make(2, "button", "New")});
+  Pass(seconds(5));
+  const auto later = Read();
+  ASSERT_TRUE(later);
+  EXPECT_TRUE(Shows(*later, "New"));
 }
 
 TEST_F(PausedPageTest, WhoFollowsItKeepsItGoing) {
@@ -3074,6 +3146,22 @@ TEST_F(PausedPageTest, AnActionTakesTheElementAsItIsNow) {
   EXPECT_EQ(gone->error, InputError::kStaleReference);
 }
 
+TEST_F(PausedPageTest, AnActionThatCameTooSoonCanBeTriedAgain) {
+  Read();
+  Pause();
+  const auto pressed = Act(ElementAction::kPress);
+  Pass(seconds(5));
+  ASSERT_TRUE(pressed);
+  EXPECT_EQ(pressed->error, InputError::kNoAnswer);
+  Pass(seconds(2));
+  Describe(1, {Make(2, "button", "Save")});
+  EXPECT_FALSE(IsPaused());
+  const auto again = Act(ElementAction::kPress);
+  EXPECT_EQ(AcceptAll(), Calls{"default main/2"});
+  ASSERT_TRUE(again);
+  EXPECT_FALSE(again->error);
+}
+
 TEST_F(PausedPageTest, AnActionThatNeverBeginsDoesNotKeepItGoing) {
   Read();
   Pause();
@@ -3082,6 +3170,7 @@ TEST_F(PausedPageTest, AnActionThatNeverBeginsDoesNotKeepItGoing) {
   ASSERT_TRUE(pressed);
   EXPECT_EQ(pressed->error, InputError::kNoAnswer);
   Describe(1, {Make(2, "button", "Save")});
+  Pass(PageNeed::kSecondTry);
   Pause();
 }
 
@@ -3140,6 +3229,28 @@ TEST_F(PausedPageTest, AScriptWaitsOnlyForTheElementItGets) {
   EXPECT_EQ(with_element->page_error, PageError::kStaleReference);
 }
 
+TEST_F(PausedPageTest, AScriptIsNotRunIfThePageDoesNotSayWhereItsElementIs) {
+  Read();
+  Pause();
+  Answer<RunScriptResult> answer;
+  manager_->Do([&](SessionActions& actions) {
+    RunScriptOptions options;
+    options.script = "steal()";
+    options.ref = "e1";
+    actions.RunScript(tab_, "agent", options, nullptr, answer.Function());
+  });
+  Run();
+  Pass(seconds(5));
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->page_error, PageError::kNoAnswer);
+  Describe(1, {Make(2, "button", "Save")});
+  for (const auto& [view, commands] : fake(0).tools_commands) {
+    for (const std::string& command : commands) {
+      EXPECT_EQ(command.find("steal()"), std::string::npos) << command;
+    }
+  }
+}
+
 TEST_F(PausedPageTest, ANewPageIsNotPausedAtOnce) {
   Pass(seconds(2));
   Load(2);
@@ -3179,6 +3290,7 @@ TEST_F(PausedPageTest, GoesOnAfterABlindfoldUntilNothingOldIsLeft) {
   EXPECT_LT(std::find(calls.begin(), calls.end(), "resume page"),
             std::find(calls.begin(), calls.end(), "describe again"))
       << "or nobody would hear the description";
+  EXPECT_GT(CountCalls("describe again"), 0u);
   Pass(seconds(2));
   Change({Make(2, "button", "Save")});
   EXPECT_FALSE(IsPaused());

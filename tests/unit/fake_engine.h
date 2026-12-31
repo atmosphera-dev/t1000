@@ -113,6 +113,7 @@ class FakeEngineSession final : public EngineSession {
     return true;
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
+  bool CanPausePages() const override { return can_pause; }
   void PausePage(EngineViewId view) override {
     calls.push_back("pause page");
     paused_pages.insert(view);
@@ -164,6 +165,7 @@ class FakeEngineSession final : public EngineSession {
   std::vector<std::string> calls;
   std::function<void(EngineViewId view)> describe;  // Or empty.
   std::function<void(EngineViewId view)> resume;    // The same.
+  bool can_pause = true;
   std::set<EngineViewId> paused_pages;
   // Not answered yet.
   std::vector<std::pair<EngineViewId, uint64_t>> catch_ups;
