@@ -348,10 +348,13 @@ class SessionManager {
   // or a tab. Does nothing if there is no such thing.
   void Touch(const std::string& handle);
 
-  // Nobody is expected to come back to the session, see SessionAgents, or
-  // somebody is after all. One that is left closes much sooner without use.
-  // Does nothing if there is no such session.
-  void SetLeftBehind(const std::string& session, bool is_left);
+  // |use| is asked whenever it has to be decided whether a session closes for
+  // lack of use, right then, on the core thread. One that is left behind closes
+  // much sooner. It must not block or call the manager.
+  void AskAboutUse(std::function<SessionUsage(const std::string&)> use);
+  // Something about the use of the session has changed that may close it
+  // sooner. Does nothing if there is no such session.
+  void LookAtUse(const std::string& session);
 
   // A session does not close for lack of use while it has a watcher, and the
   // time starts again when the last one leaves. Completes with nothing if there

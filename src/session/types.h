@@ -34,6 +34,12 @@
 
 namespace t1000 {
 
+// How a session is used, as far as those know who hear of every call.
+struct SessionUsage {
+  bool is_left_behind = false;  // See SessionAgents.
+  std::optional<std::chrono::steady_clock::time_point> last = {};
+};
+
 struct SessionManagerOptions {
   // A session closes after this long without use. Zero: never.
   std::chrono::steady_clock::duration idle_timeout = std::chrono::hours(8);

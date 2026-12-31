@@ -28,6 +28,16 @@ struct Client {
     labels: BTreeSet<String>,
     /// How many connections it holds open to say that it is there.
     presences: usize,
+    /// How often the last of them has ended.
+    departures: usize,
+}
+
+/// One time that a client went away. It does not count any more once the client
+/// has come back, also if it goes away again.
+#[derive(Debug)]
+pub struct Departure {
+    identity: Identity,
+    number: usize,
 }
 
 /// The clients, in the order they came.
@@ -57,19 +67,27 @@ impl Clients {
         Some(identity)
     }
 
-    /// Such a connection has ended.
-    pub fn part(&self, identity: &Identity) {
-        if let Some(client) = self.lock().get_mut(identity) {
-            client.presences -= 1;
-        }
+    /// Such a connection has ended. The answer is for the last one.
+    pub fn part(&self, identity: &Identity) -> Option<Departure> {
+        let mut clients = self.lock();
+        let client = clients.get_mut(identity)?;
+        client.presences -= 1;
+        (client.presences == 0).then(|| {
+            client.departures += 1;
+            Departure {
+                identity: identity.clone(),
+                number: client.departures,
+            }
+        })
     }
 
-    /// The labels of a client that has not come back, once.
-    pub fn take_gone(&self, identity: &Identity) -> BTreeSet<String> {
-        match self.lock().get_mut(identity) {
-            Some(client) if client.presences == 0 => std::mem::take(&mut client.labels),
-            _ => BTreeSet::new(),
-        }
+    /// The next label of a client that has not come back since then, each once. Ask
+    /// right before saying that it is gone.
+    pub fn take_gone(&self, departure: &Departure) -> Option<String> {
+        let mut clients = self.lock();
+        let client = clients.get_mut(&departure.identity)?;
+        let is_gone = client.presences == 0 && client.departures == departure.number;
+        is_gone.then(|| client.labels.pop_first()).flatten()
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<Identity, Client>> {
@@ -83,6 +101,7 @@ fn find(clients: &mut HashMap<Identity, Client>, identity: Identity) -> &mut Cli
         number,
         labels: BTreeSet::new(),
         presences: 0,
+        departures: 0,
     })
 }
 
@@ -126,16 +145,31 @@ mod tests {
         let first = clients.arrive(&headers).unwrap();
         clients.label("a", Some(&headers));
         clients.label("b", Some(&headers));
-        assert!(clients.take_gone(&first).is_empty(), "it is there");
         let second = clients.arrive(&headers).unwrap();
-        clients.part(&first);
-        assert!(clients.take_gone(&first).is_empty(), "it has come back");
-        clients.part(&second);
-        let labels = ["a #1".to_owned(), "b #1".to_owned()];
-        assert_eq!(clients.take_gone(&second), labels.into());
-        assert!(clients.take_gone(&second).is_empty(), "once");
+        assert!(clients.part(&first).is_none(), "it is still there");
+        let gone = clients.part(&second).unwrap();
+        assert_eq!(clients.take_gone(&gone).as_deref(), Some("a #1"));
+        assert_eq!(clients.take_gone(&gone).as_deref(), Some("b #1"));
+        assert_eq!(clients.take_gone(&gone), None, "each once");
         assert_eq!(clients.label("a", Some(&headers)), "a #1");
-        assert!(!clients.take_gone(&second).is_empty(), "it was used again");
+        assert!(clients.take_gone(&gone).is_some(), "it was used again");
+    }
+
+    #[test]
+    fn a_client_that_has_come_back_is_not_gone() {
+        let clients = Clients::default();
+        let headers = with_id("x");
+        for name in ["a", "b", "c"] {
+            clients.label(name, Some(&headers));
+        }
+        let client = clients.arrive(&headers).unwrap();
+        let first = clients.part(&client).unwrap();
+        assert!(clients.take_gone(&first).is_some());
+        clients.arrive(&headers).unwrap();
+        assert_eq!(clients.take_gone(&first), None, "in the middle of it");
+        let second = clients.part(&client).unwrap();
+        assert_eq!(clients.take_gone(&first), None, "its time is over");
+        assert!(clients.take_gone(&second).is_some());
     }
 
     #[test]

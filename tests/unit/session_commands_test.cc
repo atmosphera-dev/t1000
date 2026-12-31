@@ -126,6 +126,38 @@ TEST_F(SessionCommandTest, OneThatAnotherAgentHasUsedStays) {
   EXPECT_EQ(Asked("close"), 0);
 }
 
+// Both come at the same moment, after half an hour without use.
+TEST_F(SessionCommandTest, AUseCountsHoweverCloseItIsToTheEndOfItsAgent) {
+  const Caller other{"codex", CallerKind::kAgent};
+  for (const Caller& user : {other, kPerson}) {
+    for (const bool is_first : {false, true}) {
+      OpenTab();
+      const size_t number = engine->sessions.size() - 1;
+      const auto closes = [&] {
+        const auto& calls = engine->sessions[number]->calls;
+        return std::count(calls.begin(), calls.end(), "close");
+      };
+      Pass(std::chrono::minutes(31));
+      const auto use = [&] {
+        registry_->Call("mcp", user, "page.read", {{"tab", tab_}}, nullptr);
+      };
+      if (is_first) {
+        use();
+      }
+      registry_->Call("mcp", kAgent, "caller.leave", Json::object(), nullptr);
+      if (!is_first) {
+        use();
+      }
+      Run();
+      EXPECT_EQ(closes(), 0) << user.label << is_first;
+      Pass(std::chrono::minutes(29));
+      EXPECT_EQ(closes(), 0) << user.label << is_first;
+      Pass(std::chrono::minutes(1));
+      EXPECT_EQ(closes(), user.label == other.label ? 0 : 1) << is_first;
+    }
+  }
+}
+
 // A session of the agent |kAgent|, and what it asks of a new tab there.
 class NewTabTest : public SessionCommandTest {
  protected:
@@ -187,6 +219,17 @@ TEST_F(NewTabTest, NamesTheTabAlsoIfThePageDoesNotCome) {
   EXPECT_TRUE(opened.error().message.ends_with(
       "The tab is open all the same: " + tab + "."));
   EXPECT_EQ(Ask("tab.close", {{"tab", tab}}).code(), "none") << "it is there";
+}
+
+TEST_F(NewTabTest, DoesNotSayThatATabIsOpenThatSomebodyHasClosed) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}});
+  Appear();
+  Engine().OnViewClosed(engine->sessions[0]->views.back(), "closed");
+  Run();
+  ASSERT_EQ(opened.code(), "closed");
+  EXPECT_EQ(opened.error().message.find("open all the same"),
+            std::string::npos);
+  EXPECT_TRUE(opened.error().details.contains("tab"));
 }
 
 TEST_F(NewTabTest, OpensNoneForAPageThatTheCallerMayNotGoTo) {
@@ -807,7 +850,8 @@ TEST(DescribeSessionsTest, NamesEveryState) {
   sessions[2].state = LifeState::kClosing;
   const Sharing sharing(
       std::make_shared<SessionJournals>(std::make_shared<TaskQueue>()));
-  const SessionAgents agents([](const std::string&, bool) {});
+  const SessionAgents agents(std::make_shared<TaskQueue>(),
+                             [](const std::string&) {});
   const Json list =
       DescribeSessions(sessions, sharing, agents, kAgent).value["sessions"];
   EXPECT_EQ(list[0]["state"], "starting");

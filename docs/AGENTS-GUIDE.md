@@ -23,7 +23,8 @@ Debug build into `build/rust/debug/`.
 | OpenCode 2 | In `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"], "codemode": false}}}}` |
 
 In OpenCode `"codemode": false` matters: without it the model is not shown T1000's tools, only that
-there are some, and has to guess their names and parameters. It costs about 10,000 tokens once in each conversation.
+there are some, and has to guess their names and parameters. The descriptions of the tools are
+about 10,000 tokens, which go along with every request to the model.
 `opencode mcp add` does not set it, so add it to the entry that this writes.
 
 `claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in

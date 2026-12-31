@@ -152,6 +152,17 @@ TEST_F(HelpCommandsTest, SaysOnlyWhatGoesForTheBlindfoldThatIsOn) {
             "nothing private is on it any more, end it with blindfold.off.");
 }
 
+TEST_F(HelpCommandsTest, AskingDoesNotSayToReadUnderABlindfold) {
+  TakeControl();
+  Blindfold(true, kPerson);
+  LetGoOf(services, kPerson);
+  const std::string note = AskForHelp().value()["note"];
+  EXPECT_TRUE(note.starts_with(
+      "A person had control and has given it back since your last call. A "
+      "blindfold is still on"))
+      << note;
+}
+
 TEST_F(HelpCommandsTest, AskingRightAfterAPersonWasThereSaysSo) {
   TakeControl();
   GiveControl();

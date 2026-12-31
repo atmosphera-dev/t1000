@@ -121,13 +121,20 @@ CommandDefinition AskCommand(const SessionServices& services) {
   command.handler = [services, ask = std::move(command.handler)](
                         const CommandCall& call, const CommandDone& reply) {
     const bool was_given = HasJustGotControl(services, call);
-    ask(call, [reply, was_given](const CommandResult& asked) {
+    ask(call, [services, call, reply, was_given](const CommandResult& asked) {
       CommandResult result = asked;
       if (was_given && !result.error) {
+        const bool may_read = !services.sharing->Check(
+            call.caller, call.session, SessionUse::kSee);
         result.value["note"] =
-            "A person had control and has given it back since your last call. "
-            "Read the page first. If you do not need them any more, call "
-            "help.withdraw; otherwise wait with until \"help-ended\".";
+            std::string(
+                "A person had control and has given it back since your last "
+                "call. ") +
+            (may_read ? "Read the page first. If you do not need them any "
+                        "more, call help.withdraw; otherwise wait with until "
+                        "\"help-ended\"."
+                      : "A blindfold is still on, so you cannot read the page. "
+                        "Wait with until \"help-ended\".");
       }
       reply(result);
     });

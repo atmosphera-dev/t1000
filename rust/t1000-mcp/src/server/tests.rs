@@ -363,6 +363,8 @@ fn a_client_that_stays_does_not_hold_up_the_end() {
     run_client(async {
         let mut client = fixture.stay("t1000-client-id: x\r\n").await;
         assert!(read_some(&mut client).await.contains("200"));
+        let caller = connect_with(fixture.server.url(), "a", current(), Some("x")).await;
+        call(&caller, "test_echo").await.unwrap();
         let Fixture { server, left, .. } = fixture;
         let stopped = tokio::task::spawn_blocking(move || server.stop());
         let mut rest = Vec::new();
