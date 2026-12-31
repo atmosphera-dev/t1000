@@ -61,11 +61,12 @@ TEST(BusiestScriptsTest, AddsUpTheRunsOfAFunction) {
 class MeasurePageTest : public testing::Test {
  protected:
   void SetUp() override {
-    MeasurePage(tools_.channel, [this](State state, const PageMeasures& page) {
-      EXPECT_FALSE(state_) << "told twice";
-      state_ = state;
-      measures_ = page;
-    });
+    MeasurePage(tools_.queue, tools_.channel,
+                [this](State state, const PageMeasures& page) {
+                  EXPECT_FALSE(state_) << "told twice";
+                  state_ = state;
+                  measures_ = page;
+                });
   }
   // Up to the question to the page.
   void EnterPage() {
@@ -74,7 +75,17 @@ class MeasurePageTest : public testing::Test {
     EXPECT_EQ(tools_.Parameters()["frameId"], "F");
     tools_.Answer({{"executionContextId", 7}});
     EXPECT_EQ(tools_.Parameters()["contextId"], 7);
-    EXPECT_EQ(tools_.Parameters()["awaitPromise"], true) << "it may wait";
+  }
+
+  // The page answers, with this as its largest paint.
+  void Say(const std::string& largest, bool is_settled) {
+    tools_.Answer({{"result",
+                    {{"value",
+                      {{"settled", is_settled},
+                       {"largest", {{"at", 40}, {"element", largest}}}}}}}});
+    tools_.Answer(Json::object());
+    tools_.Answer({{"metrics", Json::parse(R"([
+        {"name": "JSHeapUsedSize", "value": 4096}])")}});
   }
 
   FakeTools tools_;
@@ -117,6 +128,40 @@ TEST_F(MeasurePageTest, ReadsWhatThePageKnows) {
   EXPECT_EQ(measures_.scripts[1].ms, 30);
   EXPECT_EQ(measures_.script_bytes, 4096);
   EXPECT_EQ(measures_.elements, 12u);
+}
+
+// Of a page that has just painted this.
+TEST_F(MeasurePageTest, WaitsUntilTheLargestPaintStays) {
+  EnterPage();
+  Say("p", false);
+  EXPECT_FALSE(state_);
+  EXPECT_TRUE(tools_.IsIdle());
+  tools_.Pass(std::chrono::milliseconds(50));
+  EXPECT_EQ(tools_.Parameters()["contextId"], 7);
+  Say("h1", false);
+  tools_.Pass(std::chrono::milliseconds(50));
+  EXPECT_FALSE(state_);
+  Say("h1", true);
+  EXPECT_EQ(state_, State::kDone);
+  EXPECT_EQ(measures_.largest_paint->element, "h1");
+  tools_.Pass(std::chrono::seconds(2));
+  EXPECT_TRUE(tools_.IsIdle());
+}
+
+TEST_F(MeasurePageTest, DoesNotWaitForLongAlsoIfThePageIsBusy) {
+  EnterPage();
+  Say("p", false);
+  tools_.Pass(std::chrono::milliseconds(50));
+  Say("h1", false);
+  tools_.Pass(std::chrono::milliseconds(50));
+  EXPECT_FALSE(tools_.IsIdle()) << "and this has no answer";
+  tools_.Pass(std::chrono::milliseconds(899));
+  EXPECT_FALSE(state_);
+  tools_.Pass(std::chrono::milliseconds(1));
+  EXPECT_EQ(state_, State::kDone);
+  EXPECT_EQ(measures_.largest_paint->element, "h1");
+  EXPECT_EQ(measures_.script_bytes, 4096);
+  tools_.Answer({{"result", {{"type", "object"}}}});  // Too late.
 }
 
 TEST_F(MeasurePageTest, SaysIfThePageHasGone) {

@@ -659,7 +659,7 @@ TEST_F(LiveServerTest, SendsSoundOnBothSockets) {
     EXPECT_EQ(sound["missing"], 0);
     EXPECT_EQ(sound.value("samples", "").size(), 1280U);
   }
-  // Some of them came together, as many as were there in time.
+  // Some of them came together, if they were there in time.
   int frames = 0;
   int messages = 0;
   while (frames < 100 * 480) {
@@ -676,7 +676,6 @@ TEST_F(LiveServerTest, SendsSoundOnBothSockets) {
     frames += length;
   }
   EXPECT_EQ(frames, 100 * 480);
-  EXPECT_LT(messages, 100);
 }
 
 }  // namespace

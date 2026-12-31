@@ -19,6 +19,9 @@ const LONG_PAUSE = 60;
 const FADE = 0.004;
 // What the browser has computed ahead cannot be changed any more.
 const COMPUTED_AHEAD = 0.02;
+// The times of pieces are rounded, and may be off by a little more. What is longer than
+// this is silence.
+const ROUNDING = 0.005;
 
 // The samples of a piece as Web Audio wants them, a list for each channel.
 export function readSamples({ channels, frames }, bytes) {
@@ -61,9 +64,9 @@ export class Schedule {
     this.#lastTime = time;
     this.#measure(now, time);
     const wanted = Math.ceil((time + this.#shift) * this.#rate);
-    // The time is rounded, and may be off by a little more.
     const distance = wanted - this.#end;
-    const follows = Math.abs(distance) < frames / 2;
+    // One that comes a little too early only moves, or all of it would be missing.
+    const follows = distance > -frames / 2 && distance < ROUNDING * this.#rate;
     const start = follows ? this.#end : wanted;
     if ((distance < 0 && !follows) || start / this.#rate < now) {
       return null;

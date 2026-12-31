@@ -1403,7 +1403,7 @@ class SessionManager::State final : public SessionActions,
           Report(done, *answer);
         });
     t1000::MeasurePage(
-        tab->tools,
+        core_, tab->tools,
         [answer, told](ToolsAnswer::State state, const PageMeasures& measures) {
           if (state == ToolsAnswer::State::kDone) {
             answer->error.reset();
