@@ -136,6 +136,7 @@ add_library(t1000_core STATIC
   src/devtools/measures.cc
   src/devtools/network.cc
   src/devtools/page_loads.cc
+  src/devtools/option.cc
   src/devtools/remote_value.cc
   src/devtools/script.cc
   src/devtools/styles.cc
@@ -165,6 +166,7 @@ add_library(t1000_core STATIC
   src/page/bounds.cc
   src/page/changes.cc
   src/page/refs.cc
+  src/page/options.cc
   src/page/roles.cc
   src/page/scrolling.cc
   src/page/snapshot.cc

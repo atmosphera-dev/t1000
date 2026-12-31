@@ -65,9 +65,9 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    - button "Create account" [ref=e3]
    ```
 
-3. `page_act` with a `ref` and an action: `set-value` for a field, `press` for a
-   button, link, checkbox or option. With `"read": true` it returns what has changed on
-   the page once it has reacted:
+3. `page_act` with a `ref` and an action: `set-value` for a field or a
+   drop-down list, `press` for a button, link, checkbox or option. With `"read": true`
+   it returns what has changed on the page once it has reacted:
 
    ```
    Page: "Sign up"

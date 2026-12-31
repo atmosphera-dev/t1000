@@ -207,7 +207,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `popup.refuse` | `popup` | |
 | `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
-| `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below |
+| `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | `note`, or with `read` the page as `text`; so for all of `page.` below. `set-value` on a drop-down list or another list of options chooses the one with this text, or else with this value |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
 | `page.move` | `tab`, `x` and `y`, or `path` (a list of `x` and `y`), `held`?, `read`? | |
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
@@ -856,7 +856,7 @@ Commands have more codes. Those of the commands above:
 | `session.open` | `too-many-sessions`, `start-rejected`, `guests-unsupported`, `protection-refused`, `wrong-alloy-build`, `session-failed`, `closed` |
 | `tab.open`, `popup.accept` | `tab-failed` |
 | All with `ref` | `unknown-reference`, `stale-reference`, `not-in-view` |
-| `page.act` and what follows it above | `unsupported`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
+| `page.act` and what follows it above | `unsupported`, `unknown-option`, `not-on-screen`, `bad-input`, `no-page`, `page-changed`, `refused`, `no-answer` |
 | `tab.emulate` | `bad-parameters`, `refused` |
 | `page.run` | `script-failed` (`details` has `line` and `column` in the script, and `stack`), `not-json`, `timeout`, `page-stuck`, `page-changed`, `no-page`, `private-page`, `out-of-reach`, `refused` |
 | `page.measure` | `private-page`, `no-answer` |

@@ -73,6 +73,77 @@ TEST_F(InputCommandsTest, ActsOnAnElement) {
   EXPECT_EQ(fill.code(), "");
 }
 
+TEST_F(InputCommandsTest, SaysWhatAnElementCanDoInstead) {
+  const CallAnswer answer = Do(
+      "page.act", {{"ref", "e1"}, {"action", "set-value"}, {"value", "Ann"}});
+  Sent();
+  EXPECT_EQ(answer.code(), "unsupported");
+  EXPECT_NE(answer.error().message.find(
+                "it holds no value that can be set. It can do \"press\", "
+                "\"scroll-into-view\", \"hover\", \"click\", "
+                "\"double-click\"."),
+            std::string::npos)
+      << answer.error().message;
+}
+
+// A drop-down list, as Chromium describes it.
+class ChoosingTest : public InputCommandsTest {
+ protected:
+  void SetUp() override {
+    InputCommandsTest::SetUp();
+    Show({Make(5, "comboBoxSelect", "Size",
+               {Make(6, "menuListPopup", "",
+                     {Make(7, "menuListOption", "Small"),
+                      Make(8, "menuListOption", "Large"),
+                      Make(9, "menuListOption", "Huge").With([](PageNode& it) {
+                        it.restriction = Restriction::kDisabled;
+                      })})})
+              .With([](PageNode& node) {
+                node.states = {"collapsed", "focusable"};
+              })});
+    const CallAnswer page = Ask("page.read", {{"tab", tab_}});
+    const std::string text = page.value()["text"];
+    const size_t line = text.find("combobox");
+    ASSERT_NE(line, std::string::npos) << text;
+    const size_t ref = text.find("[ref=", line) + 5;
+    list_ = text.substr(ref, text.find(']', ref) - ref);
+  }
+
+  CallAnswer Choose(const std::string& value) {
+    return Do("page.act",
+              {{"ref", list_}, {"action", "set-value"}, {"value", value}});
+  }
+
+  std::string list_;
+};
+
+TEST_F(ChoosingTest, PressesTheOptionThatReadsLikeTheValue) {
+  const CallAnswer answer = Choose(" Large ");
+  const Lines sent = Sent();
+  EXPECT_NE(std::find(sent.begin(), sent.end(), "default main/8"), sent.end())
+      << testing::PrintToString(sent);
+  EXPECT_EQ(answer.code(), "") << answer.error().message;
+}
+
+TEST_F(ChoosingTest, SaysWhichOptionsThereAre) {
+  const CallAnswer answer = Choose("Medium");
+  EXPECT_TRUE(Sent().empty());
+  Pass(std::chrono::seconds(2));  // Nobody tells of the values here.
+  EXPECT_EQ(answer.code(), "unknown-option");
+  EXPECT_EQ(answer.error().message,
+            "There is no option \"Medium\" in it. It has: \"Small\", "
+            "\"Large\", \"Huge\".");
+  EXPECT_TRUE(Sent().empty());
+}
+
+TEST_F(ChoosingTest, DoesNotChooseWhatIsDisabled) {
+  const CallAnswer answer = Choose("Huge");
+  Sent();
+  EXPECT_EQ(answer.code(), "unsupported");
+  EXPECT_NE(answer.error().message.find("this option is disabled"),
+            std::string::npos);
+}
+
 // Pages that copy when they get the keys for that, or do not.
 class CopyKeysTest : public InputCommandsTest {
  protected:
@@ -361,6 +432,7 @@ TEST(DescribeInputTest, HasACodeForEveryError) {
       {InputError::kUnknownReference, "unknown-reference"},
       {InputError::kStaleReference, "stale-reference"},
       {InputError::kUnsupported, "unsupported"},
+      {InputError::kUnknownOption, "unknown-option"},
       {InputError::kNotOnScreen, "not-on-screen"},
       {InputError::kBadInput, "bad-input"},
       {InputError::kNoPicture, "no-page"},
