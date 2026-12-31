@@ -67,8 +67,9 @@ CommandResult DescribeValue(const ScriptResult& result) {
   if (!result.value) {
     return Succeeded({{"value", nullptr},
                       {"note",
-                       "The script returned nothing. Statements have to "
-                       "return something themselves, like: return x"}});
+                       "The script has no value: it ends with something that "
+                       "is no expression, or is undefined. Put what you want "
+                       "to see at its end."}});
   }
   return Succeeded({{"value", *result.value}});
 }
@@ -139,9 +140,9 @@ CommandDefinition RunCommand(const SessionServices& services) {
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"script",
-        TextProperty("An expression, like \"document.title\", or statements "
-                     "that return something themselves. Both can await "
-                     "promises.")},
+        TextProperty("An expression, like \"document.title\", or statements. "
+                     "The result is the last expression, as in a console, or "
+                     "what they return. Both can await promises.")},
        {"ref", TextProperty("An element that page.read has shown, like "
                             "\"e12\". The script has it as \"element\".")},
        {"seconds", std::move(seconds)},

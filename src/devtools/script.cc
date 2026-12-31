@@ -7,11 +7,14 @@
 #include <chrono>
 #include <limits>
 #include <optional>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "devtools/fields.h"
 #include "devtools/inbox.h"
+#include "devtools/last_expression.h"
 
 namespace t1000 {
 namespace {
@@ -77,10 +80,47 @@ std::string FunctionOf(const std::string& script, bool is_expression) {
          (is_expression ? "\n)" : "\n}") + ")\n//# sourceURL=" + kSource + "\n";
 }
 
+// Goes in front of the last expression of a script, which has to be in
+// brackets: it may begin on another line than its first word.
+constexpr std::string_view kReturn = "return (";
+
+// A script as it runs.
+struct Prepared {
+  std::string script;
+  bool is_expression = false;
+  // Where kReturn is, from 1. It has no place in what we tell.
+  int line = 0;
+  int column = 0;
+};
+
+Prepared WithReturn(const std::string& script, const LastStatement& last) {
+  Prepared prepared;
+  const std::string before = script.substr(0, last.start);
+  prepared.script = before + std::string(kReturn) +
+                    script.substr(last.start, last.end - last.start) + "\n)";
+  prepared.line =
+      static_cast<int>(std::count(before.begin(), before.end(), '\n')) + 1;
+  prepared.column = static_cast<int>(before.size() - (before.rfind('\n') + 1));
+  ++prepared.column;
+  return prepared;
+}
+
+// |column| of |line| in the script as somebody gave it.
+int ColumnIn(const Prepared& prepared, int line, int column) {
+  const int more = static_cast<int>(kReturn.size());
+  return line == prepared.line && column >= prepared.column + more
+             ? column - more
+             : column;
+}
+
 // How many lines are before those of the script.
 int LinesBefore() {
   const std::string start = kStart;
   return static_cast<int>(std::count(start.begin(), start.end(), '\n')) + 1;
+}
+
+int CountLines(const std::string& script) {
+  return static_cast<int>(std::count(script.begin(), script.end(), '\n')) + 1;
 }
 
 struct ScriptStack {
@@ -136,9 +176,9 @@ std::optional<PlaceInLine> FindPlace(const std::string& text) {
   return std::nullopt;
 }
 
-// |stack| of |lines| lines of the script, without those that are ours. The page
-// may have made it, with any numbers.
-ScriptStack ReadStack(const std::string& stack, int lines) {
+// |stack| without what is ours. The page may have made it, with any numbers.
+ScriptStack ReadStack(const std::string& stack, const Prepared& prepared) {
+  const int lines = CountLines(prepared.script);
   ScriptStack read;
   size_t start = 0;
   while (start < stack.size()) {
@@ -150,24 +190,21 @@ ScriptStack ReadStack(const std::string& stack, int lines) {
       if (number < 1 || number > lines) {
         continue;
       }
+      const int column = ColumnIn(prepared, number, place->column);
       if (read.line == 0) {
         read.line = number;
-        read.column = place->column;
+        read.column = column;
       }
       line = line.substr(0, place->start) + "script:" + std::to_string(number) +
-             ":" + std::to_string(place->column) + line.substr(place->end);
+             ":" + std::to_string(column) + line.substr(place->end);
     }
     read.text += (read.text.empty() ? "" : "\n") + line;
   }
   return read;
 }
 
-int CountLines(const std::string& script) {
-  return static_cast<int>(std::count(script.begin(), script.end(), '\n')) + 1;
-}
-
-// What |details|, an "exceptionDetails" of the protocol, say about |script|.
-ScriptResult ReadError(const Json& details, const std::string& script) {
+// What |details|, an "exceptionDetails" of the protocol, say about the script.
+ScriptResult ReadError(const Json& details, const Prepared& prepared) {
   ScriptResult result;
   result.outcome = Outcome::kThrew;
   const std::string description =
@@ -178,16 +215,15 @@ ScriptResult ReadError(const Json& details, const std::string& script) {
     const Json& value = Inside(details, {"exception", "value"});
     result.error = value.is_null() ? TextOf(details, "text") : ToText(value);
   }
-  const int lines = CountLines(script);
   if (stack != std::string::npos) {
-    const ScriptStack read = ReadStack(description.substr(stack + 1), lines);
+    const ScriptStack read = ReadStack(description.substr(stack + 1), prepared);
     result.stack = read.text;
     result.line = read.line;
     result.column = read.column;
   } else if (details.contains("lineNumber")) {
     // It could not even be read. A missing end is found only behind it.
     const double line = NumberOf(details, "lineNumber") + 1 - LinesBefore();
-    if (line >= 1 && line <= lines) {
+    if (line >= 1 && line <= CountLines(prepared.script)) {
       result.line = static_cast<int>(line);
       result.column =
           AsInt(std::max(0.0, NumberOf(details, "columnNumber")) + 1);
@@ -197,11 +233,11 @@ ScriptResult ReadError(const Json& details, const std::string& script) {
 }
 
 ScriptResult ReadValue(const Json& value,
-                       const std::string& script,
+                       const Prepared& prepared,
                        size_t most_characters) {
   if (value.is_object() && value.contains("thrown")) {
     return ReadError({{"exception", {{"description", value["thrown"]}}}},
-                     script);
+                     prepared);
   }
   ScriptResult result;
   if (value.contains("problem")) {
@@ -265,7 +301,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
       self->TakesTooLong();
     });
     if (!order_.element) {
-      return Compile(true);
+      return Compile();
     }
     group_ = channel_->NewObjectGroup();
     FindElement(channel_, *order_.element, group_,
@@ -276,7 +312,7 @@ class Runner : public std::enable_shared_from_this<Runner> {
                   switch (found.state) {
                     case ElementInTools::State::kFound:
                       self->object_ = found.object;
-                      return self->Compile(true);
+                      return self->Compile();
                     case ElementInTools::State::kGone:
                       return self->Finish(WithOutcome(Outcome::kNoElement));
                     case ElementInTools::State::kOutOfReach:
@@ -325,26 +361,74 @@ class Runner : public std::enable_shared_from_this<Runner> {
                        });
   }
 
-  // Finds out whether it is an expression or not: the function is made, but not
-  // called. "Runtime.compileScript" would need the domain to be on.
-  void Compile(bool as_expression) {
+  // Calls |next| with what is wrong with |script|, or null. The function is
+  // made, but not called. "Runtime.compileScript" would need the domain to be
+  // on.
+  void Check(const std::string& script,
+             bool as_expression,
+             std::function<void(Runner&, const Json&)> next) {
     Ask("Runtime.evaluate",
-        {{"expression", FunctionOf(order_.script, as_expression)},
+        {{"expression", FunctionOf(script, as_expression)},
          {"returnByValue", true},
          {"silent", true}},
-        [as_expression](Runner& self, const Json& result) {
-          const auto error = result.find("exceptionDetails");
-          if (error == result.end()) {
-            self.Run(FunctionOf(self.order_.script, as_expression));
-          } else if (as_expression) {
-            self.Compile(false);
-          } else {
-            self.Finish(ReadError(*error, self.order_.script));
-          }
+        [next = std::move(next)](Runner& self, const Json& result) {
+          next(self, Inside(result, {"exceptionDetails"}));
         });
   }
 
-  void Run(const std::string& function) {
+  // Finds out whether it is an expression or not.
+  void Compile() {
+    prepared_.script = order_.script;
+    Check(order_.script, true, [](Runner& self, const Json& not_expression) {
+      if (not_expression.is_null()) {
+        self.prepared_.is_expression = true;
+        return self.Run();
+      }
+      self.Check(self.order_.script, false,
+                 [](Runner& runner, const Json& error) {
+                   if (!error.is_null()) {
+                     return runner.Finish(ReadError(error, runner.prepared_));
+                   }
+                   runner.last_ = FindLastStatements(runner.order_.script);
+                   runner.TryLast(0);
+                 });
+    });
+  }
+
+  // Statements have the value of the last one, if that is an expression, unless
+  // they return something before.
+  void TryLast(size_t index) {
+    if (index >= last_.size()) {
+      return Run();
+    }
+    const LastStatement& last = last_[index];
+    Check(order_.script.substr(last.start, last.end - last.start), true,
+          [index](Runner& self, const Json& not_expression) {
+            if (!not_expression.is_null()) {
+              return self.TryLast(index + 1);
+            }
+            self.TryHead(index);
+          });
+  }
+
+  // Whether what is before it is complete: "for (;;)" is not.
+  void TryHead(size_t index) {
+    const LastStatement& last = last_[index];
+    // This can only follow on the same line if nothing goes on there.
+    const char* const next = last.needs_closed_head ? " const t1000 = 0;" : "";
+    Check(order_.script.substr(0, last.head) + next, false,
+          [index](Runner& self, const Json& not_complete) {
+            if (!not_complete.is_null()) {
+              return self.TryLast(index + 1);
+            }
+            self.prepared_ = WithReturn(self.order_.script, self.last_[index]);
+            self.Run();
+          });
+  }
+
+  void Run() {
+    const std::string function =
+        FunctionOf(prepared_.script, prepared_.is_expression);
     if (object_.empty()) {
       return Evaluate("(" + function + ")(undefined," +
                       std::to_string(order_.most_characters) + ")");
@@ -404,8 +488,8 @@ class Runner : public std::enable_shared_from_this<Runner> {
   void Returned(const Json& result) {
     const auto error = result.find("exceptionDetails");
     Finish(error != result.end()
-               ? ReadError(*error, order_.script)
-               : ReadValue(Inside(result, {"result", "value"}), order_.script,
+               ? ReadError(*error, prepared_)
+               : ReadValue(Inside(result, {"result", "value"}), prepared_,
                            order_.most_characters));
   }
 
@@ -449,8 +533,10 @@ class Runner : public std::enable_shared_from_this<Runner> {
   const std::shared_ptr<ToolsChannel> channel_;
   const ScriptOrder order_;
   std::function<void(const ScriptResult&)> done_;  // Null once it is over.
-  std::string object_;                             // The element.
-  std::string group_;                              // Of it.
+  Prepared prepared_;
+  std::vector<LastStatement> last_;  // Those to try.
+  std::string object_;               // The element.
+  std::string group_;                // Of it.
   std::string kept_;  // The name under which the page keeps the script.
   std::optional<TaskQueue::TaskId> timer_;
   ToolsCommandId command_ = 0;

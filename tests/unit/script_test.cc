@@ -90,6 +90,39 @@ TEST_F(RunScriptTest, RunsStatementsIfItIsNoExpression) {
   EXPECT_EQ(result_->cut, "");
 }
 
+TEST_F(RunScriptTest, ReturnsTheLastExpression) {
+  Start("const a = 1;\na + 1; // two");
+  Compiles(false);
+  Compiles();
+  EXPECT_NE(tools_.Parameters()["expression"].get<std::string>().find(
+                "(async element => (\na + 1\n))"),
+            std::string::npos);
+  Compiles();
+  EXPECT_NE(tools_.Parameters()["expression"].get<std::string>().find(
+                "(async element => {\nconst a = 1;\n})"),
+            std::string::npos);
+  Compiles();
+  EXPECT_NE(tools_.Parameters()["expression"].get<std::string>().find(
+                "{\nconst a = 1;\nreturn (a + 1\n)\n})"),
+            std::string::npos);
+  Returns({{"json", "2"}, {"length", 1}});
+  EXPECT_EQ(*result_->value, 2);
+}
+
+// "for (const a of b)" is not complete without the line after it.
+TEST_F(RunScriptTest, ChangesNothingIfThatIsNoStatementOfItsOwn) {
+  const std::string script = "for (const a of b)\n  c(a)";
+  Start(script);
+  Compiles(false);
+  Compiles();
+  Compiles();
+  Compiles(false);
+  EXPECT_NE(tools_.Parameters()["expression"].get<std::string>().find(
+                "{\n" + script + "\n})"),
+            std::string::npos);
+  EXPECT_EQ(tools_.Parameters()["awaitPromise"], true) << "it runs";
+}
+
 TEST_F(RunScriptTest, GivesTheElementToTheScript) {
   FindAndKeep();
   const Json parameters = tools_.Parameters();
@@ -193,15 +226,18 @@ TEST_F(RunScriptTest, SaysWhereItFailed) {
   Start(script);
   Compiles(false);
   Compiles();
+  Compiles();  // The last expression,
+  Compiles();  // and what is before it.
   const std::string run = tools_.Parameters()["expression"];
-  const std::string second = std::to_string(FirstLine(run, script) + 1);
-  const std::string ours = std::to_string(FirstLine(run, script) - 3);
+  const std::string first = "const a = 1;";
+  const std::string second = std::to_string(FirstLine(run, first) + 1);
+  const std::string ours = std::to_string(FirstLine(run, first) - 3);
   tools_.Answer(
       {{"exceptionDetails",
         {{"text", "Uncaught (in promise)"},
          {"exception",
           {{"description", "TypeError: a.b is undefined\n    at page.run:" +
-                               second + ":5\n    at page.run:" + ours +
+                               second + ":13\n    at page.run:" + ours +
                                ":9\n    at http://a/app.js:7:1"}}}}}});
   EXPECT_EQ(result_->outcome, Outcome::kThrew);
   EXPECT_EQ(result_->error, "TypeError: a.b is undefined");

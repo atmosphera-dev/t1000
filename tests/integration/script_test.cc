@@ -112,7 +112,7 @@ TEST_F(ScriptTest, ReturnsWhatAScriptReturns) {
             "\"late\"");
   EXPECT_EQ(Value("for (const x of [1, 2]) await x; return [1, {a: null}]"),
             "[1,{\"a\":null}]");
-  EXPECT_EQ(Value("shop.n = 5;"), "nothing");
+  EXPECT_EQ(Value("shop.n = 5;"), "5");
   EXPECT_EQ(Value("undefined"), "nothing");
   EXPECT_EQ(Value("typeof limit + typeof script + typeof element"),
             "\"undefinedundefinedundefined\"");
@@ -124,6 +124,37 @@ TEST_F(ScriptTest, ReturnsWhatAScriptReturns) {
   EXPECT_EQ(Value("'\\ud83d x \\ud83d\\ude00'"), "\"\uFFFD x \U0001F600\"");
   EXPECT_EQ(Run("const a = {}; a.a = a; return a").script.outcome,
             Outcome::kNotJson);
+}
+
+// As a console does.
+TEST_F(ScriptTest, ReturnsTheLastExpressionOfStatements) {
+  Show("<li>One<li>Two");
+  const std::pair<const char*, const char*> scripts[] = {
+      {"const a = 1; a + 1", "2"},
+      {"const a = 1\na + 1 // two", "2"},
+      {"const list = [...document.querySelectorAll('li')]\nlist\n  "
+       ".map(li => { const text = li.textContent; return text; })\n  "
+       ".join('/')",
+       "\"One/Two\""},
+      {"let n = 0; for (const x of [1, 2]) { n += x; }\n[n, 'a;b'].length",
+       "2"},
+      {"let n = 0; if (n) { n = 1; } n + 5;", "5"},
+      {"const a = await Promise.resolve(3);\nawait Promise.resolve(a + 1);",
+       "4"},
+      {"if (1) return 'early';\n'late'", "\"early\""},
+      {"let n = 1; const f = () => { n = 2; return [7] }\n[n]", "nothing"},
+      {"var n = 0;\nfor (const x of [1, 2])\n  n += x", "nothing"},
+      {"f(); function f() {}", "nothing"},
+      {"const a = {b: 1}; ({...a})", "{\"b\":1}"},
+      {"const a = 1;", "nothing"},
+      {"const a = `;${[1].map(x => `}${x}`)}`;\na", "\";}1\""},
+  };
+  for (const auto& [script, value] : scripts) {
+    EXPECT_EQ(Value(script), value) << script;
+  }
+  EXPECT_EQ(Value("typeof a + typeof n + typeof list"),
+            "\"undefinedundefinedundefined\"")
+      << "nothing is left in the page";
 }
 
 TEST_F(ScriptTest, CutsWhatIsTooLong) {
@@ -167,6 +198,16 @@ TEST_F(ScriptTest, SaysWhereAScriptFails) {
   EXPECT_EQ(result.script.error, "ReferenceError: missing is not defined");
   EXPECT_EQ(result.script.line, 2);
   EXPECT_EQ(result.script.column, 3);
+
+  result = Run("const a = 1; missing(a); a;");
+  EXPECT_EQ(result.script.column, 14);
+  // In the last expression, which has a "return" before it when it runs.
+  result = Run("const a = {}; a.b.c;");
+  EXPECT_EQ(result.script.line, 1);
+  EXPECT_EQ(result.script.column, 19);
+  result = Run("const a = {};\na\n  .b.c;");
+  EXPECT_EQ(result.script.line, 3);
+  EXPECT_EQ(result.script.column, 6);
 
   result = Run("buy()");
   EXPECT_EQ(result.script.error, "TypeError: sold out");
