@@ -11,8 +11,8 @@ It works with T1000 only. For other MCP services, use
 
 ## Build
 
-Install Rust with [rustup](https://rustup.rs), which picks the version in
-`rust-toolchain.toml`. You also need a C compiler.
+The package and the archive of T1000 have the program. To build it alone, install Rust with
+[rustup](https://rustup.rs), which picks the version in `rust-toolchain.toml`. You also need a C compiler.
 
 ```sh
 cd rust
@@ -38,7 +38,7 @@ Most clients read a JSON file like this one:
 }
 ```
 
-Start T1000 with `t1000 serve` as the same user. The program finds it by the
+Start T1000 with `t1000 serve --viewer` as the same user. The program finds it by the
 file `$XDG_RUNTIME_DIR/t1000/mcp.json`, or `/run/user/UID/t1000/mcp.json` if the
 client does not pass that variable on. T1000 can be restarted at any time; the
 next request finds it. Start it before the client, though: most clients give up on

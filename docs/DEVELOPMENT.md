@@ -160,10 +160,31 @@ what is in `left_out`. The bytes have to be the same.
 run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 `bindgen`).
 
+## Make a release
+
+The version is in one place, `[workspace.package]` in `rust/Cargo.toml`. All programs and plugins take it
+from there. After a change of it, run `cargo update --workspace` in `rust/`, or builds with `--locked` fail.
+
+`packaging/make-archive DIRECTORY` makes the archive from a finished build in `build/`, with the licenses of
+all that is in it. The recorder needs the FFmpeg that it was built against, so build it once more on the
+system that the archive is for, from the same commit, and hand it over:
+
+```sh
+# On Arch Linux
+scripts/fetch-alloy-sdk
+cmake -S . -B build-recorder -G Ninja -DT1000_RUST=OFF
+cmake --build build-recorder --target t1000_recorder_plugin
+# Where the rest was built
+packaging/make-archive --recorder t1000-recorder.so out
+```
+
+`packaging/t1000.service` is the unit for systemd that packages and the archive bring.
+
 ## Ubuntu and AppArmor
 
 Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile
-allows it, and guests need them. Install Alloy's profile for your build. Repeat
+allows it, and guests need them. Install Alloy's profile for your build. In the archive of a release,
+`build/dist` is the directory that you have unpacked, so leave it out of the paths. Repeat
 this if the build directory moves, because the profile names exact paths, and
 after an Alloy SDK update:
 

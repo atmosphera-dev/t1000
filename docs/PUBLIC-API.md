@@ -29,7 +29,8 @@ of the JSON text only.
 
 ### The WebSocket
 
-It is off unless `api.websocket.enabled` is `true` in T1000's configuration. T1000 then
+It is off unless T1000 was started with `t1000 serve --viewer`, or `api.websocket.enabled` is
+`true` in its configuration. T1000 then
 writes `$XDG_RUNTIME_DIR/t1000/api.json`, which only the user can read:
 
 ```json
@@ -293,7 +294,7 @@ A session has one mouse pointer. People and agents share it, and it goes along f
 tab, also through a blindfold. It moves from where it was to the new place, and the page sees
 its whole way: what opens when the mouse passes by, opens. The first time it comes in at the
 edge that is nearest. `pointer` of `session.open` says how it moves; without it, `input.pointer`
-of the [configuration](../README.md#run-it) does, or else it is `direct`:
+of the [configuration](CONFIGURATION.md) does, or else it is `direct`:
 
 | | `direct` | `natural`, as a person's hand |
 |---|---|---|
@@ -323,7 +324,7 @@ meet.
 ## Certificates
 
 If the browser does not trust the certificate of a site, T1000 decides by the rules of its
-[configuration](../README.md#sites-with-a-certificate-of-their-own). Nothing waits for an
+[configuration](CONFIGURATION.md#sites-with-a-certificate-of-their-own). Nothing waits for an
 answer: what no rule accepts is refused at once, and the load ends as `certificate-refused`
 with these `details`:
 
