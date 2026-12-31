@@ -103,6 +103,7 @@ add_executable(t1000_core_tests
   unit/page_bounds_test.cc
   unit/page_changes_test.cc
   unit/page_commands_test.cc
+  unit/page_need_test.cc
   unit/page_refs_test.cc
   unit/page_scrolling_test.cc
   unit/page_snapshot_test.cc

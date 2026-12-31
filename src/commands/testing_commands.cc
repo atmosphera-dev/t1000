@@ -124,6 +124,23 @@ Json CharactersProperty(size_t standard) {
   return characters;
 }
 
+// Why a script of |by|, who has asked for it in |period|, may not begin now.
+// It does not only act, it looks, too. And what it leaves in the page could
+// look on.
+std::optional<CommandResult> WhyNoScript(const Sharing& sharing,
+                                         const Caller& by,
+                                         const std::string& session,
+                                         uint64_t period) {
+  if (const auto problem = sharing.Check(by, session, SessionUse::kSee)) {
+    return AlwaysVisible(
+        DescribeSharingError(*problem, sharing.Blindfold(session)));
+  }
+  if (by.kind == CallerKind::kAgent && sharing.Period(session) != period) {
+    return BlindfoldChanged();
+  }
+  return std::nullopt;
+}
+
 CommandDefinition RunCommand(const SessionServices& services) {
   const RunScriptOptions standard;
   CommandDefinition command;
@@ -167,19 +184,14 @@ CommandDefinition RunCommand(const SessionServices& services) {
          by = call.caller, options, reply, late,
          period =
              services.sharing->Period(call.session)](SessionActions& actions) {
-          // It does not only act, it looks, too. And what it leaves in the page
-          // could look on.
-          if (const auto problem =
-                  sharing->Check(by, session, SessionUse::kSee)) {
-            return reply(AlwaysVisible(
-                DescribeSharingError(*problem, sharing->Blindfold(session))));
-          }
-          if (by.kind == CallerKind::kAgent &&
-              sharing->Period(session) != period) {
-            return reply(BlindfoldChanged());
+          const auto why_not = [sharing, by, session, period] {
+            return WhyNoScript(*sharing, by, session, period);
+          };
+          if (const auto refusal = why_not()) {
+            return reply(*refusal);
           }
           actions.RunScript(tab, InputCaller(by), options,
-                            late.AskAgain(actions),
+                            late.AskAgain(actions, why_not),
                             [late](const RunScriptResult& result) {
                               late.reply()(DescribeRun(result));
                             });
