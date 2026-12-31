@@ -113,6 +113,17 @@ class FakeEngineSession final : public EngineSession {
     return true;
   }
   void RequestPage(EngineViewId) override { calls.push_back("request page"); }
+  void PausePage(EngineViewId view) override {
+    calls.push_back("pause page");
+    paused_pages.insert(view);
+  }
+  void ResumePage(EngineViewId view) override {
+    calls.push_back("resume page");
+    paused_pages.erase(view);
+    if (resume) {
+      resume(view);
+    }
+  }
   void DescribeAgain(EngineViewId view) override {
     calls.push_back("describe again");
     if (describe) {
@@ -152,6 +163,8 @@ class FakeEngineSession final : public EngineSession {
   bool accepts_popups = true;
   std::vector<std::string> calls;
   std::function<void(EngineViewId view)> describe;  // Or empty.
+  std::function<void(EngineViewId view)> resume;    // The same.
+  std::set<EngineViewId> paused_pages;
   // Not answered yet.
   std::vector<std::pair<EngineViewId, uint64_t>> catch_ups;
   std::vector<EngineViewId> views;  // In the order they were created.

@@ -191,6 +191,7 @@ add_library(t1000_core STATIC
   src/session/journal.cc
   src/session/open_dialog.cc
   src/session/journal_feed.cc
+  src/session/page_need.cc
   src/session/page_settled.cc
   src/session/session_agents.cc
   src/session/session_manager.cc

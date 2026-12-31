@@ -306,6 +306,12 @@ class EngineSession {
 
   // Asks for a complete page update.
   virtual void RequestPage(EngineViewId view) = 0;
+  // Between these two the engine need not tell of the page, but may, like of a
+  // new one. After the second one a complete page update always comes, which
+  // shows the page as it is then or later. Elements that are still there keep
+  // their numbers, and input goes on as ever.
+  virtual void PausePage(EngineViewId view) = 0;
+  virtual void ResumePage(EngineViewId view) = 0;
   // Makes the engine describe and draw the page anew, for those who need to
   // know that something is from after this. The view changes its generation,
   // but not its size. So is an open drop-down list.

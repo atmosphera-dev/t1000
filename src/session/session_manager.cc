@@ -33,6 +33,7 @@
 #include "session/crash_reports.h"
 #include "session/ids.h"
 #include "session/open_dialog.h"
+#include "session/page_need.h"
 #include "session/private_history.h"
 #include "session/shown_pictures.h"
 
@@ -60,7 +61,8 @@ struct Tab;
 struct PageReader {
   std::function<void(Session&, Tab&)> read;
   std::function<void(PageError)> refuse;
-  std::optional<TaskQueue::TaskId> timer;
+  bool takes_part = false;  // Of a page, if it is up to date.
+  std::optional<TaskQueue::TaskId> timer{};
 };
 
 struct Follower {
@@ -229,6 +231,8 @@ struct Tab {
   std::vector<CloseDone> closers;
   PageTree page;
   bool page_requested = false;  // A complete update is on its way.
+  PageNeed page_need;
+  size_t element_inputs = 0;  // Not over yet, and they need |page|.
   ElementRefs refs;
   SeenPages seen;  // By those who have read the page.
   std::map<uint64_t, PageReader> readers;
@@ -747,6 +751,17 @@ class SessionManager::State final : public SessionActions,
       const RunScriptOptions& options,
       MayAct may_act,
       const std::function<void(const RunScriptResult&)>& done) override {
+    const auto run = [=, this] {
+      RunScriptNow(handle, caller, options, may_act, done);
+    };
+    options.ref.empty() ? run() : WhenUpToDate(handle, run);
+  }
+
+  void RunScriptNow(const std::string& handle,
+                    const std::string& caller,
+                    const RunScriptOptions& options,
+                    MayAct may_act,
+                    const std::function<void(const RunScriptResult&)>& done) {
     const auto [session, tab] = FindTab(handle);
     RunScriptResult result;
     result.page_error = WhyNoPage(handle, tab);
@@ -1332,6 +1347,15 @@ class SessionManager::State final : public SessionActions,
                    const std::string& caller,
                    const ReadElementOptions& options,
                    const std::function<void(const ReadElementResult&)>& done) {
+    WhenUpToDate(handle,
+                 [=, this] { ReadElementNow(handle, caller, options, done); });
+  }
+
+  void ReadElementNow(
+      const std::string& handle,
+      const std::string& caller,
+      const ReadElementOptions& options,
+      const std::function<void(const ReadElementResult&)>& done) {
     const auto [session, tab] = FindTab(handle);
     ReadElementResult result;
     result.page_error = WhyNoPage(handle, tab);
@@ -1623,7 +1647,7 @@ class SessionManager::State final : public SessionActions,
 
   bool HasLoadedPage(const std::string& handle) {
     const Tab* const tab = FindTab(handle).second;
-    return tab && IsPageHere(*tab) && !IsLoading(*tab);
+    return tab && IsPageUpToDate(*tab) && !IsLoading(*tab);
   }
 
   void FollowPage(PageFollowerId id,
@@ -1636,6 +1660,7 @@ class SessionManager::State final : public SessionActions,
     }
     session->last_use = core_->Now();
     tab->followers[id] = {std::move(follow), std::move(ended)};
+    NeedPage(*session, *tab);
     ShowPage(*session, *tab);
   }
 
@@ -1697,14 +1722,28 @@ class SessionManager::State final : public SessionActions,
     }
     const auto aimed = std::make_shared<uint64_t>(0);
     const InputDone told = OnceDealtWith(handle, caller, done, aimed);
-    QueueInput(handle, caller, told, [&](Session& session, Tab& tab) {
+    const InputDone over = [weak = weak_from_this(), handle,
+                            told](const InputResult& result) {
+      const auto state = weak.lock();
+      if (Tab* const same = state ? state->FindTab(handle).second : nullptr) {
+        --same->element_inputs;
+      }
+      told(result);
+    };
+    if (Tab* const tab = FindTab(handle).second) {
+      ++tab->element_inputs;
+    }
+    QueueInput(handle, caller, over, [&](Session& session, Tab& tab) {
+      NeedPage(session, tab);
       std::vector<InputStep> steps =
           StepsFor(session.handle, tab.view, operation,
                    IsInputOfAgent(caller) ? aimed : nullptr);
       if (IsInputOfAgent(caller) && NeedsPointer(operation.action)) {
         steps.insert(steps.begin(), UntilWatched(session.handle, tab.view));
       }
-      steps.insert(steps.begin(), UntilInputIsThere(session.handle, tab.view));
+      steps.insert(steps.begin(),
+                   {UntilUpToDate(session.handle, tab.view),
+                    UntilInputIsThere(session.handle, tab.view)});
       return steps;
     });
   }
@@ -2356,8 +2395,11 @@ class SessionManager::State final : public SessionActions,
 
   // The newest page the engine has told anything about.
   static uint64_t CurrentDocument(const Tab& tab) {
-    return std::max(
-        {tab.title_document, tab.loaded_document, tab.page.document()});
+    // While nobody describes the page, only the end of a navigation without a
+    // new page tells the number that it goes on with.
+    return std::max({tab.title_document, tab.loaded_document,
+                     tab.page.document(),
+                     tab.page_need.is_behind() ? tab.broken_off : 0});
   }
 
   // Queues what |make_steps| returns for an open tab.
@@ -2398,8 +2440,15 @@ class SessionManager::State final : public SessionActions,
   // there. The same page can get a new one, see PageTree::NavigationEndedAs().
   static bool IsStillThere(const Tab& tab, uint64_t document) {
     const uint64_t current = CurrentDocument(tab);
+    // If nobody describes the page, it goes on all the same unless there is
+    // news of another one.
+    const bool is_described =
+        tab.page.document() == current ||
+        (tab.page_need.is_behind() && current == tab.broken_off &&
+         std::max(tab.title_document, tab.loaded_document) <=
+             tab.page.document());
     return document == current ||
-           (IsPageHere(tab) && tab.page.document() == current &&
+           (IsPageHere(tab) && is_described &&
             document >= tab.page.first_document() && document < current);
   }
 
@@ -2410,6 +2459,15 @@ class SessionManager::State final : public SessionActions,
       return IsStillThere(sessions_.at(session).tabs.at(view), document)
                  ? std::nullopt
                  : std::optional(InputError::kPageChanged);
+    };
+  }
+
+  // It stays like that as long as |element_inputs| counts the operation.
+  InputStep UntilUpToDate(const std::string& session, EngineViewId view) {
+    return [this, session, view]() -> StepResult {
+      return sessions_.at(session).tabs.at(view).page_need.is_behind()
+                 ? StepResult(AskAgain())
+                 : NothingToDo();
     };
   }
 
@@ -3642,6 +3700,9 @@ class SessionManager::State final : public SessionActions,
 
   void PageUpdated(Session& session, Tab& tab, PageUpdate update) {
     const bool complete = update.complete;
+    // Somebody has gone to a new page, and may want to see it next.
+    const bool is_needed =
+        IsPageNeeded(tab) || update.document != tab.page.document();
     const std::optional<int64_t> sent =
         update.clock ? update.clock->ToMachineTime(update.capture_time_us)
                      : std::nullopt;
@@ -3653,6 +3714,8 @@ class SessionManager::State final : public SessionActions,
     }
     if (outcome == PageTree::Outcome::kApplied) {
       tab.refs.Follow(tab.page);
+      Obey(tab.page_need.Described(complete, is_needed, core_->Now()), session,
+           tab);
       if (tab.aftermath && sent &&
           TaskQueue::TimePoint(std::chrono::microseconds(*sent)) >
               tab.aftermath->lifted &&
@@ -3698,6 +3761,7 @@ class SessionManager::State final : public SessionActions,
           });
         });
     tab.feed->Take(after.pictures);  // The one that is there already.
+    NeedPage(session, tab);
     if (tab.state == LifeState::kOpen) {
       AskForAftermath(session, tab);
     }
@@ -3938,11 +4002,20 @@ class SessionManager::State final : public SessionActions,
 
   // Lets everybody read who waits for the page, if it is known now.
   void WakeReaders(Session& session, Tab& tab) {
-    if (IsPageKnown(tab)) {
-      for (auto& [id, reader] : std::exchange(tab.readers, {})) {
-        StopTimer(reader.timer);
-        reader.read(session, tab);
+    const bool is_known = IsPageKnown(tab);
+    const bool is_up_to_date = !tab.page_need.is_behind();
+    std::vector<PageReader> ready;
+    for (auto reader = tab.readers.begin(); reader != tab.readers.end();) {
+      if (is_known || (reader->second.takes_part && is_up_to_date)) {
+        ready.push_back(std::move(reader->second));
+        reader = tab.readers.erase(reader);
+      } else {
+        ++reader;
       }
+    }
+    for (PageReader& reader : ready) {
+      StopTimer(reader.timer);
+      reader.read(session, tab);
     }
   }
 
@@ -3987,7 +4060,7 @@ class SessionManager::State final : public SessionActions,
       return;
     }
     const bool known = IsPageKnown(tab);
-    if (IsPageHere(tab)) {
+    if (IsPageUpToDate(tab)) {
       const PageView view{
           tab.page, tab.refs,
           [&tab](const std::string& ref) { return Resolve(tab, ref); }, known,
@@ -4079,6 +4152,33 @@ class SessionManager::State final : public SessionActions,
            !tab.aftermath;
   }
 
+  // The same, and it is not from before a pause of the engine.
+  static bool IsPageUpToDate(const Tab& tab) {
+    return IsPageHere(tab) && !tab.page_need.is_behind();
+  }
+
+  // Whether somebody waits for the page or follows it. All who work with
+  // |tab.page| have to be in here for as long as they do.
+  static bool IsPageNeeded(const Tab& tab) {
+    return !tab.readers.empty() || !tab.followers.empty() ||
+           tab.element_inputs > 0 || tab.aftermath || tab.late_popups;
+  }
+
+  // Somebody will work with the page as it is now. It may not be up to date
+  // yet, and is told as soon as it is.
+  void NeedPage(Session& session, Tab& tab) {
+    Obey(tab.page_need.Needed(core_->Now()), session, tab);
+  }
+
+  static void Obey(PageNeed::Wish wish, const Session& session, Tab& tab) {
+    if (wish == PageNeed::Wish::kPause) {
+      session.engine->PausePage(tab.view);
+      tab.page_requested = false;  // Nothing comes of that any more.
+    } else if (wish == PageNeed::Wish::kResume) {
+      session.engine->ResumePage(tab.view);
+    }
+  }
+
   // From now on, what is here counts as all of the page.
   static void MakeDo(Tab& tab) {
     if (IsPageHere(tab)) {
@@ -4094,7 +4194,7 @@ class SessionManager::State final : public SessionActions,
       return true;  // A new tab. There is nothing to describe.
     }
     const uint64_t document = tab.page.document();
-    if (!IsPageHere(tab)) {
+    if (!IsPageUpToDate(tab)) {
       return false;
     }
     // An early description of the page or a frame has only the start of it.
@@ -4117,22 +4217,42 @@ class SessionManager::State final : public SessionActions,
       return refuse(*error);
     }
     session->last_use = core_->Now();
+    NeedPage(*session, *tab);
     if (IsPageKnown(*tab)) {
       return read(*session, *tab);
     }
     RequestLostPage(*session, *tab);
+    AddReader(*session, *tab, {std::move(read), std::move(refuse)});
+  }
+
+  // For what needs an element of the page, but not all of it: calls |go| at
+  // once, unless what is known is from before a pause of the engine. Also if
+  // there is no such tab, which |go| has to find out.
+  void WhenUpToDate(const std::string& handle, std::function<void()> go) {
+    const auto [session, tab] = FindTab(handle);
+    if (!tab || tab->state != LifeState::kOpen) {
+      return go();
+    }
+    NeedPage(*session, *tab);
+    if (!tab->page_need.is_behind()) {
+      return go();
+    }
+    AddReader(
+        *session, *tab,
+        {[go](Session&, Tab&) { go(); }, [go](PageError) { go(); }, true});
+  }
+
+  void AddReader(Session& session, Tab& tab, PageReader reader) {
     const uint64_t id = NewId();
-    PageReader& reader = tab->readers[id];
-    reader.read = std::move(read);
-    reader.refuse = std::move(refuse);
     reader.timer =
-        StartTimer(options_.page_limit, session->handle,
-                   [view = tab->view, id](State& state, Session& late) {
+        StartTimer(options_.page_limit, session.handle,
+                   [view = tab.view, id](State& state, Session& late) {
                      const auto found = late.tabs.find(view);
                      if (found != late.tabs.end()) {
                        state.StopWaiting(late, found->second, id);
                      }
                    });
+    tab.readers[id] = std::move(reader);
   }
 
   // Makes do with what is known.

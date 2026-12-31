@@ -666,6 +666,11 @@ class AlloySession final : public EngineSession,
     }
   }
 
+  // Alloy 0.3.6 cannot pause, so it goes on telling. Its answer to this is a
+  // complete update as well.
+  void PausePage(EngineViewId) override {}
+  void ResumePage(EngineViewId view) override { RequestPage(view); }
+
   // For the bridges:
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
 
