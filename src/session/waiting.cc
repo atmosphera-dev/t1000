@@ -15,7 +15,7 @@ struct Wait {
   std::function<void(const WaitResult&)> done;
   uint64_t period = 0;  // When it started. See Sharing.
   // The request whose end it waits for. Null if there was none.
-  std::shared_ptr<const Sharing::HelpRequest> help;
+  std::shared_ptr<const Sharing::ControlRecord> help;
   std::optional<TaskQueue::TaskId> timer;
   std::optional<PageFollowerId> follower;
   WaitResult result;
@@ -29,8 +29,9 @@ bool IsAboutPage(WaitFor what) {
   return what != WaitFor::kHelpEnded && what != WaitFor::kEvent;
 }
 
-bool IsOpen(const HelpInfo& help) {
-  return help.state == HelpState::kWaiting || help.state == HelpState::kTaken;
+bool IsOpen(const ControlInfo& help) {
+  return help.state == ControlState::kWaiting ||
+         help.state == ControlState::kTaken;
 }
 
 // The conditions of a page. True if the wait is over.
@@ -122,7 +123,7 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     wait.options = options;
     wait.done = std::move(done);
     wait.period = sharing_->Period(options.session);
-    wait.help = sharing_->LatestHelp(options.session);
+    wait.help = sharing_->LatestControl(options.session);
     if (LookAtSession(wait)) {
       Finish(id);
       return id;
@@ -172,10 +173,10 @@ class Waits::State final : public std::enable_shared_from_this<State> {
   }
 
   // Without what a blindfold hides now.
-  HelpInfo HelpFor(const Wait& wait) const {
-    return wait.help
-               ? sharing_->Help(wait.caller, wait.options.session, *wait.help)
-               : HelpInfo();
+  ControlInfo HelpFor(const Wait& wait) const {
+    return wait.help ? sharing_->Control(wait.caller, wait.options.session,
+                                         *wait.help)
+                     : ControlInfo();
   }
 
   // Everything but the page. True if the wait is over.
@@ -191,7 +192,7 @@ class Waits::State final : public std::enable_shared_from_this<State> {
     }
     const bool ended = journals_->HasEnded(session);
     if (wait.options.what == WaitFor::kHelpEnded && (wait.help || !ended)) {
-      const HelpInfo help = HelpFor(wait);
+      const ControlInfo help = HelpFor(wait);
       if (!IsOpen(help)) {
         wait.result.outcome = WaitOutcome::kFound;
         wait.result.help = help;

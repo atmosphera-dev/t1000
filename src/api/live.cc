@@ -85,7 +85,7 @@ CommandResult FailedWith(const CommandError& error) {
 // Whether agents see the page again after this |command|. A person calls it in
 // the belief that what they sent before is done.
 bool ShowsAgents(std::string_view command) {
-  return command == "help.give-back" || command == "blindfold.off";
+  return command == "control.give" || command == "blindfold.off";
 }
 
 // Agents have commands that do the same, whose guard keeps from them what came

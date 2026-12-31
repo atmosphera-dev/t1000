@@ -12,17 +12,19 @@ namespace t1000 {
 namespace {
 
 // The answer if the caller may not act there any more. Otherwise it counts as
-// acting.
+// acting. What a person has asked for while they had control is done, also when
+// they have given it since: the guard has checked that.
 std::optional<CommandResult> CheckActing(const SessionServices& services,
                                          const CommandCall& call,
                                          SessionActions& actions) {
+  if (call.caller.kind == CallerKind::kPerson) {
+    return std::nullopt;
+  }
   if (const auto problem = services.sharing->Check(call.caller, call.session,
                                                    SessionUse::kAct)) {
     return AlwaysVisible(DescribeSharingError(*problem));
   }
-  if (call.caller.kind == CallerKind::kAgent) {
-    actions.AgentActs(call.parameters.value("tab", ""));
-  }
+  actions.AgentActs(call.parameters.value("tab", ""));
   return std::nullopt;
 }
 

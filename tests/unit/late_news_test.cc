@@ -626,7 +626,7 @@ TEST_F(LateNewsTest, AFilePickerWaitsForItsTab) {
   EXPECT_EQ(refused.code(), "none");
   Pass(std::chrono::seconds(5));
   EXPECT_EQ(refused.code(), "private-history");
-  EXPECT_EQ(CallAs(kPerson, "files.refuse", picker).code(), "");
+  EXPECT_EQ(ActAs(kPerson, "files.refuse", picker).code(), "");
 }
 
 TEST_F(LateNewsTest, AgentsWaitUntilTheHistoryIsClean) {
@@ -668,7 +668,7 @@ TEST_F(LateNewsTest, AnAgentDoesNothingInATabThatIsNotClean) {
   EXPECT_EQ(Asked("back") + Asked("stop") + Asked("go http://next/"), 0);
   EXPECT_EQ(engine->sessions[0]->inputs.size(), inputs);
   // People do what they like, and agents have other tabs.
-  CallAs(kPerson, "tab.back", InTab());
+  ActAs(kPerson, "tab.back", InTab());
   EXPECT_EQ(Asked("back"), 1);
   Ask("tab.close", InTab());
   EXPECT_EQ(Asked("go about:blank"), 1);
@@ -698,7 +698,7 @@ TEST_F(LateNewsTest, ANewBlindfoldEndsTheWait) {
   Lift();
   const CallAnswer back = Ask("tab.back", InTab());
   EXPECT_EQ(back.code(), "none");
-  Blindfold(true, kPerson);
+  Blindfold(true);
   EXPECT_EQ(Asked("back"), 1) << "agents may act under a blindfold";
   Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
   Pass(milliseconds(250));
@@ -706,7 +706,7 @@ TEST_F(LateNewsTest, ANewBlindfoldEndsTheWait) {
   EXPECT_TRUE(back.value().contains("not_told")) << back.value();
   // Nothing is lost of what the first one hid.
   InBrowser().answers = true;
-  Lift();
+  Blindfold(false);
   DescribeAgain();
   EXPECT_EQ(InBrowser().pages.size(), 1U);
 }
@@ -722,7 +722,7 @@ TEST_F(LateNewsTest, APopupBringsItsHistory) {
   DescribeAgain();
   InBrowser().answers = false;
   const CallAnswer accepted =
-      CallAs(kPerson, "popup.accept", {{"popup", popup}});
+      ActAs(kPerson, "popup.accept", {{"popup", popup}});
   Engine().OnViewReady(2);
   Run();
   const CallAnswer back = Ask("tab.back", {{"tab", accepted.value()["tab"]}});

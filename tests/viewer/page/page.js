@@ -125,7 +125,7 @@ function render(state) {
   const tab = session?.tabs[0];
   fill(
     byId("sessions"),
-    state.sessions.map(({ name, help }) => `${name}: ${help?.reason}`),
+    state.sessions.map(({ name, control }) => `${name}: ${control?.reason}`),
   );
   const address = tab && readAddress(tab.url, suffixes);
   fill(byId("address"), [
@@ -135,7 +135,7 @@ function render(state) {
       ({ name, value }) => `${name.text} = ${value?.text}`,
     ),
   ]);
-  if (session?.help?.isMine) {
+  if (session?.control?.isMine) {
     input.attach();
   } else {
     input.detach();
@@ -151,10 +151,10 @@ const onClick = (id, act) =>
   byId(id).addEventListener("click", () =>
     act(viewer.state.sessions[0].session),
   );
-onClick("take", (session) => sessions.take(session));
-onClick("give-back", (session) => {
+onClick("take", (session) => sessions.takeControl(session));
+onClick("give", (session) => {
   input.detach();
-  sessions.giveBack(session);
+  sessions.giveControl(session);
 });
 onClick("blindfold-on", (session) => sessions.turnBlindfoldOn(session));
 onClick("blindfold-off", (session) => sessions.turnBlindfoldOff(session));

@@ -218,7 +218,7 @@ TEST_F(InputCommandsTest, ScrollsThePageOrABox) {
             "not-in-view");
 }
 
-TEST_F(InputCommandsTest, APersonWhoHelpsHasThePageForThemselves) {
+TEST_F(InputCommandsTest, APersonInControlHasThePageForThemselves) {
   const Json in_session = {{"session", session_}};
   Do("page.press", {{"keys", "a"}});
   Sent();
@@ -231,58 +231,68 @@ TEST_F(InputCommandsTest, APersonWhoHelpsHasThePageForThemselves) {
   const CallAnswer late = Do("page.scroll", {{"down", 1}, {"ref", "e1"}});
   EXPECT_EQ(Ask("help.ask", {{"session", session_}, {"reason", "?"}}).code(),
             "");
-  const CallAnswer mine = Do("page.press", {{"keys", "b"}}, kPerson);
+  EXPECT_EQ(Do("page.press", {{"keys", "b"}}, kPerson).code(),
+            "not-in-control");
   EXPECT_FALSE(running);
   // What the browser has already got stays.
   seen_ = engine->sessions[0]->inputs.size();
-  EXPECT_EQ(CallAs(kPerson, "help.take", in_session).code(), "");
+  EXPECT_EQ(CallAs(kPerson, "control.take", in_session).code(), "");
+  const CallAnswer mine = Do("page.press", {{"keys", "b"}}, kPerson);
+  AcceptInput();
   Load("Bank", {Make(2, "button", "Buy").With([](PageNode& node) {
          node.bounds = PageRect{100, 50, 30, 20};
        })});
   Draw(1280, 800);
   Pass(std::chrono::seconds(10));
-  for (const CallAnswer& answer : {running, waiting}) {
-    ASSERT_TRUE(answer);
-    EXPECT_EQ(answer.code(), "helping");
-  }
+  // It had begun, and ends as if nobody had come.
+  EXPECT_NE(running.code(), "none");
+  EXPECT_NE(running.code(), "not-in-control");
+  EXPECT_EQ(waiting.code(), "not-in-control");
+  EXPECT_TRUE(mine);
   // This one may also have lost its element.
   ASSERT_TRUE(late);
   EXPECT_NE(late.code(), "");
-  EXPECT_TRUE(mine);
   for (const std::string& line : Sent()) {
     EXPECT_EQ(line.find("wheel"), std::string::npos) << line;
-    EXPECT_EQ(line.find("transfer"), std::string::npos) << line;
     EXPECT_EQ(line.find("default"), std::string::npos) << line;
   }
 
   // The person's own input gets through, and the agent's again afterwards.
   Do("page.press", {{"keys", "c"}}, kPerson);
   EXPECT_FALSE(Sent().empty());
-  EXPECT_EQ(CallAs(kPerson, "help.give-back", in_session).code(), "");
+  EXPECT_EQ(CallAs(kPerson, "control.give", in_session).code(), "");
   const CallAnswer after = Do("page.press", {{"keys", "d"}});
   EXPECT_FALSE(Sent().empty());
   EXPECT_EQ(after.code(), "");
 }
 
-TEST_F(InputCommandsTest, NothingMoreGetsOutOnceAPersonHasTakenThePage) {
+TEST_F(InputCommandsTest, WhatHasBegunEndsBeforeThePersonActs) {
   Do("page.press", {{"keys", "a"}});
   Sent();
   const CallAnswer click = Do("page.click", {{"x", 5}, {"y", 6}});
   const auto& inputs = engine->sessions[0]->inputs;
   ASSERT_EQ(inputs.size(), seen_ + 1) << "the move, but not the button";
-  services.sharing->AskForHelp(kAgent, session_, "?");
-  services.sharing->TakeHelp(kPerson, session_);
-  // The browser has taken it, which comes before any other task runs.
-  Engine().OnInputDone(1, inputs.size(), "accepted");
-  EXPECT_EQ(inputs.size(), seen_ + 1);
-  Run();
-  EXPECT_EQ(click.code(), "helping");
-  EXPECT_EQ(inputs.size(), seen_ + 1);
+  TakeControl();
+  const CallAnswer late = Do("page.click", {{"x", 7}, {"y", 8}});
+  EXPECT_EQ(late.code(), "not-in-control");
+  const CallAnswer mine = Do("page.press", {{"keys", "b"}}, kPerson);
+  AcceptInput();
+  EXPECT_EQ(click.code(), "");
+  EXPECT_EQ(mine.code(), "");
+  const Lines sent = Sent();
+  const auto place = [&sent](const std::string& start) {
+    return std::find_if(sent.begin(), sent.end(),
+                        [&start](const std::string& line) {
+                          return line.starts_with(start);
+                        }) -
+           sent.begin();
+  };
+  EXPECT_LT(place("up 5,6"), place("key down 66"));
+  EXPECT_LT(place("key down 66"), std::ssize(sent));
 }
 
-TEST_F(InputCommandsTest, TheAgentsInputWaitsUntilHelpIsWithdrawn) {
-  Ask("help.ask", {{"session", session_}, {"reason", "?"}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
+TEST_F(InputCommandsTest, TheAgentsInputWaitsUntilThePersonGivesControl) {
+  TakeControl();
   // It has passed the guard before, and comes to the queue only now.
   services.manager->SendInput(tab_, InputCaller(kAgent), TypeText{"late"},
                               [](const InputResult& result) {
@@ -290,18 +300,22 @@ TEST_F(InputCommandsTest, TheAgentsInputWaitsUntilHelpIsWithdrawn) {
                               });
   Run();
   EXPECT_TRUE(Sent().empty());
-  EXPECT_EQ(Ask("help.withdraw", {{"session", session_}}).code(), "");
+  GiveControl();
   Do("page.press", {{"keys", "d"}});
   EXPECT_FALSE(Sent().empty());
 }
 
 TEST_F(InputCommandsTest, AnAgentLearnsWhatAPersonDid) {
+  TakeControl();
   Do("page.act", {{"ref", "e2"}, {"action", "set-value"}, {"value", "Ann"}},
      kPerson);
   Sent();
   Do("page.press", {{"keys", "Enter"}, {"read", true}}, kPerson);
   Sent();
-  const Json list = Ask("events.read", {{"session", session_}}).value()["list"];
+  GiveControl();
+  Json list = Ask("events.read", {{"session", session_}}).value()["list"];
+  EXPECT_EQ(list.back()["event"], "control.given");
+  list.erase(list.size() - 1);
   ASSERT_GE(list.size(), 2u);
   Json act = list[list.size() - 2];
   act.erase("number");
@@ -318,7 +332,7 @@ TEST_F(InputCommandsTest, AnAgentLearnsWhatAPersonDid) {
   Do("page.press", {{"keys", "Enter"}});
   Sent();
   EXPECT_EQ(Ask("events.read", {{"session", session_}}).value()["list"].size(),
-            list.size());
+            list.size() + 1);
 }
 
 TEST(DescribeInputTest, HasACodeForEveryError) {

@@ -14,6 +14,7 @@ import threading
 import time
 import urllib.request
 
+from check_test import HANG_SECONDS
 from web_client import WebSocket
 
 # Bits of "modifiers" in key events.
@@ -91,6 +92,17 @@ class Chromium:
         if "exceptionDetails" in answer:
             raise AssertionError(f"{script}: {answer['exceptionDetails']}")
         return answer["result"].get("value")
+
+    def go_back(self):
+        """Returns once the page before is there, so that what runs next runs in it."""
+        history = self.call("Page.getNavigationHistory")
+        before = history["currentIndex"] - 1
+        self.call("Page.navigateToHistoryEntry", entryId=history["entries"][before]["id"])
+        deadline = time.monotonic() + HANG_SECONDS
+        while self.call("Page.getNavigationHistory")["currentIndex"] != before:
+            if time.monotonic() > deadline:
+                raise AssertionError("The page before did not come")
+            time.sleep(0.02)
 
     def mouse(self, kind, x, y, **more):
         self.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, **more)

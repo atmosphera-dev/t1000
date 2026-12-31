@@ -347,7 +347,7 @@ TEST_F(RecorderSessionTest, KeepsNothingOfABlindfoldedTime) {
   session_->HidePicture("t-1");
   session_->FinishCall({2, At(300), Json(), Json(), true});
   session_->SetBlindfold(At(301), true);
-  session_->AddEvent(At(400), "help.taken", {{"by", "Ann"}});
+  session_->AddEvent(At(400), "control.taken", {{"by", "Ann"}});
   Show(990, kBlue);  // After it, but the event is still on its way.
   session_->AddMessage("t-1", At(500), {{"text", "secret"}});
   session_->SetBlindfold(At(1000), false);

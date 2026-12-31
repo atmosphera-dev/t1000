@@ -261,16 +261,20 @@ class DialogsTest(ApiTestCase):
     def test_a_blindfold_leaves_it_to_people(self):
         self.show()
         person = self.connect("Ann", "person")
+        person.call("control.take", session=self.session)
         person.call("blindfold.on", session=self.session)
         person.call("page.click", tab=self.tab, x=20, y=20)  # On "Delete".
         while "dialog" not in (tab := person.call("session.list")["sessions"][0]["tabs"][0]):
             time.sleep(0.05)
         self.assertEqual(tab["dialog"]["text"], "Delete it?")
-        person.call("blindfold.off", session=self.session)
+        person.call("control.give", session=self.session)
         self.assert_fails("dialog-open", self.on_tab, "page.read")
         self.assert_fails("dialog-open", self.on_tab, "dialog.answer", accept=True)
         self.assertNotIn("Delete it?", str(self.client.call("session.list")))
+        self.assert_fails("not-in-control", person.call, "dialog.answer", tab=self.tab, accept=True)
+        person.call("control.take", session=self.session)
         person.call("dialog.answer", tab=self.tab, accept=True)
+        person.call("control.give", session=self.session)
         self.assert_said("true")
 
     @unittest.skipUnless(WITH_RECORDER, "without the recorder")

@@ -235,11 +235,48 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
     }
   }
 
+  // A person clicks and types only while they have control.
+  void TakeControl(const Caller& person = kPerson) {
+    EXPECT_EQ(CallAs(person, "control.take", {{"session", session_}}).code(),
+              "");
+  }
+  void GiveControl(const Caller& person = kPerson) {
+    EXPECT_EQ(CallAs(person, "control.give", {{"session", session_}}).code(),
+              "");
+  }
+
+  // As CallAs(), but a person takes control for it and gives it back, unless
+  // they have it.
+  CallAnswer ActAs(const Caller& caller,
+                   const std::string& command,
+                   const Json& parameters = Json::object()) {
+    if (caller.kind == CallerKind::kAgent || HasControl(caller)) {
+      return CallAs(caller, command, parameters);
+    }
+    TakeControl(caller);
+    const CallAnswer answer = CallAs(caller, command, parameters);
+    GiveControl(caller);
+    return answer;
+  }
+  bool HasControl(const Caller& person) const {
+    return !services.sharing->Check(person, session_, SessionUse::kAct);
+  }
+
+  // A person takes control for it, and gives it back with the blindfold, unless
+  // they had it before.
   void Blindfold(bool on, const Caller& caller = kAgent) {
+    const bool is_person = caller.kind == CallerKind::kPerson;
+    if (is_person && on && !HasControl(caller)) {
+      TakeControl(caller);
+      gives_control_ = true;
+    }
     EXPECT_EQ(CallAs(caller, on ? "blindfold.on" : "blindfold.off",
                      {{"session", session_}})
                   .code(),
               "");
+    if (is_person && !on && std::exchange(gives_control_, false)) {
+      GiveControl(caller);
+    }
     if (!on && document_ > 0 && describes_again_) {
       DescribeAgain();
     }
@@ -282,6 +319,7 @@ class SessionCommandTest : private SessionWorld, public CommandTest {
   std::vector<Element> elements_;  // The same.
   uint64_t geometry_ = 1;
   bool describes_again_ = true;  // After a blindfold, by itself.
+  bool gives_control_ = false;   // With the blindfold, see Blindfold().
   std::string session_;
   std::string tab_;
   uint64_t last_call_ = 0;

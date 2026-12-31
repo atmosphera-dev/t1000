@@ -46,13 +46,21 @@ SessionServices MakeSessionServices(std::shared_ptr<TaskQueue> core,
           alive->EmptyPrivateClipboard(session);
         }
       });
-  // Also what an agent has asked for before, and gets to the page only now.
-  services.sharing->ObserveHelping(
+  // Also what somebody has asked for before, and gets to the page only now.
+  services.sharing->ObserveControl(
       [manager = std::weak_ptr(services.manager)](const std::string& session,
-                                                  bool helping) {
-        if (const auto alive = manager.lock()) {
-          alive->ExcludeInput(session, helping ? IsInputOfAgent : nullptr);
+                                                  const Caller* holder) {
+        const auto alive = manager.lock();
+        if (!alive) {
+          return;
         }
+        if (!holder) {
+          return alive->ExcludeInput(session, IsInputOfPerson);
+        }
+        alive->ExcludeInput(
+            session, [name = InputCaller(*holder)](const std::string& caller) {
+              return caller != name;
+            });
       });
   return services;
 }

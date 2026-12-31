@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import threading
 import unittest
+import urllib.request
 
 from api_test import T1000Error
 from certificates_test import SecureServer, make_certificate
@@ -41,6 +42,10 @@ const send = () => {
 };
 </script>""" % PASSWORD
 REVIEW = SHOP.replace("Sign in", "Review your order") + "<form><b>Welcome back, Sam</b></form>"
+
+# Goes to another page once /held gets its answer.
+LEAVES = """<!doctype html><title>leaves</title><style>html { background: #fff }</style>
+<script>fetch("/held").then(() => { location.href = "%s"; });</script>"""
 
 # Shows by its color what the keyboard has done to it: blue once the first field has an
 # "a", lime when the second one gets the keyboard, and red when the first one does after that.
@@ -132,6 +137,53 @@ window.tone = () => {
 };"""
 
 
+class McpAgent:
+    """An agent as people have one: it calls tools over MCP."""
+
+    def __init__(self, access):
+        self.access = access
+        self.headers = {}
+        self.last_id = 0
+        answer = self.send("initialize", protocolVersion="2025-06-18", capabilities={},
+                           clientInfo={"name": "claude", "version": "1"})
+        self.headers["MCP-Protocol-Version"] = answer["protocolVersion"]
+        self.send("notifications/initialized", is_call=False)
+
+    def send(self, method, is_call=True, **params):
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        if is_call:
+            self.last_id += 1
+            message["id"] = self.last_id
+        request = urllib.request.Request(self.access["url"], json.dumps(message).encode(), {
+            "Authorization": f"Bearer {self.access['token']}", "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream", **self.headers})
+        with urllib.request.urlopen(request, timeout=HANG_SECONDS) as answer:
+            if "Mcp-Session-Id" in answer.headers:
+                self.headers["Mcp-Session-Id"] = answer.headers["Mcp-Session-Id"]
+            if not is_call:
+                return None
+            lines = answer.read().decode().splitlines()
+        # Either the answer itself, or a stream of events with it.
+        texts = [line.removeprefix("data:") for line in lines if line.startswith("data:")]
+        for text in texts or ["".join(lines)]:
+            told = json.loads(text) if text.strip() else {}
+            if told.get("id") == message["id"]:
+                return told["result"]
+        raise AssertionError(f"no answer in {lines}")
+
+    def call(self, tool, **arguments):
+        """What the agent gets to read, and whether that is an error."""
+        result = self.send("tools/call", name=tool, arguments=arguments)
+        text = "\n".join(part["text"] for part in result["content"] if part["type"] == "text")
+        return text, result.get("isError", False)
+
+    def result(self, tool, **arguments):
+        text, is_error = self.call(tool, **arguments)
+        if is_error:
+            raise AssertionError(text)
+        return json.loads(text)
+
+
 class ViewerStoryTestCase(ViewerTestCase):
     def setUp(self):
         super().setUp()
@@ -142,6 +194,7 @@ class ViewerStoryTestCase(ViewerTestCase):
         self.server.pages["/keys"] = KEYS
         self.server.pages["/button"] = BUTTON
         self.server.pages["/counts"] = COUNTS
+        self.server.pages["/leaves"] = LEAVES % "/button"
         for tone in (440, 880):
             self.server.pages[f"/tone-{tone}"] = TONE % tone
 
@@ -222,6 +275,22 @@ class ViewerStoryTestCase(ViewerTestCase):
         agent.call("tab.goto", tab=tab, url=self.server.url(path))
         return agent, session, tab
 
+    def take_control(self):
+        self.click_on(".take")
+        self.until_title("You have control")
+
+    def give_control(self):
+        self.click_on(".give")
+        self.until_title("The agent has control")
+
+    def is_lit(self):
+        """Whether the button that takes control is pointed out just now."""
+        return self.browser.run("document.querySelector('.take').getAnimations().length > 0")
+
+    def is_off(self, selector):
+        return self.browser.run(
+            f"document.querySelector({json.dumps(selector)}).ariaDisabled === 'true'")
+
     def assert_no_errors(self):
         # Asking brings the errors that are still on their way.
         self.assertEqual(self.text(".failure"), "")
@@ -238,7 +307,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         agent, session, tab = self.visit(self.address, "Order boots")
         agent.call("events.subscribe", prefixes=[""])
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.assertEqual(self.browser.run("location.hash"), "")
         self.assertEqual(self.text("#menu option"), "Order boots / Sign in")
         self.until_drawn(20, 20, GREEN)
@@ -248,14 +317,14 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until_title("The agent needs your help")
         self.assertEqual(self.browser.run("document.title"), "Help: Order boots - T1000")
         self.assertEqual(self.text("#status blockquote"), REASON)
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.click_on(".take")
+        self.until_title("You have control")
         self.assertEqual(self.browser.run("document.title"), "T1000")
         self.assertFalse(self.browser.run("document.querySelector('.blindfold input').checked"))
         self.click_on(".blindfold")
         self.until("document.querySelector('.blindfold input').checked")
         self.assertEqual(self.text("#status .text"),
-                         "The agent waits and sees nothing until you give back.")
+                         "The agent waits and sees nothing until you give control.")
         self.assert_fails("blindfolded", agent.call, "page.read", tab=tab)
 
         self.click_in_page(640, 493)
@@ -263,10 +332,10 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.type(PASSWORD)
         self.browser.key("Enter", "Enter", "\r")
         self.until("document.querySelector('#menu').textContent.includes('Review your order')")
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
+        self.click_on(".give")
+        self.until_title("The agent has control")
 
-        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given")
         page = agent.call("page.read", tab=tab)["text"]
         self.assertIn("Welcome back, Sam", page)
         known = json.dumps([page, agent.events, agent.call("events.read", session=session),
@@ -276,123 +345,145 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def ask_for_help(self, path, reason="Click."):
-        """An agent that waits, and a viewer that shows it."""
-        agent, session, tab = self.visit(path, "Shop")
-        agent.call("help.ask", session=session, reason=reason)
-        self.open_viewer()
-        self.until_title("The agent needs your help")
-        return agent, session, tab
-
-    def give_back(self, agent, session):
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-        status = agent.call("help.status", session=session)
-        self.assertEqual(status["state"], "given-back")
-        return [action["event"] for action in status.get("actions", [])]
-
     def counts(self, agent, tab):
         return agent.call("page.run", tab=tab, script="counts")["value"]
 
-    def test_the_buttons_say_who_helps_whom(self):
-        service = self.serve_viewer()
-        agent, session, _ = self.ask_for_help("/counts")
-        self.assertEqual(self.text(".help"), "Help the agent")
-        self.click_on(".help")
-        self.until_title("You are helping")
-        self.assertEqual(self.text(".give-back").strip(), "Give back to the agent")
-        self.assertEqual(self.give_back(agent, session), [])
-        self.assert_no_errors()
-        self.assert_stops(service)
+    def actions(self, agent, session):
+        status = agent.call("help.status", session=session)
+        self.assertEqual(status["state"], "given")
+        return [action["event"] for action in status.get("actions", [])]
 
-    def test_whoever_clicks_in_the_page_is_helping(self):
+    def test_without_control_a_person_only_watches(self):
         service = self.serve_viewer()
-        agent, session, tab = self.ask_for_help("/counts")
+        agent, session, tab = self.visit("/counts", "Shop")
+        self.open_viewer()
+        self.until_title("The agent has control")
+        self.assertEqual(self.text("#status .text"),
+                         "You are watching. To click or type, take control.")
         self.until_drawn(640, 400, (255, 255, 255))
-        # Looking around is no help.
+        self.assertFalse(self.seen(".blindfold") or self.seen(".give") or self.is_lit())
         self.browser.mouse("mouseMoved", *self.in_page(300, 300))
-        self.browser.mouse("mouseWheel", *self.in_page(300, 300), deltaX=0, deltaY=50)
-        self.press("ControlLeft", "AltLeft", "ShiftLeft")
-        self.assertEqual(agent.call("help.status", session=session)["state"], "waiting")
-        self.assertFalse(self.seen(".give-back"))
-
+        self.assertFalse(self.is_lit(), "looking around is no use of the page")
         self.click_in_page(640, 400)
-        self.until_title("You are helping")
-        self.assertTrue(self.seen(".give-back"))
-        self.assertFalse(self.seen(".help"))
-        self.until_drawn(640, 400, (0, 0, 255))
+        self.assertTrue(self.is_lit())
+        self.until("document.querySelector('.take').getAnimations().length === 0")
         self.type("ab")
-        self.assertEqual(self.give_back(agent, session), ["input.click", "input.type"])
-        self.assertEqual(self.counts(agent, tab), {"downs": 1, "ups": 1, "keys": "ab"})
-        self.assert_no_errors()
+        self.assertTrue(self.is_lit())
+        self.browser.mouse("mouseWheel", *self.in_page(300, 300), deltaX=0, deltaY=50)
+        self.assertEqual(self.counts(agent, tab), {"downs": 0, "ups": 0, "keys": ""})
+        self.assertEqual(agent.call("help.status", session=session), {"state": "none"})
+        self.assertEqual(self.text("#status h1"), "The agent has control")
 
-        # Without a request, they only use the page.
+        self.assertEqual(self.text(".take"), "Take control")
+        self.take_control()
+        self.assertFalse(self.seen("blockquote"), "nobody has asked")
+        self.assertEqual(self.text("#status .text"), "The agent waits and can see the page.")
+        self.assertEqual(self.text(".give"), "Give control")
+        self.assertFalse(self.seen(".take"))
         self.click_in_page(640, 400)
-        self.assertEqual(self.text("#status h1"), "The agent is working")
+        self.until_drawn(640, 400, (0, 0, 255))
+        self.type("cd")
+        self.assert_fails("not-in-control", agent.call, "page.run", tab=tab, script="1")
+        self.give_control()
+        # What is typed with a pause in between comes in parts.
+        self.assertEqual(set(self.actions(agent, session)), {"input.click", "input.type"})
+        self.assertEqual(self.counts(agent, tab), {"downs": 1, "ups": 1, "keys": "cd"})
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_whoever_types_into_the_page_is_helping(self):
-        service = self.serve_viewer()
-        agent, session, tab = self.ask_for_help("/counts", "Type.")
-        self.until_drawn(640, 400, (255, 255, 255))
-        for part in ("menu", "help", "TEXTAREA"):
-            self.press("Tab")
-            self.assertEqual(self.focused(), part)
-        self.assertEqual(agent.call("help.status", session=session)["state"], "waiting")
-        self.type("abc")
-        self.until_title("You are helping")
-        self.assertEqual(self.focused(), "TEXTAREA")
-        self.type("d")
-        self.assertEqual(self.give_back(agent, session), ["input.type"])
-        self.assertEqual(self.counts(agent, tab), {"downs": 0, "ups": 0, "keys": "abcd"})
+    def test_an_agent_over_mcp_and_a_person_take_turns(self):
+        service = self.serve_api(mcp={"enabled": True}, api={"websocket": {"enabled": True}})
+        agent = McpAgent(json.loads(self.access_file().read_text()))
+        session = agent.result("session_open", name="Order boots")["session"]
+        tab = agent.result("tab_open", session=session)["tab"]
+        agent.result("tab_goto", tab=tab, url=self.server.url(self.address))
+        self.open_viewer()
+        self.until_title("The agent has control")
+        self.until_drawn(20, 20, GREEN)
+        self.click_in_page(640, 493)
+        self.type("hello")
+        self.assertTrue(self.is_lit())
+        self.assertNotIn("input.", str(agent.result("events_read", session=session)))
+
+        self.take_control()
+        told, is_error = agent.call("tab_goto", tab=tab, url=self.server.url("/review"))
+        self.assertTrue(is_error)
+        self.assertIn('A person has control. Wait with until "help-ended".', told)
+        self.assertIn("(error: not-in-control)", told)
+        self.assertIn("Sign in", str(agent.call("page_read", tab=tab)), "it can still look")
+        self.click_on(".blindfold")
+        self.until("document.querySelector('.blindfold input').checked")
+        heard = []
+        waiting = threading.Thread(target=lambda: heard.append(
+            agent.result("wait", session=session, until="help-ended", seconds=60)))
+        waiting.start()
+        self.click_in_page(640, 493)
+        self.type(PASSWORD)
+        self.browser.key("Enter", "Enter", "\r")
+        self.until("document.querySelector('#menu').textContent.includes('Review your order')")
+        self.assertEqual(heard, [])
+        self.give_control()
+        waiting.join(HANG_SECONDS)
+        self.assertEqual(heard[0]["state"], "given")
+        self.assertIn("You have control again.", heard[0]["note"])
+        self.assertIn("A blindfold hides", heard[0]["note"])
+
+        page = str(agent.call("page_read", tab=tab))
+        self.assertIn("Welcome back, Sam", page)
+        agent.result("tab_goto", tab=tab, url=self.server.url("/counts"))
+        known = str([page, heard, agent.result("events_read", session=session)])
+        self.assertIn("control.taken", known)
+        self.assertNotIn("moss", known)
+        self.assertNotIn("larch-", known)
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_only_the_first_of_two_people_helps(self):
+    def test_only_one_person_has_control(self):
         service = self.serve_viewer()
-        agent, session, tab = self.ask_for_help("/counts")
+        agent, session, tab = self.visit("/counts", "Shop")
+        self.open_viewer()
+        self.until_title("The agent has control")
         first = self.browser
         self.open_viewer(self.link())
         second = self.browser
-        self.until_title("The agent needs your help")
+        self.until_title("The agent has control")
         self.until_drawn(640, 400, (255, 255, 255))
-        # The second one does not know yet that the first one has clicked.
-        self.browser.run("hold(data => typeof data === 'string' && data.includes('help.taken'))")
+        # The second one does not know yet that the first one was faster.
+        self.browser.run(
+            "hold(data => typeof data === 'string' && data.includes('control.taken'))")
         self.browser = first
-        self.until_drawn(640, 400, (255, 255, 255))
-        self.click_in_page(640, 400)
-        self.until_title("You are helping")
+        self.take_control()
         self.browser = second
-        self.click_in_page(640, 400)
-        self.until("document.querySelector('.help').ariaDisabled === 'false'")
+        self.click_on(".take")
+        self.until_failure("Another person has control.")
         self.browser.run("letGo()")
-        self.until_title("Somebody else is helping")
-        self.assertTrue(self.browser.run("document.querySelector('textarea').disabled"))
-        self.assertFalse(self.seen(".give-back"))
-        self.assert_no_errors()
+        self.until_title("Somebody else has control")
+        self.assertEqual(self.text("#status .text"), "You are watching.")
+        self.assertFalse(self.seen(".take") or self.seen(".give") or self.seen(".blindfold"))
+        self.click_in_page(640, 400)
         self.browser = first
-        self.assertEqual(self.text("#status h1"), "You are helping")
-        self.give_back(agent, session)
-        # Two people clicked, and each click got there once.
-        self.assertEqual(self.counts(agent, tab)["downs"], 2)
+        self.until_drawn(640, 400, (255, 255, 255))
+        self.click_in_page(640, 400)
+        self.until_drawn(640, 400, (0, 0, 255))
+        self.give_control()
+        self.assertEqual(self.counts(agent, tab)["downs"], 1)
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_a_click_arrives_when_the_request_has_just_been_withdrawn(self):
+    def test_the_agent_goes_on_when_the_person_leaves(self):
         service = self.serve_viewer()
-        agent, session, tab = self.ask_for_help("/counts")
+        agent, session, tab = self.visit("/counts", "Shop")
+        self.open_viewer()
+        self.until_title("The agent has control")
+        self.take_control()
+        self.browser.call("Page.navigate", url=self.server.url("/review"))
+        self.assertEqual(agent.call("wait", session=session, until="help-ended",
+                                    seconds=60)["state"], "given")
+        self.assertEqual(self.counts(agent, tab)["downs"], 0)
+        self.browser.go_back()
+        self.until_title("The agent has control")
         self.until_drawn(640, 400, (255, 255, 255))
-        self.browser.run(
-            "hold(data => typeof data === 'string' && data.includes('help.withdrawn'))")
-        agent.call("help.withdraw", session=session)
-        self.click_in_page(640, 400)
-        self.until_drawn(640, 400, (0, 0, 255))
-        self.browser.run("letGo()")
-        self.until_title("The agent no longer needs help")
-        self.assertFalse(self.seen(".give-back"))
-        self.assertEqual(self.counts(agent, tab), {"downs": 1, "ups": 1, "keys": ""})
-        self.assert_no_errors()
+        self.take_control()
         self.assert_stops(service)
 
     def test_shows_the_address_in_parts(self):
@@ -488,16 +579,16 @@ class ViewerStoryTest(ViewerStoryTestCase):
         service = self.serve_viewer()
         agent, session, tab = self.visit("/keys", "Keys")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.until_drawn(640, 600, (255, 255, 255))
         agent.call("help.ask", session=session, reason="Type.")
         self.until_title("The agent needs your help")
         self.press("Tab")
         self.assertEqual(self.focused(), "menu")
         self.press("Tab")
-        self.assertEqual(self.focused(), "help")
+        self.assertEqual(self.focused(), "take")
         self.browser.key("Enter", "Enter", "\r")
-        self.until_title("You are helping")
+        self.until_title("You have control")
         # The button is gone, so the heading has the keyboard.
         self.assertEqual(self.focused(), "H1")
         self.press("Tab")
@@ -506,7 +597,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.browser.key(" ", "Space", " ")
         self.until("!document.querySelector('.blindfold input').checked")
         self.press("Tab")
-        self.assertEqual(self.focused(), "give-back")
+        self.assertEqual(self.focused(), "give")
         self.assertFalse(self.seen(".hint"))
         self.press("Tab")
         self.assertEqual(self.focused(), "TEXTAREA")
@@ -537,7 +628,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertFalse(self.seen("#menu"))
         self.assertFalse(self.seen("#address"))
         _, session, _ = self.visit("/review", "Late")
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.connect("other").call("session.close", session=session)
         self.until_title("No session yet")
         self.assert_no_errors()
@@ -550,7 +641,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         port = int(self.web_access()["url"].split(":")[2].split("/")[0])
         self.visit("/review", "Before")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.assert_stops(service)
         self.until_title("The connection is lost")
         self.assertTrue(self.browser.run("document.querySelector('textarea').disabled"))
@@ -567,7 +658,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         port = int(self.web_access()["url"].split(":")[2].split("/")[0])
         self.visit(self.address, "Before")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.until_drawn(20, 20, GREEN)
         self.assert_stops(service)
         service = self.serve_viewer(port=port)  # With another token.
@@ -590,23 +681,28 @@ class ViewerStoryTest(ViewerStoryTestCase):
                 self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_says_who_else_helps_and_when_nobody_has_to(self):
+    def test_says_who_else_has_control_and_when_nobody_is_needed(self):
         service = self.serve_viewer()
         agent, session, _ = self.visit("/review", "Shared")
         agent.call("help.ask", session=session, reason="Look.")
         self.open_viewer()
         self.until_title("The agent needs your help")
         other = self.connect("other", "person")
-        other.call("help.take", session=session)
-        self.until_title("Somebody else is helping")
-        self.assertTrue(self.browser.run("document.querySelector('textarea').disabled"))
-        self.assertFalse(self.seen(".give-back"))
+        other.call("control.take", session=session)
+        self.until_title("Somebody else has control")
+        self.assertFalse(self.seen(".take") or self.seen(".give"))
         other.close()
         self.until_title("The agent needs your help")
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.assertEqual(self.text("#status blockquote"), "Look.")
         agent.call("help.withdraw", session=session)
-        self.until_title("The agent no longer needs help")
+        self.until_title("The agent has control")
+        self.assertTrue(self.text("#status .text").startswith("It withdrew its request"))
+        self.take_control()
+        # The agent needs something of the person who is there already.
+        agent.call("help.ask", session=session, reason="Look again.")
+        self.until("document.querySelector('blockquote').textContent === 'Look again.'")
+        self.assertEqual(self.text("#status h1"), "You have control")
+        self.give_control()
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -614,7 +710,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         service = self.serve_viewer()
         agent, _, tab = self.visit("/review", "Broken")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.until_drawn(20, 20, GREEN)
         self.assertFalse(self.seen(".message"))
         self.crash(service, agent, tab)
@@ -663,80 +759,50 @@ class ViewerStoryTest(ViewerStoryTestCase):
         """The next pictures never get to the screen."""
         self.browser.run("window.createImageBitmap = () => new Promise(() => {}); null")
 
-    def test_does_not_give_back_when_input_got_lost(self):
+    def test_keeps_control_when_input_got_lost(self):
         service = self.serve_viewer()
-        agent, session, tab = self.visit("/keys", "Quick")
-        agent.call("help.ask", session=session, reason="Click.")
+        agent, session, tab = self.visit("/leaves", "Quick")
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
         self.open_viewer()
-        self.until_title("The agent needs your help")
+        self.until_title("The agent has control")
         self.until_drawn(640, 600, (255, 255, 255))
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.take_control()
         self.stop_drawing()
-        self.connect("other", "person").call("tab.goto", tab=tab, url=self.server.url("/review"))
+        self.server.release.set()
+        self.until("document.querySelector('#menu').textContent.includes('button')")
         self.click_in_page(640, 400)
         # Nobody has read anything between the two halves of a double-click.
-        self.click_on(".give-back", count=2)
-        self.until_failure("Not given back. The page changed at that moment")
-        self.assertEqual(self.text("#status h1"), "You are helping")
+        self.click_on(".give", count=2)
+        self.until_failure("You still have control. The page changed at that moment")
+        self.assertEqual(self.text("#status h1"), "You have control")
         self.assertEqual(agent.call("help.status", session=session)["state"], "taken")
         # Now they know, and it is up to them.
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.give_control()
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given")
+        self.assertIn("not pressed", agent.call("page.read", tab=tab)["text"])
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_does_not_give_back_when_the_tab_was_gone(self):
+    def test_keeps_control_when_the_tab_was_gone(self):
         service = self.serve_viewer()
         agent, session, tab = self.visit("/keys", "Quick")
         agent.call("help.ask", session=session, reason="Click.")
         self.open_viewer()
         self.until_title("The agent needs your help")
         self.until_drawn(640, 600, (255, 255, 255))
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.click_on(".take")
+        self.until_title("You have control")
         # The person clicks before they see that the tab is gone.
         self.browser.run("hold(() => true)")
         self.connect("other", "person").call("tab.close", tab=tab)
         self.click_in_page(640, 400)
-        self.click_on(".give-back")
+        self.click_on(".give")
         self.browser.run("letGo()")
-        self.until_failure("Not given back. The page was not there at that moment")
+        self.until_failure("You still have control. The page was not there at that moment")
         self.assertEqual(agent.call("help.status", session=session)["state"], "taken")
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
-        self.assert_no_errors()
-        self.assert_stops(service)
-
-    def test_giving_back_one_request_does_not_end_the_next(self):
-        service = self.serve_viewer()
-        agent, session, _ = self.visit("/review", "Again")
-        agent.call("help.ask", session=session, reason="First.")
-        self.open_viewer()
-        self.until_title("The agent needs your help")
-        self.click_on(".help")
-        self.until_title("You are helping")
-        # Only the answers are late, so the page still waits for its first question.
-        self.browser.run("hold(data => typeof data === 'string' && 'id' in JSON.parse(data))")
-        self.click_on(".give-back")
-        self.until("document.querySelector('.give-back').ariaDisabled === 'true'")
-        agent.call("help.withdraw", session=session)
-        agent.call("blindfold.on", session=session)
-        agent.call("help.ask", session=session, reason="Second.")
-        self.until("document.querySelector('blockquote').textContent === 'Second.'")
-        self.click_on(".help")
-        self.browser.run("letGo()")
-        self.until("document.querySelector('.help').ariaDisabled === 'false'")
-        status = agent.call("help.status", session=session)
-        self.assertEqual((status["state"], status["request"]), ("waiting", 2))
-        self.assertEqual(agent.call("session.list")["sessions"][0]["blindfold"], True)
-        self.click_on(".help")
-        self.until_title("You are helping")
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.click_on(".give")
+        self.until_title("The agent has control")
+        self.assertEqual(agent.call("help.status", session=session)["state"], "given")
         self.assert_no_errors()
         self.assert_stops(service)
 
@@ -768,6 +834,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.browser.run("letGo()")
         self.until_address("/review")
         # Some news are lost, until there is another list.
+        self.take_control()
         self.browser.run("hold(data => typeof data === 'string')")
         self.browser.run("""say({ jsonrpc: "2.0", method: "event",
             params: { name: "events.dropped", data: { count: 1 } } })""")
@@ -782,9 +849,10 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.server.pages["/link"] = """<!doctype html><title>link</title>
             <a href="/keys" style="position: absolute; inset: 0">Go</a>"""
         service = self.serve_viewer()
-        _, _, tab = self.visit("/link")
+        agent, _, tab = self.visit("/link")
         self.open_viewer()
         self.until_address("/link")
+        self.take_control()
         self.until_drawn(640, 600, (255, 255, 255))
         self.browser.run("hold(data => typeof data !== 'string')")
         self.click_in_page(640, 400)
@@ -792,7 +860,8 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.browser.run("letGo()")
         self.until_address("/keys")
         # And the way back.
-        self.connect("other", "person").call("tab.back", tab=tab)
+        self.give_control()
+        agent.call("tab.back", tab=tab)
         self.until_address("/link")
         self.assert_no_errors()
         self.assert_stops(service)
@@ -834,26 +903,6 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assert_no_errors()
         self.assert_stops(service)
 
-    def test_does_not_click_on_a_page_that_nobody_has_seen(self):
-        service = self.serve_viewer()
-        agent, _, tab = self.visit("/keys", "Quick")
-        self.open_viewer()
-        self.until_title("The agent is working")
-        self.until_drawn(640, 600, (255, 255, 255))
-        self.stop_drawing()
-        agent.call("tab.goto", tab=tab, url=self.server.url("/button"))
-        self.until("document.querySelector('#menu').textContent.includes('button')")
-        # Without letting go, which would fail for itself.
-        x, y = self.in_page(640, 400)
-        self.browser.mouse("mousePressed", x, y, button="left", clickCount=1)
-        self.until_failure("The page changed at that moment")
-        self.assertIn("not pressed", agent.call("page.read", tab=tab)["text"])
-        # Who goes on has seen it.
-        self.type("a")
-        self.assertEqual(self.text(".failure"), "")
-        self.assert_no_errors()
-        self.assert_stops(service)
-
     def test_shows_an_address_in_one_piece_without_the_list(self):
         service = self.serve_viewer()
         self.visit("/review")
@@ -877,7 +926,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.visit("/review", "First")
         _, _, tab = self.visit("/keys", "Second")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.until_drawn(20, 20, GREEN)
         self.assert_stops(service)
         self.until_title("The connection is lost")
@@ -896,13 +945,13 @@ class ViewerStoryTest(ViewerStoryTestCase):
         service = self.serve_viewer()
         self.visit("/review", "First")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         agent, session, tab = self.visit("/keys", "Second")
         agent.call("help.ask", session=session, reason="Type.")
         self.until("document.title === 'Help: Second - T1000'")
         self.until("document.querySelector('#elsewhere').textContent"
                    " === 'Help is wanted in: Second'")
-        self.assertEqual(self.text("#status h1"), "The agent is working")
+        self.assertEqual(self.text("#status h1"), "The agent has control")
         self.choose(tab)
         self.until_title("The agent needs your help")
         self.until_drawn(640, 600, (255, 255, 255))
@@ -925,9 +974,10 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.serve_viewer()
         agent, _, tab = self.visit("/asks", "shop")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.assertFalse(self.seen("#dialog"))
         self.until_drawn(100, 100, (0, 0, 255))
+        self.take_control()
         self.click_in_page(640, 400)
         self.until("isSeen('#dialog')")
         self.assertEqual(self.text("#dialog h2"), f"{self.server.url('')} says")
@@ -948,16 +998,22 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.assert_no_errors()
 
         # A viewer that comes later sees it, too. Here the agent answers.
+        self.give_control()
         asked = agent.call("page.run", tab=tab, script="confirm('Sure?')")
         self.assertEqual(asked["dialog"]["text"], "Sure?")
         self.open_viewer()
         self.until("isSeen('#dialog .no')")
         self.assertFalse(self.seen("#dialog input"))
+        self.assertTrue(self.is_off("#dialog .yes") and self.is_off("#dialog .no"))
+        self.click_on("#dialog .yes")
+        self.assertTrue(self.is_lit())
+        self.assertEqual(agent.call("session.list")["sessions"][0]["tabs"][0]["dialog"]["text"],
+                         "Sure?")
         agent.call("dialog.answer", tab=tab, accept=False)
         self.until("!isSeen('#dialog')")
         self.assert_no_errors()
 
-    def test_whoever_answers_the_page_is_helping(self):
+    def test_whoever_takes_control_can_answer_what_is_open(self):
         self.serve_viewer()
         agent, session, tab = self.visit("/button", "shop")
         agent.call("page.run", tab=tab, script="window.said = confirm('Sure?')")
@@ -965,16 +1021,16 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.open_viewer()
         self.until("isSeen('#dialog')")
         self.until_title("The agent needs your help")
+        self.assertTrue(self.is_off("#dialog .yes"))
+        self.take_control()
+        self.assertFalse(self.is_off("#dialog .yes"))
         self.click_on("#dialog .yes")
-        self.until_title("You are helping")
         self.until("!isSeen('#dialog')")
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-        self.assertEqual(agent.call("help.status", session=session)["state"], "given-back")
+        self.give_control()
         self.assertTrue(agent.call("page.run", tab=tab, script="said")["value"])
         self.assert_no_errors()
 
-    def test_does_not_give_back_when_a_dialog_got_what_was_typed(self):
+    def test_keeps_control_when_a_dialog_got_what_was_typed(self):
         self.server.pages["/login"] = """<!doctype html><title>login</title>
 <style>* { margin: 0 } input { width: 100vw; height: 100vh; border: 0; background: blue }</style>
 <input type=password oninput="if (value === 'abc') setTimeout(() => alert('Update now!'))">"""
@@ -984,8 +1040,8 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.open_viewer()
         self.until_title("The agent needs your help")
         self.until_drawn(640, 400, (0, 0, 255))
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.click_on(".take")
+        self.until_title("You have control")
         self.click_in_page(640, 400)
         self.type("abc")
         self.until("isSeen('#dialog')")
@@ -994,36 +1050,48 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.until_failure("The page opened a dialog")
         self.click_on("#dialog .yes")
         self.until("!isSeen('#dialog')")
-        self.click_on(".give-back")
-        self.until_failure("Not given back. The page opened a dialog")
-        self.assertIsNotNone(agent.call("session.list")["sessions"][0]["help"])
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
+        self.click_on(".give")
+        self.until_failure("You still have control. The page opened a dialog")
+        self.assertIsNotNone(agent.call("session.list")["sessions"][0]["control"])
+        self.click_on(".give")
+        self.until_title("The agent has control")
 
 
     def test_an_answer_is_for_what_the_person_saw(self):
         self.serve_viewer()
-        agent, _, tab = self.visit("/button", "shop")
+        agent, session, tab = self.visit("/button", "shop")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.browser.run("document.querySelector('#menu').focus()")
         first = agent.call("page.run", tab=tab, script="window.said = [confirm('One?'), "
                            "confirm('Two?'), prompt('Three?', 'x'.repeat(100000))]")["dialog"]
         self.until("isSeen('#dialog')")
+        self.take_control()
+        self.browser.run("document.querySelector('#menu').focus()")
         self.assertEqual(self.focused(), "menu")
-        # The next dialog comes while the button is down.
+        # The next dialog comes while the button is down, as far as the viewer knows.
         box = self.box("#dialog .yes")
         middle = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         self.browser.mouse("mousePressed", *middle, button="left", clickCount=1)
-        agent.call("dialog.answer", tab=tab, dialog=first["dialog"], accept=False)
+        news = {**first, "session": session, "tab": tab, "dialog": "d-next", "text": "Two?"}
+        self.browser.run("say(" + json.dumps({"jsonrpc": "2.0", "method": "event", "params": {
+            "name": "dialog.opened", "data": news}}) + ")")
         self.until("document.querySelector('#dialog .text').textContent === 'Two?'")
         self.browser.mouse("mouseReleased", *middle, button="left", clickCount=1)
         self.assertEqual(self.text("#dialog .text"), "Two?")
+        self.assertFalse(self.is_off("#dialog .yes"), "nothing was sent")
+        # Back to what is true.
+        self.browser.run("""say({ jsonrpc: "2.0", method: "event",
+            params: { name: "events.dropped", data: { count: 1 } } })""")
+        self.until("document.querySelector('#dialog .text').textContent === 'One?'")
+        self.click_on("#dialog .no")
+        self.until("document.querySelector('#dialog .text').textContent === 'Two?'")
         self.click_on("#dialog .yes")
         self.until("document.querySelector('#dialog .text').textContent === 'Three?'")
         self.click_on("#dialog .yes")
         self.until("!isSeen('#dialog')")
         self.assertEqual(self.focused(), "menu")
+        self.give_control()
         said = agent.call("page.run", tab=tab, script="[...said.slice(0, 2), said[2].length]")
         self.assertEqual(said["value"], [False, True, 100000])
         self.assert_no_errors()
@@ -1055,7 +1123,7 @@ class LoginStoryTest(ViewerStoryTestCase):
         agent, session, tab = self.visit("/button", "shop")
         agent.call("events.subscribe", prefixes=[""])
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.assertFalse(self.seen("#login"))
         self.assert_fails("login-needed", agent.call, "tab.goto", tab=tab,
                           url=self.server.url("/orders"))
@@ -1068,8 +1136,10 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.assertEqual(self.browser.run("document.querySelector('#login .password').type"),
                          "password")
         self.until_title("The agent needs your help")
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.click_on("#login .no")
+        self.assertTrue(self.is_lit())
+        self.assertTrue(self.seen("#login") and self.is_off("#login .yes"))
+        self.take_control()
 
         self.sign_in("ann-larch", "wrong-moss")
         self.until("document.querySelector('#login .wrong').textContent.includes('Try again')")
@@ -1085,8 +1155,8 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.assertEqual(self.browser.run(FIELDS), ["", ""])
         self.until("document.querySelector('#menu').textContent.includes('Orders')")
         self.assertNotIn("hunter2moss", self.browser.run("document.documentElement.outerHTML"))
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
+        self.click_on(".give")
+        self.until_title("The agent has control")
 
         page = agent.call("page.read", tab=tab)["text"]
         self.assertIn("Orders of Ann", page)
@@ -1099,36 +1169,6 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.assertNotIn("larch", known)
         self.assert_no_errors()
 
-    def test_whoever_signs_in_is_helping(self):
-        self.serve_viewer()
-        agent, session, tab = self.visit("/counts", "shop")
-        self.assert_fails("login-needed", agent.call, "tab.goto", tab=tab,
-                          url=self.server.url("/orders"))
-        self.open_viewer()
-        self.until("isSeen('#login')")
-        self.until_drawn(20, 20, (255, 255, 255))
-        self.click_on("#login .no")
-        self.until("!isSeen('#login')")
-        agent.call("help.ask", session=session, reason="Sign in.")
-        self.until_title("The agent needs your help")
-        # They have cancelled it before. Who begins to help gets another chance.
-        self.click_in_page(640, 400)
-        self.until_title("You are helping")
-        self.until("isSeen('#login')")
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-
-        agent.call("help.ask", session=session, reason="Sign in now.")
-        self.until_title("The agent needs your help")
-        self.assertTrue(self.seen("#login"))
-        self.sign_in("ann-larch", "hunter2moss")
-        self.until_title("You are helping")
-        self.until("document.querySelector('#menu').textContent.includes('Orders')")
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
-        self.assertIn("Orders of Ann", agent.call("page.read", tab=tab)["text"])
-        self.assert_no_errors()
-
     def test_what_was_typed_for_the_page_does_not_get_into_it(self):
         self.server.pages["/search"] = """<!doctype html><title>search</title>
 <style>* { margin: 0 } input { width: 100vw; height: 100vh; border: 0; background: blue }</style>
@@ -1136,8 +1176,9 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.serve_viewer()
         self.visit("/search", "shop")
         self.open_viewer()
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.until_drawn(640, 400, (0, 0, 255))
+        self.take_control()
         self.click_in_page(640, 400)
         self.type("abc")
         self.until("isSeen('#login')")
@@ -1154,27 +1195,29 @@ class LoginStoryTest(ViewerStoryTestCase):
                           url=self.server.url("/orders"))
         self.open_viewer()
         self.until("isSeen('#login')")
+        self.take_control()
         self.click_on("#login .password")
         self.type("half")
         self.click_on("#login .no")
         self.until("!isSeen('#login')")
         self.assertEqual(self.browser.run(FIELDS), ["", ""])
         self.assertFalse(self.browser.run("document.querySelector('#page textarea').disabled"))
+        self.give_control()
         agent.call("help.ask", session=session, reason="Sign in.")
         self.until_title("The agent needs your help")
         self.assertFalse(self.seen("#login"))
-        # The box does not wait for T1000 to say that they are helping.
+        # The box does not wait for T1000 to say that they have control.
         # Pictures come as bytes.
-        self.browser.run("hold(data => typeof data === 'string' && data.includes('help.taken'))")
-        self.click_on(".help")
+        self.browser.run("hold(data => typeof data === 'string' && data.includes('control.taken'))")
+        self.click_on(".take")
         self.until("isSeen('#login')")
-        self.assertFalse(self.seen(".give-back"))
+        self.assertFalse(self.seen(".give"))
         self.browser.run("letGo()")
-        self.until_title("You are helping")
+        self.until_title("You have control")
         self.assertTrue(self.seen("#login"))
         # The agent goes elsewhere once it has the page again, and nothing is left.
-        self.click_on(".give-back")
-        self.until_title("The agent is working")
+        self.click_on(".give")
+        self.until_title("The agent has control")
         agent.call("tab.goto", tab=tab, url=self.server.url("/button"))
         self.until("!isSeen('#login')")
         self.assert_no_errors()
@@ -1254,7 +1297,7 @@ class LayoutTest(ViewerStoryTestCase):
         self.assertEqual((panel["x"], panel["width"]), (0, page["width"]))
         self.assertAlmostEqual(panel["y"], page["y"] + page["height"], delta=0.5)
         # What needs the person is there without scrolling.
-        button = self.box(".help")
+        button = self.box(".take")
         self.assertLessEqual(button["y"] + button["height"], 800)
         self.assert_no_errors()
         self.assert_stops(service)
@@ -1268,7 +1311,7 @@ class LayoutTest(ViewerStoryTestCase):
         service = self.serve_viewer()
         self.visit("/review")  # Nothing moves there, not even a cursor.
         self.open_viewer(size=(420, 800))
-        self.until_title("The agent is working")
+        self.until_title("The agent has control")
         self.until_drawn(20, 20, GREEN)
         self.until_sharp()
         for sizes in ([(1920, 1080)], [(420, 800)], [(1920, 1080)],
@@ -1295,11 +1338,11 @@ class LayoutTest(ViewerStoryTestCase):
         agent.call("help.ask", session=session, reason=REASON)
         self.open_viewer()
         self.until_title("The agent needs your help")
-        self.click_on(".help")
-        self.until_title("You are helping")
+        self.click_on(".take")
+        self.until_title("You have control")
         self.until("isSeen('#address')")
         # One left and one right edge for all.
-        for part in ("#menu", "blockquote", ".give-back", "#address"):
+        for part in ("#menu", "blockquote", ".give", "#address"):
             box = self.box(part)
             self.assertEqual((box["x"], box["width"]), (943, 319), part)
         edges = self.browser.run("""[...document.querySelectorAll("dt")].map(name => [

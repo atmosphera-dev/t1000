@@ -333,11 +333,11 @@ TEST_F(LiveTabsTest, GivingBackEndsTheBlindfoldForWhoWatches) {
   GoTo("A page");
   Watch(Client(kAgent));
   Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
-  CallAs(kPerson, "help.take", {{"session", session_}});
+  CallAs(kPerson, "control.take", {{"session", session_}});
   Blindfold(true, kPerson);
   DrawLater();
   EXPECT_EQ(Said(kAgent), Lines{});
-  CallAs(kPerson, "help.give-back", {{"session", session_}});
+  CallAs(kPerson, "control.give", {{"session", session_}});
   EXPECT_EQ(Said(kAgent), Lines{});
   Pass(std::chrono::milliseconds(1));
   DrawLater();
@@ -547,6 +547,7 @@ TEST_F(LiveServerTest, KeepsTheOrderOfCommandsAndInput) {
   std::promise<std::string> found;
   On([&] { found.set_value(services_.manager->SessionOf(tab)); });
   const std::string session = found.get_future().get();
+  client.Ask(request(4, "control.take", {{"session", session}}));
   // Both are there before the core gets to the first one.
   std::promise<void> go_on;
   On([waits = go_on.get_future().share()] { waits.wait(); });

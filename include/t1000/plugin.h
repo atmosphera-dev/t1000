@@ -150,8 +150,8 @@ typedef struct t1000_caller {
 /* Its results tell of a page. Agents cannot call it under a blindfold. */
 #define T1000_PAGE_SEE 1
 /*
- * It does something to a page. Agents cannot call it while a person helps, and
- * under a blindfold they are not told what came of it.
+ * It does something to a page. Only who has control can call it, see
+ * "control.*" below, and under a blindfold agents are not told what came of it.
  */
 #define T1000_PAGE_ACT 2
 
@@ -246,9 +246,10 @@ typedef struct t1000_host_api {
    *                   nobody asked for. The status is that of HTTP, or 0.
    *   page.failed     {session, tab, error}: a page could not be loaded. The
    *                   error is the browser's, a negative number.
-   *   help.*          {session, by, by_kind}: "asked" (with a reason), "taken",
-   *                   "left", "given-back" or "withdrawn". by_kind is "agent"
-   *                   or "person".
+   *   help.*          {session, by, by_kind}: "asked" (with a reason) or
+   *                   "withdrawn". by_kind is "agent" or "person".
+   *   control.*       {session, by, by_kind}: a person has "taken" control, has
+   *                   "given" it back, or has "left" without doing so.
    *   blindfold.*     {session, by, by_kind}: "on" or "off".
    *   tab.cursor      {session, tab, cursor}: the mouse cursor over the tab
    *                   changed. It is a CSS name like "pointer", or "custom".

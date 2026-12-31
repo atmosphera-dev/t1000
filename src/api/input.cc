@@ -615,6 +615,9 @@ LiveAction LiveInput::Resolve(const Item& item) {
 }
 
 std::optional<InputError> LiveInput::WhyNotNow(uint64_t period) const {
+  if (services_.sharing->Check(caller_, session_, SessionUse::kAct)) {
+    return InputError::kNotInControl;
+  }
   return services_.sharing->Period(session_) == period
              ? std::nullopt
              : std::optional(InputError::kBlindfoldChanged);

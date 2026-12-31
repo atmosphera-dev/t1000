@@ -10,11 +10,11 @@ import {
   isAnswering,
   labelOf,
   listEntries,
+  mayAct,
+  needsControl,
   requestElsewhere,
   shownLogin,
-  stillCancelled,
   takesInput,
-  takesRequestByUse,
   titleOf,
   visibleSessions,
   wasLoginWrong,
@@ -25,14 +25,14 @@ const SESSION = {
   session: "s1",
   name: "Order boots",
   blindfold: false,
-  help: null,
+  control: null,
   hasWithdrawn: false,
   tabs: [TAB],
 };
-const WAITING = { reason: "Log in.", helper: null, isMine: false };
-const MINE = { ...WAITING, helper: "viewer #1", isMine: true };
-const OTHER = { ...WAITING, helper: "viewer #2" };
-const EMPTY = { session: "s2", name: "", help: null, tabs: [] };
+const WAITING = { reason: "Log in.", holder: null, isMine: false };
+const MINE = { ...WAITING, holder: "viewer #1", isMine: true };
+const OTHER = { ...WAITING, holder: "viewer #2" };
+const EMPTY = { session: "s2", name: "", control: null, tabs: [] };
 
 const STATE = {
   connection: "open",
@@ -50,7 +50,7 @@ function describe(session, state) {
 test("gives no input to a page that waits for an answer", () => {
   const takes = (dialog) => {
     const [entry] = listEntries([
-      { ...SESSION, tabs: [{ ...TAB, dialog }] },
+      { ...SESSION, control: MINE, tabs: [{ ...TAB, dialog }] },
     ]);
     return takesInput(describeSituation(STATE, entry), entry);
   };
@@ -75,7 +75,7 @@ test("lists every tab, and sessions without one", () => {
       ["s2", "Session without a name / no page"],
     ],
   );
-  const [asking] = listEntries([{ ...SESSION, help: WAITING }]);
+  const [asking] = listEntries([{ ...SESSION, control: WAITING }]);
   assert.equal(
     labelOf(asking, entries[2]),
     "Order boots / Sign in (asks for help)",
@@ -84,9 +84,9 @@ test("lists every tab, and sessions without one", () => {
 });
 
 test("goes on showing what is shown", () => {
-  const make = (session, help, ...tabs) => ({
+  const make = (session, control, ...tabs) => ({
     session,
-    help,
+    control,
     tabs: tabs.map((tab) => ({ tab })),
   });
   const entries = listEntries([
@@ -106,16 +106,16 @@ test("goes on showing what is shown", () => {
 
 test("says in the title who asks for help", () => {
   assert.equal(titleOf([]), "T1000");
-  assert.equal(titleOf([{ ...SESSION, help: MINE }]), "T1000");
-  const asking = { ...SESSION, help: WAITING };
+  assert.equal(titleOf([{ ...SESSION, control: MINE }]), "T1000");
+  const asking = { ...SESSION, control: WAITING };
   assert.equal(titleOf([EMPTY, asking]), "Help: Order boots - T1000");
 });
 
 test("tells of requests in other sessions", () => {
   const sessions = [
-    { ...SESSION, help: WAITING },
-    { ...EMPTY, help: WAITING },
-    { ...EMPTY, session: "s3", name: "Third", help: MINE },
+    { ...SESSION, control: WAITING },
+    { ...EMPTY, control: WAITING },
+    { ...EMPTY, session: "s3", name: "Third", control: MINE },
   ];
   assert.equal(
     requestElsewhere(sessions, "s1"),
@@ -154,60 +154,55 @@ test("describes the connection", () => {
   assert.equal(describeSituation(STATE, null).kind, "empty");
 });
 
-test("describes who works on the page", () => {
-  const watching = describe({});
-  assert.deepEqual(watching, {
+test("describes who has control", () => {
+  assert.deepEqual(describe({}), {
     kind: "watching",
-    title: "The agent is working",
-    text: "You can watch, and click or type in the page at any time.",
+    title: "The agent has control",
+    text: "You are watching. To click or type, take control.",
     reason: "",
     showsCommand: false,
-    action: null,
+    action: "take",
     blindfold: null,
     isActing: false,
     isTurning: false,
   });
-  const asked = describe({ help: WAITING });
+  const asked = describe({ control: WAITING });
   assert.deepEqual(
-    [asked.kind, asked.reason, asked.action, asked.blindfold],
-    ["asked", "Log in.", "help", null],
+    [asked.kind, asked.title, asked.reason, asked.action, asked.blindfold],
+    ["asked", "The agent needs your help", "Log in.", "take", null],
   );
-  const helping = describe({ help: MINE });
+  const mine = describe({ control: MINE });
   assert.deepEqual(
-    [helping.kind, helping.reason, helping.action, helping.blindfold],
-    ["helping", "Log in.", "give-back", false],
+    [mine.kind, mine.title, mine.reason, mine.action, mine.blindfold],
+    ["control", "You have control", "Log in.", "give", false],
   );
-  assert.equal(helping.text, "The agent waits and can see the page.");
-  const other = describe({ help: OTHER });
-  assert.deepEqual([other.kind, other.action], ["other", null]);
-  assert.equal(
-    describe({ hasWithdrawn: true }).title,
-    "The agent no longer needs help",
+  assert.equal(mine.text, "The agent waits and can see the page.");
+  assert.equal(describe({ control: { ...MINE, reason: "" } }).reason, "");
+  const other = describe({ control: OTHER });
+  assert.deepEqual(
+    [other.kind, other.title, other.text, other.reason, other.action],
+    ["other", "Somebody else has control", "You are watching.", "", null],
   );
+  const withdrawn = describe({ hasWithdrawn: true });
+  assert.equal(withdrawn.title, "The agent has control");
+  assert.match(withdrawn.text, /^It withdrew its request/);
 });
 
-test("says who helps whom", () => {
-  assert.equal(describe({ help: WAITING }).title, "The agent needs your help");
-});
-
-test("lets the use of the page take a request that waits", () => {
-  const takes = (session, pending = []) =>
-    takesRequestByUse(describe(session, { pending }));
-  assert.equal(takes({ help: WAITING }), true);
-  assert.equal(takes({}), false);
-  assert.equal(takes({ help: MINE }), false);
-  assert.equal(takes({ help: OTHER }), false);
-  // It is on its way already.
-  const pending = (method) => [{ method, session: "s1" }];
-  assert.equal(takes({ help: WAITING }, pending("help.take")), false);
-  // Who still gives back one request does not take the next.
-  assert.equal(takes({ help: WAITING }, pending("help.give-back")), false);
+test("points out the button to those who use the page without control", () => {
+  const needs = (session, pending = []) =>
+    needsControl(describe(session, { pending }));
+  assert.equal(needs({}), true);
+  assert.equal(needs({ control: WAITING }), true);
+  assert.equal(needs({ control: MINE }), false);
+  assert.equal(needs({ control: OTHER }), false, "there is no button");
+  const pending = [{ method: "control.take", session: "s1" }];
+  assert.equal(needs({}, pending), false, "it is on its way");
 });
 
 test("offers no clicks on a page that has crashed", () => {
   const tabs = [{ ...TAB, crashed: true }];
   assert.match(describe({ tabs }).text, /^Its page has crashed/);
-  assert.equal(describe({ tabs, help: MINE }).action, "give-back");
+  assert.equal(describe({ tabs, control: MINE }).action, "give");
 });
 
 test("says that a page did not load", () => {
@@ -215,17 +210,17 @@ test("says that a page did not load", () => {
   assert.match(describe({ tabs }).text, /^The last address did not load/);
 });
 
-test("says what a blindfold does, and always lets it end", () => {
-  const helping = describe({ help: MINE, blindfold: true });
-  assert.equal(helping.blindfold, true);
+test("offers the blindfold only to the person in control", () => {
+  const mine = describe({ control: MINE, blindfold: true });
+  assert.equal(mine.blindfold, true);
   assert.equal(
-    helping.text,
-    "The agent waits and sees nothing until you give back.",
+    mine.text,
+    "The agent waits and sees nothing until you give control.",
   );
   for (const more of [{}, { hasWithdrawn: true }]) {
     const left = describe({ ...more, blindfold: true });
-    assert.equal(left.blindfold, true);
-    assert.match(left.text, /sees nothing/);
+    assert.equal(left.blindfold, null);
+    assert.match(left.text, /sees nothing .* take control and give it back\.$/);
   }
 });
 
@@ -236,27 +231,26 @@ test("is busy only with what has not happened yet", () => {
     return [isActing, isTurning];
   };
   const blindfold = true;
-  assert.deepEqual(busy({ help: WAITING }, "help.take"), [true, false]);
-  assert.deepEqual(busy({ help: MINE }, "help.give-back"), [true, false]);
-  // The agent has withdrawn that one and asks again.
-  assert.deepEqual(busy({ help: WAITING }, "help.give-back"), [true, false]);
-  assert.deepEqual(busy({ help: OTHER }, "help.give-back"), [false, false]);
-  assert.deepEqual(busy({ help: MINE }, "blindfold.on"), [false, true]);
-  assert.deepEqual(busy({ help: MINE, blindfold }, "blindfold.off"), [
+  assert.deepEqual(busy({}, "control.take"), [true, false]);
+  assert.deepEqual(busy({ control: WAITING }, "control.take"), [true, false]);
+  assert.deepEqual(busy({ control: MINE }, "control.give"), [true, false]);
+  assert.deepEqual(busy({ control: OTHER }, "control.take"), [false, false]);
+  assert.deepEqual(busy({ control: MINE }, "blindfold.on"), [false, true]);
+  assert.deepEqual(busy({ control: MINE, blindfold }, "blindfold.off"), [
     false,
     true,
   ]);
-  assert.deepEqual(busy({ help: MINE }, "help.give-back", "s2"), [
+  assert.deepEqual(busy({ control: MINE }, "control.give", "s2"), [
     false,
     false,
   ]);
   // The event has come before the answer. The next press counts.
-  assert.deepEqual(busy({ help: MINE }, "help.take"), [false, false]);
-  assert.deepEqual(busy({ help: MINE, blindfold }, "blindfold.on"), [
+  assert.deepEqual(busy({ control: MINE }, "control.take"), [false, false]);
+  assert.deepEqual(busy({ control: MINE, blindfold }, "blindfold.on"), [
     false,
     false,
   ]);
-  assert.deepEqual(busy({ help: MINE }, "blindfold.off"), [false, false]);
+  assert.deepEqual(busy({ control: MINE }, "blindfold.off"), [false, false]);
 });
 
 test("knows when the address may not be that of the page", () => {
@@ -271,27 +265,18 @@ test("knows when the address may not be that of the page", () => {
   assert.equal(isChanging(7, null, true), true);
 });
 
-test("asks for a login until the person cancels that", () => {
+test("shows a login until the person cancels that", () => {
   const login = { login: "l-1", origin: "http://a", realm: "" };
   const tab = { ...TAB, login };
-  const [entry] = listEntries([{ ...SESSION, tabs: [tab] }]);
+  const [entry] = listEntries([{ ...SESSION, control: MINE, tabs: [tab] }]);
   const situation = describeSituation(STATE, entry);
-  assert.equal(shownLogin(situation, null, null), null);
-  assert.equal(shownLogin(situation, { ...TAB, login: null }, null), null);
-  assert.equal(shownLogin(situation, tab, null), login);
-  assert.equal(shownLogin(situation, tab, "l-0"), login);
-  assert.equal(shownLogin(situation, tab, "l-1"), null);
-  assert.equal(shownLogin(describe({ help: MINE }), tab, null), login);
-  assert.equal(shownLogin(describe({ help: OTHER }), tab, null), null);
+  assert.equal(shownLogin(null, null), null);
+  assert.equal(shownLogin({ ...TAB, login: null }, null), null);
+  assert.equal(shownLogin(tab, null), login);
+  assert.equal(shownLogin(tab, "l-0"), login);
+  assert.equal(shownLogin(tab, "l-1"), null);
   assert.equal(takesInput(situation, entry, login), false);
   assert.equal(takesInput(situation, entry, null), true);
-});
-
-test("does not bring back a login that was cancelled meanwhile", () => {
-  assert.equal(stillCancelled(null, null), null);
-  assert.equal(stillCancelled("l-1", "l-1"), null);
-  assert.equal(stillCancelled(null, "l-1"), "l-1");
-  assert.equal(stillCancelled("l-1", "l-2"), "l-2");
 });
 
 test("knows which tab an answer is about", () => {
@@ -311,21 +296,29 @@ test("knows which tab an answer is about", () => {
 test("passes on input only where it belongs", () => {
   const takes = (session, state) => {
     const [entry] = listEntries([{ ...SESSION, ...session }]);
-    return takesInput(describeSituation({ ...STATE, ...state }, entry), entry);
+    const situation = describeSituation({ ...STATE, ...state }, entry);
+    const takesIt = takesInput(situation, entry);
+    // What the page asks can be answered in the same situations.
+    assert.ok(mayAct(situation) || !takesIt);
+    return takesIt;
   };
-  assert.equal(takes({}), true);
-  assert.equal(takes({ help: WAITING }), true);
-  assert.equal(takes({ help: MINE }), true);
-  assert.equal(takes({ help: OTHER }), false);
-  assert.equal(takes({ tabs: [] }), false);
-  assert.equal(takes({ tabs: [{ ...TAB, crashed: true }] }), false);
-  assert.equal(takes({}, { isKnown: false, connection: "lost" }), false);
-  // What is typed after giving back is not for the agent.
+  const control = MINE;
+  assert.equal(takes({}), false);
+  assert.equal(takes({ control: WAITING }), false);
+  assert.equal(takes({ control }), true);
+  assert.equal(takes({ control: OTHER }), false);
+  assert.equal(takes({ control, tabs: [] }), false);
+  assert.equal(takes({ control, tabs: [{ ...TAB, crashed: true }] }), false);
+  assert.equal(
+    takes({ control }, { isKnown: false, connection: "lost" }),
+    false,
+  );
+  // What is typed after giving control is not for the agent.
   const pending = (method) => ({ pending: [{ method, session: "s1" }] });
-  assert.equal(takes({ help: MINE }, pending("help.give-back")), false);
-  const hidden = { help: MINE, blindfold: true };
+  assert.equal(takes({ control }, pending("control.give")), false);
+  const hidden = { control, blindfold: true };
   assert.equal(takes(hidden, pending("blindfold.off")), false);
-  assert.equal(takes({ help: MINE }, pending("blindfold.off")), true);
-  assert.equal(takes({ help: MINE }, pending("blindfold.on")), true);
+  assert.equal(takes({ control }, pending("blindfold.off")), true);
+  assert.equal(takes({ control }, pending("blindfold.on")), true);
   assert.equal(takesInput(describeSituation(STATE, null), null), false);
 });

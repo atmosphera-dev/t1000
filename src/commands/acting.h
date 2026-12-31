@@ -17,7 +17,7 @@ namespace t1000 {
 // its caller may not act there any more: then |reply| gets the reason.
 //
 // The guard has checked the call when it came in, but the work comes in a later
-// task, and a person may have been asked for help since. So whatever a command
+// task, and a person may have taken control since. So whatever a command
 // with PageUse::kAct does to a session goes through here, right before it is
 // done, however long the command has waited.
 //
@@ -31,7 +31,7 @@ void Act(const SessionServices& services,
          std::function<std::string(SessionActions&)> tab_of = nullptr);
 
 // For what waits once more after Act() has begun it: for the tools, for what
-// was typed before, or for a page. Somebody may have taken over by then, so
+// was typed before, or for a page. A person may have taken control by then, so
 // whoever starts it asks AskAgain() right before that, each time. The answers
 // to |call| all go through reply(): if it was refused, that is what the caller
 // hears, whatever came of the rest.

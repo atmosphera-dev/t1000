@@ -60,13 +60,15 @@ export class DialogView {
     this.#overlay.onEnter(field, () => this.#answer(true));
   }
 
-  // |dialog| is one of the state, or null. |isAnswering|: the person has answered,
-  // and T1000 has not said yet that it is over. |isFromPage|: the page had the
-  // keyboard until now.
-  render(dialog, { isAnswering, isFromPage }) {
+  // |dialog| is one of the state, or null. |mayAnswer|: not somebody who only watches.
+  // |isAnswering|: the person has answered, and T1000 has not said yet that it is over.
+  // |isFromPage|: the page had the keyboard until now.
+  render(dialog, { mayAnswer, isAnswering, isFromPage }) {
+    const isOff = !mayAnswer || isAnswering;
     for (const button of [this.#part.yes, this.#part.no]) {
-      button.setAttribute("aria-disabled", isAnswering);
+      button.setAttribute("aria-disabled", isOff);
     }
+    this.#part.field.readOnly = isOff;
     this.#dialog = dialog;
     this.#overlay.show(dialog?.dialog ?? null, {
       isFromPage,
