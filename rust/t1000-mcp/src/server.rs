@@ -208,12 +208,15 @@ async fn stay(State(presence): State<Presences>, headers: HeaderMap) -> Result<B
     let body = body_until(closing.clone(), ended.clone());
     tokio::spawn(async move {
         ended.cancelled().await;
-        shared.clients.part(&client);
+        let Some(departure) = shared.clients.part(&client) else {
+            return; // It has another one.
+        };
         tokio::select! {
-            () = sleep(ABSENCE) => {}
+            biased;
             () = closing.cancelled() => return,
+            () = sleep(ABSENCE) => {}
         }
-        for label in shared.clients.take_gone(&client) {
+        while let Some(label) = shared.clients.take_gone(&departure) {
             let caller = Caller {
                 label,
                 kind: CallerKind::Agent,

@@ -72,6 +72,21 @@ std::optional<PageUpdate> ReadWith(const std::string& from,
   return Read(json.replace(at, from.size(), to));
 }
 
+TEST(AlloyPageUpdateTest, KnowsWhereALinkWithoutANameLeads) {
+  const std::string slider = R"("role": "slider", "name": "Vol \u05d0")";
+  const std::string hint = R"("placeholder": "hint")";
+  const auto url_of = [&](const std::string& role) -> std::string {
+    std::string json = kUpdate;
+    json.replace(json.find(slider), slider.size(), role);
+    json.replace(json.find(hint), hint.size(), R"("url": "https://a.b/c")");
+    const auto update = Read(json);
+    return update ? update->frames.at(0).nodes.at(1).url : "no update";
+  };
+  EXPECT_EQ(url_of(R"("role": "link", "name": "")"), "https://a.b/c");
+  EXPECT_EQ(url_of(R"("role": "link", "name": "C")"), "");
+  EXPECT_EQ(url_of(R"("role": "image", "name": "")"), "");
+}
+
 TEST(AlloyPageUpdateTest, ReadsTheUpdateAndItsFrames) {
   const auto update = Read(kUpdate);
   ASSERT_TRUE(update);

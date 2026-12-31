@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "page/text.h"
 
+#include <algorithm>
 #include <cstdio>
+
+#include "core/utf8.h"
 
 namespace t1000 {
 namespace {
@@ -26,6 +29,32 @@ size_t SpaceAt(std::string_view text) {
     return 2;
   }
   return text.starts_with("\u2028") || text.starts_with("\u2029") ? 3 : 0;
+}
+
+int HexDigit(char byte) {
+  return byte >= '0' && byte <= '9'   ? byte - '0'
+         : byte >= 'a' && byte <= 'f' ? byte - 'a' + 10
+         : byte >= 'A' && byte <= 'F' ? byte - 'A' + 10
+                                      : -1;
+}
+
+// "%C3%B6" as people read it, or as it is if that makes no text.
+std::string DecodePercents(std::string_view text) {
+  std::string decoded;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const bool is_code = text[i] == '%' && i + 2 < text.size() &&
+                         HexDigit(text[i + 1]) >= 0 &&
+                         HexDigit(text[i + 2]) >= 0;
+    if (!is_code) {
+      decoded += text[i];
+      continue;
+    }
+    decoded +=
+        static_cast<char>(HexDigit(text[i + 1]) * 16 + HexDigit(text[i + 2]));
+    i += 2;
+  }
+  return ValidUtf8Size(decoded) == decoded.size() ? Squeeze(decoded)
+                                                  : std::string(text);
 }
 
 bool IsWordByte(char byte) {
@@ -89,6 +118,24 @@ std::string Quote(std::string_view text) {
     text.remove_prefix(space > 0 ? space : 1);
   }
   return quoted + '"';
+}
+
+std::string EndOfAddress(std::string_view url) {
+  const size_t scheme = url.find("://");
+  if (scheme == std::string_view::npos) {
+    return "";  // Like "javascript:".
+  }
+  url.remove_prefix(scheme + 3);
+  const size_t hash = std::min(url.find('#'), url.size());
+  const std::string_view fragment = url.substr(hash);
+  if (fragment.size() > 1) {
+    return DecodePercents(fragment);
+  }
+  url = url.substr(0, std::min(url.find('?'), hash));
+  while (url.ends_with('/')) {
+    url.remove_suffix(1);
+  }
+  return DecodePercents(url.substr(url.rfind('/') + 1));
 }
 
 bool HasWords(std::string_view text, std::string_view part) {

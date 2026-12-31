@@ -193,6 +193,11 @@ TEST_F(PageActionsTest, SaysWhatAnElementCanDo) {
   EXPECT_EQ(actions(list), R"("press", )" + mouse);
   list.inside = {Make(3, "menuListOption", "A")};
   EXPECT_EQ(actions(list), R"("press", "set-value", )" + mouse);
+  list.node.restriction = Restriction::kReadOnly;
+  EXPECT_EQ(actions(list), R"("press", )" + mouse);
+  list.node.restriction = Restriction::kNone;
+  list.inside[0].node.restriction = Restriction::kDisabled;
+  EXPECT_EQ(actions(list), R"("press", )" + mouse) << "none can be chosen";
   Element disabled = Some("button");
   disabled.node.restriction = Restriction::kDisabled;
   EXPECT_EQ(actions(disabled), "");

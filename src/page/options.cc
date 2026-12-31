@@ -29,6 +29,12 @@ bool IsChoice(const NodePlace& place) {
          std::find(states.begin(), states.end(), "editable") == states.end();
 }
 
+bool TakesSeveral(const NodePlace& choice) {
+  const std::vector<std::string>& states = choice.node->states;
+  return std::find(states.begin(), states.end(), "multiselectable") !=
+         states.end();
+}
+
 std::vector<NodePlace> OptionsOf(const PageTree& tree,
                                  const NodePlace& choice) {
   std::vector<NodePlace> options;
@@ -46,6 +52,12 @@ std::vector<NodePlace> OptionsOf(const PageTree& tree,
     left.insert(left.end(), inside.rbegin(), inside.rend());
   }
   return options;
+}
+
+bool CanChoose(const std::vector<NodePlace>& options) {
+  return std::any_of(options.begin(), options.end(), [](const auto& option) {
+    return option.node->restriction != Restriction::kDisabled;
+  });
 }
 
 NodePlace OptionThatReads(const std::vector<NodePlace>& options,

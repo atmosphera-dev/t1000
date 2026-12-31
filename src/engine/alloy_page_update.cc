@@ -167,6 +167,11 @@ void ReadAttributes(CefDictionaryValue& attributes, PageNode& node) {
   if (attributes.GetType("placeholder") == VTYPE_STRING) {
     node.placeholder = attributes.GetString("placeholder").ToString();
   }
+  // All others say themselves where they lead, and there are many.
+  if (node.role == "link" && node.name.empty() &&
+      attributes.GetType("url") == VTYPE_STRING) {
+    node.url = attributes.GetString("url").ToString();
+  }
   if (attributes.GetType("labelledbyIds") == VTYPE_LIST) {
     const CefRefPtr<CefListValue> ids = attributes.GetList("labelledbyIds");
     for (size_t i = 0; i < ids->GetSize(); ++i) {

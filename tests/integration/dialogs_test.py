@@ -105,13 +105,14 @@ class DialogsTest(ApiTestCase):
             self.assertEqual(log[:2], ["mousedown", "mouseup"], log)
             self.assertEqual((log.count("mousedown"), log.count("dblclick")), (1, 0), log)
 
-        way = [{"x": x, "y": 215} for x in (1200, 5, 1200)] + [{"x": 200, "y": 315}]
+        # It takes a moment until T1000 hears of the dialog, longer on a busy machine, and
+        # what has been sent by then cannot be taken back. So the way goes on for long.
+        way = [{"x": x, "y": 215} for x in (1200, 5) * 100] + [{"x": 200, "y": 315}]
         self.assert_dialog(self.on_tab("page.move", path=way), "alert", "Over")
         self.assertEqual(answer_and_log(), ["over"])
 
         # The next clicks say again what they have hit.
-        note = self.press("Far", "click")["note"]
-        self.assertIn("The browser has done this", note)
+        self.assertNotIn("note", self.press("Far", "click"))
         self.assert_dialog(self.press("Under", "click"), "alert", "Cover")
         self.on_tab("dialog.answer", accept=True)
         self.on_tab("page.run", script="cover.onclick = null")

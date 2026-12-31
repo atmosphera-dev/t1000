@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -56,6 +57,13 @@ class SessionManagerTest : public testing::Test {
       events_.push_back(event);
       log_ += "event ";
     });
+    manager_->AskAboutUse(
+        [this](const std::string& session) { return uses_[session]; });
+  }
+
+  void SetLeftBehind(const std::string& session, bool is_left) {
+    uses_[session].is_left_behind = is_left;
+    manager_->LookAtUse(session);
   }
 
   void Run() { queue_->RunDue(); }
@@ -331,6 +339,7 @@ class SessionManagerTest : public testing::Test {
   }
 
   FakeClock clock_;
+  std::map<std::string, SessionUsage> uses_;  // As others know of it.
   std::shared_ptr<TaskQueue> queue_ =
       std::make_shared<TaskQueue>(clock_.AsClock());
   std::shared_ptr<FakeEngine> engine_ = std::make_shared<FakeEngine>();
@@ -1365,7 +1374,7 @@ TEST_F(SessionManagerTest, ASessionThatIsLeftBehindClosesSooner) {
   const std::string session = OpenSession();
   OpenSession();
   Pass(minutes(20));
-  manager_->SetLeftBehind(session, true);
+  SetLeftBehind(session, true);
   Pass(minutes(10) - seconds(1));
   EXPECT_FALSE(Asked(0, "close")) << "it was in use until 30 minutes ago";
   Pass(seconds(1));
@@ -1375,9 +1384,9 @@ TEST_F(SessionManagerTest, ASessionThatIsLeftBehindClosesSooner) {
 
 TEST_F(SessionManagerTest, ASessionThatSomebodyTakesOverStays) {
   const std::string session = OpenSession();
-  manager_->SetLeftBehind(session, true);
+  SetLeftBehind(session, true);
   Pass(std::chrono::minutes(29));
-  manager_->SetLeftBehind(session, false);
+  SetLeftBehind(session, false);
   Pass(hours(7));
   EXPECT_FALSE(Asked(0, "close"));
   Pass(hours(1));
@@ -1388,7 +1397,7 @@ TEST_F(SessionManagerTest, WhoWatchesKeepsASessionThatIsLeftBehind) {
   using std::chrono::minutes;
   const std::string session = OpenSession();
   const auto watcher = Watch(session);
-  manager_->SetLeftBehind(session, true);
+  SetLeftBehind(session, true);
   Pass(hours(20));
   EXPECT_FALSE(Asked(0, "close"));
   Unwatch(watcher);
@@ -1401,7 +1410,7 @@ TEST_F(SessionManagerTest, SoDoesARecordingUntilItEnds) {
   const std::string session = OpenSession();
   const std::shared_ptr<TabFeed> feed = FeedOf(OpenTab(session));
   const SubscriberId recorder = feed->Subscribe([] {});
-  manager_->SetLeftBehind(session, true);
+  SetLeftBehind(session, true);
   Pass(minutes(100));
   EXPECT_FALSE(Asked(0, "close"));
   feed->Unsubscribe(recorder);
@@ -1413,16 +1422,53 @@ TEST_F(SessionManagerTest, ARecordingKeepsNoSessionLongerThanAnyOther) {
   const std::string session = OpenSession();
   const std::shared_ptr<TabFeed> feed = FeedOf(OpenTab(session));
   feed->Subscribe([] {});
-  manager_->SetLeftBehind(session, true);
+  SetLeftBehind(session, true);
   Pass(hours(9));
   EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, ARecordingDoesNotAddToTheTimeOfAnyOther) {
+  using std::chrono::minutes;
+  SessionManagerOptions options;
+  options.idle_timeout = minutes(45);
+  Create(options);
+  const std::string session = OpenSession();
+  const std::shared_ptr<TabFeed> feed = FeedOf(OpenTab(session));
+  feed->Subscribe([] {});
+  SetLeftBehind(session, true);
+  Pass(minutes(45) - seconds(1));
+  EXPECT_FALSE(Asked(0, "close"));
+  Pass(seconds(1));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+// Whoever decides asks again behind all that waits, as one of that may be a
+// use.
+TEST_F(SessionManagerTest, AUseThatWaitsKeepsASession) {
+  const std::string session = OpenSession();
+  clock_.Advance(hours(8));
+  manager_->LookAtUse(session);  // It is due.
+  manager_->Touch(session);
+  Run();
+  EXPECT_FALSE(Asked(0, "close"));
+  Pass(hours(8));
+  EXPECT_TRUE(Asked(0, "close"));
+}
+
+TEST_F(SessionManagerTest, SoDoesAUseThatOnlyOthersKnowOf) {
+  const std::string session = OpenSession();
+  clock_.Advance(hours(8));
+  manager_->LookAtUse(session);
+  queue_->Post([&] { uses_[session].last = queue_->Now(); });
+  Run();
+  EXPECT_FALSE(Asked(0, "close"));
 }
 
 TEST_F(SessionManagerTest, ZeroAlsoKeepsASessionThatIsLeftBehind) {
   SessionManagerOptions options;
   options.idle_timeout = seconds(0);
   Create(options);
-  manager_->SetLeftBehind(OpenSession(), true);
+  SetLeftBehind(OpenSession(), true);
   Pass(hours(10000));
   EXPECT_FALSE(Asked(0, "close"));
 }

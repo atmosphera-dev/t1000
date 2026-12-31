@@ -158,9 +158,11 @@ bool TabFeed::HasEnded() const {
   return !pool_;
 }
 
-bool TabFeed::IsFollowed() const {
+bool TabFeed::IsFollowed(std::optional<SubscriberId> besides) const {
   std::lock_guard lock(mutex_);
-  return !subscribers_.empty() || !listeners_.empty();
+  const size_t others =
+      subscribers_.size() - (besides ? subscribers_.count(*besides) : 0);
+  return others > 0 || !listeners_.empty();
 }
 
 void TabFeed::End() {

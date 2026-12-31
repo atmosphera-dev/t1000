@@ -86,7 +86,8 @@ class TabFeed final : public EngineViewStream {
   void StopListening(SubscriberId listener);
   bool HasEnded() const;
   // Whether somebody takes its pictures or listens to it, like a recording.
-  bool IsFollowed() const;
+  // |besides| does not count.
+  bool IsFollowed(std::optional<SubscriberId> besides = {}) const;
 
   // The tab has ended. Lets go of its pictures; others may still hold them.
   void End();

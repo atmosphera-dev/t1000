@@ -4,6 +4,7 @@
 #define T1000_COMMANDS_PAGE_COMMANDS_H_
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -11,6 +12,7 @@
 #include "commands/session_services.h"
 #include "feed/tab_feed.h"
 #include "page/tree.h"
+#include "session/page_settled.h"
 #include "session/types.h"
 
 namespace t1000 {
@@ -28,12 +30,13 @@ void WithArea(const SessionServices& services,
               std::function<void(const PageRect&)> next);
 
 // Reads the page after an action, when it seems to have done what it is going
-// to do. |document|: see ReadPageOptions.
+// to do. |document|: see ReadPageOptions. |action|: see PageSettleOptions.
 void ReadSettledPage(const SessionServices& services,
                      const std::string& tab,
                      const Caller& reader,
                      std::function<void(const ReadPageResult&)> done,
-                     uint64_t document = 0);
+                     uint64_t document = 0,
+                     std::shared_ptr<const ActionWatch> action = nullptr);
 
 // The parameters of page.read that say how to read, for commands that return
 // the page as well.

@@ -52,6 +52,7 @@ class Splitter {
   // Up to the end, or the "}" that nothing in here has opened.
   bool Read(size_t& place, int templates, std::vector<Token>* tokens) {
     std::string_view last;
+    bool is_counting = false;  // It ends with "++" or "--".
     int depth = 0;
     for (;;) {
       Token token;
@@ -68,11 +69,15 @@ class Splitter {
       }
       token.start = place;
       token.depth = depth;
-      if (!SkipToken(place, templates, last)) {
+      if (!SkipToken(place, templates, last, is_counting)) {
         return false;
       }
       token.end = place;
-      last = script_.substr(token.start, token.end - token.start);
+      const std::string_view text =
+          script_.substr(token.start, token.end - token.start);
+      is_counting = (text == "+" || text == "-") && text == last &&
+                    last.data() + 1 == text.data();
+      last = text;
       depth += last == "(" || last == "[" || last == "{";
       if (tokens) {
         tokens->push_back(token);
@@ -104,7 +109,10 @@ class Splitter {
     return has_line;
   }
 
-  bool SkipToken(size_t& place, int templates, std::string_view last) {
+  bool SkipToken(size_t& place,
+                 int templates,
+                 std::string_view last,
+                 bool is_counting) {
     const char first = script_[place];
     if (first == '"' || first == '\'') {
       return SkipQuoted(place, first);
@@ -112,7 +120,7 @@ class Splitter {
     if (first == '`') {
       return SkipTemplate(place, templates);
     }
-    if (first == '/' && BeginsExpression(last)) {
+    if (first == '/' && !is_counting && BeginsExpression(last)) {
       return SkipRegularExpression(place);
     }
     if (!IsOfWord(first)) {

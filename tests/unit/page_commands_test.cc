@@ -207,7 +207,9 @@ TEST_F(PageChangesTest, WhoComesBackIsAStranger) {
 
 TEST_F(PageCommandsTest, SaysWithWhichParametersToSeeMore) {
   Load("Shop",
-       {Make(2, "list", "", {Make(3, "listItem", "", {Make(4, "link", "a")})}),
+       {Make(2, "list", "",
+             {Make(3, "listItem", "", {Make(4, "link", "a")}),
+              Make(7, "listItem", "", {Make(8, "link", "b")})}),
         Make(5, "button", std::string(5000, 'x')), Make(6, "button", "Buy")});
   Json schema;
   for (const auto& command : registry_->List()) {

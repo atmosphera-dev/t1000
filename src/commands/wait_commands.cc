@@ -135,8 +135,9 @@ CommandDefinition WaitCommand(const SessionServices& services) {
        {"tab", TabProperty()},
        {"session", TextProperty("The session. Not needed with a tab.")},
        {"role", TextProperty("As page.read shows it, like \"button\", or "
-                             "\"text\" for any text. It can be left out: a "
-                             "text alone finds every kind of element.")},
+                             "\"text\" for text, headings, links and "
+                             "buttons. It can be left out: a text alone finds "
+                             "every kind of element.")},
        {"text", TextProperty("Part of the element's name, value or text.")},
        {"ref", TextProperty("The element, as page.read returned it.")},
        {"event", TextProperty("Like \"download.ended\", \"filepicker.opened\", "
