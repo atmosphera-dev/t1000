@@ -480,7 +480,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertEqual(agent.call("wait", session=session, until="help-ended",
                                     seconds=60)["state"], "given")
         self.assertEqual(self.counts(agent, tab)["downs"], 0)
-        self.browser.run("setTimeout(() => history.back()); null")
+        self.browser.go_back()
         self.until_title("The agent has control")
         self.until_drawn(640, 400, (255, 255, 255))
         self.take_control()
