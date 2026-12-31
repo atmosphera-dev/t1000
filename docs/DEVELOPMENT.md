@@ -121,7 +121,7 @@ curl -fsSL -o viewer/public_suffix_list.dat https://publicsuffix.org/list/public
 
 `lists/` has the filter lists that Brave has on by default, with the scripts that their rules
 need, laid out as
-[Alloy reads them](https://github.com/atmosphera-dev/alloy/blob/v0.3.5/docs/data-directory.md).
+[Alloy reads them](https://github.com/atmosphera-dev/alloy/blob/v0.3.6/docs/data-directory.md).
 They are the work of others under licenses of their own: `lists/NOTICES.md` and `REUSE.toml` say
 which. Do not edit them by hand. Everything there comes from `tools/ad-lists/`:
 
