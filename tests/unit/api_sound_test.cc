@@ -76,12 +76,14 @@ TEST(SoundTabTest, IsNeeded) {
             "bad-parameters");
 }
 
-// Pieces of 10 ms, in one channel, to a client that may be slow.
+// The tab plays pieces of 10 ms, in one channel, and the client may be slow.
+// Its log has the number of each piece it gets, and how much is missing before
+// it.
 class SoundStreamTest : public testing::Test {
  protected:
   static constexpr int kFrames = 480;
 
-  std::shared_ptr<SoundStream> Start(bool local = false) {
+  std::shared_ptr<SoundStream> Start(bool local) {
     SoundStream::Host host;
     host.send = [this](ApiMessage message) {
       if (reads_) {
@@ -101,17 +103,23 @@ class SoundStreamTest : public testing::Test {
   void Read(const ApiMessage& message) {
     if (!message->binary) {
       const Json text = ParseJson(message->data).value();
-      if (text["method"] == "sound") {
-        abouts_.push_back(text["params"]);
+      if (text["method"] != "sound") {
+        return log_.push_back(text["method"]);
       }
-      return log_.push_back(text["method"]);
+      Json about = text["params"];
+      samples_ = FromBase64(std::string(about["samples"])).value();
+      about.erase("samples");
+      return Note(about);
     }
     const auto* const bytes =
         reinterpret_cast<const uint8_t*>(message->data.data());
     const size_t size = size_t{bytes[0]} << 24 | size_t{bytes[1]} << 16 |
                         size_t{bytes[2]} << 8 | bytes[3];
-    abouts_.push_back(ParseJson(message->data.substr(4, size)).value());
     samples_ = message->data.substr(4 + size);
+    Note(ParseJson(message->data.substr(4, size)).value());
+  }
+  void Note(const Json& about) {
+    abouts_.push_back(about);
     log_.push_back(ToText(abouts_.back()["sound"]) + "/" +
                    ToText(abouts_.back()["missing"]));
   }
@@ -132,7 +140,7 @@ class SoundStreamTest : public testing::Test {
     for (int i = 0; i < count; ++i) {
       SoundInfo info;
       info.time_us = 10'000 * ++played_;
-      info.rate = 48000;
+      info.rate = rate_;
       info.channels = 1;
       info.frames = kFrames;
       feed_->OnSound(info, [value](std::vector<float>& samples) {
@@ -153,15 +161,16 @@ class SoundStreamTest : public testing::Test {
   bool reads_ = true;
   std::deque<ApiMessage> unread_;
   uint64_t played_ = 0;
+  int rate_ = 48000;
   std::vector<Json> abouts_;
-  std::string samples_;  // Of the last binary one.
+  std::string samples_;  // Of the last one.
   std::vector<std::string> log_;
 };
 
 using Log = std::vector<std::string>;
 
 TEST_F(SoundStreamTest, SendsWhatTheTabPlays) {
-  const auto stream = Start();
+  const auto stream = Start(true);
   Play(2);
   EXPECT_EQ(TakeLog(), (Log{"1/0", "2/0"}));
   EXPECT_EQ(abouts_.back(), Json({{"subscription", 7},
@@ -174,18 +183,65 @@ TEST_F(SoundStreamTest, SendsWhatTheTabPlays) {
   EXPECT_EQ(Numbers(samples_), std::vector<int>(kFrames, 16384));
 }
 
-TEST_F(SoundStreamTest, HasTheSamplesInTheTextOnTheUnixSocket) {
-  const auto stream = Start(true);
+TEST_F(SoundStreamTest, PutsSomeTogetherOnTheWebSocket) {
+  const auto stream = Start(false);
+  Play(3, 0.25F);
+  EXPECT_EQ(TakeLog(), Log{});
   Play();
-  EXPECT_EQ(TakeLog(), Log{"sound"});
-  const Json about = abouts_.back();
-  EXPECT_EQ(about["sound"], 1);
-  EXPECT_EQ(Numbers(FromBase64(std::string(about["samples"])).value()),
-            std::vector<int>(kFrames, 16384));
+  EXPECT_EQ(TakeLog(), Log{"1/0"});
+  EXPECT_EQ(abouts_.back(), Json({{"subscription", 7},
+                                  {"sound", 1},
+                                  {"time_us", 10'000},
+                                  {"rate", 48000},
+                                  {"channels", 1},
+                                  {"frames", 4 * kFrames},
+                                  {"missing", 0}}));
+  std::vector<int> all(3 * kFrames, 8192);
+  all.resize(4 * kFrames, 16384);
+  EXPECT_EQ(Numbers(samples_), all);
+  Play(8);
+  EXPECT_EQ(TakeLog(), (Log{"2/0", "3/0"}));
+}
+
+TEST_F(SoundStreamTest, LetsNothingWaitWhenTheSoundEnds) {
+  const auto stream = Start(false);
+  Play(2);
+  Play(1, 0);
+  EXPECT_EQ(TakeLog(), Log{"1/0"});
+  EXPECT_EQ(abouts_.back()["frames"], 2 * kFrames);
+  // Some tabs do not even say that they are silent.
+  Play();
+  EXPECT_EQ(TakeLog(), Log{});
+  clock_.Advance(std::chrono::milliseconds(40));
+  core_->RunDue();
+  EXPECT_EQ(TakeLog(), Log{"2/0"});
+  // Nor does the time that has passed count for the next ones.
+  Play(3);
+  clock_.Advance(std::chrono::milliseconds(39));
+  core_->RunDue();
+  EXPECT_EQ(TakeLog(), Log{});
+  feed_->End();
+  core_->RunDue();
+  EXPECT_EQ(TakeLog(), (Log{"3/0", "sound.ended", "over"}));
+}
+
+TEST_F(SoundStreamTest, PutsOnlyTogetherWhatIsOne) {
+  const auto stream = Start(false);
+  Play(2);
+  ++played_;  // This one is lost.
+  Play(4);
+  EXPECT_EQ(TakeLog(), (Log{"1/0", "2/0"}));
+  EXPECT_EQ(abouts_[0]["frames"], 2 * kFrames);
+  EXPECT_EQ(abouts_[1]["time_us"], 40'000);
+  Play();
+  rate_ = 44100;
+  Play();
+  EXPECT_EQ(TakeLog(), Log{"3/0"});
+  EXPECT_EQ(abouts_.back()["rate"], 48000);
 }
 
 TEST_F(SoundStreamTest, SendsNothingWhileTheTabIsSilent) {
-  const auto stream = Start();
+  const auto stream = Start(true);
   Play();
   Play(100, 0);
   EXPECT_EQ(TakeLog(), Log{"1/0"});
@@ -196,7 +252,7 @@ TEST_F(SoundStreamTest, SendsNothingWhileTheTabIsSilent) {
 }
 
 TEST_F(SoundStreamTest, KeepsHalfASecondForASlowClient) {
-  const auto stream = Start();
+  const auto stream = Start(true);
   reads_ = false;
   Play(50);
   // Some are on their way, so that a client far away gets them in one go.
@@ -219,7 +275,7 @@ TEST_F(SoundStreamTest, KeepsHalfASecondForASlowClient) {
 }
 
 TEST_F(SoundStreamTest, EndsWithTheTabBehindItsLastSound) {
-  const auto stream = Start();
+  const auto stream = Start(true);
   reads_ = false;
   Play(30);
   feed_->End();
@@ -233,7 +289,7 @@ TEST_F(SoundStreamTest, EndsWithTheTabBehindItsLastSound) {
 }
 
 TEST_F(SoundStreamTest, StopsWhenNobodyKeepsIt) {
-  auto stream = Start();
+  auto stream = Start(true);
   reads_ = false;
   Play(30);
   stream.reset();
@@ -245,7 +301,7 @@ TEST_F(SoundStreamTest, StopsWhenNobodyKeepsIt) {
 }
 
 TEST_F(SoundStreamTest, LeavesOutWhatTheClientMayNotHear) {
-  const auto stream = Start();
+  const auto stream = Start(true);
   Play();
   may_hear_ = false;
   Play(3);
@@ -253,6 +309,19 @@ TEST_F(SoundStreamTest, LeavesOutWhatTheClientMayNotHear) {
   Play();
   // Nor does it say how much that was.
   EXPECT_EQ(TakeLog(), (Log{"1/0", "2/0"}));
+}
+
+TEST_F(SoundStreamTest, KeepsWhatWaitsIfABlindfoldBegins) {
+  const auto stream = Start(true);
+  reads_ = false;
+  Play(30);
+  may_hear_ = false;
+  ReadAll();
+  EXPECT_EQ(TakeLog().size(), 20U);
+  may_hear_ = true;
+  reads_ = true;
+  Play();
+  EXPECT_EQ(TakeLog(), Log{"21/0"});
 }
 
 }  // namespace

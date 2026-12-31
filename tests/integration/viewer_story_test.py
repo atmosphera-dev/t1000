@@ -415,6 +415,16 @@ class ViewerStoryTest(ViewerStoryTestCase):
         """Until this tone is all that is heard. 0: nothing."""
         self.until(f"Math.abs(tone() - {tone}) < 8")
 
+    def assert_silent(self):
+        """For much longer than it takes until something is heard."""
+        self.assertTrue(self.browser.run("""(async () => {
+            for (let i = 0; i < 60; ++i) {
+              await new Promise(done => requestAnimationFrame(done));
+              if (tone() !== 0) return false;
+            }
+            return true;
+        })()"""))
+
     def is_sound_on(self):
         return self.browser.run("document.querySelector('#sound input').checked")
 
@@ -455,7 +465,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until("isSeen('#sound')")
         self.assertFalse(self.is_sound_on())
         self.click_on("#status h1")
-        self.assertEqual(self.browser.run("tone()"), 0)
+        self.assert_silent()
         self.click_on("#sound")
         self.until_heard(440)
         agent.call("tab.goto", tab=tab, url=self.server.url("/review"))

@@ -236,6 +236,26 @@ TEST_F(LiveSoundTest, OnlyPeopleGoOnHearingDuringABlindfold) {
   EXPECT_EQ(Said(kAgent), Lines{"sound"});
 }
 
+TEST_F(LiveSoundTest, AsksForTheClockThatItNeedsAfterABlindfold) {
+  const LiveClient claude = Client(kAgent);
+  Blindfold(true);
+  Blindfold(false);
+  Pass(std::chrono::seconds(1));
+  session_clock_ = std::make_shared<SessionClock>();
+  const long before = Asked("start clock");
+  Listen(claude);
+  Play();
+  Play();
+  EXPECT_EQ(Said(kAgent), Lines{});
+  EXPECT_EQ(Asked("start clock"), before + 1) << "it takes a moment";
+  Pass(std::chrono::milliseconds(50));
+  Play();
+  EXPECT_EQ(Asked("start clock"), before + 2) << "the first one may fail";
+  session_clock_->Set(0, 0);
+  Play();
+  EXPECT_EQ(Said(kAgent), Lines{"sound"});
+}
+
 // Pictures take a while to be made.
 class SlowPicturesTest : public LiveTest {
  protected:
@@ -484,7 +504,7 @@ class LiveServerTest : public testing::Test {
 
   void Play() {
     SoundInfo info;
-    info.time_us = ++pieces_;
+    info.time_us = 10'000 * ++pieces_;
     info.rate = 48000;
     info.channels = 1;
     info.frames = 480;
@@ -633,15 +653,30 @@ TEST_F(LiveServerTest, SendsSoundOnBothSockets) {
   for (int number = 1; number <= 100; ++number) {
     Play();
     const Json message = ann.Read().value_or(Json());
-    EXPECT_EQ(message["method"], "sound");
-    EXPECT_EQ(message["params"]["sound"], number);
-    EXPECT_EQ(message["params"]["missing"], 0);
-    EXPECT_EQ(message["params"]["samples"].get<std::string>().size(), 1280U);
-    const std::string frame = bob.ReadBinary();
-    EXPECT_NE(frame.find("\"sound\":" + std::to_string(number)),
-              std::string::npos);
-    EXPECT_TRUE(frame.ends_with("\xff\x7f"));
+    ASSERT_EQ(message["method"], "sound");
+    const Json& sound = message["params"];
+    EXPECT_EQ(sound["sound"], number);
+    EXPECT_EQ(sound["missing"], 0);
+    EXPECT_EQ(sound.value("samples", "").size(), 1280U);
   }
+  // Some of them came together, as many as were there in time.
+  int frames = 0;
+  int messages = 0;
+  while (frames < 100 * 480) {
+    const std::string frame = bob.ReadBinary();
+    ASSERT_GT(frame.size(), 4U);
+    const size_t end = frame.find('}') + 1;
+    const Json sound = ParseJson(frame.substr(4, end - 4)).value_or(Json());
+    ASSERT_EQ(sound.value("sound", 0), ++messages);
+    EXPECT_EQ(sound["missing"], 0);
+    EXPECT_EQ(sound["time_us"], 10'000 + frames / 480 * 10'000);
+    const int length = sound["frames"];
+    EXPECT_EQ(frame.size(), end + 2 * length);
+    EXPECT_TRUE(frame.ends_with("\xff\x7f"));
+    frames += length;
+  }
+  EXPECT_EQ(frames, 100 * 480);
+  EXPECT_LT(messages, 100);
 }
 
 }  // namespace

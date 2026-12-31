@@ -7,19 +7,14 @@
 #include <utility>
 
 namespace t1000 {
-namespace {
-
-// Until the engine has compared the clocks, which takes some milliseconds.
-constexpr TaskQueue::Duration kRetry = std::chrono::milliseconds(50);
-
-}  // namespace
 
 SoundListener::SoundListener(std::shared_ptr<PictureSource> source,
                              std::string tab,
                              std::function<void(TimedSound)> give)
     : source_(std::move(source)),
       tab_(std::move(tab)),
-      give_(std::move(give)) {}
+      give_(std::move(give)),
+      clock_(source_->services().core, source_->services().manager, tab_) {}
 
 void SoundListener::Start() {
   if (ended_) {
@@ -41,7 +36,7 @@ void SoundListener::GotFeed(const std::shared_ptr<TabFeed>& feed) {
     return End();
   }
   feed_ = feed;
-  AskForClock();
+  clock_.Ask();
   source_->services().manager->StartSound(tab_);
   listener_ =
       feed_->Listen([core = source_->services().core, weak = weak_from_this()](
@@ -77,20 +72,12 @@ void SoundListener::Got(const std::shared_ptr<const Sound>& sound) {
       info.clock ? info.clock->ToMachineTime(info.time_us) : std::nullopt;
   if (!time) {
     // Nobody can do anything with sound that has no time.
-    return AskForClock();
+    return clock_.Ask();
   }
   const SessionServices& services = source_->services();
   if (!services.sharing->HasBlindfold(session_) &&
       services.shown->IsAfterBlindfolds(session_, info)) {
     give_({sound, *time});
-  }
-}
-
-void SoundListener::AskForClock() {
-  const SessionServices& services = source_->services();
-  if (services.core->Now() >= next_ask_) {
-    next_ask_ = services.core->Now() + kRetry;
-    services.manager->StartClock(tab_);
   }
 }
 

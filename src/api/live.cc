@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "commands/session_problems.h"
+#include "session/clock_request.h"
 #include "session/session_manager.h"
 #include "session/sharing.h"
 
@@ -412,12 +413,22 @@ void LiveTabs::Listen(const LiveClient& client,
   const uint64_t id = ++last_subscription_;
   SoundStream::Host host;
   host.send = client.send;
-  host.may_hear = [this, caller = client.caller,
-                   session](const SoundInfo& sound) {
-    return caller.kind == CallerKind::kPerson ||
-           (!services_.sharing->Check(caller, session, SessionUse::kSee) &&
-            services_.shown->IsAfterBlindfolds(session, sound));
-  };
+  host.may_hear =
+      [this, caller = client.caller, session,
+       clock = std::make_shared<ClockRequest>(services_.core, services_.manager,
+                                              tab)](const SoundInfo& sound) {
+        if (caller.kind == CallerKind::kPerson) {
+          return true;
+        }
+        if (services_.sharing->Check(caller, session, SessionUse::kSee)) {
+          return false;
+        }
+        if (services_.shown->IsAfterBlindfolds(session, sound)) {
+          return true;
+        }
+        clock->Ask();  // Without it nobody can tell, and it would never end.
+        return false;
+      };
   host.ended = [this, label = client.caller.label, id] {
     if (Client* const holder = Find(label)) {
       holder->sounds.erase(id);

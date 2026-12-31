@@ -182,6 +182,7 @@ add_library(t1000_core STATIC
   src/serve/service.cc
   src/serve/stop_signals.cc
   src/session/blindfold_times.cc
+  src/session/clock_request.cc
   src/session/crash_reports.cc
   src/session/private_history.cc
   src/session/ids.cc
