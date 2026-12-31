@@ -122,7 +122,7 @@ TEST_F(PageActionsTest, SetsAValueWhereThereIsOne) {
   EXPECT_EQ(Act(Some("slider", {}, {"setValue"}), set), "set-value main/2 new");
   EXPECT_EQ(Act(Some("button"), set), "it holds no value that can be set");
   EXPECT_EQ(Act(Some("comboBoxSelect", {}, {"setValue"}), set),
-            "press one of its options instead");
+            "its value is one of its options");
   Element fixed = Some("textField", {"editable"});
   fixed.node.restriction = Restriction::kReadOnly;
   EXPECT_EQ(Act(fixed, set), "it is read-only");
@@ -175,6 +175,27 @@ TEST_F(PageActionsTest, StepsAValue) {
             "decrement main/2");
   EXPECT_EQ(Act(Some("button"), ElementAction::kIncrement),
             "its value does not go in steps");
+}
+
+TEST_F(PageActionsTest, SaysWhatAnElementCanDo) {
+  const auto actions = [this](const Element& element) {
+    Load({element});
+    return DescribeActions(tree_, tree_.Find("main", 2));
+  };
+  const std::string mouse =
+      R"("scroll-into-view", "hover", "click", "double-click")";
+  EXPECT_EQ(actions(Some("paragraph")), mouse);
+  EXPECT_EQ(actions(Some("button", {"focusable", "collapsed"})),
+            R"("press", "focus", "expand", "collapse", )" + mouse);
+  EXPECT_EQ(actions(Some("textField", {"focusable", "editable"})),
+            R"("press", "set-value", "focus", "select-text", )" + mouse);
+  Element list = Some("comboBoxSelect");
+  EXPECT_EQ(actions(list), R"("press", )" + mouse);
+  list.inside = {Make(3, "menuListOption", "A")};
+  EXPECT_EQ(actions(list), R"("press", "set-value", )" + mouse);
+  Element disabled = Some("button");
+  disabled.node.restriction = Restriction::kDisabled;
+  EXPECT_EQ(actions(disabled), "");
 }
 
 TEST_F(PageActionsTest, FindsTheListOfAnOption) {

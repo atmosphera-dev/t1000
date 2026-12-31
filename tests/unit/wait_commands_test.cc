@@ -117,6 +117,27 @@ TEST_F(WaitCommandsTest, SaysWhatToDoWhenTheTimeIsUp) {
   EXPECT_EQ(help.code(), "timeout");
 }
 
+TEST_F(WaitCommandsTest, NamesWhatIsLikeIt) {
+  Show({Make(2, "button", "Buy"), Make(3, "heading", "Hello World!"),
+        Make(4, "link", "Hello World!")});
+  const auto message = [this](const Json& element) {
+    Json wait = element;
+    wait["seconds"] = 0;
+    const CallAnswer answer = WaitUntil("element", wait);
+    EXPECT_EQ(answer.code(), "timeout");
+    return answer.error().message;
+  };
+  EXPECT_EQ(message({{"role", "img"}, {"text", "Hello"}}),
+            "There was no such element within 0 seconds. There is a heading "
+            "\"Hello World!\" [ref=e1] and a link \"Hello World!\" [ref=e2].");
+  EXPECT_EQ(message({{"role", "button"}, {"text", "Sell"}}),
+            "There was no such element within 0 seconds. There is a button "
+            "\"Buy\" [ref=e3].");
+  EXPECT_EQ(message({{"text", "Sell"}}),
+            "There was no such element within 0 seconds. See with page.read "
+            "what is there.");
+}
+
 TEST_F(WaitCommandsTest, SaysWhatIsMissing) {
   for (const Json& wait : std::vector<Json>{
            {{"until", "loaded"}},

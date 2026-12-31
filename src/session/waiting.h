@@ -58,6 +58,8 @@ struct WaitResult {
   std::optional<PageError> page_error;
   // For kElement, and for kElementChanged unless the element is gone.
   std::optional<FoundElement> element;
+  // For kElement if it did not come. See FindSimilar().
+  std::vector<std::string> similar{};
   std::optional<JournalEntry> event;  // For kEvent.
   std::optional<ControlInfo> help;    // For kHelpEnded.
   // Of the page as it was seen last, as in ReadPageResult. 0 if it was not.

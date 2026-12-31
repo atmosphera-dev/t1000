@@ -17,8 +17,9 @@
 namespace t1000 {
 
 struct ScriptOrder {
-  // An expression, or statements with "return". Both may use "await", and the
-  // element as |element|.
+  // An expression, or statements. These have the value of the last one if that
+  // is an expression, as in a console, or return one. Both may use "await", and
+  // the element as |element|.
   std::string script;
   std::optional<ElementPath> element;
   size_t most_characters = 20000;  // Of the result, as JSON.
@@ -39,7 +40,7 @@ struct ScriptResult {
     kEnded,       // The tab has closed, or its developer tools broke.
   };
   Outcome outcome = Outcome::kDone;
-  // What the script returned. Nothing if that was undefined, or is in |cut|.
+  // The value of the script. Nothing if that was undefined, or is in |cut|.
   std::optional<Json> value;
   std::string cut;        // The start of its JSON, if that was too long.
   size_t characters = 0;  // Of all of it.
