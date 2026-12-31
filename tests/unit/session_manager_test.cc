@@ -3229,6 +3229,33 @@ TEST_F(PausedPageTest, AScriptWaitsOnlyForTheElementItGets) {
   EXPECT_EQ(with_element->page_error, PageError::kStaleReference);
 }
 
+TEST_F(PausedPageTest, AScriptAsksRightBeforeItBeginsWhetherItMay) {
+  Read();
+  Pause();
+  bool may = true;
+  int asked = 0;
+  Answer<RunScriptResult> answer;
+  manager_->Do([&](SessionActions& actions) {
+    RunScriptOptions options;
+    options.script = "steal()";
+    options.ref = "e1";
+    actions.RunScript(
+        tab_, "agent", options,
+        [&] {
+          ++asked;
+          return may;
+        },
+        answer.Function());
+  });
+  Run();
+  EXPECT_EQ(asked, 0);
+  may = false;
+  Describe(1, {Make(2, "button", "Save")});
+  EXPECT_EQ(asked, 1);
+  ASSERT_TRUE(answer);
+  EXPECT_EQ(answer->error, RunScriptResult::Error::kRefused);
+}
+
 TEST_F(PausedPageTest, AScriptIsNotRunIfThePageDoesNotSayWhereItsElementIs) {
   Read();
   Pause();

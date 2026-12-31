@@ -765,24 +765,6 @@ class SessionManager::State final : public SessionActions,
       const RunScriptOptions& options,
       MayAct may_act,
       const std::function<void(const RunScriptResult&)>& done) override {
-    const auto run = [=, this] {
-      RunScriptNow(handle, caller, options, may_act, done);
-    };
-    if (options.ref.empty()) {
-      return run();
-    }
-    WhenUpToDate(handle, run, [this, done](PageError error) {
-      RunScriptResult none;
-      none.page_error = error;
-      Report(done, none);
-    });
-  }
-
-  void RunScriptNow(const std::string& handle,
-                    const std::string& caller,
-                    const RunScriptOptions& options,
-                    MayAct may_act,
-                    const std::function<void(const RunScriptResult&)>& done) {
     const auto [session, tab] = FindTab(handle);
     RunScriptResult result;
     result.page_error = WhyNoPage(handle, tab);
@@ -795,62 +777,103 @@ class SessionManager::State final : public SessionActions,
     } else if (IsInputOfAgent(caller) && IsNearPrivatePage(*session, *tab)) {
       result.error = RunScriptResult::Error::kPrivatePage;
     }
-    ScriptOrder order;
-    order.script = options.script;
-    order.most_characters = options.most_characters;
-    order.limit = options.limit;
-    if (!result.error && !options.ref.empty()) {
-      const RefResult found = Resolve(*tab, options.ref);
-      result.page_error = ErrorOf(found.state);
-      if (!result.page_error) {
-        order.element = PathTo(tab->page, found.place);
-      }
-    }
-    if (result.error || result.page_error) {
+    if (result.error) {
       return Report(done, result);
     }
+    // From here on a blindfold ends it, whatever it still waits for.
     const auto running = std::make_shared<RunningScript>();
     running->done = done;
     const uint64_t id = NewId();
     if (IsInputOfAgent(caller)) {
       tab->scripts_of_agents[id] = running;
     }
+    const auto start = [=, this, self = shared_from_this()] {
+      StartScript(handle, options, id, running, may_act);
+    };
+    if (options.ref.empty()) {
+      return start();
+    }
+    WhenUpToDate(handle, start,
+                 [this, self = shared_from_this(), handle, id,
+                  running](PageError error) {
+                   RunScriptResult none;
+                   none.page_error = error;
+                   EndScript(handle, id, *running, none);
+                 });
+  }
+
+  // Tells the caller of a script how it ended, unless that has happened.
+  void EndScript(const std::string& handle,
+                 uint64_t id,
+                 RunningScript& running,
+                 const RunScriptResult& result) {
+    if (Tab* const tab = FindTab(handle).second) {
+      tab->scripts_of_agents.erase(id);
+    }
+    if (running.done) {
+      Report(std::exchange(running.done, nullptr), result);  // Behind the news.
+    }
+  }
+
+  // An agent may not see a page that is private by now.
+  void EndScriptIfPrivate(const std::string& handle, uint64_t id) {
+    const auto [session, tab] = FindTab(handle);
+    if (tab && tab->scripts_of_agents.contains(id) &&
+        IsNearPrivatePage(*session, *tab)) {
+      EndScriptsOfAgents(*tab, RunScriptResult::Error::kPrivatePage);
+    }
+  }
+
+  void StartScript(const std::string& handle,
+                   const RunScriptOptions& options,
+                   uint64_t id,
+                   const std::shared_ptr<RunningScript>& running,
+                   MayAct may_act) {
+    EndScriptIfPrivate(handle, id);
+    if (!running->done) {
+      return;  // It has been ended.
+    }
+    const auto [session, tab] = FindTab(handle);
+    RunScriptResult result;
+    result.page_error = WhyNoPage(handle, tab);
+    ScriptOrder order;
+    order.script = options.script;
+    order.most_characters = options.most_characters;
+    order.limit = options.limit;
+    if (!result.page_error && !options.ref.empty()) {
+      const RefResult found = Resolve(*tab, options.ref);
+      result.page_error = ErrorOf(found.state);
+      if (!result.page_error) {
+        order.element = PathTo(tab->page, found.place);
+      }
+    }
+    if (result.page_error) {
+      return EndScript(handle, id, *running, result);
+    }
     const auto run = [this, self = shared_from_this(), tools = tab->tools,
                       order, handle, id, running, may_act = std::move(may_act),
                       document = CurrentDocument(*tab)] {
-      const auto [now, same] = FindTab(handle);
-      if (same && same->scripts_of_agents.contains(id) &&
-          IsNearPrivatePage(*now, *same)) {
-        EndScriptsOfAgents(*same, RunScriptResult::Error::kPrivatePage);
-      }
+      EndScriptIfPrivate(handle, id);
       if (!running->done) {
         return;  // It has been ended.
       }
+      const Tab* const same = FindTab(handle).second;
+      RunScriptResult ended;
       if (same && !IsStillThere(*same, document)) {
         // It was meant for the page before this one.
-        same->scripts_of_agents.erase(id);
-        RunScriptResult gone;
-        gone.script.outcome = ScriptResult::Outcome::kPageGone;
-        return Report(std::exchange(running->done, nullptr), gone);
+        ended.script.outcome = ScriptResult::Outcome::kPageGone;
+        return EndScript(handle, id, *running, ended);
       }
       if (IsRefused(may_act)) {
-        if (same) {
-          same->scripts_of_agents.erase(id);
-        }
-        RunScriptResult refused;
-        refused.error = RunScriptResult::Error::kRefused;
-        return Report(std::exchange(running->done, nullptr), refused);
+        ended.error = RunScriptResult::Error::kRefused;
+        return EndScript(handle, id, *running, ended);
       }
       running->give_up = t1000::RunScript(
           core_, tools, order,
           [this, self, handle, id, running](const ScriptResult& script) {
-            if (Tab* const tab_now = FindTab(handle).second) {
-              tab_now->scripts_of_agents.erase(id);
-            }
             RunScriptResult answer;
             answer.script = script;
-            // Behind the news.
-            Report(std::exchange(running->done, nullptr), answer);
+            EndScript(handle, id, *running, answer);
           });
     };
     const auto start = Within(kLongestTelling, run);

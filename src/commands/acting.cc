@@ -74,12 +74,16 @@ LateAction::LateAction(const SessionServices& services,
   call_.at_end = nullptr;  // As in Act().
 }
 
-MayAct LateAction::AskAgain(SessionActions& actions) const {
-  return [services = services_, call = call_, refusal = refusal_, &actions] {
+MayAct LateAction::AskAgain(SessionActions& actions, Refusal also) const {
+  return [services = services_, call = call_, refusal = refusal_,
+          also = std::move(also), &actions] {
     if (call.is_open && !call.is_open()) {
       return false;  // Nobody waits for an answer.
     }
-    *refusal = CheckActing(services, call, actions);
+    *refusal = also ? also() : std::nullopt;
+    if (!*refusal) {
+      *refusal = CheckActing(services, call, actions);
+    }
     return !*refusal;
   };
 }
