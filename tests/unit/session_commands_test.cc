@@ -99,6 +99,134 @@ TEST_F(SessionCommandsTest, OpensAPageAndClosesEverything) {
   EXPECT_EQ(Call("session.list").value()["sessions"], Json::array());
 }
 
+// A session of the agent |kAgent|, and what it asks of a new tab there.
+class NewTabTest : public SessionCommandTest {
+ protected:
+  void SetUp() override { OpenTab(); }
+
+  CallAnswer OpenAnother(Json more, const Caller& caller = kAgent) {
+    more["session"] = session_;
+    return CallAs(caller, "tab.open", more);
+  }
+  // The view of the new tab is there.
+  void Appear() {
+    Engine().OnViewReady(engine->sessions[0]->views.back());
+    Run();
+  }
+  // Its page has loaded, or not.
+  void Arrive(int status) {
+    Engine().OnTitleChanged(2, 1, "Tea");
+    Engine().OnNavigationComplete(2, 1, 1, status);
+    Run();
+  }
+  // Those who read wait no longer for what the engine never describes.
+  void GiveUp() {
+    for (int i = 0; i < 10; ++i) {
+      Pass(std::chrono::seconds(1));
+    }
+  }
+};
+
+TEST_F(NewTabTest, GoesToAPageAtOnce) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}});
+  Appear();
+  EXPECT_FALSE(opened) << "the page is on its way";
+  Arrive(200);
+  ASSERT_EQ(opened.code(), "");
+  EXPECT_NE(opened.value()["tab"], tab_);
+  EXPECT_EQ(opened.value()["status"], 200);
+  EXPECT_EQ(opened.value()["title"], "Tea");
+}
+
+TEST_F(NewTabTest, ReturnsThePageIfAsked) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}, {"read", true}});
+  Appear();
+  Arrive(200);
+  GiveUp();
+  ASSERT_EQ(opened.code(), "");
+  EXPECT_EQ(opened.value()["status"], 200);
+  EXPECT_NE(opened.value()["text"].get<std::string>().find("Page: \"Tea\""),
+            std::string::npos);
+  EXPECT_TRUE(opened.value().contains("tab"));
+}
+
+TEST_F(NewTabTest, NamesTheTabAlsoIfThePageDoesNotCome) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}});
+  Appear();
+  Arrive(-105);
+  ASSERT_EQ(opened.code(), "network-error");
+  const std::string tab = opened.error().details["tab"];
+  EXPECT_EQ(opened.error().details["status"], -105);
+  EXPECT_TRUE(opened.error().message.ends_with(
+      "The tab is open all the same: " + tab + "."));
+  EXPECT_EQ(Ask("tab.close", {{"tab", tab}}).code(), "none") << "it is there";
+}
+
+TEST_F(NewTabTest, OpensNoneForAPageThatTheCallerMayNotGoTo) {
+  TakeControl();
+  const size_t views = engine->sessions[0]->views.size();
+  EXPECT_EQ(OpenAnother({{"url", "http://a/"}}).code(), "not-in-control");
+  EXPECT_EQ(
+      OpenAnother({{"url", "http://a/"}}, {"Bob", CallerKind::kPerson}).code(),
+      "not-in-control");
+  EXPECT_EQ(engine->sessions[0]->views.size(), views);
+}
+
+TEST_F(NewTabTest, TellsNothingOfThePageUnderABlindfold) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}, {"read", true}});
+  Appear();
+  Blindfold(true);
+  Arrive(200);
+  GiveUp();
+  ASSERT_TRUE(opened);
+  EXPECT_FALSE(opened.value().contains("text"));
+  EXPECT_FALSE(opened.value().contains("title"));
+  EXPECT_TRUE(opened.value().contains("tab"));
+}
+
+// The page has been read, and the answer is about to leave.
+TEST_F(NewTabTest, TellsNothingIfABlindfoldStartsBeforeTheAnswer) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}});
+  Appear();
+  events_->AddObserver([this, on = false](const Event& event) mutable {
+    if (event.name == "call.finished" &&
+        event.data.contains("/result/title"_json_pointer) && !on) {
+      on = true;
+      core_->Post(
+          [this] { services.sharing->TurnBlindfoldOn(kAgent, session_); });
+    }
+  });
+  Arrive(200);
+  ASSERT_TRUE(opened);
+  EXPECT_TRUE(services.sharing->HasBlindfold(session_));
+  EXPECT_FALSE(opened.value().contains("title"));
+  EXPECT_TRUE(opened.value().contains("not_told"));
+}
+
+TEST_F(NewTabTest, StopsWaitingForThePageWithItsCaller) {
+  const CallAnswer opened = OpenAnother({{"url", "http://a/"}});
+  Appear();
+  registry_->Cancel("mcp", last_call_);
+  Run();
+  EXPECT_EQ(opened.code(), "cancelled");
+  size_t cancelled = 0;
+  for (const Event& event : emitted_) {
+    cancelled +=
+        event.name == "call.finished" &&
+        event.data.value("/error/code"_json_pointer, "") == "cancelled";
+  }
+  EXPECT_EQ(cancelled, 2u) << "tab.open, and the tab.goto that it has called";
+}
+
+TEST_F(NewTabTest, AnEmptyOneSaysHowToGoOn) {
+  const Json read = Ask("page.read", {{"tab", tab_}}).value();
+  EXPECT_NE(read["text"].get<std::string>().find("There is no page yet."),
+            std::string::npos);
+  EXPECT_EQ(read["note"], "Go to a page with tab.goto.");
+  GoTo("Tea");
+  EXPECT_FALSE(Ask("page.read", {{"tab", tab_}}).value().contains("note"));
+}
+
 TEST_F(SessionCommandsTest, HasTheButtonsBesideTheAddressBar) {
   const std::string tab = OpenTab(OpenSession());
   Engine(0).OnNavigationState(1, {"", false, false, false});

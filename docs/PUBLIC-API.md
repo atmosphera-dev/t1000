@@ -191,7 +191,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `session.list` | | `sessions`: a list of `session`, `name`, `storage`, `state`, `protected`, `why_unprotected`, `ad_problem`, `tabs`, `unused_seconds`, `blindfold`, and `control` (as `help.status`, without `actions`) while a person has control or is asked to take it |
 | `session.protection` | `session` | `filesystem`, `process_coverage`, `scratch`, `sandbox`, `limits`, and `ad_blocking`: `aggressive`, `standard` if the browser has refused that, or `none` if the configuration has turned it off. `graphics`: `draws` is `card` with the `card`, like `/dev/dri/renderD128`, or `cpu` with the reason as `why`. For people |
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
-| `tab.open` | `session`, `width`?, `height`? | `tab` |
+| `tab.open` | `session`, `url`?, `read`?, `width`?, `height`? | `tab`. With `url` also what `tab.goto` returns. If that fails, the tab is open all the same, and the error has it in `details`, too |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
 | `tab.back` | `tab`, `read`? | As `tab.goto` |
 | `tab.forward` | `tab`, `read`? | As `tab.goto` |

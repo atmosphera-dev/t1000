@@ -275,6 +275,9 @@ CommandResult DescribePage(const ReadPageResult& read) {
   if (read.is_changes) {
     result.value["changes"] = true;
   }
+  if (read.is_new_tab) {
+    result.value["note"] = "Go to a page with tab.goto.";
+  }
   result.receipt = read.receipt;
   return result;
 }

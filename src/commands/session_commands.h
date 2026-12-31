@@ -19,7 +19,7 @@ namespace t1000 {
 
 // Adds "session.open", "session.list", "session.close", "tab.open", "tab.close"
 // and "tab.goto". The registry must not have them yet.
-void RegisterSessionCommands(CommandRegistry& registry,
+void RegisterSessionCommands(const std::shared_ptr<CommandRegistry>& registry,
                              const SessionServices& services);
 
 // Emits every new entry of the journals as an event of its kind, and what a

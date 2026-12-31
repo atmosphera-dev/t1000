@@ -4183,6 +4183,8 @@ class SessionManager::State final : public SessionActions,
         ReadLines(page, root, header, options, tab.refs));
     ReadPageResult result;
     result.page_state = page.sequence();
+    result.is_new_tab =
+        !page.Root() && LatestPage(tab) == 0 && tab.requests.empty();
     size_t known_lines = 0;
     if (page.Root() && !options.reader.empty() && options.root.empty() &&
         !options.interactive_only && options.max_depth == 0) {

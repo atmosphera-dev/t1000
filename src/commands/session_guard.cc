@@ -107,7 +107,8 @@ class SessionCall final : public GuardedCall {
   }
 
   CommandResult Filter(CommandResult result) const override {
-    if (use_ == PageUse::kNone || result.always_visible ||
+    const bool shows_page = use_ != PageUse::kNone || result.shows_page;
+    if (!shows_page || result.always_visible ||
         caller_.kind == CallerKind::kPerson) {
       return result;
     }

@@ -20,7 +20,7 @@ void RegisterCoreCommands(const std::shared_ptr<CommandRegistry>& registry,
                           const SessionServices& services,
                           const std::shared_ptr<EventBus>& events) {
   RegisterListCommand(registry);
-  RegisterSessionCommands(*registry, services);
+  RegisterSessionCommands(registry, services);
   RegisterPageCommands(*registry, services);
   RegisterInputCommands(*registry, services);
   RegisterCertificateCommands(*registry, services);

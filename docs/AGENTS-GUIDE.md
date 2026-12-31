@@ -53,8 +53,8 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
 
 ## The usual way
 
-1. `session_open`, then `tab_open` with the session it returns.
-2. `tab_goto` with `"read": true` returns the page as text:
+1. `session_open`, then `tab_open` with the session it returns, a `url` and `"read": true`.
+2. This returns the tab, and the page as text. So does `tab_goto` for the next page:
 
    ```
    Page: "Sign up"
@@ -103,7 +103,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | Tool | What it does |
 |---|---|
 | `session_open`, `session_list`, `session_close` | Sessions. Each has cookies, logins and a clipboard of its own. `protected` says whether it is kept from writing to the files of this machine |
-| `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport |
+| `tab_open`, `tab_close`, `tab_resize` | Tabs and the size of their viewport. `tab_open` can go to a page at once |
 | `tab_emulate` | Lets a tab pretend a dark theme, a slow network, another language and more |
 | `tab_goto` | Goes to a URL |
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |

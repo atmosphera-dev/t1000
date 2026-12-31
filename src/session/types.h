@@ -218,6 +218,8 @@ struct ReadPageResult {
   uint64_t page_state = 0;
   bool is_another = false;  // Than the page that was expected.
   bool is_changes = false;  // |text| is only what has changed.
+  // The tab has not been to a page and is not on its way to one.
+  bool is_new_tab = false;
   // Null if nobody remembers it. Without a word that it has arrived, the reader
   // gets the whole page the next time.
   std::shared_ptr<Receipt> receipt{};

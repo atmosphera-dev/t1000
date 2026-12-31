@@ -99,6 +99,14 @@ async fn an_agent_opens_a_page() {
     assert_eq!(result, json!({"status": 200, "title": "A page"}));
     let list = agent.result("session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["tabs"][0]["title"], "A page");
+    // A new tab can go to a page at once. It is there also if nothing comes.
+    let there = json!({"session": session, "url": pages.url("/"), "read": true});
+    let page = agent.page("tab_open", there).await;
+    assert!(page.starts_with("Page: \"A page\""), "{page}");
+    let nowhere = json!({"session": session, "url": "http://127.0.0.1:1/"});
+    let error = agent.error("tab_open", nowhere).await;
+    let told = "The tab is open all the same: t-";
+    assert!(error.contains(told), "{error}");
     // Every agent reads this at each start, so it has to be short.
     assert_eq!(list["sessions"][0]["protected"], true);
     let opened = agent.result("session_open", json!({})).await;
