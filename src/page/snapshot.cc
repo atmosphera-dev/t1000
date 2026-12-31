@@ -657,10 +657,23 @@ std::string DescribeHeader(const PageTree& tree, const SnapshotHeader& header) {
   return text;
 }
 
+// Whether |item| is what somebody calls |role|. Who looks for a text does not
+// know what the page has made of it.
+bool HasRole(const Item& item, const ElementQuery& query) {
+  if (query.role.empty()) {
+    return true;
+  }
+  if (item.is_text || query.role != "text") {
+    return query.role == (item.is_text ? "text" : item.role.word);
+  }
+  return !query.text.empty() &&
+         (item.role.kind == RoleKind::kHeading || item.role.word == "link" ||
+          item.role.word == "button");
+}
+
 // The text of |query| must be squeezed.
 bool Fits(const Item& item, const ElementQuery& query) {
-  if (!query.role.empty() &&
-      query.role != (item.is_text ? "text" : item.role.word)) {
+  if (!HasRole(item, query)) {
     return false;
   }
   return item.name.find(query.text) != std::string::npos ||
@@ -680,6 +693,50 @@ const Item* FindItem(const Items& items, const ElementQuery& query) {
     }
   }
   return nullptr;
+}
+
+// With small letters for the capital ones of ASCII.
+std::string InSmallLetters(std::string text) {
+  for (char& byte : text) {
+    if (byte >= 'A' && byte <= 'Z') {
+      byte = static_cast<char>(byte - 'A' + 'a');
+    }
+  }
+  return text;
+}
+
+// All items for which |fits| is true, but not more than |most|.
+template <typename Fits>
+void CollectItems(const Items& items,
+                  size_t most,
+                  const Fits& fits,
+                  std::vector<const Item*>& found) {
+  for (const Item& item : items) {
+    if (found.size() >= most) {
+      return;
+    }
+    if (fits(item)) {
+      found.push_back(&item);
+    }
+    CollectItems(item.inside, most, fits, found);
+  }
+}
+
+// Like "a heading \"Prices\"".
+std::string NameItem(const Item& item) {
+  const std::string_view word = item.is_text ? "text" : item.role.word;
+  const std::string& name = item.name.empty() ? item.text : item.name;
+  const std::string_view start = FirstCharacters(name, kLongHint);
+  std::string told =
+      std::string_view("aeiou").find(word[0]) == std::string_view::npos ? "a "
+                                                                        : "an ";
+  told += word;
+  if (!name.empty()) {
+    told +=
+        " " +
+        Quote(start.size() == name.size() ? name : std::string(start) + "...");
+  }
+  return told;
 }
 
 // The reference of a frame means the root of the page inside, because that is
@@ -842,6 +899,49 @@ std::optional<FoundElement> FindElement(const PageTree& tree,
     refs.Told(tree, line.ref);
   }
   return FoundElement{line.ref, line.text};
+}
+
+std::vector<std::string> FindSimilar(const PageTree& tree,
+                                     const ElementQuery& query,
+                                     size_t most,
+                                     ElementRefs& refs) {
+  if (!tree.Root()) {
+    return {};
+  }
+  Teller teller(tree, {});
+  const Items items = teller.TellPage(tree.Root());
+  const std::string text = InSmallLetters(Squeeze(query.text));
+  std::vector<const Item*> found;
+  if (!text.empty()) {
+    CollectItems(
+        items, most,
+        [&text](const Item& item) {
+          for (const std::string& part :
+               {item.name, item.text, item.value.value_or("")}) {
+            if (InSmallLetters(Squeeze(part)).find(text) != std::string::npos) {
+              return true;
+            }
+          }
+          return false;
+        },
+        found);
+  }
+  if (found.empty() && !query.role.empty()) {
+    CollectItems(
+        items, most,
+        [&query](const Item& item) {
+          return query.role == (item.is_text ? "text" : item.role.word);
+        },
+        found);
+  }
+  std::vector<std::string> told;
+  for (const Item* const item : found) {
+    told.push_back(NameItem(*item));
+    if (NeedsRef(*item)) {
+      told.back() += " [ref=" + refs.RefFor(tree, item->place) + "]";
+    }
+  }
+  return told;
 }
 
 }  // namespace t1000

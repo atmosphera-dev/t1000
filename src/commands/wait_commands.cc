@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "commands/event_json.h"
 #include "commands/help_commands.h"
@@ -130,7 +131,8 @@ CommandDefinition WaitCommand(const SessionServices& services) {
        {"tab", TabProperty()},
        {"session", TextProperty("The session. Not needed with a tab.")},
        {"role", TextProperty("As page.read shows it, like \"button\", or "
-                             "\"text\" for plain text.")},
+                             "\"text\" for any text. It can be left out: a "
+                             "text alone finds every kind of element.")},
        {"text", TextProperty("Part of the element's name, value or text.")},
        {"ref", TextProperty("The element, as page.read returned it.")},
        {"event", TextProperty("Like \"download.ended\", \"filepicker.opened\", "
@@ -212,7 +214,21 @@ std::string SecondsText(const WaitOptions& options) {
          (seconds.count() == 1 ? " second" : " seconds");
 }
 
-CommandResult DescribeTimeout(const WaitOptions& options) {
+// " There is a link \"Prices\" [ref=e5] and a heading \"Prices\" [ref=e7].", or
+// nothing.
+std::string DescribeSimilar(const std::vector<std::string>& similar) {
+  std::string told;
+  for (size_t i = 0; i < similar.size(); ++i) {
+    told += (i == 0                    ? " There is "
+             : i + 1 == similar.size() ? " and "
+                                       : ", ") +
+            similar[i];
+  }
+  return told.empty() ? "" : told + ".";
+}
+
+CommandResult DescribeTimeout(const WaitOptions& options,
+                              const WaitResult& result) {
   const std::string time = SecondsText(options);
   std::string message;
   switch (options.what) {
@@ -221,8 +237,9 @@ CommandResult DescribeTimeout(const WaitOptions& options) {
                 ". It may never finish; page.read shows what is there.";
       break;
     case WaitFor::kElement:
-      message = "There was no such element within " + time +
-                ". See with page.read what is there.";
+      message = "There was no such element within " + time + "." +
+                (result.similar.empty() ? " See with page.read what is there."
+                                        : DescribeSimilar(result.similar));
       break;
     case WaitFor::kNoElement:
       message = "The element is still there after " + time +
@@ -303,7 +320,7 @@ CommandResult DescribeWait(const WaitOptions& options,
     case WaitOutcome::kFound:
       return DescribeFound(options, result);
     case WaitOutcome::kTimeout:
-      return DescribeTimeout(options);
+      return DescribeTimeout(options, result);
     case WaitOutcome::kBlindfolded:
       return DescribeSharingError(SharingError::kBlindfolded);
     case WaitOutcome::kSessionEnded:

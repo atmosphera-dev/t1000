@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "page/refs.h"
 #include "page/tree.h"
@@ -113,8 +114,8 @@ std::string DescribeElement(const PageTree& tree,
                             ElementRefs& refs);
 
 struct ElementQuery {
-  // As a snapshot calls it, like "button" or, for plain text, "text". "" is
-  // any.
+  // As a snapshot calls it, like "button". "text" is plain text, and also that
+  // of a heading, a link or a button. "" is any.
   std::string role;
   // Part of its name, its value or the text on its line, on one line itself.
   std::string text;
@@ -129,6 +130,14 @@ struct FoundElement {
 std::optional<FoundElement> FindElement(const PageTree& tree,
                                         const ElementQuery& query,
                                         ElementRefs& refs);
+
+// What somebody may have meant if there is none: the first |most| elements that
+// have the text, in small or capital letters, but another role, or else the
+// role and another text. Each like "a heading \"Prices\" [ref=e5]".
+std::vector<std::string> FindSimilar(const PageTree& tree,
+                                     const ElementQuery& query,
+                                     size_t most,
+                                     ElementRefs& refs);
 
 }  // namespace t1000
 

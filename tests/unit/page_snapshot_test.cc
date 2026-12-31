@@ -688,6 +688,43 @@ TEST_F(SnapshotTest, FindsAnElementAsItsLineTellsIt) {
   EXPECT_EQ(FindElement(tree_, {"listitem", ""}, refs_)->ref, "");
 }
 
+TEST_F(SnapshotTest, FindsATextWhereverItStands) {
+  Load({Named("heading", "Hello World!"), Named("link", "More"),
+        Named("button", "Send"), Named("checkBox", "Agree")});
+  const auto find = [this](const std::string& text) {
+    const auto found = FindElement(tree_, {"text", text}, refs_);
+    return found ? found->ref : "none";
+  };
+  EXPECT_EQ(find("Hello"), "e1");
+  EXPECT_EQ(find("More"), "e2");
+  EXPECT_EQ(find("Send"), "e3");
+  EXPECT_EQ(find("Agree"), "none");
+  EXPECT_EQ(find(""), "none") << "there is no plain text";
+}
+
+TEST_F(SnapshotTest, FindsWhatSomebodyMayHaveMeant) {
+  Load({Named("heading", "Hello World!"), Named("link", "Hello world!"),
+        Named("alert", "Hello World"), Named("button", "Hello World! Go"),
+        Block(New("paragraph", "", {Text("Plain")}))});
+  const auto similar = [this](const std::string& role, const std::string& text,
+                              size_t most = 3) {
+    return FindSimilar(tree_, {role, text}, most, refs_);
+  };
+  using Names = std::vector<std::string>;
+  EXPECT_EQ(similar("textbox", "hello world!"),
+            (Names{"a heading \"Hello World!\" [ref=e1]",
+                   "a link \"Hello world!\" [ref=e2]",
+                   "a button \"Hello World! Go\" [ref=e3]"}));
+  EXPECT_EQ(similar("textbox", "Hello World", 1),
+            Names{"a heading \"Hello World!\" [ref=e1]"});
+  EXPECT_EQ(similar("button", "Buy"),
+            Names{"a button \"Hello World! Go\" [ref=e3]"});
+  EXPECT_EQ(similar("text", "Buy"), Names{"a text \"Plain\""});
+  EXPECT_EQ(similar("alert", ""), Names{"an alert \"Hello World\""});
+  EXPECT_EQ(similar("textbox", "Buy"), Names{});
+  EXPECT_EQ(similar("", "Buy"), Names{});
+}
+
 TEST_F(SnapshotTest, FindsAnElementWithAVeryLongLine) {
   Element email = New("textField", "Email");
   email.node.placeholder = std::string(31000, 'x');
