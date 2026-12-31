@@ -1563,6 +1563,20 @@ TEST(DescribeRequestTest, TellsWhatIsKnown) {
   EXPECT_EQ(value["url"], request.url);
 }
 
+TEST(DescribeRequestTest, SaysThatAnEmptyListIsNotNoRequests) {
+  ListRequestsResult list;
+  const std::string nothing = DescribeRequests(list).value["note"];
+  EXPECT_TRUE(nothing.starts_with(
+      "This does not mean that there were no requests: T1000 began to listen"))
+      << nothing;
+  list.network.requests = {NetworkRequest()};
+  const std::string some = DescribeRequests(list).value["note"];
+  EXPECT_TRUE(some.starts_with("This is not all: ")) << some;
+  list.network.requests.clear();
+  list.network.is_complete = true;
+  EXPECT_FALSE(DescribeRequests(list).value.contains("note"));
+}
+
 TEST(DescribeRequestTest, CutsABody) {
   ReadRequestResult read;
   read.body = "123456789\u00e4";

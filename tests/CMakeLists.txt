@@ -93,9 +93,12 @@ add_executable(t1000_core_tests
   unit/login_test.cc
   unit/measures_test.cc
   unit/nasty_messages_test.cc
+  unit/last_expression_test.cc
   unit/network_test.cc
   unit/page_loads_test.cc
+  unit/option_test.cc
   unit/page_actions_test.cc
+  unit/page_options_test.cc
   unit/page_bounds_test.cc
   unit/page_changes_test.cc
   unit/page_commands_test.cc

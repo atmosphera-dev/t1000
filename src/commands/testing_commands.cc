@@ -67,8 +67,9 @@ CommandResult DescribeValue(const ScriptResult& result) {
   if (!result.value) {
     return Succeeded({{"value", nullptr},
                       {"note",
-                       "The script returned nothing. Statements have to "
-                       "return something themselves, like: return x"}});
+                       "The script has no value: it ends with something that "
+                       "is no expression, or is undefined. Put what you want "
+                       "to see at its end."}});
   }
   return Succeeded({{"value", *result.value}});
 }
@@ -139,9 +140,9 @@ CommandDefinition RunCommand(const SessionServices& services) {
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"script",
-        TextProperty("An expression, like \"document.title\", or statements "
-                     "that return something themselves. Both can await "
-                     "promises.")},
+        TextProperty("An expression, like \"document.title\", or statements. "
+                     "The result is the last expression, as in a console, or "
+                     "what they return. Both can await promises.")},
        {"ref", TextProperty("An element that page.read has shown, like "
                             "\"e12\". The script has it as \"element\".")},
        {"seconds", std::move(seconds)},
@@ -439,8 +440,8 @@ CommandDefinition ListRequestsCommand(const SessionServices& services) {
   command.description =
       "Lists what the page has loaded: the page itself, scripts, pictures, and "
       "the requests of its scripts, with status or error. T1000 listens from "
-      "the first call on, so load the page again with tab.reload to see it "
-      "from the start.";
+      "the first call on, so the first list of a page lacks what came before: "
+      "load the page again with tab.reload to see all of it.";
   Json kind = TextProperty(
       "Only these. \"fetch\" are the requests of scripts, also with "
       "XMLHttpRequest.");
@@ -639,6 +640,9 @@ CommandResult DescribeRequests(const ListRequestsResult& result) {
     value["note"] = kStoppedNote;
   } else if (!result.network.is_complete) {
     value["note"] =
+        std::string(result.network.requests.empty()
+                        ? "This does not mean that there were no requests: "
+                        : "This is not all: ") +
         "T1000 began to listen only after this page had begun to load. To see "
         "all of it, load it again with tab.reload.";
   }

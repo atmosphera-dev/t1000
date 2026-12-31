@@ -40,37 +40,18 @@ using LookAfter = std::function<void(const SessionServices& services,
                                      uint64_t before,
                                      const TellMore& tell)>;
 
-struct NamedAction {
-  const char* name;
-  ElementAction action;
-};
-constexpr NamedAction kActions[] = {
-    {"press", ElementAction::kPress},
-    {"set-value", ElementAction::kSetValue},
-    {"focus", ElementAction::kFocus},
-    {"select-text", ElementAction::kSelectText},
-    {"expand", ElementAction::kExpand},
-    {"collapse", ElementAction::kCollapse},
-    {"increment", ElementAction::kIncrement},
-    {"decrement", ElementAction::kDecrement},
-    {"scroll-into-view", ElementAction::kScrollIntoView},
-    {"hover", ElementAction::kHover},
-    {"click", ElementAction::kClick},
-    {"double-click", ElementAction::kDoubleClick},
-};
-
 Json ActionNames() {
   Json names = Json::array();
-  for (const NamedAction& action : kActions) {
-    names.push_back(action.name);
+  for (const ElementAction action : kElementActions) {
+    names.push_back(NameOf(action));
   }
   return names;
 }
 
 ElementAction ActionOf(const std::string& name) {
-  for (const NamedAction& action : kActions) {
-    if (name == action.name) {
-      return action.action;
+  for (const ElementAction action : kElementActions) {
+    if (name == NameOf(action)) {
+      return action;
     }
   }
   std::abort();  // The schema allows no other.
@@ -244,8 +225,9 @@ CommandDefinition ActCommand(const SessionServices& services) {
       "without the mouse: take it to get on. \"click\" goes there with the "
       "mouse and clicks on whatever is there then: take it to test what people "
       "meet. "
-      "\"set-value\" replaces what a field holds. \"select-text\" selects all "
-      "of it.");
+      "\"set-value\" replaces what a field holds, or chooses the option of a "
+      "drop-down list that reads like the value. \"select-text\" selects all "
+      "of a field.");
   action["enum"] = ActionNames();
   return InputCommand(
       "page.act",
@@ -255,7 +237,8 @@ CommandDefinition ActCommand(const SessionServices& services) {
       services,
       {{"ref", TextProperty("The element, like \"e12\".")},
        {"action", std::move(action)},
-       {"value", TextProperty("The new value, for \"set-value\" only.")}},
+       {"value", TextProperty("For \"set-value\" only: the new text, or the "
+                              "option by its text or else by its value.")}},
       {"ref", "action"},
       [](const SessionServices& given, const CommandCall& call,
          const CommandDone& reply, const InputDone& done) {
@@ -514,9 +497,10 @@ CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
       return DescribePageError(PageError::kStaleReference);
     case InputError::kUnsupported:
       return Failed("unsupported",
-                    "This element cannot do that, or it is disabled. Look at "
-                    "its line in page.read; an element in or around it may be "
-                    "the right one.");
+                    "This element cannot do that: " + result.detail +
+                        ". An element in or around it may be the right one.");
+    case InputError::kUnknownOption:
+      return Failed("unknown-option", result.detail);
     case InputError::kNotOnScreen:
       return Failed("not-on-screen",
                     "The element has no place on the screen, so the pointer "

@@ -65,9 +65,9 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    - button "Create account" [ref=e3]
    ```
 
-3. `page_act` with a `ref` and an action: `set-value` for a field, `press` for a
-   button, link, checkbox or option. With `"read": true` it returns what has changed on
-   the page once it has reacted:
+3. `page_act` with a `ref` and an action: `set-value` for a field or a
+   drop-down list, `press` for a button, link, checkbox or option. With `"read": true`
+   it returns what has changed on the page once it has reacted:
 
    ```
    Page: "Sign up"
@@ -175,9 +175,9 @@ the answer of `session_open` says that the browser has refused to be that strict
 ## Testing a page
 
 `page_run` runs JavaScript in the page and returns the result as JSON. An expression
-like `document.querySelectorAll("li").length` returns its value; statements need a
-`return`, and `await` works in both. With a `ref` the script has that element as
-`element`. If the script fails, the error says where.
+like `document.querySelectorAll("li").length` returns its value; statements have that of
+their last expression, as in a console, or `return` one. `await` works in both. With a
+`ref` the script has that element as `element`. If the script fails, the error says where.
 If a blindfold begins before a script has ended, the call ends at once and nothing of
 the result is told. But the script itself cannot be stopped: one that waits for
 something goes on, and can still change the page.
@@ -212,7 +212,8 @@ is new.
 
 `network_list` shows what the page loads, `network_read` the headers and the content of
 one request. T1000 hears of requests only from the first call of one of these tools on,
-so `tab_reload` after that shows the page from its start. A request with a status that
+so **an empty first list does not mean that there were no requests**; its `note` says so,
+and `tab_reload` after that shows the page from its start. A request with a status that
 stays `pending` has an answer which the page's script has not read to its end. Requests that were under way
 while a blindfold was on are not shown to agents.
 After a blindfold agents get `...` for the values of the headers `Cookie`, `Set-Cookie`,

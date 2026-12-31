@@ -475,6 +475,37 @@ TEST_F(InputTest, ChoosesInADropDownListAndKeepsReferences) {
   ExpectLog("input M|change M|input L|change L|saved");
 }
 
+TEST_F(InputTest, SetsTheValueOfAList) {
+  Show(LoggingPage(R"html(
+<select aria-label=Size oninput="log('input '+value)"
+  onchange="log('change '+value)"><option value=s>Small
+  <optgroup label=More>
+  <option value=m>Medium <option value=l>Large</optgroup></select>
+<select aria-label=Colors size=3 onchange="log('color '+value)">
+  <option value=r>Red<option value=g>Green</select>
+<div role=listbox aria-label=Fruit><div role=option tabindex=0
+  onclick="log('apple')">Apple</div></div>)html"));
+  const auto set = [this](const std::string& name, const std::string& value) {
+    return Act(RefOf(name), ElementAction::kSetValue, value);
+  };
+  ExpectOk(set("combobox \"Size\"", "Medium"));
+  ExpectLog("input m|change m");
+  ExpectOk(set("combobox \"Size\"", "l"));
+  ExpectLog("input m|change m|input l|change l");
+  ExpectOk(set("listbox \"Colors\"", "Green"));
+  ExpectLog("input m|change m|input l|change l|color g");
+  ExpectOk(set("listbox \"Colors\"", "r"));
+  ExpectLog("input m|change m|input l|change l|color g|color r");
+  ExpectOk(set("listbox \"Fruit\"", "Apple"));
+  ExpectLog("input m|change m|input l|change l|color g|color r|apple");
+  const InputResult none = set("combobox \"Size\"", "Tiny");
+  EXPECT_EQ(none.error, InputError::kUnknownOption);
+  EXPECT_EQ(none.detail,
+            "There is no option \"Tiny\" in it. It has: \"Small\", \"Medium\", "
+            "\"Large\".");
+  EXPECT_EQ(LatestPicture(tab_).picture.drop_down, nullptr);
+}
+
 TEST_F(InputTest, ClicksOnAnOpenList) {
   Show(LoggingPage(
       R"html(<select aria-label=Size style="position:absolute;left:50px;
