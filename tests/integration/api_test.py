@@ -103,6 +103,42 @@ class ApiTestCase(serve_test.ServiceTestCase):
 
 
 class ApiTest(ApiTestCase):
+    def test_stopping_with_a_first_session_still_starting_leaves_no_guest(self):
+        service = self.serve_api()
+        client = self.connect()
+        watcher = self.connect("watcher")
+        client.start("session.open")
+        # This round trip is behind session.open on the core, but does not wait
+        # for its guest or the private trial to finish.
+        self.assertEqual(len(watcher.call("session.list")["sessions"]), 1)
+        self.assert_stops(service)
+
+    def test_first_sessions_wait_for_a_private_card_trial(self):
+        service = self.serve_api(api={"websocket": {"enabled": True}})
+        viewer = self.connect_web()
+        viewer.call("events.subscribe", prefixes=["session.", "tab."])
+        self.assertEqual(viewer.call("session.list"), {"sessions": []})
+        clients = [self.connect(f"first-{n}") for n in range(3)]
+        for client in clients:
+            client.start("session.open")
+        sessions = [client.finish()["session"] for client in clients]
+        self.assertEqual({item["session"] for item in
+                          viewer.call("session.list")["sessions"]}, set(sessions))
+        for client, session in zip(clients, sessions):
+            tab = client.call("tab.open", session=session)["tab"]
+            self.assertEqual(client.call("tab.goto", tab=tab, url=self.server.url("/")),
+                             {"status": 200, "title": TITLE})
+            self.assertTrue(client.call("page.screenshot", tab=tab))
+            client.call("session.close", session=session)
+        self.assertEqual(viewer.call("session.list"), {"sessions": []})
+        for event in viewer.events:
+            if "session" in event["data"]:
+                self.assertIn(event["data"]["session"], sessions)
+        if serve_test.WITH_RECORDER:
+            self.assertEqual(clients[0].call("recording.list")["recordings"], [])
+        self.assertEqual(self.guests(), {}, "the private trial left a guest")
+        self.assert_stops(service)
+
     def events_until_the_end(self, client):
         events = [client.next_event()]
         while events[-1]["name"] != "session.ended":

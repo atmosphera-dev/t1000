@@ -5,17 +5,29 @@ release; this file then says so.
 
 ## Unreleased
 
-- Shorter MCP descriptions and Code Mode guidance distinguishing handle objects
-  from page text, with a copyable example.
-- Related MCP operations share nine tools: `page_mouse`, `page_act`, `page_inspect`,
-  `tab_go`, `tab_emulate`, `page_answer`, `help`, `download` and `clipboard`.
-  Calls use a flat action selector (`what` for inspection) and the selected operation's
-  fields, with strict per-operation validation. Older names and parameters remain
-  accepted but unlisted. Core commands and browser behavior are unchanged.
-- Implementation-only integer limits are omitted from MCP schemas, but still
-  checked by T1000. Page text, element inspection, screenshots and grouped page
-  inspection are marked read-only; console and network inspection still start listeners.
-- OpenCode still recommends direct tools; Code Mode is an optional integration.
+- Agents see 24 tools instead of 47, and the descriptions are shorter: about 7,600 tokens instead of 11,500 in each
+  request. `page_act` also types, presses keys and scrolls. New are `page_mouse`, `page_inspect`, `page_answer`,
+  `tab_go`, `help`, `download` and `clipboard`; `tab_emulate` also changes the size. The old names still work, but
+  are not listed: if you allow or forbid single tools in your agent, look at that again.
+- A call with a parameter that is missing or belongs to another action is refused, and says what is needed.
+- `page_read` stops after about 12,000 characters instead of 30,000, and says how to read on from there, with the
+  headings of the rest. Lines that an agent has not got yet are never told as known.
+- A reference that no longer works comes with the reason: the element is gone, or the tab has gone to another page,
+  back, forward, or has loaded again.
+- An action says when the tab is loading another page. `wait` needs no tab if there is only one.
+- Asking a person for help can hide the page in the same step, with `private`, and waits by itself for up to 50
+  seconds. What they do while the page is hidden is not told.
+- The size of a request is called `transferred`, and not `bytes`. Recordings from before keep the old name.
+- `page_scroll` no longer goes back on pages that move sideways or are written from top to bottom.
+- After an update under a running T1000, the error says to restart it, and not to install it again.
+
+## 0.1.2 - 2027-01-01
+
+- Sessions open again on machines where the graphics card crashes the engine, as it can happen in virtual
+  machines. T1000 now tries each card by itself, before any agent uses it, and takes the next one or the CPU if
+  that fails. On such a machine the first session after a start waits some seconds for it.
+- `t1000 check` does the same trial, and says why a card is not used.
+- If two sessions in a row fail before a picture of theirs was read, new ones no longer use that card.
 
 ## 0.1.1 - 2026-12-31
 
@@ -35,8 +47,8 @@ As for 0.1.0, but for these:
 
 - A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
   it or somebody watches. About 10 seconds after the last one it rests.
-- In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
-  with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
+- On a machine where the graphics card crashes the engine, like some virtual machines, sessions do not open. Fixed
+  in 0.1.2. Before that, `{"graphics": {"card": "none"}}` in `~/.config/t1000/config.json` helps.
 
 ## 0.1.0 - 2026-12-31
 

@@ -44,17 +44,17 @@ sudo apt-get install zstd libasound2t64 libatk-bridge2.0-0t64 libcairo2 libcups2
 Then unpack the archive where it may stay:
 
 ```sh
-curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.1/t1000-0.1.1-linux-x64.tar.zst
-curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.1/t1000-0.1.1-linux-x64.tar.zst.sha256
-sha256sum -c t1000-0.1.1-linux-x64.tar.zst.sha256
-tar -xf t1000-0.1.1-linux-x64.tar.zst
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.2/t1000-0.1.2-linux-x64.tar.zst
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.2/t1000-0.1.2-linux-x64.tar.zst.sha256
+sha256sum -c t1000-0.1.2-linux-x64.tar.zst.sha256
+tar -xf t1000-0.1.2-linux-x64.tar.zst
 ```
 
 T1000 finds its own files by where they are, so move the directory only as a whole. Links to its programs
 are fine:
 
 ```sh
-cd t1000-0.1.1-linux-x64
+cd t1000-0.1.2-linux-x64
 sudo ln -s "$PWD/lib/t1000" "$PWD/t1000-mcp-stdio" /usr/local/bin/
 t1000 check
 ```

@@ -79,12 +79,8 @@ shows the compact tools directly.
 }
 ```
 
-Code Mode (`"codemode": true`) offers tool discovery and JavaScript calls instead.
-In the corrected Qwen 9B trial, Code Mode finished 2/8 tasks, versus its previous 3/8.
-The inherited direct-tools result was 6/8 and was not rerun. These single attempts
-do not establish a general advantage. Historically, 0.1.0 DeepSeek finished 8/8 with
-Code Mode; the only new DeepSeek request received HTTP 429 (`provider.free-limit`),
-and the remaining 15 tasks were not run. See [the setup guide](docs/AGENTS-GUIDE.md#connect).
+Code Mode (`"codemode": true`) is an option that saves more context. It suits strong models; small
+local ones make many wrong calls with it. See [the guide](docs/AGENTS-GUIDE.md#connect).
 
 **Others**, like Codex, Cursor and Claude Desktop: let them start the program `t1000-mcp-stdio` as an
 MCP server. See the [guide for agents](docs/AGENTS-GUIDE.md#connect).
@@ -136,9 +132,8 @@ certificates of their own, or use T1000 from another machine, write
 - Ad blocking is strict. Now and then it hides something that is no advertisement.
 - Videos are decoded on the CPU. YouTube may stop a video after a while, because it takes T1000 for a
   bot.
-- Pages are drawn on the graphics card if there is one. Nobody has tried that with NVIDIA yet.
-- In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
-  with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
+- Pages are drawn on the graphics card after a private drawing trial succeeds. Otherwise T1000 uses
+  the CPU; `t1000 check` says why. Nobody has tried that with NVIDIA yet.
 - A page that was open under a blindfold has to be loaded again before an agent can run
   scripts in it or look at its styles.
 
