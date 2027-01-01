@@ -100,6 +100,36 @@ TEST_F(ElementRefsTest, AGoneElementIsStaleForever) {
   EXPECT_EQ(RefFor(3), "e2") << "a new element has a new reference";
 }
 
+TEST_F(ElementRefsTest, LooksUpCausesOnlyForIssuedReferences) {
+  RefFor(2);
+  refs_.Navigated(RefCause::kReload, refs_.last_number() + 1);
+  const ElementRefs& recorded = refs_;
+  EXPECT_EQ(recorded.CauseOf("e1"), RefCause::kReload);
+  for (const char* const ref :
+       {"", "e", "e0", "e01", "1", "E1", "e-1", "e1x", "e2", "e999",
+        "e18446744073709551615", "e99999999999999999999"}) {
+    EXPECT_EQ(recorded.CauseOf(ref), RefCause::kElement) << ref;
+  }
+}
+
+TEST_F(ElementRefsTest, FindsAConfirmedCauseWhileTheOldTreeIsRetained) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  const std::string later = RefFor(3);
+  refs_.Navigated(RefCause::kReload, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).state, RefState::kFound);
+  EXPECT_EQ(refs_.CauseOf(before), RefCause::kReload);
+  EXPECT_EQ(refs_.Resolve(tree_, later).state, RefState::kFound);
+  EXPECT_EQ(refs_.CauseOf(later), RefCause::kElement);
+  EXPECT_EQ(RefFor(2), before) << "looking up a cause does not mutate refs";
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  EXPECT_EQ(refs_.CauseOf(before), RefCause::kReload);
+  EXPECT_EQ(refs_.CauseOf(later), RefCause::kPage);
+  EXPECT_EQ(refs_.CauseOf(RefFor(2)), RefCause::kElement);
+}
+
 TEST_F(ElementRefsTest, AnotherElementWithTheSameIdIsNotMeant) {
   const std::string cancel = RefFor(3);
   PageFrame page = Page({"save", "another"});
@@ -117,6 +147,44 @@ TEST_F(ElementRefsTest, AnotherDocumentMakesAllStale) {
   Send(update);
   EXPECT_EQ(Resolve(save), "stale");
   EXPECT_EQ(RefFor(2), "e2");
+}
+
+TEST_F(ElementRefsTest,
+       RecordsConfirmedMovesOnlyForReferencesBeforeTheRequest) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kPage);
+  const std::string current = RefFor(2);
+  refs_.Navigated(RefCause::kHistory, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kHistory);
+  EXPECT_EQ(Resolve(current), "new");
+  PageUpdate removed = PageChange(3, {Page({})});
+  removed.document = 2;
+  Send(removed);
+  EXPECT_EQ(refs_.Resolve(tree_, current).cause, RefCause::kElement);
+}
+
+TEST_F(ElementRefsTest, TellsAReloadFromAnElementBeingRemoved) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  refs_.Navigated(RefCause::kReload, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kReload);
+}
+
+TEST_F(ElementRefsTest, RecordsAForwardMoveAsForward) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  refs_.Navigated(RefCause::kForward, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kForward);
 }
 
 TEST_F(ElementRefsTest, SurvivesThatThePageIsDescribedAnew) {

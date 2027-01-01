@@ -384,7 +384,7 @@ class HelpTest(ViewerTestCase):
         service = self.serve_api()
         agent = self.connect("agent")
         session, _ = self.show(agent, "/form")
-        agent.call("help.ask", session=session, reason="Greet the world.")
+        agent.call("help.ask", session=session, reason="Greet the world.", seconds=0)
 
         # A viewer that starts now finds what there is, and where it is needed.
         viewer = self.connect("viewer", "person")
@@ -427,7 +427,7 @@ class HelpTest(ViewerTestCase):
         agent = self.connect("agent")
         session, tab = self.show(agent, "/form")
         agent.call("events.subscribe", prefixes=[""])
-        agent.call("help.ask", session=session, reason="Log in.")
+        agent.call("help.ask", session=session, reason="Log in.", seconds=0)
         viewer = self.connect_web()
         watcher = self.connect("watcher", "person")
         self.watch(watcher, tab)
@@ -656,7 +656,7 @@ class HelpTest(ViewerTestCase):
         session, tab = self.show(agent, "/form")
         for _ in range(5):
             self.go(agent, tab, "/form")
-            agent.call("help.ask", session=session, reason="Log in.")
+            agent.call("help.ask", session=session, reason="Log in.", seconds=0)
             viewer = self.connect("viewer", "person")
             person = Person(self, viewer, tab)
             viewer.call("control.take", session=session)

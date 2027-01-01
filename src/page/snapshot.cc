@@ -940,6 +940,7 @@ PageText ReadLines(const PageTree& tree,
                    const SnapshotOptions& options,
                    ElementRefs& refs) {
   PageText page;
+  page.tab = header.tab;
   page.header = DescribeHeader(tree, header) + "\n";
   if (!tree.Root()) {
     page.instead = "There is no page yet.\n";
@@ -982,6 +983,49 @@ PageStart DescribeStart(const PageText& page, size_t max_characters) {
                       [](const PageLine& line) { return line.is_shortened; }),
           page.too_deep);
   return start;
+}
+
+PageStart ReadPart(const PageText& page,
+                   size_t from,
+                   size_t max_characters,
+                   bool whole_first) {
+  PageStart part;
+  size_t written = 0;
+  for (size_t i = from; i < page.lines.size(); ++i) {
+    const std::string text = LineOf(page.lines[i]) + "\n";
+    const size_t size = CountCharacters(text);
+    if (size > max_characters - std::min(written, max_characters) &&
+        !(whole_first && part.lines == 0)) {
+      break;
+    }
+    part.text += text;
+    written += size;
+    ++part.lines;
+  }
+  return part;
+}
+
+std::vector<size_t> RemainingHeadings(const PageText& page, size_t from) {
+  std::vector<size_t> headings;
+  for (size_t i = from; i < page.lines.size() && headings.size() < 20; ++i) {
+    if (page.lines[i].text.starts_with("- heading ") &&
+        !page.lines[i].ref.empty()) {
+      headings.push_back(i);
+    }
+  }
+  return headings;
+}
+
+std::string ReadOn(const PageText& page, size_t from) {
+  if (from >= page.lines.size()) {
+    return "";
+  }
+  std::string note =
+      "\n... " + std::to_string(page.lines.size() - from) +
+      " more lines. Read on with page.read({tab: " + Quote(page.tab) +
+      ", from: " + std::to_string(from + 1) +
+      "}). Or read one element by \"ref\", or raise \"characters\".\n";
+  return note;
 }
 
 std::string DescribePage(const PageTree& tree,

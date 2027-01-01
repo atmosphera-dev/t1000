@@ -112,6 +112,20 @@ Json AboutMouse(const InputResult& result) {
   return about;
 }
 
+CommandResult MentionNavigation(const SessionServices& services,
+                                const CommandCall& call,
+                                CommandResult result) {
+  if (!result.error && !call.parameters.value("read", false) &&
+      services.manager->IsNavigating(call.parameters["tab"])) {
+    const std::string before = result.value.value("note", "");
+    result.value["note"] =
+        (before.empty() ? "" : before + " ") +
+        "The tab is loading another page. Use wait with until \"loaded\", "
+        "then page.read.";
+  }
+  return result;
+}
+
 void ReplyToInput(const SessionServices& services,
                   const CommandCall& call,
                   const InputResult& result,
@@ -171,7 +185,11 @@ CommandDefinition InputCommand(const char* name,
                                     {EventName(call.command),
                                      call.parameters["tab"], DetailsOf(call)});
            }
-           const CommandDone answer = WithMore(reply, AboutMouse(result));
+           const CommandDone answer = WithMore(
+               [services, call, reply](CommandResult completed) {
+                 reply(MentionNavigation(services, call, std::move(completed)));
+               },
+               AboutMouse(result));
            if (!look) {
              return ReplyToInput(services, call, result, action, answer);
            }
@@ -495,6 +513,14 @@ CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
       return DescribePageError(PageError::kUnknownReference);
     case InputError::kStaleReference:
       return DescribePageError(PageError::kStaleReference);
+    case InputError::kNavigatedReference:
+      return DescribePageError(PageError::kNavigatedReference);
+    case InputError::kHistoryReference:
+      return DescribePageError(PageError::kHistoryReference);
+    case InputError::kForwardReference:
+      return DescribePageError(PageError::kForwardReference);
+    case InputError::kReloadedReference:
+      return DescribePageError(PageError::kReloadedReference);
     case InputError::kUnsupported:
       return Failed("unsupported",
                     "This element cannot do that: " + result.detail +

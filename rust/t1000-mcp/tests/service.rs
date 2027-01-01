@@ -137,6 +137,49 @@ async fn an_agent_opens_a_page() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_gets_a_translated_hint_but_unchanged_page_words() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    agent
+        .result("tab_goto", json!({"tab": tab, "url": pages.url("/words")}))
+        .await;
+    let page = agent
+        .page("page_read", json!({"tab": tab, "characters": 60}))
+        .await;
+    assert!(
+        page.matches("page.read session.open").count() >= 2,
+        "{page}"
+    );
+    assert!(!page.contains("page_read session_open"), "{page}");
+    let hint = format!("page_read({{tab: {}, from: ", json!(tab));
+    let from_at = page.find(&hint).expect("translated continuation hint") + hint.len();
+    let from = page[from_at..]
+        .split('}')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert_eq!(from, 3, "{page}");
+    assert!(!page.contains("Read on with page.read"), "{page}");
+    let following = agent
+        .page(
+            "page_read",
+            json!({"tab": tab, "from": from, "characters": 60}),
+        )
+        .await;
+    assert!(following.contains("- text: Paragraph 1"), "{following}");
+    assert!(!following.contains("cannot be continued"), "{following}");
+    agent
+        .result("session_close", json!({"session": session}))
+        .await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn two_agents_work_at_the_same_time() {
     let pages = Pages::start().await;
     let home = Home::new();
@@ -230,7 +273,7 @@ async fn a_person_helps_and_takes_control() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
 
-    let help = json!({"session": session, "reason": "Open the page you like."});
+    let help = json!({"session": session, "reason": "Open the page you like.", "seconds": 0});
     assert_eq!(agent.result("help_ask", help).await["state"], "waiting");
     let page = json!({"tab": tab, "url": pages.url("/")});
     let error = agent.error("tab_goto", page.clone()).await;
@@ -463,7 +506,11 @@ async fn an_agent_finds_its_way() {
         "{after}"
     );
     let reloaded = agent.result("tab_reload", in_tab.clone()).await;
-    assert_eq!(reloaded, json!({"status": 200, "title": "Welcome"}));
+    assert_eq!(
+        reloaded,
+        json!({"status": 200, "title": "Welcome",
+        "note": "The references from before are gone. Use read: true, or read the page again with page_read."})
+    );
 
     let held = agent.error("tab_goto", json!({"tab": tab, "url": pages.url("/held")}));
     let stop = async {
@@ -517,7 +564,7 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
     agent.result("blindfold_on", in_session.clone()).await;
-    let help = json!({"session": session, "reason": "Get the statement."});
+    let help = json!({"session": session, "reason": "Get the statement.", "seconds": 0});
     agent.result("help_ask", help).await;
     agent.as_person("control.take", in_session.clone()).await;
     let private = json!({"tab": tab, "url": pages.url("/private"), "read": true});
@@ -617,7 +664,7 @@ async fn a_blindfold_hides_what_the_person_does() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
     agent.result("blindfold_on", in_session.clone()).await;
-    let help = json!({"session": session, "reason": "Log in."});
+    let help = json!({"session": session, "reason": "Log in.", "seconds": 0});
     agent.result("help_ask", help).await;
     agent.as_person("control.take", in_session.clone()).await;
     let account = json!({"tab": tab, "url": pages.url("/account")});
@@ -1014,7 +1061,7 @@ async fn an_agent_records_itself() {
     // A person types something private where everybody could read it, and takes
     // it away again.
     agent.result("blindfold_on", in_session.clone()).await;
-    let help = json!({"session": session, "reason": "Your real name, please."});
+    let help = json!({"session": session, "reason": "Your real name, please.", "seconds": 0});
     agent.result("help_ask", help).await;
     agent.as_person("control.take", in_session.clone()).await;
     let secret = act(&page, name, "set-value", Some(SECRET));

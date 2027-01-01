@@ -58,6 +58,11 @@ step. If the same run worked before, `recording_compare` with both recordings sh
   if you read a request with `network_read`, what you got is in that step.
 - **Events** between the steps, like a loaded page, a download or a popup.
 
+The request size is `transferred`: bytes over the connection, not the decoded body's
+size, as in `network_list` and `network_read`. `recording_step` and `recording_search`
+keep that key. Recordings made before the rename keep `bytes` as stored, including
+recorded call answers. T1000 does not rewrite or migrate old recordings.
+
 Pictures and files that are part of a call are left out of the history, as they are
 large. Of each step there are at most 100 errors and warnings, 100 other messages, 100 failed requests
 and 200 others, and 20,000 in a recording. Equal messages are there once, with a `count`. Where

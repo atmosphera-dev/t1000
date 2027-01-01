@@ -1607,6 +1607,54 @@ class PageReadingTest : public SessionManagerTest {
     return !result.error && result.text.find(text) != std::string::npos;
   }
 
+  void ExpectStaleReference(PageError page_error, InputError input_error) {
+    BringPicture(0, 2);  // Input readiness is independent of the retained tree.
+    Answer<InputResult> input;
+    manager_->ActOnElement(tab_, "agent", {"e1", ElementAction::kPress, "", {}},
+                           input.Function());
+    Run();
+    if (!fake(0).inputs.empty()) {
+      Engine(0, [&](auto& events) {
+        events.OnInputDone(1, fake(0).inputs.size(), "accepted");
+      });
+    }
+    const auto place = Locate("e1");
+    ReadPageOptions options;
+    options.root = "e1";
+    const auto root = Read(options);
+    Pass(seconds(5));  // The new document need not have a description yet.
+    ASSERT_TRUE(input);
+    EXPECT_EQ(input->error, input_error);
+    ASSERT_TRUE(place);
+    EXPECT_EQ(place->error, page_error);
+    EXPECT_FALSE(place->bounds);
+    ASSERT_TRUE(root);
+    EXPECT_EQ(root->error, page_error);
+    EXPECT_TRUE(root->text.empty());
+    for (const auto& sent : fake(0).inputs) {
+      EXPECT_TRUE(std::holds_alternative<FocusInput>(sent.input));
+    }
+  }
+
+  void CheckMoveReferenceCause(PageMove move,
+                               PageError page_error,
+                               InputError input_error) {
+    Load(1);
+    Send(Page(1, 1, "Old"));
+    ASSERT_TRUE(Shows(*Read(), "[ref=e1]"));
+    Tell({"http://a/", true, true, false});
+    const auto moving = Move(tab_, move);
+    ASSERT_FALSE(moving);
+    Complete(0, 1, ++request_, 2, 200);
+    Tell({"http://a/", true, true, false});
+    ASSERT_TRUE(moving);
+    ASSERT_TRUE(moving->references_lost);
+    // The successful completion is known, but the old tree is retained.
+    ExpectStaleReference(page_error, input_error);
+    Send(Page(2, 2, "New"));
+    ExpectStaleReference(page_error, input_error);
+  }
+
   std::string session_;
   std::string tab_;
   uint64_t request_ = 0;
@@ -1641,6 +1689,57 @@ TEST_F(PageReadingTest, ANewTabHasNoPageYet) {
   ASSERT_TRUE(answer);
   EXPECT_TRUE(Shows(*answer, "There is no page yet."));
   EXPECT_TRUE(Shows(*answer, tab_));
+}
+
+TEST_F(PageReadingTest, TellsFollowersWhenOnlyEngineLoadingChanges) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  std::vector<bool> loading;
+  const PageFollowerId follower = manager_->FollowPage(
+      tab_,
+      [&loading](const PageView& page) {
+        loading.push_back(page.loading);
+        return false;
+      },
+      [](PageError) { ADD_FAILURE() << "the page is still there"; });
+  Run();
+  EXPECT_EQ(loading, (std::vector<bool>{false}));
+  Tell({"http://a/", false, false, true});
+  EXPECT_TRUE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(loading, (std::vector<bool>{false, true}));
+  const auto old = Read();
+  ASSERT_TRUE(old);
+  EXPECT_TRUE(Shows(*old, "Old")) << "plain reads still take the known tree";
+  Tell({"http://a/", false, false, true});
+  EXPECT_EQ(loading, (std::vector<bool>{false, true}));
+  Tell({"http://a/", false, false, false});
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(loading, (std::vector<bool>{false, true, false}));
+  manager_->StopFollowing(tab_, follower);
+  Run();
+}
+
+TEST_F(PageReadingTest, DoesNotRetellBehindEngineLoadingToFollowers) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  Tell({"http://a/", false, false, true});
+  std::vector<bool> loading;
+  const PageFollowerId follower = manager_->FollowPage(
+      tab_,
+      [&loading](const PageView& page) {
+        loading.push_back(page.loading);
+        return false;
+      },
+      [](PageError) { ADD_FAILURE() << "the page is still there"; });
+  Run();
+  EXPECT_EQ(loading, (std::vector<bool>{true}));
+  Complete(0, 1, 0, 1, 200);
+  EXPECT_EQ(loading, (std::vector<bool>{true, false}));
+  Pass(milliseconds(250));  // The address fallback still holds the old state.
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(loading, (std::vector<bool>{true, false}));
+  manager_->StopFollowing(tab_, follower);
+  Run();
 }
 
 TEST_F(PageReadingTest, WaitsForTheDescriptionOfALoadedPage) {
@@ -1791,7 +1890,7 @@ TEST_F(PageReadingTest, KeepsReferencesAndTitleAfterADownload) {
   // The next page is another one.
   Load(3);
   Send(Page(4, 3, "Save"));
-  EXPECT_EQ(locate()->error, PageError::kStaleReference);
+  EXPECT_EQ(locate()->error, PageError::kNavigatedReference);
   EXPECT_TRUE(Shows(*Read(), "Page: \"\""));
 }
 
@@ -1847,9 +1946,9 @@ TEST_F(PageReadingTest, NeverTellsThePageBeforeAsThisOne) {
   EXPECT_FALSE(Shows(*page, "Old"));
   EXPECT_TRUE(Shows(*page, "There is no page yet."));
   ASSERT_TRUE(place);
-  EXPECT_EQ(place->error, PageError::kStaleReference);
+  EXPECT_EQ(place->error, PageError::kNavigatedReference);
   ASSERT_TRUE(element);
-  EXPECT_EQ(element->error, PageError::kStaleReference);
+  EXPECT_EQ(element->error, PageError::kNavigatedReference);
   Send(Page(2, 2, "New"));
   EXPECT_TRUE(Shows(*Read(), "- button \"New\""));
 }
@@ -2013,8 +2112,35 @@ TEST_F(PageReadingTest, ReadsAndLocatesAnElement) {
   Load(2);
   Send(Page(2, 2, "Save"));
   options.root = "e1";
-  EXPECT_EQ(Read(options)->error, PageError::kStaleReference);
-  EXPECT_EQ(Locate("e1")->error, PageError::kStaleReference);
+  EXPECT_EQ(Read(options)->error, PageError::kNavigatedReference);
+  EXPECT_EQ(Locate("e1")->error, PageError::kNavigatedReference);
+}
+
+TEST_F(PageReadingTest, KeepsTheReloadCauseBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(PageMove::kReload, PageError::kReloadedReference,
+                          InputError::kReloadedReference);
+}
+
+TEST_F(PageReadingTest, KeepsTheBackCauseBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(PageMove::kBack, PageError::kHistoryReference,
+                          InputError::kHistoryReference);
+}
+
+TEST_F(PageReadingTest, KeepsTheForwardCauseBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(PageMove::kForward, PageError::kForwardReference,
+                          InputError::kForwardReference);
+}
+
+TEST_F(PageReadingTest, AnOrdinaryNavigationHasNoMoreSpecificReferenceCause) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  ASSERT_TRUE(Shows(*Read(), "[ref=e1]"));
+  Load(2);
+  ExpectStaleReference(PageError::kNavigatedReference,
+                       InputError::kNavigatedReference);
+  Send(Page(2, 2, "New"));
+  ExpectStaleReference(PageError::kNavigatedReference,
+                       InputError::kNavigatedReference);
 }
 
 TEST_F(PageReadingTest, AReaderLearnsThatTheTabHasEnded) {

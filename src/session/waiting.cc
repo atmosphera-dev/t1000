@@ -62,9 +62,7 @@ bool SeesChange(Wait& wait, const PageView& page) {
   if (found.state != RefState::kFound) {
     if (!wait.before) {
       wait.result.outcome = WaitOutcome::kPageError;
-      wait.result.page_error = found.state == RefState::kStale
-                                   ? PageError::kStaleReference
-                                   : PageError::kUnknownReference;
+      wait.result.page_error = ErrorOfReference(found);
     }
     return true;
   }

@@ -21,7 +21,9 @@ CommandDefinition AcceptCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "popup.accept";
   command.description =
-      "Opens the window that a page wanted to open, as a tab of the same "
+      "Only for a window that the page opened by itself, not for links or "
+      "element references. The event popup.offered supplies its popup handle. "
+      "Opens that window as a tab of the same "
       "session, and returns the tab. Its page has already loaded, so read it "
       "with page.read. The event popup.offered tells of such a window and its "
       "address.";

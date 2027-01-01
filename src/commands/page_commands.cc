@@ -34,6 +34,12 @@ CommandResult NoPicture() {
                 "crashed, go to a page with tab.goto.");
 }
 
+bool HasConflictingContinuation(const ReadPageOptions& options) {
+  return options.from > 0 &&
+         (options.full || !options.root.empty() || options.interactive_only ||
+          options.max_depth > 0);
+}
+
 CommandDefinition ReadCommand(const SessionServices& services) {
   const SnapshotOptions standard;
   CommandDefinition command;
@@ -43,7 +49,9 @@ CommandDefinition ReadCommand(const SessionServices& services) {
       "name, state and value. Elements you can use have a ref like \"e12\", "
       "which other commands take. If you read the page again, you get only "
       "what has changed since: \"+\" marks a new line, \"~\" a changed one, "
-      "\"x\" one that is gone. Everything else is as before.";
+      "\"x\" one that is gone. Unread lines say so. A cut answer gives "
+      "\"from\" "
+      "to read on, and headings of the rest with refs and line numbers.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"ref", TextProperty("Only this element and what is in it, all of it. "
@@ -53,6 +61,8 @@ CommandDefinition ReadCommand(const SessionServices& services) {
        {"full",
         FlagProperty("The whole page, not only what has changed. If you "
                      "no longer have the page.")},
+       {"from", NumberProperty("Read on from this line of your last reading, "
+                               "as its hint says. Changes come first.")},
        {"depth", NumberProperty("Leave out what is nested deeper than this. "
                                 "Without it, or 0: nothing.")},
        {"characters",
@@ -65,6 +75,11 @@ CommandDefinition ReadCommand(const SessionServices& services) {
     ReadPageOptions options = PageOptionsFrom(call.parameters);
     options.reader = InputCaller(call.caller);
     options.full = call.parameters.value("full", false);
+    if (HasConflictingContinuation(options)) {
+      return reply(
+          Failed("bad-parameters",
+                 "Use \"from\" without full, ref, interactive or depth."));
+    }
     manager->ReadPage(
         call.parameters["tab"], options,
         [reply](const ReadPageResult& read) { reply(DescribePage(read)); });
@@ -267,6 +282,7 @@ ReadPageOptions PageOptionsFrom(const Json& parameters) {
   options.max_depth = parameters.value("depth", options.max_depth);
   options.max_characters =
       parameters.value("characters", options.max_characters);
+  options.from = parameters.value("from", size_t{0});
   return options;
 }
 
@@ -275,6 +291,9 @@ CommandResult DescribePage(const ReadPageResult& read) {
     return DescribePageError(*read.error);
   }
   CommandResult result = Succeeded({{"text", read.text}});
+  if (!read.read_on.empty()) {
+    result.value["read_on"] = read.read_on;
+  }
   if (read.is_changes) {
     result.value["changes"] = true;
   }

@@ -194,8 +194,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `url`?, `read`?, `width`?, `height`? | `tab`. With `url` also what `tab.goto` returns. If that fails, the tab is open all the same, and the error has it in `details`, too |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
-| `tab.back` | `tab`, `read`? | As `tab.goto` |
-| `tab.forward` | `tab`, `read`? | As `tab.goto` |
+| `tab.back` | `tab`, `read`? | As `tab.goto`. Without `read`, a note says when the old references are gone |
+| `tab.forward` | `tab`, `read`? | As `tab.back` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
 | `login.answer` | `tab`, `login`, `user`, `password`, `read`? | As `tab.goto`. For a tab whose page has ended with `login-needed`. `login` is the one named there, in `login.needed` or in `session.list`; it is over when the tab goes elsewhere. Only the server that it is about gets the answer. The user name and the password are `"..."` in events |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too. Also ends a `login.answer` whose page does not load yet |
@@ -204,9 +204,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `tab.close` | `tab` | `forced`; or, if the page asks whether to leave it, `still_open`: `true` and the `dialog`. See "Dialogs" |
 | `certificate.accept` | `session`, `scheme`? (`https` or `wss`), `host`, `port`, `address`, `fingerprint`, all from the error `certificate-refused` or the event | `accepted`: exactly this, with all five. Then load the page again |
 | `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`, and for a prompt `entered`, the text that was; or the next `dialog`. See "Dialogs" |
-| `popup.accept` | `popup`, `width`?, `height`? | `tab` |
+| `popup.accept` | `popup`, `width`?, `height`? | `tab`. Only for a window the page opened by itself and offered in `popup.offered`, not for links or element refs |
 | `popup.refuse` | `popup` | |
-| `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
+| `page.read` | `tab`, `full`?, `from`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. Without `characters`: about 12,000. When cut, `read_on` is T1000's separate continuation hint. With `changes`: `true`, what has changed, followed by the requested part when `from` is given. See "Reading a page again" |
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
 | `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | With `read` the page as `text`, and a `note` if there is something to say, for example that a click has hit something else; so for all of `page.` below. `set-value` on a drop-down list or another list of options chooses the one with this text, or else with this value. If several can be chosen, the others stay |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
@@ -219,9 +219,9 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.measure` | `tab` | `times` in milliseconds since the load began: `first_byte`, `first_paint`, `ready` (the document), `loaded`, `largest_paint`; those that have not happened are missing. Right after a page was painted, the answer waits until its largest part has stayed the same for 0.2 seconds, at most 1 second. `largest`: `element` and `url` of the largest picture or text. `shifts`: `score` (as in "cumulative layout shift") and the `worst` ones with `score`, `ms` and `elements`. `scripts`: `blocked_ms` (how long the page could not answer its user) and the `busiest` functions with `name`, `url`, `ms` and `times`. `memory`: `script_memory` (bytes that the page's scripts use while they run, not their size), `elements` (how many) |
 | `element.read` | `tab`, `ref`, `styles`? (CSS properties, like `color, margin-top`), `characters`? | `html`, and for a long one `cut` and `characters` (of all of it). `box`: `x`, `y`, `width` and `height` in CSS pixels with the border, and `margin`, `border` and `padding` if there are any. `styles`: for each property `value`, `rule` (the selector, `style` for the attribute of that name, or `attributes` for others like `width`), `at` (address and line) and `inherited` |
 | `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
-| `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `bytes`, `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
+| `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `transferred` (bytes over the connection, not the decoded body size), `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
 | `network.read` | `tab`, `request`, `part`? (`headers`, `sent` or `received`), `characters`? | For `headers` the request as above, with the headers `sent` and `received`. For the others `text` or `base64`, and for a long text `cut` and `characters` (of all of it) |
-| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for. Without `seconds` it waits for 30, and for 60 until `help-ended`. For `element`, `role` can be left out, and `text` as a role is plain text and that of headings, links and buttons, but not of a checkbox, for example. If the element does not come, the error names up to three that are like it |
+| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for. For page conditions, an omitted `tab` uses the session's only open tab; with neither handle, the caller's only open tab in sessions it opened. Ambiguous choices still need a tab. Without `seconds` it waits for 30, and for 60 until `help-ended`. For `element`, `role` can be left out, and `text` as a role is plain text and that of headings, links and buttons, but not of a checkbox, for example. If the element does not come, the error names up to three that are like it |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
 | `download.read` | `session`, `download`, `offset`?, `size`? | `text` or `base64`, `offset`, `file_size`, and if there is more, `next_offset` |
@@ -230,7 +230,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `files.refuse` | `session`, `picker` | |
 | `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
-| `help.ask` | `session`, `reason` | As `help.status`. For agents |
+| `help.ask` | `session`, `reason`, `private`?, `seconds`? | As `help.status`. For agents. With `private`: `true`, the blindfold is on before the request is shown. Waits for control to be given back, at most 50 seconds by default; `seconds` is 0-50, and 0 does not wait. A timeout is a successful state answer with a note to wait until `help-ended`, not a withdrawn request |
 | `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given` or `withdrawn`), `request` (its number in this session), `reason`, `asked_by`, `holder`, `actions`, `note`. If a person has taken control without being asked, there is no `request`, `reason` or `asked_by` |
 | `help.withdraw` | `session` | `state`. For agents, as long as nobody has taken control |
 | `control.take` | `session` | As `help.status`. For people |
@@ -368,7 +368,16 @@ would say nothing are left out:
 A link without a name has the end of its address: `- link [ref=e7] [to="vote"]`. The text of a
 frame stands on a line of its own below `- iframe`.
 
+References do not survive a different document, including going back or forward
+to one seen before, or reloading. Without `read`, those commands say when old
+references are gone. A stale reference distinguishes an element that disappeared
+from a document change and a confirmed history move or reload. Read the page again.
+
 ## Reading after an action
+
+Without `read`, an action says when T1000 knows that the tab is loading another
+page: `The tab is loading another page. Use wait with until "loaded", then page.read.` Existing notes
+about the action stay. This is a loading hint, not a promise about the result.
 
 An action with `read` answers once the page has not changed for 0.3 seconds. If the action has
 made the page ask a server for a document, a script, a style or data, it waits for the answers,
@@ -377,7 +386,7 @@ takes at most 3 seconds, or 5 if the page is loading. For what takes longer, use
 
 ## Reading a page again
 
-Whoever reads a page for the first time gets all of it. After that, `page.read` and every
+Whoever reads a page for the first time gets its start. After that, `page.read` and every
 command with `read` tell the same caller only what has changed since they last read it. The
 result then has `changes`: `true`, and the `text` looks like this:
 
@@ -415,6 +424,23 @@ all of it, without `changes`:
 - if more than half of it has changed, or the changes would be longer than the page,
 - if `characters` is larger than the limit that has cut it before,
 - if the last answer did not reach you, or if four others have read the page since.
+
+A cut answer has a separate `read_on` string with the number of remaining lines
+and a `page.read({tab, from})` example. Up to 20 headings of the rest, with refs
+and line numbers, stay in `text`. The MCP adapter translates only `read_on` to
+tool names such as `page_read` and appends it after the page; it never translates
+the page's own words, including heading labels. Protocol clients get dotted
+command names in the separate hint.
+
+`from` is a one-based line in this caller's last reading of the whole page, not a line
+in the formatted answer. It continues with whole lines; a single long first line
+may exceed `characters` so that reading on cannot get stuck. Unread lines are
+never counted as "as before". If the page has changed, those changes come first,
+and the requested line is found in the new page. If the previous reading is lost,
+or the page cannot be matched, the answer explicitly restarts at the top.
+Use `from` only for a whole-page reading, without `full`, `ref`, `interactive` or
+`depth`. A `ref` reads just that element; the line number of a heading reads on
+through its section.
 
 A reading with `ref`, `interactive` or `depth` is always complete and changes nothing about this.
 Agents that share an MCP connection are one caller, and so are those that connect over HTTP with
@@ -472,6 +498,13 @@ with `control.give`. Everybody can look all the time.
 - **An agent asks** a person to take control with `help.ask`, and waits from then on. It can
   withdraw that until somebody has taken control. If a person has control already, the
   request tells them what the agent needs.
+
+`help.ask` waits by itself for up to 50 seconds and returns `given` when the person
+is done. If nobody has given control back, it says so; keep waiting with `wait`
+until `help-ended`. `seconds`: 0 returns immediately. A cancelled call stops only
+its wait, not the request. For private input, use `private`: `true`: validation
+finishes before anything changes, and the blindfold is on before `help.asked`
+can be shown. A refused request leaves no new request or blindfold.
 
 A person needs control to turn the blindfold on or off, and it ends when they give control.
 

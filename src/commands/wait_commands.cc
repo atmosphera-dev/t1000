@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,12 +88,13 @@ std::optional<std::string> FindMissing(const WaitOptions& options) {
   return std::nullopt;
 }
 
-WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
+WaitOptions ReadOptions(const CommandCall& call,
+                        const SessionServices& services) {
   const Json& given = call.parameters;
   WaitOptions options;
   options.what = ConditionOf(given["until"]);
   options.session = call.session;
-  options.tab = given.value("tab", "");
+  options.tab = WaitTabFor(services, call);
   options.element.role = given.value("role", "");
   options.element.text = given.value("text", "");
   options.ref = given.value("ref", "");
@@ -103,7 +103,7 @@ WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
   }
   options.after = given.contains("after")
                       ? given["after"].get<uint64_t>()
-                      : told.LastAction(call.caller, call.session);
+                      : services.told->LastAction(call.caller, call.session);
   // More than anybody waits, and still a time that can be counted.
   constexpr uint64_t kMostSeconds = std::numeric_limits<int32_t>::max();
   options.time_limit = std::chrono::seconds(
@@ -153,7 +153,7 @@ CommandDefinition WaitCommand(const SessionServices& services) {
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call,
                                const CommandDone& reply) {
-    const WaitOptions options = ReadOptions(call, *services.told);
+    const WaitOptions options = ReadOptions(call, services);
     if (const auto missing = FindMissing(options)) {
       return reply(AlwaysVisible(Failed("bad-parameters", *missing)));
     }
@@ -270,24 +270,6 @@ CommandResult DescribeTimeout(const WaitOptions& options,
   return Failed("timeout", message);
 }
 
-CommandResult DescribeEndOfHelp(const ControlInfo& help) {
-  CommandResult result = Succeeded(ControlJson(help));
-  std::set<uint64_t> told;
-  for (const JournalEntry& action : help.actions) {
-    told.insert(action.number);
-  }
-  // There can be another turn already. The answer says nothing of that one.
-  result.tells = [told = std::move(told),
-                  end = help.end_entry](const JournalEntry& entry) {
-    const std::string& kind = entry.event.kind;
-    const bool is_about_control =
-        kind.starts_with("help.") || kind.starts_with("control.");
-    return (is_about_control && entry.number <= end) ||
-           told.contains(entry.number);
-  };
-  return result;
-}
-
 CommandResult DescribeFound(const WaitOptions& options,
                             const WaitResult& result) {
   switch (options.what) {
@@ -314,12 +296,36 @@ CommandResult DescribeFound(const WaitOptions& options,
       return found;
     }
     case WaitFor::kHelpEnded:
-      return DescribeEndOfHelp(*result.help);
+      return DescribeControlResult(*result.help);
   }
   std::abort();
 }
 
 }  // namespace
+
+std::string WaitTabFor(const SessionServices& services,
+                       const CommandCall& call) {
+  if (!call.parameters.is_object()) {
+    return "";
+  }
+  const Json tab = call.parameters.value("tab", Json());
+  if (tab.is_string() && !tab.get<std::string>().empty()) {
+    return tab;
+  }
+  const Json until = call.parameters.value("until", Json());
+  if (until != "loaded" && until != "element" && until != "gone" &&
+      until != "changed") {
+    return "";
+  }
+  const Json given_session = call.parameters.value("session", Json());
+  const std::string session = given_session.is_string()
+                                  ? given_session.get<std::string>()
+                                  : call.session;
+  return services.manager->OnlyTab([&](const std::string& handle) {
+    return session.empty() ? services.agents->HasOpened(call.caller, handle)
+                           : handle == session;
+  });
+}
 
 CommandResult DescribeWait(const WaitOptions& options,
                            const WaitResult& result,

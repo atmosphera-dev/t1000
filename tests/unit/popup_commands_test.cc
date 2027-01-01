@@ -52,5 +52,17 @@ TEST_F(PopupCommandsTest, RefusesAPopup) {
   EXPECT_EQ(Ask("popup.refuse", {{"popup", "p-none"}}).code(), "unknown-popup");
 }
 
+TEST_F(PopupCommandsTest, ExplainsThatAcceptingAPopupIsNotOpeningALink) {
+  bool found = false;
+  for (const auto& command : registry_->List()) {
+    if (command->name == "popup.accept") {
+      found = true;
+      EXPECT_NE(command->description.find("not for links"), std::string::npos);
+      EXPECT_NE(command->description.find("by itself"), std::string::npos);
+    }
+  }
+  EXPECT_TRUE(found);
+}
+
 }  // namespace
 }  // namespace t1000

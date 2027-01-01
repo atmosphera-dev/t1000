@@ -394,6 +394,59 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.assertEqual(agent.call("page.run", tab=tab, script="scrollY")["value"], part)
         self.assert_stops(service)
 
+    def test_scroll_end_is_in_the_original_directions_after_another_round(self):
+        self.server.pages["/grow"] = """<!doctype html><title>grow</title>
+<style>*{margin:0} #wide{width:5000px;height:1400px}</style><div id=wide></div>
+<script>addEventListener('scroll', () => wide.style.height = '2200px', {once:true})</script>"""
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/grow")
+        told = agent.call("page.scroll", tab=tab, right=100, down=1000000)
+        seen = agent.call("page.run", tab=tab, script=(
+            "[scrollX, scrollY, document.documentElement.scrollHeight - "
+            "document.documentElement.clientHeight]"))["value"]
+        self.assertEqual(seen, [100, told["down"], told["down"]])
+        self.assertEqual(told["right"], 100)
+        self.assertNotIn("at_end", told, "there is still room to the right")
+        self.assert_stops(service)
+
+    def test_scrolls_boxes_with_a_negative_vertical_origin(self):
+        self.server.pages["/reverse"] = """<!doctype html><title>reverse</title>
+<style>*{margin:0} #box{height:200px;width:300px;overflow:auto;
+display:flex;flex-direction:column-reverse} #inside{flex:none;height:1600px}</style>
+<div id=box><div id=inside>Reverse</div></div>"""
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/reverse")
+        text = agent.call("page.read", tab=tab)["text"]
+        ref = re.search(r"\[ref=(e\d+)\][^\n]*scroll", text)[1]
+        up = agent.call("page.scroll", tab=tab, ref=ref, down=-1000)
+        self.assertEqual(up, {"down": -1000})
+        self.assertEqual(agent.call("page.run", tab=tab, script="box.scrollTop")["value"], -1000)
+        down = agent.call("page.scroll", tab=tab, ref=ref, down=5000)
+        self.assertEqual(down, {"down": 1000, "at_end": True})
+        self.assertEqual(agent.call("page.run", tab=tab, script="box.scrollTop")["value"], 0)
+        self.assert_stops(service)
+
+    def test_scrolls_vertical_writing_without_reversing_the_wrong_axis(self):
+        self.server.pages["/vertical"] = """<!doctype html><title>vertical</title>
+<style>*{margin:0} #box{height:100px;width:300px;overflow:auto;display:flex;
+flex-direction:column-reverse;writing-mode:vertical-rl;direction:ltr;align-items:flex-start}
+#inside{height:1000px;width:100px;flex:none}</style>
+<div id=box><div id=inside>Vertical</div></div>"""
+        service = self.serve_api()
+        agent = self.connect("agent")
+        _, tab = self.show(agent, "/vertical")
+        text = agent.call("page.read", tab=tab)["text"]
+        ref = re.search(r"\[ref=(e\d+)\][^\n]*scroll", text)[1]
+        down = agent.call("page.scroll", tab=tab, ref=ref, down=500)
+        self.assertEqual(down, {"down": 500})
+        self.assertEqual(agent.call("page.run", tab=tab, script="box.scrollTop")["value"], 500)
+        up = agent.call("page.scroll", tab=tab, ref=ref, down=-1000)
+        self.assertEqual(up, {"down": -500, "at_end": True})
+        self.assertEqual(agent.call("page.run", tab=tab, script="box.scrollTop")["value"], 0)
+        self.assert_stops(service)
+
     def test_draws_with_its_way(self):
         service = self.serve_api()
         agent = self.connect("agent")

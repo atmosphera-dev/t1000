@@ -60,6 +60,38 @@ class InputCommandsTest : public SessionCommandTest {
     return sent;
   }
 
+  void ExpectStaleReference(const std::string& message) {
+    Draw(1280, 800);  // A current picture need not include a tree update.
+    const auto input = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+    // Focusing the tab is not using its stale ref.
+    EXPECT_TRUE(Sent().empty());
+    const auto read = Do("page.read", {{"ref", "e1"}});
+    const auto element = Do("element.read", {{"ref", "e1"}});
+    Pass(seconds(5));  // Let description deadlines expire without a new tree.
+    for (const auto& answer : {input, read, element}) {
+      ASSERT_TRUE(answer);
+      EXPECT_EQ(answer.code(), "stale-reference");
+      EXPECT_EQ(answer.error().message, message);
+    }
+  }
+
+  void CheckMoveReferenceCause(const std::string& command,
+                               const std::string& message) {
+    Engine().OnNavigationState(1, {"http://a/", true, true, false});
+    Run();
+    const auto moving = Do(command, Json::object());
+    ASSERT_FALSE(moving);
+    Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+    Engine().OnNavigationState(1, {"http://a/", true, true, false});
+    Run();
+    ASSERT_TRUE(moving);
+    ASSERT_EQ(moving.code(), "");
+    // Completion is confirmed without delivering the next PageUpdate.
+    ExpectStaleReference(message);
+    Show({Make(2, "button", "New")});
+    ExpectStaleReference(message);
+  }
+
   size_t seen_ = 0;
 };
 
@@ -72,6 +104,61 @@ TEST_F(InputCommandsTest, ActsOnAnElement) {
       "page.act", {{"ref", "e2"}, {"action", "set-value"}, {"value", "Ann"}});
   EXPECT_EQ(Sent().back(), "set-value main/3 Ann");
   EXPECT_EQ(fill.code(), "");
+}
+
+TEST_F(InputCommandsTest, SaysWhenAnActionHasStartedLoadingAnotherPage) {
+  const CallAnswer press = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  Engine().OnNavigationState(1, {"http://next/", false, true, true});
+  Sent();
+  ASSERT_EQ(press.code(), "");
+  EXPECT_EQ(press.value().value("note", ""),
+            "The tab is loading another page. Use wait with until \"loaded\", "
+            "then page.read.");
+}
+
+TEST_F(InputCommandsTest, ExplainsReloadedReferencesBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(
+      "tab.reload", "The tab has reloaded the page since. Read it again.");
+}
+
+TEST_F(InputCommandsTest, ExplainsBackReferencesBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(
+      "tab.back",
+      "The tab has gone to another page and back since. Read it again.");
+}
+
+TEST_F(InputCommandsTest, ExplainsForwardReferencesBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(
+      "tab.forward",
+      "The tab has gone forward to another page since. Read it again.");
+}
+
+TEST_F(InputCommandsTest, DoesNotInventAReferenceCauseForAPendingOrFailedMove) {
+  Engine().OnNavigationState(1, {"http://a/", true, true, false});
+  Run();
+  const auto moving = Do("tab.reload", Json::object());
+  ASSERT_FALSE(moving);
+  const auto pending = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  EXPECT_EQ(Sent(), Lines{"default main/2"});
+  ASSERT_EQ(pending.code(), "");
+  EXPECT_EQ(Do("page.read", {{"ref", "e1"}}).code(), "");
+  Engine().OnNavigationComplete(1, ++request_, document_, kNavigationAborted);
+  Engine().OnNavigationState(1, {"http://a/", true, true, false});
+  Run();
+  ASSERT_TRUE(moving);
+  EXPECT_EQ(Do("page.read", {{"ref", "e1"}}).code(), "");
+  const auto failed = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  EXPECT_EQ(Sent(), Lines{"default main/2"});
+  EXPECT_EQ(failed.code(), "");
+  // A later ordinary navigation must not inherit the unconfirmed reload.
+  const auto next = Do("tab.goto", {{"url", "http://b/"}});
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  Engine().OnNavigationState(1, {"http://b/", true, true, false});
+  Run();
+  ASSERT_EQ(next.code(), "");
+  ExpectStaleReference("The tab has loaded another page since. Read it again.");
+  Show({Make(2, "button", "New")});
+  ExpectStaleReference("The tab has loaded another page since. Read it again.");
 }
 
 TEST_F(InputCommandsTest, SaysWhatAnElementCanDoInstead) {
@@ -406,6 +493,16 @@ class ScrollCommandTest : public InputCommandsTest {
   // the box with |boxes_| and those that look how far it went with |moves_|.
   void Go() {
     for (size_t i = 0; i < 100; ++i) {
+      if (retire_wheel_) {
+        const auto& inputs = page().inputs;
+        while (accepted_ < inputs.size()) {
+          const bool wheel =
+              std::holds_alternative<WheelInput>(inputs[accepted_].input);
+          Engine().OnInputDone(1, ++accepted_,
+                               wheel ? "rejected:test-wheel" : "accepted");
+          Run();
+        }
+      }
       for (const std::string& one : Sent()) {
         if (one.starts_with("wheel")) {
           turned_.push_back(one);
@@ -435,8 +532,16 @@ class ScrollCommandTest : public InputCommandsTest {
       const bool runs = text.find("awaitPromise") != std::string::npos;
       if (runs && text.find("elementFromPoint") != std::string::npos) {
         tell(boxes_);
+      } else if (runs && text.find("delete globalThis") != std::string::npos &&
+                 text.find("moved:") == std::string::npos) {
+        ++cleared_;
+        answer["result"]["result"]["value"] = {{"json", "true"}, {"length", 4}};
       } else if (runs && text.find("t1000.scroll") != std::string::npos) {
         tell(moves_);
+        if (navigate_after_measure_) {
+          navigate_after_measure_ = false;
+          Engine().OnTitleChanged(1, document_ + 1, "Elsewhere");
+        }
       }
       page().tools.at(1).back()->OnToolsMessage(answer.dump());
       Run();
@@ -453,6 +558,9 @@ class ScrollCommandTest : public InputCommandsTest {
   Lines turned_;
   std::vector<Json> boxes_;
   std::vector<Json> moves_;
+  bool retire_wheel_ = false;
+  bool navigate_after_measure_ = false;
+  int cleared_ = 0;
 };
 
 TEST_F(ScrollCommandTest, GoesTheWholeWayAndSaysWhatThePageSays) {
@@ -509,6 +617,36 @@ TEST_F(ScrollCommandTest, GoesOnOnlyInTheDirectionThatIsNotDone) {
   EXPECT_EQ(turned_,
             (Lines{"wheel 640,400 by -300,-500", "wheel 640,400 by -200,0"}));
   EXPECT_EQ(answer.value(), Json({{"right", -500}, {"down", -800}}));
+}
+
+TEST_F(ScrollCommandTest, NeverCorrectsMovementOnAnAxisThatWasNotAskedFor) {
+  boxes_ = {Box(500), {{"size", {1280, 800}}, {"room", {40, 1500}}}};
+  moves_ = {{{"moved", {40, 500}}, {"room", {0, 1500}}}, Moved(500, 1000)};
+  const CallAnswer answer = Do("page.scroll", {{"down", 1000}});
+  Go();
+  EXPECT_EQ(turned_,
+            (Lines{"wheel 640,400 by 0,500", "wheel 640,400 by 0,500"}));
+  EXPECT_EQ(answer.value(), Json({{"down", 1000}}));
+}
+
+TEST_F(ScrollCommandTest, DoesNotCarryAnotherRoundOntoANewDocument) {
+  boxes_ = {Box(500), Box(500)};
+  moves_ = {Moved(500, 500), Moved(500, 0)};
+  navigate_after_measure_ = true;
+  const CallAnswer answer = Do("page.scroll", {{"down", 1000}});
+  Go();
+  EXPECT_EQ(answer.code(), "page-changed");
+  EXPECT_EQ(turned_, Lines{"wheel 640,400 by 0,500"});
+}
+
+TEST_F(ScrollCommandTest, RemovesItsSavedBoxWhenTheWheelFails) {
+  boxes_ = {Box(500)};
+  retire_wheel_ = true;
+  const CallAnswer answer = Do("page.scroll", {{"down", 300}});
+  Go();
+  ASSERT_TRUE(answer);
+  EXPECT_NE(answer.code(), "");
+  EXPECT_EQ(cleared_, 1);
 }
 
 TEST_F(ScrollCommandTest, EachCallMeasuresItsOwnBox) {
@@ -569,8 +707,10 @@ TEST_F(InputCommandsTest, APersonInControlHasThePageForThemselves) {
       Do("page.act", {{"ref", "e1"}, {"action", "press"}});
   Engine().OnTitleChanged(1, document_ + 1, "Bank");
   const CallAnswer late = Do("page.scroll", {{"down", 1}, {"ref", "e1"}});
-  EXPECT_EQ(Ask("help.ask", {{"session", session_}, {"reason", "?"}}).code(),
-            "");
+  EXPECT_EQ(
+      Ask("help.ask", {{"session", session_}, {"reason", "?"}, {"seconds", 0}})
+          .code(),
+      "");
   EXPECT_EQ(Do("page.press", {{"keys", "b"}}, kPerson).code(),
             "not-in-control");
   EXPECT_FALSE(running);

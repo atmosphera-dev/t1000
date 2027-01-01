@@ -43,11 +43,12 @@ extern "C" {
  *             tells, and when it was said. Equal ones within some milliseconds
  *             are there once, with "count" and the time of the first.
  *   requests  A list of {request, method, url, kind, pending, status, error,
- *             type, bytes, ms, from_cache, time_us}: what "network.list" tells,
- *             and when it began. The same request comes again when more is
- *             known, until it is not "pending" any more, always with the same
- *             "time_us". If a blindfold comes in between, it does not come
- *             again.
+ *             type, transferred, ms, from_cache, time_us}: what "network.list"
+ *             tells, and when it began. "transferred" counts bytes over the
+ *             connection, not the decoded body's size. The same request comes
+ *             again when more is known, until it is not "pending" any more,
+ *             always with the same "time_us". If a blindfold comes in between,
+ *             it does not come again.
  *   listening A list of {on, time_us}: whether T1000 hears the tab since then.
  *             The first one is for all the time since follow(). It comes when
  *             the tab has its first page. If it is off, the browser refuses, or

@@ -79,7 +79,9 @@ TEST(PageLogBatchTest, TellsTheLatestOfEachRequest) {
   PageLogBatch batch;
   batch.Add(Request("r1"), 10);
   batch.Add(Request("r2"), 20);
-  batch.Add(Request("r1", 500), 10);
+  NetworkRequest completed = Request("r1", 500);
+  completed.bytes = 74;
+  batch.Add(completed, 10);
   const Json requests = batch.Take()["requests"];
   ASSERT_EQ(requests.size(), 2u);
   EXPECT_EQ(requests[0], (Json{{"request", "r1"},
@@ -87,8 +89,9 @@ TEST(PageLogBatchTest, TellsTheLatestOfEachRequest) {
                                {"url", "http://a/r1"},
                                {"kind", "fetch"},
                                {"status", 500},
+                               {"transferred", 74},
                                {"time_us", 10}}))
-      << "and no headers";
+      << "and no bytes or headers";
   EXPECT_EQ(requests[1]["pending"], true);
 }
 

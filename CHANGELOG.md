@@ -3,6 +3,19 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
+## Unreleased
+
+- `page_read` stops after about 12,000 characters instead of 30,000, and says how to read on from there, with the
+  headings of the rest. Lines that an agent has not got yet are never told as known.
+- A reference that no longer works comes with the reason: the element is gone, or the tab has gone to another page,
+  back, forward, or has loaded again.
+- An action says when the tab is loading another page. `wait` needs no tab if there is only one.
+- `help_ask` can hide the page in the same step, with `private`, and waits by itself for up to 50 seconds. What a
+  person did is not told if the page was hidden meanwhile.
+- The size of a request is called `transferred`, and not `bytes`. Recordings from before keep the old name.
+- `page_scroll` no longer goes back on pages that move sideways or are written from top to bottom.
+- After an update under a running T1000, the error says to restart it, and not to install it again.
+
 ## 0.1.2 - 2027-01-01
 
 - Sessions open again on machines where the graphics card crashes the engine, as it can happen in virtual
@@ -29,6 +42,8 @@ As for 0.1.0, but for these:
 
 - A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
   it or somebody watches. About 10 seconds after the last one it rests.
+- On a machine where the graphics card crashes the engine, like some virtual machines, sessions do not open. Fixed
+  in 0.1.2. Before that, `{"graphics": {"card": "none"}}` in `~/.config/t1000/config.json` helps.
 
 ## 0.1.0 - 2026-12-31
 

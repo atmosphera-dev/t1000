@@ -173,6 +173,152 @@ class ApiTest(ApiTestCase):
         self.assertEqual(event["data"]["reason"], "closed")
         self.assert_stops(service)
 
+    def test_default_parts_join_to_one_complete_read(self):
+        self.server.pages["/parts"] = "<!doctype html><title>Parts</title>" + "".join(
+            (f"<h2>Section {i}</h2>" if i % 40 == 0 else "") +
+            f"<p>Paragraph {i}: {'tea ' * 20}</p>" for i in range(400))
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url("/parts"))
+
+        def lines(text):
+            return [line for line in text.splitlines() if re.match(r"^\s*- ", line)]
+
+        whole = lines(client.call("page.read", tab=tab, full=True,
+                                  characters=1_000_000)["text"])
+        answer = client.call("page.read", tab=tab, full=True)
+        joined, previous, parts = [], 0, 0
+        while True:
+            parts += 1
+            self.assertNotIn("changes", answer)
+            joined.extend(lines(answer["text"]))
+            hint = re.search(r"from: (\d+)", answer.get("read_on", ""))
+            if not hint:
+                break
+            following = int(hint[1])
+            self.assertGreater(following, previous)
+            previous = following
+            answer = client.call("page.read", **{"tab": tab, "from": following})
+        self.assertGreater(parts, 1)
+        self.assertEqual(joined, whole)
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
+    def test_continuation_uses_protocol_names_without_changing_page_words(self):
+        self.server.pages["/words"] = (
+            "<!doctype html><title>Words</title><p>page.read session.open</p>" +
+            "".join(f"<p>Paragraph {i}</p>" for i in range(30)) +
+            "<h2>page.read session.open</h2><p>Last</p>")
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url("/words"))
+        answer = client.call("page.read", tab=tab, characters=60)
+        self.assertGreaterEqual(answer["text"].count("page.read session.open"), 2)
+        self.assertNotIn("Read on with", answer["text"])
+        hint = answer["read_on"]
+        following = re.search(r"from: (\d+)", hint)
+        self.assertIsNotNone(following, hint)
+        self.assertEqual(int(following[1]), 3)
+        self.assertIn(f'page.read({{tab: "{tab}", from: {following[1]}}})', hint)
+        self.assertNotIn("page_read", hint)
+        continued = client.call("page.read", **{
+            "tab": tab, "from": int(following[1]), "characters": 60})
+        self.assertIn("- text: Paragraph 1", continued["text"])
+        whole = client.call("page.read", tab=tab, full=True, characters=10000)
+        self.assertNotIn("read_on", whole)
+        self.assertIn("page.read session.open", whole["text"])
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
+    def test_old_references_explain_history_and_reload(self):
+        self.server.pages["/before"] = "<!doctype html><title>Before</title><button>Before</button>"
+        self.server.pages["/after"] = "<!doctype html><title>After</title><button>After</button>"
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url("/before"))
+        client.call("page.read", tab=tab)
+        client.call("tab.goto", tab=tab, url=self.server.url("/after"))
+        for command, why in (("tab.back", "another page and back"),
+                             ("tab.forward", "gone forward"),
+                             ("tab.reload", "reloaded")):
+            text = client.call("page.read", tab=tab, full=True)["text"]
+            ref = re.search(r'button "[^"]+" \[ref=(e\d+)\]', text)[1]
+            moved = client.call(command, tab=tab)
+            self.assertIn("references from before", moved["note"])
+            with self.assertRaises(T1000Error) as raised:
+                client.call("page.act", tab=tab, ref=ref, action="press")
+            self.assertEqual(raised.exception.code, "stale-reference")
+            self.assertIn(why, str(raised.exception))
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
+    def test_a_navigation_hint_and_wait_without_a_tab(self):
+        self.server.pages["/link"] = """<!doctype html><title>Before</title>
+<a href="/held">Next</a>"""
+        self.server.pages["/held"] = "<!doctype html><title>After</title><p>Arrived</p>"
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        text = client.call("tab.goto", tab=tab, url=self.server.url("/link"),
+                           read=True)["text"]
+        ref = re.search(r'link "Next" \[ref=(e\d+)\]', text)[1]
+        pressed = client.call("page.act", tab=tab, ref=ref, action="press")
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        self.assertEqual(pressed["note"], 'The tab is loading another page. '
+                         'Use wait with until "loaded", then page.read.')
+        self.assertNotIn("Arrived", client.call("page.read", tab=tab)["text"])
+        self.assert_fails("timeout", client.call, "wait", until="loaded", seconds=0)
+        client.start("wait", until="loaded")
+        # A following call on the same connection is a barrier, not a delay:
+        # the held load must not answer the wait before this call answers.
+        client.start("session.list")
+        barrier = client.last_id
+        while not client.answers:
+            client.receive()
+        self.assertEqual(client.answers[0]["id"], barrier)
+        self.assertEqual(client.finish()["sessions"][0]["session"], session)
+        self.assertFalse(client.answers)
+        self.assertFalse(self.server.release.is_set())
+        self.server.release.set()
+        self.assertEqual(client.finish()["loaded"], True)
+        self.assertIn("Arrived", client.call("page.read", tab=tab)["text"])
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
+    def test_private_help_hides_before_the_request_and_waits_for_give_back(self):
+        self.server.pages["/private-help"] = """<!doctype html><title>Private</title>
+<label>Name <input></label>"""
+        self.server.pages["/done"] = "<!doctype html><title>Done</title><p>Finished</p>"
+        service = self.serve_api()
+        agent = self.connect("agent")
+        person = self.connect("person", "person")
+        watcher = self.connect("watcher")
+        person.call("events.subscribe", prefixes=["help.asked"])
+        session, tab = self.open_tab(agent)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/private-help"))
+        agent.start("help.ask", session=session, reason="Enter your name.",
+                    private=True)
+        self.assertEqual(person.next_event()["name"], "help.asked")
+        self.assertTrue(person.call("session.list")["sessions"][0]["blindfold"])
+        person.call("control.take", session=session)
+        text = person.call("page.read", tab=tab)["text"]
+        ref = re.search(r'textbox "Name" \[ref=(e\d+)\]', text)[1]
+        secret = "private-name-not-for-the-agent"
+        person.call("page.act", tab=tab, ref=ref, action="set-value", value=secret)
+        self.assert_fails("blindfolded", watcher.call, "page.read", tab=tab)
+        person.call("tab.goto", tab=tab, url=self.server.url("/done"))
+        person.call("control.give", session=session)
+        given = agent.finish()
+        self.assertEqual(given["state"], "given")
+        self.assertNotIn("actions", given)
+        self.assertNotIn(secret, json.dumps(given))
+        self.assertIn("Finished", agent.call("page.read", tab=tab)["text"])
+        agent.call("session.close", session=session)
+        self.assert_stops(service)
+
     def test_a_read_after_an_action_has_what_the_action_brings(self):
         self.server.pages["/asks"] = """<!doctype html><title>asks</title><p>Before</p>
 <button onclick="fetch('/held').then(answer => answer.text()).then(() => {
@@ -338,7 +484,7 @@ class ApiTest(ApiTestCase):
         helper = self.connect("helper", "person")
         session, tab = self.open_tab(agent)
         agent.call("blindfold.on", session=session)
-        agent.call("help.ask", session=session, reason="Log in.")
+        agent.call("help.ask", session=session, reason="Log in.", seconds=0)
         for client in (agent, watcher):
             client.call("events.subscribe", prefixes=[""])
         helper.call("control.take", session=session)

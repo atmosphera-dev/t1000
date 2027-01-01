@@ -38,15 +38,20 @@ namespace t1000 {
 //
 // Nothing if so much has changed that the whole page is easier to read. There
 // has to be a difference.
-std::optional<std::string> DescribeChanges(const PageText& before,
-                                           const PageText& now);
+std::optional<std::string> DescribeChanges(
+    const PageText& before,
+    const PageText& now,
+    const std::vector<bool>* known = nullptr,
+    std::vector<bool>* told = nullptr);
 
 struct ToldPage {
   std::string text;
   bool is_changes = false;  // And not the whole page.
   // So many lines of the page are known now to who has read it, from the top.
   size_t known_lines = 0;
-  uint64_t number = 0;  // For SeenPages::Forget().
+  uint64_t number = 0;             // For SeenPages::Forget().
+  std::vector<size_t> told_lines;  // Includes heading refs in the outline.
+  std::string read_on{};  // Our hint, apart from page-owned words in |text|.
 };
 
 // What each caller has last seen of the page of one tab.
@@ -62,7 +67,8 @@ class SeenPages {
                 uint64_t document,
                 std::shared_ptr<const PageText> page,
                 size_t max_characters,
-                bool full);
+                bool full,
+                size_t from = 0);
 
   // |caller| has not got what Tell() returned with this number, or, without
   // one, will not come back.
@@ -73,9 +79,10 @@ class SeenPages {
     std::string caller;
     uint64_t document = 0;
     std::shared_ptr<const PageText> page;
-    // If not 0, they got only the start of the page, with this limit.
-    size_t cut_at = 0;
+    // If set, a reading was cut at this limit (which can itself be zero).
+    std::optional<size_t> cut_at;
     uint64_t number = 0;
+    std::vector<bool> known;  // Only whole lines actually sent to this caller.
   };
 
   std::vector<Seen> seen_;  // The newest last.

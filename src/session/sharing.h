@@ -121,7 +121,8 @@ class Sharing {
   // withdraw the request.
   std::optional<SharingError> AskForHelp(const Caller& caller,
                                          const std::string& session,
-                                         const std::string& reason);
+                                         const std::string& reason,
+                                         bool privately = false);
   std::optional<SharingError> WithdrawHelp(const Caller& caller,
                                            const std::string& session);
   // A person takes control, also without having been asked, and gives it back,
