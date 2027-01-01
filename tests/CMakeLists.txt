@@ -413,6 +413,7 @@ add_executable(t1000_session_tests
   integration/element_test.cc
   integration/emulation_test.cc
   integration/engine_order_test.cc
+  integration/engine_rest_test.cc
   integration/engine_test.cc
   integration/feed_test.cc
   integration/input_test.cc

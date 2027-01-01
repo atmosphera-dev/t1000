@@ -352,6 +352,48 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.assertEqual(chosen(), 1)
         self.assert_stops(service)
 
+    def test_scrolls_as_far_as_it_says(self):
+        service = self.serve_api()
+        agent = self.connect("agent")
+        self.server.pages["/long"] = """<!doctype html><title>long</title>
+<style>*{margin:0} #box{height:200px;width:300px;overflow:auto} #wide{width:5000px}</style>
+<div id=box><div style="height:3000px">Box</div></div><div style="height:20000px" id=wide></div>"""
+        _, tab = self.show(agent, "/long")
+        seen = lambda: agent.call("page.run", tab=tab,
+                                  script="[scrollX, scrollY, box.scrollTop].map(Math.round)")["value"]
+        scroll = lambda **way: agent.call("page.scroll", tab=tab, **way)
+        self.assertEqual(scroll(down=5000), {"down": 5000})
+        self.assertEqual(seen(), [0, 5000, 0])
+        self.assertEqual(scroll(down=-700, right=100), {"down": -700, "right": 100})
+        self.assertEqual(seen(), [100, 4300, 0])
+        high, view = agent.call(
+            "page.run", tab=tab,
+            script="[document.documentElement.scrollHeight, document.documentElement.clientHeight]"
+        )["value"]
+        self.assertEqual(scroll(down=1000000), {"down": high - view - 4300, "at_end": True})
+        told = scroll(down=10)
+        self.assertEqual((told["down"], told["at_end"]), (0, True))
+        self.assertIn("Nothing has moved", told["note"])
+        told = scroll(down=-1000000, read=True)
+        self.assertEqual((told["down"], told["at_end"]), (view - high, True))
+        # A box scrolls alone, and the page stays where it is.
+        text = agent.call("page.read", tab=tab, full=True)["text"]
+        ref = re.search(r"\[ref=(e\d+)\][^\n]*scroll", text)
+        self.assertTrue(ref, text)
+        self.assertEqual(scroll(ref=ref[1], down=1500), {"down": 1500})
+        self.assertEqual(seen(), [100, 0, 1500])
+        self.assertEqual(scroll(ref=ref[1], down=5000), {"down": 1300, "at_end": True})
+        self.assertEqual(seen(), [100, 0, 2800])
+        # This one goes to the start of the next part by itself, and stays there.
+        self.server.pages["/parts"] = """<!doctype html><title>parts</title>
+<style>*{margin:0} html{scroll-snap-type:y mandatory} p{height:100vh;scroll-snap-align:start}</style>
+<p>1<p>2<p>3<p>4"""
+        self.go(agent, tab, "/parts")
+        part = agent.call("page.run", tab=tab, script="innerHeight")["value"]
+        self.assertEqual(scroll(down=part * 2 // 3)["down"], part)
+        self.assertEqual(agent.call("page.run", tab=tab, script="scrollY")["value"], part)
+        self.assert_stops(service)
+
     def test_draws_with_its_way(self):
         service = self.serve_api()
         agent = self.connect("agent")

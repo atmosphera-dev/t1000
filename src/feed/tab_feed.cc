@@ -269,6 +269,11 @@ void TabFeed::OnSound(const SoundInfo& info, const SampleReader& read) {
   Give(listeners, sound);
 }
 
+bool TabFeed::WantsSound() const {
+  std::lock_guard lock(mutex_);
+  return !listeners_.empty();
+}
+
 // Null if nobody needs the picture: the tab has ended, the view has changed
 // since, there is a newer one, or it is of a list that has closed or whose page
 // we have not seen.

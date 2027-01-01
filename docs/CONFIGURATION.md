@@ -105,11 +105,11 @@ is not tried again until the next start. With several cards T1000 takes the firs
 T1000 blocks advertisements and trackers, and hides what is left of them, in every session. It
 does so with the filter lists that Brave has on by default, and their scripts. They are part of
 T1000, in `lists` beside its program, and never change by themselves. The first page of a session
-comes about 0.7 seconds later with them.
+comes a few tenths of a second later with them.
 
 `"enabled": false` in `adblock` turns it off. For lists of your own, `adblock.lists` names a
 directory laid out as
-[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.6/docs/data-directory.md).
+[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.9/docs/data-directory.md).
 T1000 says when it starts whether it blocks advertisements, and `t1000 check` says it, too.
 
 The lists are the work of others and have licenses of their own: see

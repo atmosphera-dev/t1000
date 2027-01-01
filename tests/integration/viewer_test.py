@@ -305,13 +305,13 @@ class MediaTest(ViewerTestCase):
             with self.subTest(name):
                 _, tab = self.open_tab(agent)
                 url = self.server.url("/" + name)
-                self.assertEqual(agent.call("tab.goto", tab=tab, url=url)["status"], 0)
+                self.assertEqual(agent.call("tab.goto", tab=tab, url=url)["status"], 200)
                 event = agent.next_event()
-                self.assertEqual((event["name"], event["data"]["status"]), ("page.loaded", 0))
+                self.assertEqual((event["name"], event["data"]["status"]), ("page.loaded", 200))
                 self.check_player(agent, tab, name)
                 # The same address once more, in both ways.
-                self.assertEqual(agent.call("tab.reload", tab=tab)["status"], 0)
-                self.assertEqual(agent.call("tab.goto", tab=tab, url=url)["status"], 0)
+                self.assertEqual(agent.call("tab.reload", tab=tab)["status"], 200)
+                self.assertEqual(agent.call("tab.goto", tab=tab, url=url)["status"], 200)
                 self.check_player(agent, tab, name)
                 # A link to it.
                 self.server.pages["/links"] = LINKS % name
@@ -319,7 +319,7 @@ class MediaTest(ViewerTestCase):
                 agent.events.clear()
                 agent.call("page.click", tab=tab, x=100, y=50)
                 event = agent.next_event()
-                self.assertEqual((event["name"], event["data"]["status"]), ("page.loaded", 0))
+                self.assertEqual((event["name"], event["data"]["status"]), ("page.loaded", 200))
                 self.check_player(agent, tab, name)
                 agent.call("tab.close", tab=tab)
                 agent.events.clear()

@@ -2984,6 +2984,8 @@ TEST_F(PageInputTest, ChoosesInADropDownList) {
 // A page of which something moves all the time.
 class PausedPageTest : public PageInputTest {
  protected:
+  static constexpr TaskQueue::Duration kAWhile = PageNeed::kLinger + seconds(1);
+
   void SetUp() override {
     PageInputTest::SetUp();
     session_clock_ = std::make_shared<SessionClock>();
@@ -3002,7 +3004,7 @@ class PausedPageTest : public PageInputTest {
   }
   // Nobody has used it for a while.
   void Pause() {
-    Pass(seconds(2));
+    Pass(kAWhile);
     Change({Make(2, "button", "Save")});
     ASSERT_TRUE(IsPaused());
   }
@@ -3013,7 +3015,7 @@ TEST_F(PausedPageTest, PausesWhatChangesForNobody) {
   Read();
   Change({Make(2, "button", "One")});
   EXPECT_FALSE(IsPaused()) << "somebody has just read it";
-  Pass(seconds(2));
+  Pass(kAWhile);
   EXPECT_FALSE(IsPaused()) << "it stands still";
   Change({Make(2, "button", "Two")});
   EXPECT_TRUE(IsPaused());
@@ -3022,7 +3024,7 @@ TEST_F(PausedPageTest, PausesWhatChangesForNobody) {
 
 TEST_F(PausedPageTest, PausesOnlyIfItWillKnowTheAnswer) {
   session_clock_ = nullptr;
-  Pass(seconds(2));
+  Pass(kAWhile);
   Change({Make(2, "button", "One")});
   EXPECT_FALSE(IsPaused()) << "nobody could tell old from new";
   EXPECT_EQ(CountCalls("start clock"), 1u);
@@ -3034,7 +3036,7 @@ TEST_F(PausedPageTest, PausesOnlyIfItWillKnowTheAnswer) {
 
 TEST_F(PausedPageTest, AnEngineThatCannotPauseIsNotAsked) {
   fake(0).can_pause = false;
-  Pass(seconds(2));
+  Pass(kAWhile);
   session_clock_ = nullptr;
   Change({Make(2, "button", "One")});
   Change({Make(2, "button", "Two")});
@@ -3101,7 +3103,7 @@ TEST_F(PausedPageTest, ThePageOfBeforeIsNoAnswerIfTheEngineIsSilent) {
   ASSERT_TRUE(element);
   EXPECT_EQ(element->page_error, PageError::kNoAnswer);
   // It answers after all, before anybody asks again.
-  Pass(seconds(2));
+  Pass(kAWhile);
   Describe(1, {Make(2, "button", "New")});
   Pass(seconds(5));
   const auto later = Read();
@@ -3119,7 +3121,7 @@ TEST_F(PausedPageTest, WhoFollowsItKeepsItGoing) {
   EXPECT_EQ(shown, 0u);
   Describe(1, {Make(2, "button", "A")});
   for (int i = 0; i < 5; ++i) {
-    Pass(seconds(2));
+    Pass(kAWhile);
     Change({Make(2, "button", "B")});
   }
   EXPECT_EQ(shown, 6u);
@@ -3153,7 +3155,7 @@ TEST_F(PausedPageTest, AnActionThatCameTooSoonCanBeTriedAgain) {
   Pass(seconds(5));
   ASSERT_TRUE(pressed);
   EXPECT_EQ(pressed->error, InputError::kNoAnswer);
-  Pass(seconds(2));
+  Pass(kAWhile);
   Describe(1, {Make(2, "button", "Save")});
   EXPECT_FALSE(IsPaused());
   const auto again = Act(ElementAction::kPress);
@@ -3176,6 +3178,11 @@ TEST_F(PausedPageTest, AnActionThatNeverBeginsDoesNotKeepItGoing) {
 
 TEST_F(PausedPageTest, TheMouseDoesNotNeedIt) {
   Pause();
+  Answer<LocateResult> middle;
+  manager_->LocateElement(tab_, "", middle.Function());
+  Run();
+  ASSERT_TRUE(middle) << "whatever the page is like, it fills the tab";
+  EXPECT_EQ(middle->in_view->width, 1280);
   const auto clicked = SendTo(tab_, ClickAt{{5, 6}});
   AcceptAll();
   ASSERT_TRUE(clicked);
@@ -3279,7 +3286,7 @@ TEST_F(PausedPageTest, AScriptIsNotRunIfThePageDoesNotSayWhereItsElementIs) {
 }
 
 TEST_F(PausedPageTest, ANewPageIsNotPausedAtOnce) {
-  Pass(seconds(2));
+  Pass(kAWhile);
   Load(2);
   PageUpdate page = Page(++sequence_, 2, "New");
   page.geometry = 1;
@@ -3318,7 +3325,7 @@ TEST_F(PausedPageTest, GoesOnAfterABlindfoldUntilNothingOldIsLeft) {
             std::find(calls.begin(), calls.end(), "describe again"))
       << "or nobody would hear the description";
   EXPECT_GT(CountCalls("describe again"), 0u);
-  Pass(seconds(2));
+  Pass(kAWhile);
   Change({Make(2, "button", "Save")});
   EXPECT_FALSE(IsPaused());
 }

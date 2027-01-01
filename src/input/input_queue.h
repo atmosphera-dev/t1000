@@ -48,6 +48,14 @@ enum class InputError {
   kDialogOpen,        // See InputQueue::Suspend().
 };
 
+// How far something has scrolled, in CSS pixels, as the page tells. Without
+// those directions that nobody asked for, and without both if it does not tell.
+struct ScrollReport {
+  std::optional<int> right{};
+  std::optional<int> down{};
+  bool at_end = false;  // There is no more that way.
+};
+
 // Without an error, the browser has taken all of it. That does not mean that
 // the page reacted.
 struct InputResult {
@@ -62,6 +70,7 @@ struct InputResult {
   bool cut_off = false;
   // The page had time to deal with this, but has not said that it did.
   bool is_unconfirmed = false;
+  std::optional<ScrollReport> scrolled{};  // By "page.scroll".
 };
 
 // What one step of an operation comes to, each time it is asked:

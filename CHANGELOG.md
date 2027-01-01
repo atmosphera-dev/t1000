@@ -3,6 +3,27 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
+## 0.1.1 - 2026-12-31
+
+- An open page that nobody reads costs next to nothing, also if something in it moves all the time. A
+  Wikipedia article that is left alone took 128 % of a CPU core before, and takes about 4 % now.
+- `page_scroll` goes the whole way, and not just one screen. It says how far it went and whether that is the end.
+- Sessions start faster: 20 at once with a page each in less than 5 seconds instead of 6 to 7.
+- The sound of a tab is taken only while somebody listens.
+- `tab_goto` to a film or a sound file returns the status of the server, and not 0.
+- Pages of developer.mozilla.org (MDN) no longer end the session. Any page could do that with a frame whose
+  server clears the data of its site.
+- The engine is Alloy 0.3.9.
+
+### Known limits
+
+As for 0.1.0, but for these:
+
+- A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
+  it or somebody watches. About 10 seconds after the last one it rests.
+- In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
+  with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
+
 ## 0.1.0 - 2026-12-31
 
 The first release.

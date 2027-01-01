@@ -112,7 +112,7 @@ TEST_F(PageNeedTest, GoesOnForTheSecondTryOfWhoeverGotNoAnswer) {
   EXPECT_EQ(Describe(), Wish::kNone);
   EXPECT_EQ(Need(), Wish::kNone);
   EXPECT_FALSE(need_.is_behind()) << "it can be read at once";
-  now_ += std::chrono::seconds(2);
+  now_ += PageNeed::kLinger;
   EXPECT_EQ(Describe(), Wish::kPause);
 }
 

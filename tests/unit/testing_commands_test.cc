@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "session/blindfold_times.h"
+#include "session/page_need.h"
 #include "session_command_test.h"
 
 namespace t1000 {
@@ -370,7 +371,7 @@ INSTANTIATE_TEST_SUITE_P(IsOver, ElementScriptTest, testing::Bool());
 // It waits for the page as it is now, because the engine had paused.
 TEST_P(ElementScriptTest, DoesNotBeginAfterABlindfoldHasBegun) {
   Ask("page.read", {{"tab", tab_}});
-  Pass(std::chrono::seconds(2));
+  Pass(PageNeed::kLinger + std::chrono::seconds(1));
   Show(elements_);
   ASSERT_TRUE(page().paused_pages.contains(1));
   const CallAnswer answer = Run("steal()", kAgent, "e1");

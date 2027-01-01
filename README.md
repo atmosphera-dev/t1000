@@ -122,16 +122,16 @@ certificates of their own, or use T1000 from another machine, write
 
 - It runs on Linux x86-64 only. It has been tried on Arch Linux and on Debian 13.
 - Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
-- The first page of a session takes about 0.7 seconds longer than the others, because of the ad
+- The first page of a session takes a few tenths of a second longer than the others, because of the ad
   blocking.
-- A page with something that moves all the time can keep one or two CPU cores busy, also while nobody
-  looks. Close sessions that you do not need. The next version changes that.
-- Pages of developer.mozilla.org (MDN) end the session a few seconds after they have loaded. This is a fault
-  of the engine; the next version is to fix it.
+- A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
+  it or somebody watches. About 10 seconds after the last one it rests.
 - Ad blocking is strict. Now and then it hides something that is no advertisement.
 - Videos are decoded on the CPU. YouTube may stop a video after a while, because it takes T1000 for a
   bot.
 - Pages are drawn on the graphics card if there is one. Nobody has tried that with NVIDIA yet.
+- In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
+  with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
 - A page that was open under a blindfold has to be loaded again before an agent can run
   scripts in it or look at its styles.
 

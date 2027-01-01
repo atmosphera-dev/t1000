@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -390,6 +391,171 @@ TEST_F(InputCommandsTest, ScrollsThePageOrABox) {
   EXPECT_EQ(Do("page.scroll", Json::object()).code(), "bad-parameters");
   EXPECT_EQ(Do("page.scroll", {{"down", 1}, {"ref", "e2"}}).code(),
             "not-in-view");
+}
+
+// The page answers scripts, and lets itself scroll by these steps.
+class ScrollCommandTest : public InputCommandsTest {
+ protected:
+  void SetUp() override {
+    InputCommandsTest::SetUp();
+    page().refuses_tools = false;
+  }
+  FakeEngineSession& page() { return *engine->sessions.at(0); }
+
+  // Answers all that was asked, until nothing more comes: scripts that look for
+  // the box with |boxes_| and those that look how far it went with |moves_|.
+  void Go() {
+    for (size_t i = 0; i < 100; ++i) {
+      for (const std::string& one : Sent()) {
+        if (one.starts_with("wheel")) {
+          turned_.push_back(one);
+        }
+      }
+      auto& asked = page().tools_commands[1];
+      if (answered_ == asked.size()) {
+        Pass(milliseconds(100));
+        if (answered_ == asked.size() && i > 20) {
+          return;
+        }
+        continue;
+      }
+      const Json command = Json::parse(asked[answered_++]);
+      const std::string text = ToText(command);
+      Json answer = {{"id", command["id"]}, {"result", Json::object()}};
+      const auto tell = [&](std::vector<Json>& answers) {
+        const std::string json =
+            answers.empty() ? "null" : ToText(answers.front());
+        if (!answers.empty()) {
+          answers.erase(answers.begin());
+        }
+        answer["result"]["result"]["value"] = {{"json", json},
+                                               {"length", json.size()}};
+      };
+      // All others only look whether the script can be understood.
+      const bool runs = text.find("awaitPromise") != std::string::npos;
+      if (runs && text.find("elementFromPoint") != std::string::npos) {
+        tell(boxes_);
+      } else if (runs && text.find("t1000.scroll") != std::string::npos) {
+        tell(moves_);
+      }
+      page().tools.at(1).back()->OnToolsMessage(answer.dump());
+      Run();
+    }
+  }
+  static Json Box(int room) {
+    return {{"size", {1280, 800}}, {"room", {0, room}}};
+  }
+  static Json Moved(int down, int room) {
+    return {{"moved", {0, down}}, {"room", {0, room}}};
+  }
+
+  size_t answered_ = 0;
+  Lines turned_;
+  std::vector<Json> boxes_;
+  std::vector<Json> moves_;
+};
+
+TEST_F(ScrollCommandTest, GoesTheWholeWayAndSaysWhatThePageSays) {
+  boxes_ = {Box(9000)};
+  moves_ = {Moved(2000, 7000)};
+  const CallAnswer answer = Do("page.scroll", {{"down", 2000}});
+  Go();
+  EXPECT_EQ(turned_, (Lines{"wheel 640,400 by 0,666", "wheel 640,400 by 0,667",
+                            "wheel 640,400 by 0,667"}));
+  EXPECT_EQ(answer.value(), Json({{"down", 2000}}));
+}
+
+TEST_F(ScrollCommandTest, GoesNoFurtherThanThereIs) {
+  boxes_ = {Box(900)};
+  moves_ = {Moved(900, 0)};
+  const CallAnswer answer = Do("page.scroll", {{"down", 1000000}});
+  Go();
+  EXPECT_EQ(turned_,
+            (Lines{"wheel 640,400 by 0,450", "wheel 640,400 by 0,450"}));
+  EXPECT_EQ(answer.value(), Json({{"down", 900}, {"at_end", true}}));
+}
+
+// It loads more when one comes to its end.
+TEST_F(ScrollCommandTest, GoesOnIfThePageHasGrown) {
+  boxes_ = {Box(500), Box(700)};
+  moves_ = {Moved(500, 700), Moved(300, 400)};
+  const CallAnswer answer = Do("page.scroll", {{"down", 800}});
+  Go();
+  EXPECT_EQ(turned_,
+            (Lines{"wheel 640,400 by 0,500", "wheel 640,400 by 0,300"}));
+  EXPECT_EQ(answer.value(), Json({{"down", 800}}));
+}
+
+// It snaps to places of its own.
+TEST_F(ScrollCommandTest, DoesNotTurnRoundIfThePageGoesFurther) {
+  boxes_ = {Box(5000), Box(5000)};
+  moves_ = {Moved(800, 4200), Moved(-800, 5000)};
+  const CallAnswer answer = Do("page.scroll", {{"down", 500}});
+  Go();
+  EXPECT_EQ(turned_, Lines{"wheel 640,400 by 0,500"});
+  EXPECT_EQ(answer.value(), Json({{"down", 800}}));
+}
+
+TEST_F(ScrollCommandTest, GoesOnOnlyInTheDirectionThatIsNotDone) {
+  const auto box = [](int right, int down) {
+    return Json{{"size", {1280, 800}}, {"room", {right, down}}};
+  };
+  boxes_ = {box(300, 5000), box(700, 4200)};
+  moves_ = {{{"moved", {-300, -800}}, {"room", {700, 4200}}},
+            {{"moved", {-200, 0}}, {"room", {500, 4200}}}};
+  const CallAnswer answer =
+      Do("page.scroll", {{"right", -500}, {"down", -500}});
+  Go();
+  EXPECT_EQ(turned_,
+            (Lines{"wheel 640,400 by -300,-500", "wheel 640,400 by -200,0"}));
+  EXPECT_EQ(answer.value(), Json({{"right", -500}, {"down", -800}}));
+}
+
+TEST_F(ScrollCommandTest, EachCallMeasuresItsOwnBox) {
+  const auto slots = [this] {
+    std::set<std::string> found;
+    for (const std::string& command : page().tools_commands[1]) {
+      for (size_t at = command.find("t1000.scroll "); at != std::string::npos;
+           at = command.find("t1000.scroll ", at + 1)) {
+        found.insert(
+            command.substr(at, command.find_first_of("\\\"'", at) - at));
+      }
+    }
+    return found;
+  };
+  for (size_t call = 1; call <= 2; ++call) {
+    boxes_ = {Box(900)};
+    moves_ = {Moved(100, 800)};
+    Do("page.scroll", {{"down", 100}});
+    Go();
+    EXPECT_EQ(slots().size(), call);
+  }
+}
+
+TEST_F(ScrollCommandTest, SaysThatNothingHasMoved) {
+  boxes_ = {Box(0), Box(500)};
+  moves_ = {Moved(0, 0), Moved(0, 500)};
+  const CallAnswer end = Do("page.scroll", {{"down", 300}});
+  Go();
+  EXPECT_EQ(end.value()["down"], 0);
+  EXPECT_EQ(end.value()["at_end"], true);
+  EXPECT_NE(ToText(end.value()["note"]).find("at its end"), std::string::npos);
+  EXPECT_EQ(turned_, Lines{"wheel 640,400 by 0,300"}) << "the page may listen";
+  const CallAnswer stuck = Do("page.scroll", {{"down", 300}});
+  Go();
+  EXPECT_EQ(stuck.value()["down"], 0);
+  EXPECT_FALSE(stuck.value().contains("at_end"));
+  EXPECT_NE(ToText(stuck.value()["note"]).find("Nothing has moved"),
+            std::string::npos);
+}
+
+TEST_F(ScrollCommandTest, ClaimsNothingThatThePageDoesNotTell) {
+  const CallAnswer answer = Do("page.scroll", {{"down", 2000}});
+  Go();
+  EXPECT_EQ(turned_.size(), 3u) << "it goes all the same";
+  EXPECT_FALSE(answer.value().contains("down"));
+  EXPECT_NE(ToText(answer.value()["note"]).find("does not tell"),
+            std::string::npos);
 }
 
 TEST_F(InputCommandsTest, APersonInControlHasThePageForThemselves) {

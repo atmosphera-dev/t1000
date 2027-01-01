@@ -17,6 +17,7 @@
 #include "commands/click_note.h"
 #include "commands/page_commands.h"
 #include "commands/schema_parts.h"
+#include "commands/scroll_page.h"
 #include "commands/session_problems.h"
 #include "input/keys.h"
 #include "input/tab_input.h"
@@ -104,6 +105,9 @@ Json AboutMouse(const InputResult& result) {
   const auto note = result.hits ? NoteOnClick(*result.hits) : std::nullopt;
   if (note) {
     about["note"] = *note;
+  }
+  if (result.scrolled) {
+    about.update(DescribeScroll(*result.scrolled));
   }
   return about;
 }
@@ -415,30 +419,13 @@ CommandDefinition PressCommand(const SessionServices& services) {
       WaitForCopy);
 }
 
-// Turns the wheel over the middle of |area|.
-void SendWheel(const SessionServices& services,
-               const CommandCall& call,
-               const CommandDone& reply,
-               const PageRect& area,
-               const InputDone& done) {
-  TurnWheel wheel;
-  wheel.point.x = static_cast<int>(area.x + area.width / 2);
-  wheel.point.y = static_cast<int>(area.y + area.height / 2);
-  wheel.right = call.parameters.value("right", 0);
-  wheel.down = call.parameters.value("down", 0);
-  Act(services, call, reply,
-      [tab = call.parameters["tab"], caller = InputCaller(call.caller), wheel,
-       done](SessionActions& actions) {
-        actions.SendInput(tab, caller, wheel, done);
-      });
-}
-
 CommandDefinition ScrollCommand(const SessionServices& services) {
   return InputCommand(
       "page.scroll",
       "Scrolls the page, or a box in it. Seldom needed: page.read shows the "
       "whole page, and page.act scrolls by itself. Use it before "
-      "page.screenshot, or for pages that load more at the end.",
+      "page.screenshot, or for pages that load more at the end. The result "
+      "says how far it went, and whether that is the end.",
       services,
       {{"down", DistanceProperty("How far down, in CSS pixels. Less than 0 is "
                                  "up.")},
@@ -456,7 +443,10 @@ CommandDefinition ScrollCommand(const SessionServices& services) {
         WithArea(given, call.parameters["tab"],
                  call.parameters.value("ref", ""), reply,
                  [given, call, reply, done](const PageRect& area) {
-                   SendWheel(given, call, reply, area, done);
+                   ScrollPage(given, call, reply, area,
+                              {call.parameters.value("right", 0),
+                               call.parameters.value("down", 0)},
+                              done);
                  });
       });
 }
