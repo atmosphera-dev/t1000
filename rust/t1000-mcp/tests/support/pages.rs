@@ -66,6 +66,10 @@ const OPENER: &str = "<!doctype html><title>Opener</title>
 const TICKER: &str = "<!doctype html><title>Ticker</title><h1>Ticker</h1><p id=now></p>
 <script>let n=0;setInterval(()=>{now.textContent='Tick '+(++n)},50)</script>";
 
+const WORDS: &str = "<!doctype html><title>Words</title><p>page.read session.open</p>
+<p>Paragraph 0</p><p>Paragraph 1</p><p>Paragraph 2</p><p>Paragraph 3</p>
+<p>Paragraph 4</p><p>Paragraph 5</p><h2>page.read session.open</h2><p>Last</p>";
+
 /// Needs "/stock" and "/stock.css", see [`super::Pages::repair`]. Its last line catches
 /// nothing, so its error stays one even if a test catches that of `stock`.
 const STOCK: &str = "<!doctype html><title>Stock</title><link rel=stylesheet href=/stock.css>
@@ -110,6 +114,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
         "/stock.css" => return ("Content-Type: text/css\r\n", String::new()),
         "/stock-page" => STOCK.to_owned(),
         "/ticker" => TICKER.to_owned(),
+        "/words" => WORDS.to_owned(),
         "/report.csv" => {
             let headers = "Content-Type: text/csv\r\n\
                            Content-Disposition: attachment; filename=report.csv\r\n";

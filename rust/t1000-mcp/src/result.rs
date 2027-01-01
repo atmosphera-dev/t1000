@@ -11,7 +11,8 @@ use crate::{core::CommandError, tools::Tools};
 /// of their own. The rest becomes text as well, and structured content, but not
 /// together with a page's text or a picture: some clients show the model only the
 /// structured content if there is any.
-/// Only `note` is in T1000's own words, so only there commands get the names of tools.
+/// `note` and the separate `read_on` hint are T1000's own words. Only those get
+/// tool names; the latter is appended to the page without translating its text.
 pub fn describe_result(result: Value, tools: &Tools) -> CallToolResult {
     let mut rest = match result {
         Value::Object(members) => members,
@@ -20,7 +21,7 @@ pub fn describe_result(result: Value, tools: &Tools) -> CallToolResult {
     if let Some(Value::String(note)) = rest.get_mut("note") {
         *note = tools.in_words_of_tools(note);
     }
-    let text = take_text(&mut rest);
+    let text = take_text(&mut rest, tools);
     let image = take_image(&mut rest);
     let is_only_data = text.is_none() && image.is_none() && !rest.is_empty();
     let mut content = Vec::new();
@@ -56,9 +57,13 @@ pub fn describe_error(error: CommandError, tools: &Tools) -> CallToolResult {
     described
 }
 
-fn take_text(result: &mut JsonObject) -> Option<String> {
-    let text = result.get("text")?.as_str()?.to_owned();
+fn take_text(result: &mut JsonObject, tools: &Tools) -> Option<String> {
+    let mut text = result.get("text")?.as_str()?.to_owned();
     result.remove("text");
+    if let Some(Value::String(hint)) = result.get("read_on") {
+        text += &tools.in_words_of_tools(hint);
+        result.remove("read_on");
+    }
     Some(text)
 }
 
@@ -149,6 +154,24 @@ mod tests {
             described.structured_content,
             Some(json!({"title": "Use tab.open", "note": "Use tab_open."}))
         );
+    }
+
+    #[test]
+    fn a_reading_translates_only_its_separate_continuation_hint() {
+        let tools = Tools::from_command_list(json!({"commands": [
+            {"name": "page.read", "description": "", "schema": {}, "audience": "agent"},
+            {"name": "session.open", "description": "", "schema": {}, "audience": "agent"},
+        ]}))
+        .unwrap();
+        let page = "- text: page.read session.open\n";
+        let hint = "\n... 12 more lines. Read on with page.read({tab: \"t-1\", from: 4}).\n";
+        let result = describe_result(json!({"text": page, "read_on": hint}), &tools);
+        assert_eq!(
+            serde_json::to_value(&result.content).unwrap(),
+            json!([{"type": "text", "text":
+                "- text: page.read session.open\n\n... 12 more lines. Read on with page_read({tab: \"t-1\", from: 4}).\n"}])
+        );
+        assert_eq!(result.structured_content, None);
     }
 
     #[test]

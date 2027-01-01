@@ -480,6 +480,8 @@ ToldPage SeenPages::Tell(const std::string& caller,
     const size_t next = first + part.lines;
     read_on = ReadOn(*page, next);
     for (const size_t i : RemainingHeadings(*page, next)) {
+      told.text += "  from " + std::to_string(i + 1) + ": " +
+                   LineOf(page->lines[i]) + "\n";
       sent[i] =
           true;  // Outline references are usable; the body is still unread.
     }
@@ -497,7 +499,7 @@ ToldPage SeenPages::Tell(const std::string& caller,
   const bool has_shortened = std::ranges::any_of(
       told.told_lines, [&](size_t i) { return page->lines[i].is_shortened; });
   told.text += NotesOn(0, page->below_depth, has_shortened, page->too_deep);
-  told.text += read_on;
+  told.read_on = std::move(read_on);
   seen_.push_back({caller, document, std::move(page), cut_at, told.number,
                    std::move(known)});
   if (seen_.size() > kMostCallers) {

@@ -4692,6 +4692,7 @@ class SessionManager::State final : public SessionActions,
           tab.seen.Tell(options.reader, page.first_document(), lines,
                         options.max_characters, options.full, options.from);
       result.text = std::move(told.text);
+      result.read_on = std::move(told.read_on);
       result.is_changes = told.is_changes;
       result.receipt = ReceiptFor(tab, options.reader, told.number);
       known_lines = told.known_lines;

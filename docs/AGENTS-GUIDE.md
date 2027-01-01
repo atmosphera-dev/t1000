@@ -94,6 +94,7 @@ An agent gets the start of the page once, about 12,000 characters by default.
 A cut answer says how to read on with `from` and lists up to 20 remaining headings,
 their refs and line numbers. `from` refers to a line in your last reading;
 changes come first if the page changed between parts. Unread lines are not "as before".
+The continuation hint uses your tool names, while the page's own words are never translated.
 From then on `page_read` and `"read": true` tell what is
 new (`+`), changed (`~`) and gone (`x`) since it last read the page; all other lines are as
 before, with the same refs. Another page is told whole. An agent that no longer has the page, for

@@ -1022,14 +1022,9 @@ std::string ReadOn(const PageText& page, size_t from) {
   }
   std::string note =
       "\n... " + std::to_string(page.lines.size() - from) +
-      " more lines. Read on with page_read({tab: " + Quote(page.tab) +
+      " more lines. Read on with page.read({tab: " + Quote(page.tab) +
       ", from: " + std::to_string(from + 1) +
-      "}). Or read one element with its \"ref\" or a larger "
-      "\"characters\".\n";
-  for (const size_t i : RemainingHeadings(page, from)) {
-    note +=
-        "  from " + std::to_string(i + 1) + ": " + LineOf(page.lines[i]) + "\n";
-  }
+      "}). Or read one element by \"ref\", or raise \"characters\".\n";
   return note;
 }
 

@@ -73,6 +73,8 @@ PageStart ReadPart(const PageText& page,
                    bool whole_first);
 // Up to 20 headings of the rest, with their references and one-based lines.
 std::vector<size_t> RemainingHeadings(const PageText& page, size_t from);
+// Our continuation hint alone. Page-owned heading labels stay out of it so a
+// client adapter can translate command names without changing the page.
 std::string ReadOn(const PageText& page, size_t from);
 
 // Our hints at the end of a snapshot, after an empty line, or "".

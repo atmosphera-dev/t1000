@@ -262,6 +262,9 @@ struct ReadPageResult {
   // Null if nobody remembers it. Without a word that it has arrived, the reader
   // gets the whole page the next time.
   std::shared_ptr<Receipt> receipt{};
+  // T1000's own continuation line. Adapters may translate the command names
+  // here, never those in the page's |text|.
+  std::string read_on{};
 };
 
 struct LocateResult {

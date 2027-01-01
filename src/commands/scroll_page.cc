@@ -48,6 +48,7 @@ constexpr const char* kFindBox =
     const style = styleOf(box);
     const low = style.direction === 'rtl' ? -wide : 0;
     const top = /^(inline-)?flex$/.test(style.display) &&
+        style.writingMode === 'horizontal-tb' &&
         style.flexDirection === 'column-reverse' ? -high : 0;
     const room = [
       right > 0 ? low + wide - box.scrollLeft

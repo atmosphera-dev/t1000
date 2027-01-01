@@ -291,6 +291,9 @@ CommandResult DescribePage(const ReadPageResult& read) {
     return DescribePageError(*read.error);
   }
   CommandResult result = Succeeded({{"text", read.text}});
+  if (!read.read_on.empty()) {
+    result.value["read_on"] = read.read_on;
+  }
   if (read.is_changes) {
     result.value["changes"] = true;
   }

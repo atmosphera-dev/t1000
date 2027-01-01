@@ -137,6 +137,49 @@ async fn an_agent_opens_a_page() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn an_agent_gets_a_translated_hint_but_unchanged_page_words() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("agent").await;
+    let (session, tab) = agent.open_tab().await;
+    agent
+        .result("tab_goto", json!({"tab": tab, "url": pages.url("/words")}))
+        .await;
+    let page = agent
+        .page("page_read", json!({"tab": tab, "characters": 60}))
+        .await;
+    assert!(
+        page.matches("page.read session.open").count() >= 2,
+        "{page}"
+    );
+    assert!(!page.contains("page_read session_open"), "{page}");
+    let hint = format!("page_read({{tab: {}, from: ", json!(tab));
+    let from_at = page.find(&hint).expect("translated continuation hint") + hint.len();
+    let from = page[from_at..]
+        .split('}')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert_eq!(from, 3, "{page}");
+    assert!(!page.contains("Read on with page.read"), "{page}");
+    let following = agent
+        .page(
+            "page_read",
+            json!({"tab": tab, "from": from, "characters": 60}),
+        )
+        .await;
+    assert!(following.contains("- text: Paragraph 1"), "{following}");
+    assert!(!following.contains("cannot be continued"), "{following}");
+    agent
+        .result("session_close", json!({"session": session}))
+        .await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn two_agents_work_at_the_same_time() {
     let pages = Pages::start().await;
     let home = Home::new();
@@ -463,7 +506,11 @@ async fn an_agent_finds_its_way() {
         "{after}"
     );
     let reloaded = agent.result("tab_reload", in_tab.clone()).await;
-    assert_eq!(reloaded, json!({"status": 200, "title": "Welcome"}));
+    assert_eq!(
+        reloaded,
+        json!({"status": 200, "title": "Welcome",
+        "note": "The references from before are gone. Use read: true, or read the page again with page_read."})
+    );
 
     let held = agent.error("tab_goto", json!({"tab": tab, "url": pages.url("/held")}));
     let stop = async {

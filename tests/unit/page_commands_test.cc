@@ -149,19 +149,33 @@ TEST_F(PageChangesTest, ReadingAPartOfThePageDoesNotCount) {
 }
 
 TEST_F(PageChangesTest, ContinuesTheCallersReadingAfterThePageChanges) {
-  const std::string start = TextOf(Read({{"characters", 60}}));
-  EXPECT_NE(start.find("from: 3"), std::string::npos) << start;
+  const CallAnswer start = Read({{"characters", 60}});
+  EXPECT_NE(start.value().value("read_on", "").find("from: 3"),
+            std::string::npos);
   std::vector<Element> changed = Shop("Sold");
   changed.insert(changed.begin(), Make(99, "link", "New"));
   Show(changed);
   const CallAnswer answer = Read({{"from", 3}, {"characters", 60}});
   ASSERT_EQ(answer.code(), "");
   const std::string part = TextOf(answer);
-  EXPECT_LT(part.find("~ - button \"Sold\""),
-            part.find("\n- link \"Offer 11\""))
-      << part;
+  const size_t changed_at = part.find("~ - button \"Sold\"");
+  const size_t continued_at = part.find("\n- link \"Offer 11\"");
+  ASSERT_NE(changed_at, std::string::npos) << part;
+  ASSERT_NE(continued_at, std::string::npos) << part;
+  EXPECT_LT(changed_at, continued_at) << part;
   EXPECT_NE(part.find("not read yet"), std::string::npos) << part;
-  EXPECT_NE(part.find("from: 6"), std::string::npos) << part;
+  EXPECT_NE(answer.value().value("read_on", "").find("from: 6"),
+            std::string::npos);
+}
+
+TEST_F(PageChangesTest, CarriesTheContinuationHintOutsideThePageText) {
+  const CallAnswer answer = Read({{"characters", 60}});
+  ASSERT_EQ(answer.code(), "");
+  const std::string hint = answer.value().value("read_on", "");
+  EXPECT_NE(hint.find("page.read({tab: \"" + tab_ + "\", from: 3})"),
+            std::string::npos)
+      << hint;
+  EXPECT_EQ(TextOf(answer).find("Read on with"), std::string::npos);
 }
 
 TEST_F(PageChangesTest, RejectsContinuationOfAFilteredOrFullReading) {

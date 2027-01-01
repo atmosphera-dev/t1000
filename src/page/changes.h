@@ -51,6 +51,7 @@ struct ToldPage {
   size_t known_lines = 0;
   uint64_t number = 0;             // For SeenPages::Forget().
   std::vector<size_t> told_lines;  // Includes heading refs in the outline.
+  std::string read_on{};  // Our hint, apart from page-owned words in |text|.
 };
 
 // What each caller has last seen of the page of one tab.

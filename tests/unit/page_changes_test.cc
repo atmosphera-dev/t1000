@@ -445,7 +445,8 @@ TEST_F(SeenPagesTest, KeepsWhatTheLastFewCallersHaveSeen) {
 
 TEST_F(SeenPagesTest, WhoHasSeenOnlyTheStartCanGetTheRest) {
   const ToldPage start = Tell(first_, "one", 1, 200);
-  EXPECT_TRUE(Has(start, "more lines. Read on with page_read"));
+  EXPECT_NE(start.read_on.find("more lines. Read on with page.read"),
+            std::string::npos);
   EXPECT_LT(start.known_lines, 21u);
   const ToldPage changes = Tell(first_, "one", 1, 200);
   EXPECT_TRUE(changes.is_changes);
@@ -484,10 +485,20 @@ TEST_F(SeenPagesTest, PartsJoinToTheWholeWithoutCuttingALineTwice) {
   size_t from = 1;
   do {
     const ToldPage part = Tell(lines, "one", 1, 60, false, from);
-    for (const size_t i : part.told_lines) {
-      joined += LineOf(Page(lines).lines[i]) + "\n";
-    }
     ASSERT_GE(part.known_lines, from);
+    std::string expected;
+    for (size_t i = from - 1; i < part.known_lines; ++i) {
+      expected += lines[i] + "\n";
+    }
+    std::string actual;
+    std::istringstream returned(part.text);
+    for (std::string line; std::getline(returned, line);) {
+      if (line.starts_with("- ")) {
+        actual += line + "\n";
+      }
+    }
+    EXPECT_EQ(actual, expected) << part.text;
+    joined += actual;
     from = part.known_lines + 1;
   } while (from <= lines.size());
   EXPECT_EQ(joined, StartOf(Page(lines), 10000).text);

@@ -157,7 +157,7 @@ class ApiTest(ApiTestCase):
             parts += 1
             self.assertNotIn("changes", answer)
             joined.extend(lines(answer["text"]))
-            hint = re.search(r"from: (\d+)", answer["text"])
+            hint = re.search(r"from: (\d+)", answer.get("read_on", ""))
             if not hint:
                 break
             following = int(hint[1])
@@ -166,6 +166,33 @@ class ApiTest(ApiTestCase):
             answer = client.call("page.read", **{"tab": tab, "from": following})
         self.assertGreater(parts, 1)
         self.assertEqual(joined, whole)
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
+    def test_continuation_uses_protocol_names_without_changing_page_words(self):
+        self.server.pages["/words"] = (
+            "<!doctype html><title>Words</title><p>page.read session.open</p>" +
+            "".join(f"<p>Paragraph {i}</p>" for i in range(30)) +
+            "<h2>page.read session.open</h2><p>Last</p>")
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url("/words"))
+        answer = client.call("page.read", tab=tab, characters=60)
+        self.assertGreaterEqual(answer["text"].count("page.read session.open"), 2)
+        self.assertNotIn("Read on with", answer["text"])
+        hint = answer["read_on"]
+        following = re.search(r"from: (\d+)", hint)
+        self.assertIsNotNone(following, hint)
+        self.assertEqual(int(following[1]), 3)
+        self.assertIn(f'page.read({{tab: "{tab}", from: {following[1]}}})', hint)
+        self.assertNotIn("page_read", hint)
+        continued = client.call("page.read", **{
+            "tab": tab, "from": int(following[1]), "characters": 60})
+        self.assertIn("- text: Paragraph 1", continued["text"])
+        whole = client.call("page.read", tab=tab, full=True, characters=10000)
+        self.assertNotIn("read_on", whole)
+        self.assertIn("page.read session.open", whole["text"])
         client.call("session.close", session=session)
         self.assert_stops(service)
 
@@ -205,6 +232,7 @@ class ApiTest(ApiTestCase):
         pressed = client.call("page.act", tab=tab, ref=ref, action="press")
         self.assertTrue(self.server.held.wait(HANG_SECONDS))
         self.assertIn("The tab is loading another page", pressed["note"])
+        self.assertIn("page.read waits for it.", pressed["note"])
         self.server.release.set()
         client.call("wait", until="loaded")
         self.assertIn("Arrived", client.call("page.read", tab=tab)["text"])
