@@ -48,7 +48,7 @@ use crate::{
     presence::body_until,
     result::{describe_error, describe_result},
     settings::Settings,
-    tools::{Tools, command_name},
+    tools::Tools,
 };
 
 const INSTRUCTIONS: &str = include_str!("instructions.txt");
@@ -314,8 +314,23 @@ impl Shared {
             );
             return Err(ErrorData::invalid_params(message, None));
         }
-        let command = command_name(&request.name);
-        let parameters = Value::Object(request.arguments.unwrap_or_default()).to_string();
+        let (command, arguments) =
+            match tools.resolve(&request.name, request.arguments.unwrap_or_default()) {
+                Ok(resolved) => resolved,
+                Err(message) => {
+                    return Ok(describe_error(
+                        CommandError {
+                            code: "bad-parameters".to_owned(),
+                            message,
+                            details: None,
+                            events: None,
+                        },
+                        &tools,
+                    )
+                    .into());
+                }
+            };
+        let parameters = Value::Object(arguments).to_string();
         let result = run(&*self.core, Some(caller), &command, &parameters).await;
         Ok(match result {
             Ok(result) => describe_result(result, &tools),

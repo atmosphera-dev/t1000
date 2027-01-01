@@ -57,6 +57,10 @@ impl TestCore {
                     "schema": {"type": "object", "properties": {}}})
             })
             .chain([
+                json!({"name": "page.click", "description": "Click.", "audience": "agent",
+                    "schema": {"type": "object", "properties": {
+                        "tab": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}
+                    }, "required": ["tab", "x", "y"], "additionalProperties": false}}),
                 json!({"name": "test.person", "description": "", "schema": {},
                 "audience": "person"}),
             ])
@@ -78,7 +82,7 @@ impl Core for TestCore {
                 assert!(caller.is_none());
                 done(Ok(&self.commands()));
             }
-            "test.echo" | "test.late" => {
+            "test.echo" | "test.late" | "page.click" => {
                 let caller = caller.unwrap();
                 assert_eq!(caller.kind, CallerKind::Agent);
                 let parameters: Value = serde_json::from_str(parameters).unwrap();
@@ -249,8 +253,8 @@ fn clients_of_both_protocols_use_the_tools() {
             assert_eq!(info.server_info.as_ref().unwrap().name, "t1000");
             assert_eq!(info.instructions.as_deref(), Some(INSTRUCTIONS));
             let tools = client.list_all_tools().await.unwrap();
-            assert_eq!(tools[0].name, "test_echo");
-            assert_eq!(tools[0].description.as_deref(), Some("Is test_echo."));
+            let echo = tools.iter().find(|tool| tool.name == "test_echo").unwrap();
+            assert_eq!(echo.description.as_deref(), Some("Is test_echo."));
             assert!(tools.iter().all(|tool| tool.name != "test_person"));
             let result = call(&client, "test_echo").await.unwrap();
             assert_eq!(
@@ -270,7 +274,7 @@ fn tools_that_come_later_are_found() {
     let fixture = Fixture::start();
     run_client(async {
         let client = connect(fixture.server.url(), "a", current()).await;
-        assert_eq!(client.list_all_tools().await.unwrap().len(), 3);
+        assert_eq!(client.list_all_tools().await.unwrap().len(), 4);
         // Not in the first list, so the plugin looks again.
         call(&client, "test_late").await.unwrap();
         for unknown in ["test_person", "test.echo", "no_such"] {
@@ -546,4 +550,46 @@ fn user_agent_starts_with_the_name() {
 #[test]
 fn instructions_stay_short() {
     assert!(INSTRUCTIONS.lines().count() <= 15);
+}
+
+#[test]
+fn merged_calls_and_hidden_names_reach_the_same_core() {
+    let fixture = Fixture::start();
+    run_client(async {
+        let client = connect(fixture.server.url(), "mouse", current()).await;
+        let listed = client.list_all_tools().await.unwrap();
+        assert!(listed.iter().any(|tool| tool.name == "page_mouse"));
+        assert!(listed.iter().all(|tool| tool.name != "page_click"));
+        for name in ["page_mouse", "page_click"] {
+            let mut arguments = json!({"tab": "t", "x": 1, "y": 2})
+                .as_object()
+                .unwrap()
+                .clone();
+            if name == "page_mouse" {
+                arguments.insert("action".to_owned(), "click".into());
+            }
+            let result = client
+                .call_tool(CallToolRequestParams::new(name).with_arguments(arguments))
+                .await
+                .unwrap();
+            assert_eq!(
+                result.structured_content.unwrap()["parameters"],
+                json!({"tab": "t", "x": 1, "y": 2})
+            );
+        }
+        let arguments = json!({"action": "click", "tab": "t", "x": 1})
+            .as_object()
+            .unwrap()
+            .clone();
+        let result = client
+            .call_tool(CallToolRequestParams::new("page_mouse").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            text(&result),
+            "page_mouse \"click\" needs y. (error: bad-parameters)"
+        );
+    });
+    fixture.server.stop();
 }

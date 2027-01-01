@@ -6,13 +6,15 @@ use std::collections::BTreeMap;
 
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The tools there are: all commands for agents.
 #[derive(Debug, Default)]
 pub struct Tools {
     /// By the name of the tool.
     tools: BTreeMap<String, Tool>,
+    /// Full command schemas remain the source of validation and legacy calls.
+    commands: BTreeMap<String, Command>,
 }
 
 /// What `command.list` returns.
@@ -21,12 +23,90 @@ struct CommandList {
     commands: Vec<Command>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Command {
     name: String,
     description: String,
     schema: JsonObject,
     audience: String,
+}
+
+struct Group {
+    name: &'static str,
+    selector: &'static str,
+    commands: &'static [(&'static str, &'static str)],
+}
+
+const GROUPS: &[Group] = &[Group {
+    name: "page_mouse",
+    selector: "action",
+    commands: &[
+        ("page.click", "click"),
+        ("page.move", "move"),
+        ("page.drag", "drag"),
+    ],
+}];
+
+fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
+    GROUPS.iter().find_map(|group| {
+        group
+            .commands
+            .iter()
+            .find_map(|(name, action)| (*name == command).then_some((group, *action)))
+    })
+}
+
+/// An empty action takes the element-action enum of the underlying command.
+fn actions(command: &Command, action: &str) -> Vec<String> {
+    if !action.is_empty() {
+        return vec![action.to_owned()];
+    }
+    command.schema["properties"]["action"]["enum"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn required(command: &Command) -> Vec<String> {
+    command
+        .schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn properties(command: &Command) -> JsonObject {
+    command
+        .schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Conditional shapes not expressible in a flat advertised object. The core
+/// still checks its complete schema and all the command's behavioral conditions.
+fn check_shape(command: &str, given: &JsonObject) -> Result<(), String> {
+    if command == "page.move" {
+        if given.contains_key("path") {
+            if given.contains_key("x") || given.contains_key("y") {
+                return Err("takes x and y, or path, not both".to_owned());
+            }
+            if given["path"].as_array().is_some_and(Vec::is_empty) {
+                return Err("needs a nonempty path".to_owned());
+            }
+        } else if !given.contains_key("x") || !given.contains_key("y") {
+            return Err("needs x and y, or path".to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// The tool `session_open` is the command `session.open`. MCP allows dots, but
@@ -42,27 +122,108 @@ pub fn command_name(tool: &str) -> String {
 
 impl Tools {
     pub fn from_command_list(list: Value) -> serde_json::Result<Self> {
-        let mut commands: Vec<Command> = serde_json::from_value::<CommandList>(list)?.commands;
-        commands.retain(|command| command.audience == "agent");
-        let names = Self {
-            tools: commands
-                .iter()
-                .map(|command| (tool_name(&command.name), Tool::default()))
+        let commands = serde_json::from_value::<CommandList>(list)?.commands;
+        let mut result = Self {
+            commands: commands
+                .into_iter()
+                .filter(|command| command.audience == "agent")
+                .map(|command| (command.name.clone(), command))
                 .collect(),
+            ..Self::default()
         };
-        let tools = commands
-            .into_iter()
-            .map(|command| names.describe(command))
-            .collect();
-        Ok(Self { tools })
+        for command in result.commands.values() {
+            if group_for(&command.name).is_none() {
+                let (name, tool) = result.describe(command);
+                result.tools.insert(name, tool);
+            }
+        }
+        for group in GROUPS {
+            if let Some(tool) = result.describe_group(group) {
+                result.tools.insert(group.name.to_owned(), tool);
+            }
+        }
+        Ok(result)
     }
 
     pub fn contains(&self, tool: &str) -> bool {
         self.tools.contains_key(tool)
+            || (tool_name(&command_name(tool)) == tool
+                && self.commands.contains_key(&command_name(tool)))
     }
 
     pub fn list(&self) -> Vec<Tool> {
         self.tools.values().cloned().collect()
+    }
+
+    /// Select before dispatch. Never drop parameters belonging to another action.
+    /// Hidden old names keep their original schemas and parameters.
+    pub fn resolve(
+        &self,
+        tool: &str,
+        mut given: JsonObject,
+    ) -> Result<(String, JsonObject), String> {
+        let Some(group) = GROUPS.iter().find(|group| group.name == tool) else {
+            return Ok((command_name(tool), given));
+        };
+        // tab_emulate already existed without an action. Preserve that old call
+        // form, although new clients see the required selector.
+        if !given.contains_key(group.selector) && self.commands.contains_key(&command_name(tool)) {
+            return Ok((command_name(tool), given));
+        }
+        let choices: Vec<_> = group
+            .commands
+            .iter()
+            .filter_map(|(name, action)| self.commands.get(*name).map(|command| (command, *action)))
+            .collect();
+        let names: Vec<_> = choices
+            .iter()
+            .flat_map(|(command, action)| actions(command, action))
+            .collect();
+        let action = given
+            .get(group.selector)
+            .and_then(Value::as_str)
+            .filter(|action| names.iter().any(|name| name == action))
+            .ok_or_else(|| format!("{tool} needs {}: {}.", group.selector, names.join(", ")))?
+            .to_owned();
+        let (command, mapped) = choices
+            .into_iter()
+            .find(|(command, mapped)| actions(command, mapped).contains(&action))
+            .unwrap();
+        if !mapped.is_empty() {
+            given.remove(group.selector);
+        }
+        let prefix = format!("{tool} {action:?}");
+        let missing: Vec<_> = required(command)
+            .into_iter()
+            .filter(|name| !given.contains_key(name))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!("{prefix} needs {}.", missing.join(" and ")));
+        }
+        let allowed = properties(command);
+        let extra: Vec<_> = given
+            .keys()
+            .filter(|name| !allowed.contains_key(*name))
+            .cloned()
+            .collect();
+        if !extra.is_empty() {
+            return Err(format!(
+                "{prefix} does not take {}; takes {}.",
+                extra.join(", "),
+                allowed.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        check_shape(&command.name, &given).map_err(|why| format!("{prefix} {why}."))?;
+        Ok((command.name.clone(), given))
+    }
+
+    fn words_for(&self, command: &str) -> Option<String> {
+        self.commands.get(command)?;
+        Some(match group_for(command) {
+            Some((group, "")) => format!("{} with a ref and element action", group.name),
+            Some((group, action)) => format!("{} with {action:?}", group.name),
+            None => tool_name(command),
+        })
     }
 
     /// Replaces the names of commands in a text for agents by those of the tools:
@@ -79,8 +240,8 @@ impl Tools {
             let (word, after) = word.split_at(end.unwrap_or(word.len()));
             let name = word.trim_end_matches(['.', '!', '?']);
             result.push_str(before);
-            if name.contains('.') && self.contains(&tool_name(name)) {
-                result.push_str(&tool_name(name));
+            if let Some(words) = self.words_for(name) {
+                result.push_str(&words);
                 result.push_str(&word[name.len()..]);
             } else {
                 result.push_str(word);
@@ -90,10 +251,10 @@ impl Tools {
         result + rest
     }
 
-    fn describe(&self, command: Command) -> (String, Tool) {
+    fn describe(&self, command: &Command) -> (String, Tool) {
         let name = tool_name(&command.name);
         let description = self.in_words_of_tools(&command.description);
-        let mut schema = Value::Object(command.schema);
+        let mut schema = Value::Object(command.schema.clone());
         self.advertise_schema(&mut schema);
         let schema = schema.as_object().unwrap().clone();
         let mut tool = Tool::new(name.clone(), description, schema);
@@ -104,6 +265,69 @@ impl Tools {
             tool.annotations = Some(ToolAnnotations::new().read_only(true));
         }
         (name, tool)
+    }
+
+    fn describe_group(&self, group: &Group) -> Option<Tool> {
+        let commands: Vec<_> = group
+            .commands
+            .iter()
+            .filter_map(|(name, action)| self.commands.get(*name).map(|command| (command, *action)))
+            .collect();
+        if commands.is_empty() {
+            return None;
+        }
+        let mut combined = JsonObject::new();
+        let mut common = required(commands[0].0);
+        let mut names = Vec::new();
+        let mut lines = Vec::new();
+        for (command, action) in commands {
+            let mut needs = required(command);
+            needs.retain(|name| name != group.selector);
+            common.retain(|name| needs.contains(name));
+            let choices = actions(command, action);
+            let labels = choices
+                .iter()
+                .map(|name| format!("{name:?}"))
+                .collect::<Vec<_>>()
+                .join("/");
+            names.extend(choices);
+            lines.push(format!(
+                "{labels}: needs {}. {}",
+                if needs.is_empty() {
+                    "no parameters".to_owned()
+                } else {
+                    needs.join(", ")
+                },
+                command.description
+            ));
+            for (name, property) in properties(command) {
+                if name == group.selector {
+                    // Keep the original element-action guidance once.
+                    if let Some(text) = property.get("description").and_then(Value::as_str) {
+                        lines.push(text.to_owned());
+                    }
+                } else {
+                    combined.entry(name).or_insert(property);
+                }
+            }
+        }
+        combined.insert(
+            group.selector.to_owned(),
+            json!({"type": "string", "enum": names}),
+        );
+        common.push(group.selector.to_owned());
+        let mut schema = json!({"type": "object", "properties": combined,
+            "required": common, "additionalProperties": false});
+        self.advertise_schema(&mut schema);
+        let mut tool = Tool::new(
+            group.name,
+            self.in_words_of_tools(&lines.join("\n")),
+            schema.as_object().unwrap().clone(),
+        );
+        if group.name == "page_inspect" {
+            tool.annotations = Some(ToolAnnotations::new().read_only(true));
+        }
+        Some(tool)
     }
 
     /// Only presentation changes. The command keeps its full validation schema.
@@ -304,5 +528,168 @@ mod tests {
                 assert_eq!(marked, Some(true));
             }
         }
+    }
+
+    #[test]
+    fn mouse_actions_are_one_flat_tool_with_hidden_legacy_names() {
+        let tools = Tools::from_command_list(json!({"commands": [
+            command("page.click", "agent"),
+            command("page.move", "agent"),
+            command("page.drag", "agent"),
+        ]}))
+        .unwrap();
+        let list = tools.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "page_mouse");
+        assert_eq!(
+            list[0].input_schema["properties"]["action"]["enum"],
+            json!(["click", "move", "drag"])
+        );
+        for old in ["page_click", "page_move", "page_drag"] {
+            assert!(tools.contains(old));
+            assert!(list.iter().all(|tool| tool.name != old));
+        }
+    }
+
+    fn mouse_tools() -> Tools {
+        let commands: Vec<_> = [
+            (
+                "page.click",
+                vec!["tab", "x", "y"],
+                vec!["button", "count", "held", "read"],
+            ),
+            (
+                "page.move",
+                vec!["tab"],
+                vec!["x", "y", "path", "held", "read"],
+            ),
+            (
+                "page.drag",
+                vec!["tab", "x", "y", "to_x", "to_y"],
+                vec!["held", "read"],
+            ),
+        ]
+        .into_iter()
+        .map(|(name, needs, optional)| {
+            let props: JsonObject = needs
+                .iter()
+                .chain(&optional)
+                .map(|name| ((*name).to_owned(), json!({"type": "string"})))
+                .collect();
+            json!({"name": name, "description": format!("Use {name}."),
+                "schema": {"type": "object", "properties": props, "required": needs,
+                    "additionalProperties": false}, "audience": "agent"})
+        })
+        .collect();
+        Tools::from_command_list(json!({"commands": commands})).unwrap()
+    }
+
+    #[test]
+    fn mouse_dispatch_preserves_each_action_and_each_old_call() {
+        let tools = mouse_tools();
+        for (action, command, arguments) in [
+            (
+                "click",
+                "page.click",
+                json!({"tab": "t", "x": 1, "y": 2, "button": "right", "count": 2}),
+            ),
+            (
+                "move",
+                "page.move",
+                json!({"tab": "t", "path": [{"x": 1, "y": 2}], "held": "Control"}),
+            ),
+            (
+                "drag",
+                "page.drag",
+                json!({"tab": "t", "x": 1, "y": 2, "to_x": 3, "to_y": 4, "read": true}),
+            ),
+        ] {
+            let mut merged = arguments.as_object().unwrap().clone();
+            merged.insert("action".to_owned(), action.into());
+            let expected = (command.to_owned(), arguments.as_object().unwrap().clone());
+            assert_eq!(tools.resolve("page_mouse", merged).unwrap(), expected);
+            assert_eq!(
+                tools
+                    .resolve(&tool_name(command), expected.1.clone())
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(
+                tools.in_words_of_tools(command),
+                format!("page_mouse with {action:?}")
+            );
+        }
+    }
+
+    #[test]
+    fn mouse_checks_missing_and_foreign_fields_before_dispatch() {
+        let tools = mouse_tools();
+        let move_without_tab = json!({"action": "move", "x": 1, "y": 2});
+        assert_eq!(
+            tools
+                .resolve("page_mouse", move_without_tab.as_object().unwrap().clone())
+                .unwrap_err(),
+            "page_mouse \"move\" needs tab."
+        );
+        for (action, good) in [
+            ("click", json!({"tab": "t", "x": 1, "y": 2})),
+            (
+                "drag",
+                json!({"tab": "t", "x": 1, "y": 2, "to_x": 3, "to_y": 4}),
+            ),
+        ] {
+            for missing in good.as_object().unwrap().keys() {
+                let mut given = good.as_object().unwrap().clone();
+                given.remove(missing);
+                given.insert("action".to_owned(), action.into());
+                assert_eq!(
+                    tools.resolve("page_mouse", given).unwrap_err(),
+                    format!("page_mouse {action:?} needs {missing}.")
+                );
+            }
+        }
+        let both = json!({"action": "drag", "tab": "t", "x": 1, "y": 2});
+        assert_eq!(
+            tools
+                .resolve("page_mouse", both.as_object().unwrap().clone())
+                .unwrap_err(),
+            "page_mouse \"drag\" needs to_x and to_y."
+        );
+        for given in [
+            json!({"action": "move", "tab": "t"}),
+            json!({"action": "move", "tab": "t", "x": 1}),
+            json!({"action": "move", "tab": "t", "path": []}),
+            json!({"action": "move", "tab": "t", "path": [{"x": 1, "y": 2}], "x": 1, "y": 2}),
+        ] {
+            let error = tools
+                .resolve("page_mouse", given.as_object().unwrap().clone())
+                .unwrap_err();
+            assert!(error.starts_with("page_mouse \"move\" "), "{error}");
+        }
+        for given in [
+            json!({"action": "drag", "tab": "t", "x": 1, "y": 2, "to_x": 3, "to_y": 4, "count": 2}),
+            json!({"action": "click", "tab": "t", "x": 1, "y": 2, "to_x": 3}),
+        ] {
+            let error = tools
+                .resolve("page_mouse", given.as_object().unwrap().clone())
+                .unwrap_err();
+            assert!(
+                error.contains("does not take") && error.contains("takes "),
+                "{error}"
+            );
+        }
+        for given in [json!({}), json!({"action": "fly"}), json!({"action": 1})] {
+            assert!(
+                tools
+                    .resolve("page_mouse", given.as_object().unwrap().clone())
+                    .unwrap_err()
+                    .starts_with("page_mouse needs action: click, move, drag.")
+            );
+        }
+        let listed = tools.list();
+        let schema = &listed[0].input_schema;
+        assert!(schema.get("oneOf").is_none());
+        assert_eq!(schema["required"], json!(["tab", "action"]));
+        assert_eq!(schema["additionalProperties"], false);
     }
 }

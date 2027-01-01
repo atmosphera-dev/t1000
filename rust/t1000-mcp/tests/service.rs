@@ -12,7 +12,7 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 46] = [
+const TOOLS: [&str; 44] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
@@ -34,10 +34,8 @@ const TOOLS: [&str; 46] = [
     "network_list",
     "network_read",
     "page_act",
-    "page_click",
-    "page_drag",
     "page_measure",
-    "page_move",
+    "page_mouse",
     "page_press",
     "page_read",
     "page_run",
@@ -81,6 +79,80 @@ fn all_tools() -> Vec<&'static str> {
         tools.sort_unstable();
     }
     tools
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn merged_mouse_and_legacy_calls_reach_the_page() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("mouse").await;
+    let (_, tab) = agent.open_tab().await;
+    agent
+        .result("tab_goto", json!({"tab": tab, "url": pages.url("/")}))
+        .await;
+    for legacy in [false, true] {
+        let observe = r#"globalThis.mouseLog = [];
+          for (const kind of ['click', 'mousemove', 'mousedown', 'mouseup']) {
+            document.addEventListener(kind, e => mouseLog.push(`${e.type}:${e.clientX},${e.clientY}`));
+          }
+          true"#;
+        agent
+            .result("page_run", json!({"tab": tab, "script": observe}))
+            .await;
+        for (action, mut arguments) in [
+            ("click", json!({"tab": tab, "x": 12, "y": 12})),
+            ("move", json!({"tab": tab, "x": 22, "y": 22})),
+            (
+                "drag",
+                json!({"tab": tab, "x": 32, "y": 32, "to_x": 42, "to_y": 42}),
+            ),
+        ] {
+            let tool = if legacy {
+                format!("page_{action}")
+            } else {
+                arguments["action"] = action.into();
+                "page_mouse".to_owned()
+            };
+            agent.result(&tool, arguments).await;
+        }
+        let observed = agent
+            .result("page_run", json!({"tab": tab, "script": "mouseLog"}))
+            .await;
+        for event in [
+            "click:12,12",
+            "mousemove:22,22",
+            "mousedown:32,32",
+            "mouseup:42,42",
+        ] {
+            assert!(
+                observed["value"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(event)),
+                "{observed}"
+            );
+        }
+    }
+    let missing = agent
+        .error(
+            "page_mouse",
+            json!({"action": "drag", "tab": tab, "x": 1, "y": 2}),
+        )
+        .await;
+    assert_eq!(
+        missing,
+        "page_mouse \"drag\" needs to_x and to_y. (error: bad-parameters)"
+    );
+    let extra = agent
+        .error(
+            "page_mouse",
+            json!({"action": "move", "tab": tab, "x": 1, "y": 2, "count": 2}),
+        )
+        .await;
+    assert!(extra.contains("does not take count; takes "), "{extra}");
+    t1000.stop().await;
 }
 
 #[tokio::test]
