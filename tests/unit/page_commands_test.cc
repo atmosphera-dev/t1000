@@ -263,10 +263,22 @@ TEST_F(PageCommandsTest, SaysWithWhichParametersToSeeMore) {
       {Json::object(), "ref"}};
   for (auto [parameters, name] : cuts) {
     parameters["full"] = true;
-    const std::string page = TextOf(Ask("page.read", InTab(parameters)));
-    // The hints are the last lines, after an empty one.
-    const std::string hints = page.substr(page.rfind("\n\n"));
-    EXPECT_NE(hints.find("\"" + name + "\""), std::string::npos) << hints;
+    const CallAnswer answer = Ask("page.read", InTab(parameters));
+    ASSERT_EQ(answer.code(), "");
+    const std::string page = TextOf(answer);
+    const std::string read_on = answer.value().value("read_on", "");
+    EXPECT_EQ(page.find("Read on with"), std::string::npos) << page;
+    if (name == "characters") {
+      EXPECT_EQ(read_on,
+                "\n... 2 more lines. Read on with page.read({tab: \"" + tab_ +
+                    "\", from: 4}). Or read one element by \"ref\", or raise "
+                    "\"characters\".\n");
+    } else {
+      EXPECT_TRUE(read_on.empty()) << read_on;
+      // Depth and shortened-element hints still follow the page's text.
+      const std::string hints = page.substr(page.rfind("\n\n"));
+      EXPECT_NE(hints.find("\"" + name + "\""), std::string::npos) << hints;
+    }
     EXPECT_TRUE(schema.contains(name));
   }
 }
