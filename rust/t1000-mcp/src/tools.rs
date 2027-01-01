@@ -37,15 +37,27 @@ struct Group {
     commands: &'static [(&'static str, &'static str)],
 }
 
-const GROUPS: &[Group] = &[Group {
-    name: "page_mouse",
-    selector: "action",
-    commands: &[
-        ("page.click", "click"),
-        ("page.move", "move"),
-        ("page.drag", "drag"),
-    ],
-}];
+const GROUPS: &[Group] = &[
+    Group {
+        name: "page_mouse",
+        selector: "action",
+        commands: &[
+            ("page.click", "click"),
+            ("page.move", "move"),
+            ("page.drag", "drag"),
+        ],
+    },
+    Group {
+        name: "page_act",
+        selector: "action",
+        commands: &[
+            ("page.act", ""),
+            ("page.press", "press-keys"),
+            ("page.type", "type"),
+            ("page.scroll", "scroll"),
+        ],
+    },
+];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
     GROUPS.iter().find_map(|group| {
@@ -94,6 +106,12 @@ fn properties(command: &Command) -> JsonObject {
 /// Conditional shapes not expressible in a flat advertised object. The core
 /// still checks its complete schema and all the command's behavioral conditions.
 fn check_shape(command: &str, given: &JsonObject) -> Result<(), String> {
+    if command == "page.act" && given["action"] == "set-value" && !given.contains_key("value") {
+        return Err("needs value".to_owned());
+    }
+    if command == "page.scroll" && !given.contains_key("down") && !given.contains_key("right") {
+        return Err("needs down or right".to_owned());
+    }
     if command == "page.move" {
         if given.contains_key("path") {
             if given.contains_key("x") || given.contains_key("y") {
@@ -167,7 +185,7 @@ impl Tools {
         };
         // tab_emulate already existed without an action. Preserve that old call
         // form, although new clients see the required selector.
-        if !given.contains_key(group.selector) && self.commands.contains_key(&command_name(tool)) {
+        if tool == "tab_emulate" && !given.contains_key(group.selector) {
             return Ok((command_name(tool), given));
         }
         let choices: Vec<_> = group
@@ -200,7 +218,10 @@ impl Tools {
         if !missing.is_empty() {
             return Err(format!("{prefix} needs {}.", missing.join(" and ")));
         }
-        let allowed = properties(command);
+        let mut allowed = properties(command);
+        if command.name == "page.act" && action != "set-value" {
+            allowed.remove("value");
+        }
         let extra: Vec<_> = given
             .keys()
             .filter(|name| !allowed.contains_key(*name))
@@ -300,6 +321,15 @@ impl Tools {
                 },
                 command.description
             ));
+            if command.name == "page.act" {
+                lines.push(
+                    "set-value also needs value; other element actions do not take value."
+                        .to_owned(),
+                );
+            }
+            if command.name == "page.scroll" {
+                lines.push("scroll also needs down or right, or both.".to_owned());
+            }
             for (name, property) in properties(command) {
                 if name == group.selector {
                     // Keep the original element-action guidance once.
@@ -691,5 +721,159 @@ mod tests {
         assert!(schema.get("oneOf").is_none());
         assert_eq!(schema["required"], json!(["tab", "action"]));
         assert_eq!(schema["additionalProperties"], false);
+    }
+
+    fn input_tools() -> Tools {
+        let mut act = command("page.act", "agent");
+        act["schema"] = json!({"type": "object", "properties": {
+            "tab": {"type": "string"}, "ref": {"type": "string"},
+            "action": {"type": "string", "enum": ["press", "focus", "set-value", "select-text",
+                "expand", "collapse", "increment", "decrement", "scroll-into-view", "hover",
+                "click", "double-click"]},
+            "value": {"type": "string"}, "read": {"type": "boolean"}
+        }, "required": ["tab", "ref", "action"], "additionalProperties": false});
+        let mut commands = vec![act];
+        for (name, needs, fields) in [
+            (
+                "page.press",
+                vec!["tab", "keys"],
+                vec!["tab", "keys", "read"],
+            ),
+            (
+                "page.type",
+                vec!["tab", "text"],
+                vec!["tab", "text", "read"],
+            ),
+            (
+                "page.scroll",
+                vec!["tab"],
+                vec!["tab", "ref", "down", "right", "read"],
+            ),
+        ] {
+            let props: JsonObject = fields
+                .into_iter()
+                .map(|field| (field.to_owned(), json!({"type": "string"})))
+                .collect();
+            commands.push(
+                json!({"name": name, "description": name, "audience": "agent",
+                "schema": {"type": "object", "properties": props, "required": needs,
+                    "additionalProperties": false}}),
+            );
+        }
+        Tools::from_command_list(json!({"commands": commands})).unwrap()
+    }
+
+    #[test]
+    fn input_actions_and_keyboard_share_one_flat_tool() {
+        let tools = input_tools();
+        assert_eq!(tools.list().len(), 1);
+        let listed = tools.list();
+        let tool = &listed[0];
+        assert_eq!(tool.name, "page_act");
+        assert_eq!(tool.input_schema["required"], json!(["tab", "action"]));
+        assert_eq!(
+            tool.input_schema["properties"]["action"]["enum"]
+                .as_array()
+                .unwrap()
+                .len(),
+            15
+        );
+        for old in ["page_type", "page_press", "page_scroll"] {
+            assert!(tools.contains(old));
+            assert!(listed.iter().all(|tool| tool.name != old));
+        }
+    }
+
+    #[test]
+    fn each_input_action_routes_without_losing_parameters() {
+        let tools = input_tools();
+        let mut calls = vec![
+            (
+                "press-keys",
+                "page.press",
+                json!({"tab": "t", "keys": "Control+c", "read": true}),
+            ),
+            ("type", "page.type", json!({"tab": "t", "text": "tea"})),
+            (
+                "scroll",
+                "page.scroll",
+                json!({"tab": "t", "down": 400, "right": -10, "ref": "e2"}),
+            ),
+        ];
+        for action in [
+            "press",
+            "focus",
+            "set-value",
+            "select-text",
+            "expand",
+            "collapse",
+            "increment",
+            "decrement",
+            "scroll-into-view",
+            "hover",
+            "click",
+            "double-click",
+        ] {
+            let mut given = json!({"tab": "t", "ref": "e1", "action": action});
+            if action == "set-value" {
+                given["value"] = "tea".into();
+            }
+            calls.push((action, "page.act", given));
+        }
+        for (action, command, expected) in calls {
+            let mut given = expected.as_object().unwrap().clone();
+            given.insert("action".to_owned(), action.into());
+            assert_eq!(
+                tools.resolve("page_act", given.clone()).unwrap(),
+                (command.to_owned(), expected.as_object().unwrap().clone())
+            );
+            assert_eq!(
+                tools
+                    .resolve(&tool_name(command), expected.as_object().unwrap().clone())
+                    .unwrap(),
+                (command.to_owned(), expected.as_object().unwrap().clone())
+            );
+            for field in required(tools.commands.get(command).unwrap())
+                .into_iter()
+                .filter(|field| field != "action")
+            {
+                let mut missing = given.clone();
+                missing.remove(&field);
+                let error = tools.resolve("page_act", missing).unwrap_err();
+                assert_eq!(error, format!("page_act {action:?} needs {field}."));
+            }
+        }
+        for (given, expected) in [
+            (
+                json!({"action": "set-value", "tab": "t", "ref": "e1"}),
+                "page_act \"set-value\" needs value.",
+            ),
+            (
+                json!({"action": "scroll", "tab": "t"}),
+                "page_act \"scroll\" needs down or right.",
+            ),
+        ] {
+            assert_eq!(
+                tools
+                    .resolve("page_act", given.as_object().unwrap().clone())
+                    .unwrap_err(),
+                expected
+            );
+        }
+        for given in [
+            json!({"action": "press", "tab": "t", "ref": "e1", "keys": "Enter"}),
+            json!({"action": "press-keys", "tab": "t", "keys": "Enter", "ref": "e1"}),
+            json!({"action": "press", "tab": "t", "ref": "e1", "value": "tea"}),
+            json!({"action": "type", "tab": "t", "text": "tea", "ref": "e1"}),
+            json!({"action": "scroll", "tab": "t", "down": 2, "text": "tea"}),
+        ] {
+            let error = tools
+                .resolve("page_act", given.as_object().unwrap().clone())
+                .unwrap_err();
+            assert!(
+                error.contains("does not take") && error.contains("takes "),
+                "{error}"
+            );
+        }
     }
 }

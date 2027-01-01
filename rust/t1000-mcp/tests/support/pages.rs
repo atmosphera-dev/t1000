@@ -96,6 +96,7 @@ pub fn answer(path: &str) -> (&'static str, String) {
     let body = match page {
         "/account" => format!("<!doctype html><title>{SECRET}</title><p>{SECRET}"),
         "/form" => FORM.to_owned(),
+        "/scroll" => "<!doctype html><title>Scroll</title><body style='height:3000px'><h1>Scroll</h1><p role=status>top</p><script>function markScroll(){document.querySelector('p').textContent=scrollY>0?'scrolled':'top'}addEventListener('scroll',markScroll)</script>".to_owned(),
         "/join" => JOIN.to_owned(),
         "/welcome" => format!("<!doctype html><title>Welcome</title><h1>Welcome</h1><p>{query}"),
         "/links" => "<!doctype html><title>Links</title><a href=/welcome?you>Go in</a>".to_owned(),

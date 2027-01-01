@@ -12,7 +12,7 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 44] = [
+const TOOLS: [&str; 41] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
@@ -36,12 +36,9 @@ const TOOLS: [&str; 44] = [
     "page_act",
     "page_measure",
     "page_mouse",
-    "page_press",
     "page_read",
     "page_run",
     "page_screenshot",
-    "page_scroll",
-    "page_type",
     "popup_accept",
     "popup_refuse",
     "session_close",
@@ -152,6 +149,98 @@ async fn merged_mouse_and_legacy_calls_reach_the_page() {
         )
         .await;
     assert!(extra.contains("does not take count; takes "), "{extra}");
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn merged_keyboard_and_scroll_keep_their_page_effects() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("input").await;
+    let (_, tab) = agent.open_tab().await;
+    for legacy in [false, true] {
+        let page = agent
+            .page(
+                "tab_goto",
+                json!({"tab": tab, "url": pages.url("/form"), "read": true}),
+            )
+            .await;
+        let name = reference(&page, "textbox \"Name\"");
+        agent
+            .result(
+                "page_act",
+                json!({"tab": tab, "ref": name, "action": "set-value", "value": ""}),
+            )
+            .await;
+        agent
+            .result(
+                "page_act",
+                json!({"tab": tab, "ref": name, "action": "focus"}),
+            )
+            .await;
+        for (action, mut given) in [
+            ("type", json!({"tab": tab, "text": "tea"})),
+            ("press-keys", json!({"tab": tab, "keys": "Control+a"})),
+            ("type", json!({"tab": tab, "text": "Ann"})),
+        ] {
+            let tool = if legacy {
+                if action == "type" {
+                    "page_type"
+                } else {
+                    "page_press"
+                }
+            } else {
+                given["action"] = action.into();
+                "page_act"
+            };
+            agent.result(tool, given).await;
+        }
+        agent
+            .page(
+                "wait",
+                json!({"tab": tab, "until": "element", "role": "textbox", "text": "Ann"}),
+            )
+            .await;
+        let shown = agent
+            .page("page_read", json!({"tab": tab, "full": true}))
+            .await;
+        assert!(
+            shown.contains("textbox \"Name\"") && shown.contains(": \"Ann\""),
+            "{shown}"
+        );
+        agent
+            .page(
+                "tab_goto",
+                json!({"tab": tab, "url": pages.url("/scroll"), "read": true}),
+            )
+            .await;
+        let mut given = json!({"tab": tab, "down": 400});
+        let tool = if legacy {
+            "page_scroll"
+        } else {
+            given["action"] = "scroll".into();
+            "page_act"
+        };
+        let scrolled = agent.result(tool, given).await;
+        agent
+            .page(
+                "wait",
+                json!({"tab": tab, "until": "element", "role": "status", "text": "scrolled"}),
+            )
+            .await;
+        let shown = agent
+            .result(
+                "page_run",
+                json!({"tab": tab, "script": "window.scrollY > 0"}),
+            )
+            .await;
+        assert_eq!(
+            shown["value"], true,
+            "legacy={legacy}, scroll={scrolled}, observed={shown}"
+        );
+    }
     t1000.stop().await;
 }
 
