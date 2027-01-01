@@ -13,7 +13,7 @@ namespace t1000 {
 namespace {
 
 Json PopupProperty() {
-  return TextProperty("The popup, from the event popup.offered.");
+  return TextProperty("Handle from popup.offered.");
 }
 
 CommandDefinition AcceptCommand(const SessionServices& services) {
@@ -21,10 +21,8 @@ CommandDefinition AcceptCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "popup.accept";
   command.description =
-      "Opens the window that a page wanted to open, as a tab of the same "
-      "session, and returns the tab. Its page has already loaded, so read it "
-      "with page.read. The event popup.offered tells of such a window and its "
-      "address.";
+      "Accepts popup.offered as a same-session tab; returns tab. "
+      "Its page has loaded: page.read next. Event has the address.";
   command.schema =
       ObjectSchema({{"popup", PopupProperty()},
                     {"width", SizeProperty("Width", standard.width)},
@@ -52,9 +50,7 @@ CommandDefinition RefuseCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "popup.refuse";
   command.description =
-      "Closes a window that a page wanted to open, without showing it. One "
-      "that "
-      "nobody decides about ends with the page that opened it.";
+      "Closes an offered popup unseen. Undecided popups end with their opener.";
   command.schema = ObjectSchema({{"popup", PopupProperty()}}, {"popup"});
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,

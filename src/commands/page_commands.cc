@@ -39,24 +39,18 @@ CommandDefinition ReadCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "page.read";
   command.description =
-      "Returns the page as text: one line for each element, with its role, "
-      "name, state and value. Elements you can use have a ref like \"e12\", "
-      "which other commands take. If you read the page again, you get only "
-      "what has changed since: \"+\" marks a new line, \"~\" a changed one, "
-      "\"x\" one that is gone. Everything else is as before.";
+      "Page text: role, name, state, value and actionable refs. Later reads "
+      "return changes only; use full if you lost the earlier page.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
-       {"ref", TextProperty("Only this element and what is in it, all of it. "
-                            "Without it: the page.")},
-       {"interactive", FlagProperty("Only what you can act on, as a flat list. "
-                                    "Much shorter.")},
-       {"full",
-        FlagProperty("The whole page, not only what has changed. If you "
-                     "no longer have the page.")},
-       {"depth", NumberProperty("Leave out what is nested deeper than this. "
-                                "Without it, or 0: nothing.")},
+       {"ref", TextProperty("Whole element subtree. Default: page.")},
+       {"interactive", FlagProperty("Flat list of actionable elements only.")},
+       {"full", FlagProperty(
+                    "Whole page, not changes. Use after losing earlier text.")},
+       {"depth",
+        NumberProperty("Maximum nesting depth. Default/0: unlimited.")},
        {"characters",
-        NumberProperty("Stop after about this many. Without it: " +
+        NumberProperty("Approximate character limit. Default: " +
                        std::to_string(standard.max_characters) + ".")}},
       {"tab"});
   command.page_use = PageUse::kSee;
@@ -113,20 +107,16 @@ CommandDefinition ScreenshotCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "page.screenshot";
   command.description =
-      "Returns a picture of what the tab shows, once the page has stopped "
-      "changing for a moment. Use it for what page.read cannot tell: layout, "
-      "colors, images, charts. page.read is faster and gives refs to act on.";
-  Json format =
-      TextProperty("Without it: png, which is exact. jpeg is smaller.");
+      "Pictures the viewport after a quiet moment. For layout, colors, images "
+      "or charts; page.read is faster and gives refs.";
+  Json format = TextProperty("Default: lossless png; jpeg is smaller.");
   format["enum"] = {"png", "jpeg"};
   Json max_side = NumberProperty(
-      "Make the picture smaller if a side is longer than this many pixels. "
-      "Without it, or 0: never.");
+      "Shrink sides to this many pixels. Default/0: no shrinking.");
   max_side["maximum"] = std::numeric_limits<int>::max();
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
-       {"ref", TextProperty("Only this element. Without it: all that the tab "
-                            "shows.")},
+       {"ref", TextProperty("Crop to element. Default: viewport.")},
        {"format", std::move(format)},
        {"max_side", std::move(max_side)}},
       {"tab"});
@@ -181,17 +171,15 @@ CommandDefinition ResizeCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.resize";
   command.description =
-      "Changes the size of the page's viewport, for example to see how a page "
-      "looks on a phone (390 x 844). References stay valid.";
+      "Resizes the viewport (a phone is 390 x 844). Refs stay valid.";
   const auto side = [](const std::string& what) {
     Json property = NumberProperty(what + " in CSS pixels.");
     property["minimum"] = 1;
     property["maximum"] = std::numeric_limits<int>::max();
     return property;
   };
-  Json scale = NumberProperty(
-      "Pixels of a picture for each CSS pixel, 2 for a sharp one. Without it: "
-      "1.");
+  Json scale =
+      NumberProperty("Picture pixels per CSS pixel. Default: 1; 2 is sharper.");
   scale["minimum"] = 1;
   scale["maximum"] = 8;
   command.schema = ObjectSchema({{"tab", TabProperty()},

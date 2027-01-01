@@ -144,10 +144,8 @@ CommandDefinition InputCommand(const char* name,
   command.name = name;
   command.description = description;
   properties["tab"] = TabProperty();
-  properties["read"] = FlagProperty(
-      "Also return the page, as page.read does, once it seems to have reacted, "
-      "also to the answers of requests that this has caused. Waits for at most "
-      "3 seconds.");
+  properties["read"] =
+      FlagProperty("Return the page too, after it seems to have reacted.");
   required.push_back("tab");
   command.schema = ObjectSchema(std::move(properties), std::move(required));
   command.page_use = PageUse::kAct;
@@ -198,10 +196,7 @@ SendAction Sending(TabInput (*make)(const Json& parameters)) {
 }
 
 Json PositionProperty(const std::string& what) {
-  Json property = NumberProperty(
-      what +
-      ", in CSS pixels from the upper left corner of what the tab "
-      "shows.");
+  Json property = NumberProperty(what + " (CSS pixels).");
   property["maximum"] = std::numeric_limits<int>::max();
   return property;
 }
@@ -221,9 +216,7 @@ Json ButtonProperty() {
 }
 
 Json HeldProperty() {
-  return TextProperty(
-      "Keys to hold meanwhile, like \"Control\" or "
-      "\"Control+Shift\".");
+  return TextProperty("Keys held, like Control+Shift.");
 }
 
 MouseButton ButtonFrom(const Json& parameters) {
@@ -235,24 +228,19 @@ MouseButton ButtonFrom(const Json& parameters) {
 
 CommandDefinition ActCommand(const SessionServices& services) {
   Json action = TextProperty(
-      "\"press\" uses a button, link or checkbox, or chooses an option, "
-      "without the mouse: take it to get on. \"click\" goes there with the "
-      "mouse and clicks on whatever is there then: take it to test what people "
-      "meet. "
-      "\"set-value\" replaces what a field holds, or chooses the option of a "
-      "drop-down list that reads like the value. \"select-text\" selects all "
-      "of a field.");
+      "\"press\": button, link, checkbox or option without the mouse. "
+      "\"click\": moves the mouse and clicks whatever is there, for testing "
+      "what people meet. \"set-value\": replaces a field or selects a "
+      "drop-down option by text, then value. \"select-text\": all of a field.");
   action["enum"] = ActionNames();
   return InputCommand(
       "page.act",
-      "Does something to an element that page.read has shown: press a button, "
-      "fill in a field, choose an option. It works wherever the element is on "
-      "the page, so prefer it to page.click.",
+      "Acts on a ref from page.read, wherever it is. Prefer this to "
+      "page.click.",
       services,
       {{"ref", TextProperty("The element, like \"e12\".")},
        {"action", std::move(action)},
-       {"value", TextProperty("For \"set-value\" only: the new text, or the "
-                              "option by its text or else by its value.")}},
+       {"value", TextProperty("Required only for set-value: text or option.")}},
       {"ref", "action"},
       [](const SessionServices& given, const CommandCall& call,
          const CommandDone& reply, const InputDone& done) {
@@ -281,8 +269,8 @@ CommandDefinition ClickCommand(const SessionServices& services) {
   count["maximum"] = 3;
   return InputCommand(
       "page.click",
-      "Clicks at a position, as seen in page.screenshot. For things without a "
-      "ref, like a map or a drawing; otherwise use page.act.",
+      "Clicks at screenshot coordinates. Only for things without a ref; "
+      "otherwise use page.act.",
       services,
       {{"x", PositionProperty("From the left")},
        {"y", PositionProperty("From the top")},
@@ -324,17 +312,13 @@ CommandDefinition MoveCommand(const SessionServices& services) {
                  {"y", PositionProperty("From the top")}});
   };
   Json properties = point();
-  properties["path"] = ListProperty(
-      "Instead of x and y: places to pass one after the other, for a way that "
-      "matters.",
-      ObjectSchema(point(), {"x", "y"}));
+  properties["path"] = ListProperty("Instead of x/y: a nonempty ordered path.",
+                                    ObjectSchema(point(), {"x", "y"}));
   properties["held"] = HeldProperty();
   return InputCommand(
       "page.move",
-      "Moves the mouse to a position, as seen in page.screenshot, without a "
-      "click. The page sees the whole way from where the mouse was. For what "
-      "follows the mouse: maps, charts, drawings, and menus that close when it "
-      "leaves them. To point at an element, use page.act with \"hover\".",
+      "Moves without clicking; the page sees the whole path. Give x and y, "
+      "or path, not both. For an element use page.act with \"hover\".",
       services, std::move(properties), Json::array(),
       [](const SessionServices& given, const CommandCall& call,
          const CommandDone& reply, const InputDone& done) {
@@ -351,9 +335,9 @@ CommandDefinition MoveCommand(const SessionServices& services) {
 CommandDefinition TypeCommand(const SessionServices& services) {
   return InputCommand(
       "page.type",
-      "Types text where the cursor is, in any script. To fill in a field, "
-      "page.act with \"set-value\" is one step; use this for editors and for "
-      "fields that react to each letter, after page.act with \"focus\".",
+      "Types at the focus, in any script. For fields prefer page.act with "
+      "set-value; for editors or per-letter reactions, page.act with focus "
+      "then this.",
       services, {{"text", TextProperty("The text.")}}, {"text"},
       Sending([](const Json& given) -> TabInput {
         return TypeText{given["text"]};
@@ -405,14 +389,11 @@ void WaitForCopy(const SessionServices& services,
 CommandDefinition PressCommand(const SessionServices& services) {
   return InputCommand(
       "page.press",
-      "Presses a key or a combination, like \"Enter\", \"Tab\", \"Escape\", "
-      "\"ArrowDown\" or \"Control+a\". It goes to the element that has the "
-      "focus. For \"Control+c\" and \"Control+x\" the result says as "
-      "\"copied\" whether the page copied anything; clipboard.read returns it. "
-      "Under a blindfold \"copied\" is left out.",
+      "Presses keys at the focus. Control+c/x returns \"copied\" (omitted "
+      "under a blindfold); clipboard.read gets the copy.",
       services,
-      {{"keys", TextProperty("The key, with those held for it in front: "
-                             "\"Control+Shift+ArrowLeft\".")}},
+      {{"keys", TextProperty("E.g. Enter, Tab, Escape, ArrowDown, Control+a, "
+                             "Control+Shift+ArrowLeft.")}},
       {"keys"}, Sending([](const Json& given) -> TabInput {
         return PressKeys{given["keys"]};
       }),
@@ -422,16 +403,13 @@ CommandDefinition PressCommand(const SessionServices& services) {
 CommandDefinition ScrollCommand(const SessionServices& services) {
   return InputCommand(
       "page.scroll",
-      "Scrolls the page, or a box in it. Seldom needed: page.read shows the "
-      "whole page, and page.act scrolls by itself. Use it before "
-      "page.screenshot, or for pages that load more at the end. The result "
-      "says how far it went, and whether that is the end.",
+      "Scrolls page/box; returns distance and whether at end. For screenshots "
+      "or load-more pages; otherwise page.read covers the page and page.act "
+      "scrolls automatically.",
       services,
-      {{"down", DistanceProperty("How far down, in CSS pixels. Less than 0 is "
-                                 "up.")},
-       {"right", DistanceProperty("How far to the right.")},
-       {"ref", TextProperty("The box to scroll. Without it: what is in the "
-                            "middle of the tab.")}},
+      {{"down", DistanceProperty("CSS pixels down; negative is up.")},
+       {"right", DistanceProperty("CSS pixels right; negative is left.")},
+       {"ref", TextProperty("Box ref. Default: viewport center.")}},
       Json::array(),
       [](const SessionServices& given, const CommandCall& call,
          const CommandDone& reply, const InputDone& done) {
@@ -454,10 +432,7 @@ CommandDefinition ScrollCommand(const SessionServices& services) {
 CommandDefinition DragCommand(const SessionServices& services) {
   return InputCommand(
       "page.drag",
-      "Drags with the mouse from one position to another, as seen in "
-      "page.screenshot: a slider, a selection, a drawing. Pages that use the "
-      "browser's own drag and drop do not take it.",
-      services,
+      "Drags between screenshot coordinates. Not HTML drag-and-drop.", services,
       {{"x", PositionProperty("The start, from the left")},
        {"y", PositionProperty("The start, from the top")},
        {"to_x", PositionProperty("The end, from the left")},

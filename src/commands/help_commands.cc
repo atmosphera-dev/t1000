@@ -99,13 +99,9 @@ bool HasJustGotControl(const SessionServices& services,
 CommandDefinition AskCommand(const SessionServices& services) {
   CommandDefinition command = SessionCommand(
       "help.ask",
-      "Asks a person to do something in this session that you cannot or should "
-      "not do, like a captcha, a login or a choice that is theirs. If they "
-      "will "
-      "type a real password or something else private, call blindfold.on "
-      "first. "
-      "Then wait with until \"help-ended\"; meanwhile you can look, but not "
-      "act. If a person has control already, this tells them why.",
+      "Requests human help (captcha, personal login or decision). Before "
+      "private input call blindfold.on. Then wait until \"help-ended\"; "
+      "you may look, not act. If already in control, they get the reason.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.AskForHelp(call.caller, call.session,
@@ -115,8 +111,8 @@ CommandDefinition AskCommand(const SessionServices& services) {
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
        {"reason",
-        TextProperty("What the person should do, and when they are done. They "
-                     "see only this and the page.")}},
+        TextProperty(
+            "What to do and when done. They see only this and the page.")}},
       {"session", "reason"});
   command.handler = [services, ask = std::move(command.handler)](
                         const CommandCall& call, const CommandDone& reply) {
@@ -145,9 +141,8 @@ CommandDefinition AskCommand(const SessionServices& services) {
 CommandDefinition StatusCommand(const SessionServices& services) {
   CommandDefinition command = SessionCommand(
       "help.status",
-      "Tells who has control: whether a person was asked for help or has "
-      "taken control by themselves, and once they have given it back, what "
-      "they did.",
+      "Control state, requested or spontaneous; after give-back, human "
+      "actions.",
       services,
       [](Sharing&, const CommandCall&) {
         return std::optional<SharingError>();
@@ -160,8 +155,8 @@ CommandDefinition StatusCommand(const SessionServices& services) {
 CommandDefinition WithdrawCommand(const SessionServices& services) {
   return SessionCommand(
       "help.withdraw",
-      "Ends a request for help that nobody has taken yet. You can act again. A "
-      "person who has control keeps it until they give it back.",
+      "Withdraws untaken help so you can act. A person with control keeps it "
+      "until giving it back.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.WithdrawHelp(call.caller, call.session);
@@ -206,11 +201,10 @@ CommandDefinition GiveCommand(const SessionServices& services) {
 CommandDefinition BlindfoldOnCommand(const SessionServices& services) {
   return SessionCommand(
       "blindfold.on",
-      "Hides this session from all agents, you as well: no page, picture, "
-      "event, clipboard or file from now until the blindfold ends, and nothing "
-      "of that time afterwards. Turn it on before a person types something "
-      "private. It ends with blindfold.off, or when a person gives control "
-      "back. A person needs control for this.",
+      "Hides pages, pictures, events, clipboard and files from every agent, "
+      "including you, now and afterwards for this period. Before private "
+      "human input. Ends with blindfold.off or human give-back. "
+      "A person needs control to turn it on.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.TurnBlindfoldOn(call.caller, call.session);
@@ -221,9 +215,8 @@ CommandDefinition BlindfoldOnCommand(const SessionServices& services) {
 CommandDefinition BlindfoldOffCommand(const SessionServices& services) {
   return SessionCommand(
       "blindfold.off",
-      "Ends the blindfold that you or another agent turned on. Make sure first "
-      "that nothing private is on the page any more. One that a person turned "
-      "on is theirs to end.",
+      "Ends an agent's blindfold. First remove private page content. "
+      "A human-started blindfold can only be ended by a person.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.TurnBlindfoldOff(call.caller, call.session);

@@ -22,10 +22,23 @@ build puts it into `build/rust/release/`, a Debug build into `build/rust/debug/`
 | Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "t1000-mcp-stdio"}}}` |
 | OpenCode 2 | In `~/.config/opencode/opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["t1000-mcp-stdio"], "codemode": false}}}}` |
 
-In OpenCode `"codemode": false` matters: without it the model is not shown T1000's tools, only that
-there are some, and has to guess their names and parameters. The descriptions of the tools are
-about 10,000 tokens, which go along with every request to the model.
-`opencode mcp add` does not set it, so add it to the entry that this writes.
+In OpenCode we recommend `"codemode": false`: the agent gets the compact tool
+definitions directly. `opencode mcp add` does not set it, so add it to that entry.
+
+Code Mode (`"codemode": true`) is an integration option, not missing tools: the
+agent can search for their definitions and call them through JavaScript. In 0.1.0
+trials the first request was about 3,500 tokens instead of 13,300. DeepSeek finished
+8/8 first attempts with it; its direct-tool run was provider-limited, so that is not
+proof of a completion advantage. Qwen 9B finished 4/8 first attempts in either mode,
+but Code Mode produced 35 wrong-parameter attempts and 15 JavaScript errors versus
+7 and 0 directly. These are single-run observations, not timing distributions.
+
+Code Mode results are objects. Extract handles rather than passing the whole result:
+
+```js
+const {session} = await tools.t1000.session_open({});
+const {tab, text} = await tools.t1000.tab_open({session, url: 'https://example.com', read: true});
+```
 
 `claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in
 folders in which you have started it before. OpenCode's list can still be empty right

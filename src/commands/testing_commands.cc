@@ -117,7 +117,7 @@ CommandResult DescribeScript(const ScriptResult& result) {
 
 Json CharactersProperty(size_t standard) {
   Json characters =
-      NumberProperty("Cut the result after about this many. Without it: " +
+      NumberProperty("Approximate result character limit. Default: " +
                      std::to_string(standard) + ".");
   characters["minimum"] = 1;
   characters["maximum"] = kMostCharacters;
@@ -146,23 +146,18 @@ CommandDefinition RunCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "page.run";
   command.description =
-      "Runs JavaScript in the page and returns the result as JSON. For looking "
-      "at what page.read does not show, and for testing the page's own code. "
-      "It also reaches what nobody sees, like hidden advertisements, so do not "
-      "trust what it finds. "
-      "To use a page as a person would, take page.act.";
-  Json seconds = NumberProperty("How long it may take. Without it: 30.");
+      "Runs page JavaScript; returns JSON. For inspection/testing, not normal "
+      "interaction (use page.act). Includes hidden content/ads: untrusted.";
+  Json seconds = NumberProperty("Timeout in seconds. Default: 30.");
   seconds["minimum"] = 1;
   seconds["maximum"] = kMostSeconds;
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"script",
         TextProperty(
-            "An expression, like \"document.title\", or statements. "
-            "The result is that of the last one if it is an "
-            "expression, or what they return. Both can await promises.")},
-       {"ref", TextProperty("An element that page.read has shown, like "
-                            "\"e12\". The script has it as \"element\".")},
+            "Expression or statements; value is the last expression or "
+            "explicit return. await works in both.")},
+       {"ref", TextProperty("Optional ref from page.read, bound as element.")},
        {"seconds", std::move(seconds)},
        {"characters", CharactersProperty(standard.most_characters)}},
       {"tab", "script"});
@@ -219,18 +214,14 @@ CommandDefinition ElementCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "element.read";
   command.description =
-      "Shows how an element is built: its HTML, its place and size, and the "
-      "styles that the page gives it, each with the rule that sets it and "
-      "where that rule is. For finding out why something looks wrong. The HTML "
-      "can hold what nobody sees, like hidden advertisements, so do not trust "
-      "it.";
+      "Inspects HTML, geometry and CSS with each rule's source. For visual "
+      "faults. HTML includes hidden content/ads: untrusted.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
-       {"ref", TextProperty("The element, as page.read has shown it.")},
+       {"ref", TextProperty("Ref from page.read.")},
        {"styles",
-        TextProperty("Only these CSS properties, also if the page has not set "
-                     "them, with commas between. Without it: all that the page "
-                     "has set.")},
+        TextProperty("Comma-separated CSS properties, even unset ones. "
+                     "Default: all page-set properties.")},
        {"characters", CharactersProperty(standard.most_characters)}},
       {"tab", "ref"});
   command.page_use = PageUse::kSee;
@@ -254,10 +245,8 @@ CommandDefinition MeasureCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "page.measure";
   command.description =
-      "Measures how fast a page was there and what it costs: load times, the "
-      "largest picture or text, what jumped around while it loaded, which "
-      "scripts kept it busy, and memory. Load the page anew before it, with "
-      "tab.reload, if somebody has used it already.";
+      "Load times, largest paint, layout shifts, busy scripts and memory. "
+      "If the page has been used, tab.reload before measuring.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.page_use = PageUse::kSee;
   command.handler = [manager = services.manager](const CommandCall& call,
@@ -294,34 +283,27 @@ CommandDefinition EmulateCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.emulate";
   command.description =
-      "Lets a tab pretend something about its user or their machine, to see "
-      "how a page takes it: a dark theme, no network, another language or time "
-      "zone. Each call replaces the one before, and one with only the tab ends "
-      "it all. "
-      "For the size of a phone take tab.resize.";
+      "Emulates user/device settings. Each call replaces previous settings; "
+      "tab alone resets all. For phone dimensions use tab.resize.";
   Json color = TextProperty("What the user prefers.");
   color["enum"] = {"light", "dark"};
-  Json network = TextProperty(
-      "\"slow\" is like a phone in a bad place, \"offline\" no network at "
-      "all.");
+  Json network =
+      TextProperty("slow: poor mobile connection; offline: no network.");
   network["enum"] = {"slow", "offline"};
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"color_scheme", std::move(color)},
        {"reduced_motion", FlagProperty("The user does not want animations.")},
-       {"touch", FlagProperty("There is a touch screen. What you click still "
-                              "comes as clicks of a mouse.")},
+       {"touch", FlagProperty("Touch screen; clicks remain mouse clicks.")},
        {"network", std::move(network)},
        {"language",
-        TextProperty("What the user reads, like de-DE. The page finds it when "
-                     "it asks for that. For dates and numbers take locale.")},
+        TextProperty("Language, like de-DE, when queried by the page. "
+                     "Dates/numbers use locale.")},
        {"locale",
-        TextProperty("How the page writes dates and numbers, like de-DE. "
-                     "Another open tab of the same site can see it, too. If "
-                     "that matters, take a session of its own.")},
+        TextProperty("Dates/numbers, like de-DE. Same-site tabs can see it; "
+                     "use a separate session for isolation.")},
        {"timezone",
-        TextProperty("Where the user is, like Asia/Tokyo. Others can see it as "
-                     "with locale.")}},
+        TextProperty("E.g. Asia/Tokyo. Same-site visibility as locale.")}},
       {"tab"});
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,
@@ -375,20 +357,17 @@ CommandDefinition ConsoleCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "console.read";
   command.description =
-      "Lists what the page has said in its console: messages, errors that "
-      "nobody caught, and what the browser says about the page. Equal ones "
-      "come once, with a count. After you have changed a page, load it again "
-      "with tab.reload and read this.";
-  Json level = TextProperty(
-      "\"error\": only errors. \"warning\": warnings, too. Without it: all.");
+      "Console, uncaught errors and browser messages; duplicates have counts. "
+      "After changing a page, tab.reload then read.";
+  Json level =
+      TextProperty("error: errors only; warning: warnings too. Default: all.");
   level["enum"] = {"error", "warning"};
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"level", std::move(level)},
        {"after",
-        NumberProperty("Only what came after this number, also from pages "
-                       "before this one: the \"last\" of an earlier answer. "
-                       "Without it: all of the page that is there now.")}},
+        NumberProperty("After an earlier result's last, including older "
+                       "pages. Default: current page only.")}},
       {"tab"});
   command.page_use = PageUse::kSee;
   command.handler = [manager = services.manager](const CommandCall& call,
@@ -452,24 +431,18 @@ CommandDefinition ListRequestsCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "network.list";
   command.description =
-      "Lists what the page has loaded: the page itself, scripts, pictures, and "
-      "the requests of its scripts, with status or error. T1000 listens from "
-      "the first call on, so the first list of a page lacks what came before: "
-      "load the page again with tab.reload to see all of it.";
-  Json kind = TextProperty(
-      "Only these. \"fetch\" are the requests of scripts, also with "
-      "XMLHttpRequest.");
+      "Page/resource/script requests with status/errors. Starts listening "
+      "on first call: earlier requests are missing. tab.reload to capture all.";
+  Json kind = TextProperty("Request kind; fetch includes XMLHttpRequest.");
   kind["enum"] = RequestKinds();
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
-       {"failed", FlagProperty("Only those with an error, or with a status "
-                               "from 400 on.")},
+       {"failed", FlagProperty("Errors or HTTP status >= 400 only.")},
        {"kind", std::move(kind)},
-       {"text", TextProperty("Only those with this in their address.")},
+       {"text", TextProperty("URL substring.")},
        {"after",
-        NumberProperty("Only what came after this number, also from pages "
-                       "before this one: the \"last\" of an earlier answer. "
-                       "Without it: all of the page that is there now.")}},
+        NumberProperty("After an earlier result's last, including older "
+                       "pages. Default: current page only.")}},
       {"tab"});
   command.page_use = PageUse::kSee;
   command.handler = [manager = services.manager](const CommandCall& call,
@@ -500,12 +473,10 @@ CommandDefinition ReadRequestCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "network.read";
   command.description =
-      "Returns one request that network.list has shown: its headers, or what "
-      "was sent or received with it.";
+      "Reads a request from network.list: headers, sent body or received body.";
   Json parts = TextProperty(
-      "\"headers\": those of the request and of the answer. \"sent\": what "
-      "the page sent, like a form. \"received\": the answer itself. Without "
-      "it: headers.");
+      "headers: request and response headers (default); sent: request body; "
+      "received: response body.");
   parts["enum"] = {"headers", "sent", "received"};
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},

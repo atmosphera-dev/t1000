@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rmcp::model::{JsonObject, Tool};
+use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -93,14 +93,52 @@ impl Tools {
     fn describe(&self, command: Command) -> (String, Tool) {
         let name = tool_name(&command.name);
         let description = self.in_words_of_tools(&command.description);
-        let mut schema = command.schema;
-        let properties = schema.get_mut("properties").and_then(Value::as_object_mut);
-        for property in properties.into_iter().flat_map(JsonObject::values_mut) {
-            if let Some(Value::String(text)) = property.get_mut("description") {
-                *text = self.in_words_of_tools(text);
+        let mut schema = Value::Object(command.schema);
+        self.advertise_schema(&mut schema);
+        let schema = schema.as_object().unwrap().clone();
+        let mut tool = Tool::new(name.clone(), description, schema);
+        if matches!(
+            name.as_str(),
+            "page_read" | "element_read" | "page_screenshot"
+        ) {
+            tool.annotations = Some(ToolAnnotations::new().read_only(true));
+        }
+        (name, tool)
+    }
+
+    /// Only presentation changes. The command keeps its full validation schema.
+    /// Visit schema positions, never literals such as defaults or enum values.
+    fn advertise_schema(&self, schema: &mut Value) {
+        let Some(object) = schema.as_object_mut() else {
+            return;
+        };
+        if object.get("type").and_then(Value::as_str) == Some("integer")
+            && object.get("maximum").and_then(Value::as_i64) == Some(i64::from(i32::MAX))
+        {
+            object.remove("maximum");
+        }
+        if let Some(Value::String(text)) = object.get_mut("description") {
+            *text = self.in_words_of_tools(text);
+        }
+        for key in ["properties", "$defs", "definitions", "patternProperties"] {
+            if let Some(Value::Object(children)) = object.get_mut(key) {
+                for child in children.values_mut() {
+                    self.advertise_schema(child);
+                }
             }
         }
-        (name.clone(), Tool::new(name, description, schema))
+        for key in ["items", "additionalProperties", "not"] {
+            if let Some(child) = object.get_mut(key) {
+                self.advertise_schema(child);
+            }
+        }
+        for key in ["allOf", "anyOf", "oneOf", "prefixItems"] {
+            if let Some(Value::Array(children)) = object.get_mut(key) {
+                for child in children {
+                    self.advertise_schema(child);
+                }
+            }
+        }
     }
 }
 
@@ -186,5 +224,85 @@ mod tests {
     #[test]
     fn list_of_another_form_is_an_error() {
         assert!(Tools::from_command_list(json!({"commands": [{"name": "a.b"}]})).is_err());
+    }
+
+    #[test]
+    fn advertised_schema_hides_only_the_integer_implementation_limit() {
+        let original = json!({
+            "type": "object",
+            "properties": {
+                "width": {"type": "integer", "minimum": 1, "maximum": 2147483647_i64},
+                "seconds": {"type": "integer", "minimum": 1, "maximum": 300},
+                "scale": {"type": "integer", "minimum": 1, "maximum": 8},
+                "signed": {"type": "integer", "minimum": -1000000, "maximum": 1000000},
+                "nullable": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "literal": {"type": "object", "default": {
+                    "type": "integer", "maximum": 2147483647_i64,
+                    "description": "tab.open"
+                }},
+                "points": {"type": "array", "items": {
+                    "type": "object", "properties": {
+                        "x": {"type": "integer", "minimum": 0, "maximum": 2147483647_i64}
+                    }, "required": ["x"], "additionalProperties": false
+                }}
+            },
+            "required": ["width"], "additionalProperties": false
+        });
+        let mut advertised = original.clone();
+        tools().advertise_schema(&mut advertised);
+        let mut expected = original.clone();
+        expected["properties"]["width"]
+            .as_object_mut()
+            .unwrap()
+            .remove("maximum");
+        expected["properties"]["points"]["items"]["properties"]["x"]
+            .as_object_mut()
+            .unwrap()
+            .remove("maximum");
+        assert_eq!(advertised, expected);
+        assert_eq!(original["properties"]["width"]["maximum"], 2147483647_i64);
+    }
+
+    #[test]
+    fn nested_schema_descriptions_name_tools_but_literals_stay_unchanged() {
+        let mut schema = json!({
+            "type": "array", "items": {
+                "type": "object", "properties": {
+                    "file": {"type": "string", "description": "Use tab.open.",
+                        "enum": ["tab.open"]}
+                }
+            }
+        });
+        tools().advertise_schema(&mut schema);
+        assert_eq!(
+            schema["items"]["properties"]["file"]["description"],
+            "Use tab_open."
+        );
+        assert_eq!(
+            schema["items"]["properties"]["file"]["enum"],
+            json!(["tab.open"])
+        );
+    }
+
+    #[test]
+    fn read_only_views_are_marked_but_actions_are_not() {
+        let tools = Tools::from_command_list(json!({"commands": [
+            command("page.read", "agent"),
+            command("element.read", "agent"),
+            command("page.screenshot", "agent"),
+            command("page.run", "agent"),
+            command("page.act", "agent")
+        ]}))
+        .unwrap();
+        for tool in tools.list() {
+            let marked = tool
+                .annotations
+                .and_then(|annotation| annotation.read_only_hint);
+            if matches!(tool.name.as_ref(), "page_run" | "page_act") {
+                assert_eq!(marked, None);
+            } else {
+                assert_eq!(marked, Some(true));
+            }
+        }
     }
 }

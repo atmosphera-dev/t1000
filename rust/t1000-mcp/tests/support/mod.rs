@@ -411,8 +411,12 @@ impl T1000 {
 pub struct Client(RunningService<RoleClient, ClientConfig>);
 
 impl Client {
+    pub async fn tools(&self) -> Vec<rmcp::model::Tool> {
+        within(self.0.list_all_tools()).await.unwrap()
+    }
+
     pub async fn tool_names(&self) -> Vec<String> {
-        let tools = within(self.0.list_all_tools()).await.unwrap();
+        let tools = self.tools().await;
         tools.into_iter().map(|tool| tool.name.into()).collect()
     }
 

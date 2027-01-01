@@ -3,6 +3,14 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
+## Unreleased
+
+- Shorter MCP descriptions and clearer examples of result objects in Code Mode.
+  Tool names, parameters and browser behavior stay the same.
+- Implementation-only integer limits are omitted from MCP schemas, but still
+  checked by T1000. Page text, element inspection and screenshots are marked read-only.
+- OpenCode still recommends direct tools; Code Mode is an optional integration.
+
 ## 0.1.1 - 2026-12-31
 
 - An open page that nobody reads costs next to nothing, also if something in it moves all the time. A

@@ -85,6 +85,42 @@ fn all_tools() -> Vec<&'static str> {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn advertised_limits_do_not_weaken_command_validation() {
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("schema").await;
+    let tools = agent.tools().await;
+    assert_eq!(agent.tool_names().await, all_tools());
+    let resize = tools.iter().find(|tool| tool.name == "tab_resize").unwrap();
+    let width = &resize.input_schema["properties"]["width"];
+    assert_eq!(width["minimum"], 1);
+    assert!(width.get("maximum").is_none(), "{width}");
+    assert_eq!(resize.input_schema["properties"]["scale"]["maximum"], 8);
+    for name in ["page_read", "element_read", "page_screenshot"] {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        assert_eq!(
+            tool.annotations.as_ref().unwrap().read_only_hint,
+            Some(true)
+        );
+    }
+    let (session, tab) = agent.open_tab().await;
+    for width in [0_i64, 2147483648_i64] {
+        let error = agent
+            .error(
+                "tab_resize",
+                json!({"tab": tab, "width": width, "height": 800}),
+            )
+            .await;
+        assert!(error.ends_with("(error: bad-parameters)"), "{error}");
+    }
+    agent
+        .result("session_close", json!({"session": session}))
+        .await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn an_agent_opens_a_page() {
     let before = guests();
     let pages = Pages::start().await;

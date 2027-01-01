@@ -1,14 +1,14 @@
-T1000 is a browser for agents. It has no window; a person can watch, and take control.
-1. Start: session_open({}) returns a session. tab_open({session, url, read: true}) opens a page in it and returns a tab and the page as text, with a ref like "e12" for each element you can use. From then on: tab_goto({tab, url, read: true}), page_act({tab, ref, action, read: true}), page_read({tab}).
-2. Act by ref: page_act with "press" for buttons, links, checkboxes and options, and "set-value" for fields and drop-down lists. With read: true you also get the page as it is afterwards.
-3. The first reading of a page is all of it. Each later one, also with read: true, has only what has changed since: "+" marks a new line, "~" a changed one, "x" one that is gone. Everything else is as before, with the same refs. If you no longer have the page, call page_read with full: true.
-4. "Done" means that the browser did it, not that the page has reacted. With read: true T1000 waits until the page seems to have reacted, for at most 3 seconds. That is a guess: if what you expect is not there yet, use wait instead of reading again and again.
-5. A stale ref means that the page has changed: read it again. Use page_screenshot for looks only; page_click at a position is for things without a ref.
-6. "events" in a result tells what happened since your last call: downloads, file pickers, crashes, what a person did. "url" tells where the tab is if you do not know yet, as after a link.
-7. If a result has a "dialog", or a tool ends as dialog-open, the page has asked something and stands still: answer with dialog_answer. If that ends as dialog-open too, only a person can answer: call help_ask, or tab_close. A window that a page opens comes as the event "popup.offered": popup_accept makes a tab of it. For a file picker, answer with files_answer. For a download, wait for the event "download.ended", then use download_read.
-8. When you need a person (captcha, login, a choice that is theirs), call help_ask, then wait with until "help-ended". A person can also take control without being asked: what you do then ends as not-in-control, so wait in the same way, and read the page before you go on.
-9. If they will type a real password or anything else private, call blindfold_on before help_ask. You see nothing until they give control back.
-10. Tabs of one session share cookies and logins; sessions share nothing. session_list shows all sessions, also those of other agents.
-11. If a page does not load because of its certificate, the error says what is wrong. Call certificate_accept only for a device or test server you know, never to get past it on a public site.
-12. To test a page: page_measure({tab}) says how fast it is, console_read({tab}) has its errors, network_list({tab}) its requests.
-13. When a call fails, its message says what to do next. Close your session with session_close when you are done.
+T1000 is a headless browser; a person can watch and take control.
+Start (OpenCode Code Mode; tool results are objects, not handles or page strings):
+const {session} = await tools.t1000.session_open({});
+const {tab, text} = await tools.t1000.tab_open({session, url: 'https://example.com', read: true});
+Use the returned session/tab handles. Direct tools take the same arguments. Next: tab_goto({tab, url, read: true}), page_act({tab, ref, action, read: true}), page_read({tab}).
+Use refs like "e12": page_act/press for buttons, links, checkboxes and options; set-value for fields and drop-downs. Screenshots are for looks; coordinate clicks for things without refs. Coordinates are CSS pixels from the viewport's top-left; held keys use "+".
+read: true returns page text too. First read: whole page. Later reads: only changes ("+" new, "~" changed, "x" gone); other lines and refs stay. Lost the earlier page? page_read({tab, full: true}). Stale ref? Read again.
+"Done" confirms browser input, not page reaction. read: true waits up to 3 seconds for likely reaction, including caused requests; if the expected result is missing, use wait, not repeated reads.
+Results' events cover changes since your last call (downloads, pickers, crashes, human input); url reports an address you do not yet know.
+dialog in a result or dialog-open: the page is blocked; use dialog_answer. If that also returns dialog-open, help_ask or tab_close. popup.offered -> popup_accept; file picker -> files_answer; for downloads wait for download.ended, then download_read.
+For a captcha, personal login or human choice: help_ask, then wait({session, until: "help-ended"}). not-in-control means someone took control: wait likewise, then read before acting. Before private input, blindfold_on then help_ask; nothing is visible until control returns.
+Tabs share cookies/logins within a session; sessions share nothing. session_list includes other agents' sessions.
+certificate_accept is only for a known device/test server, never to bypass a public site's warning.
+Testing: page_measure({tab}), console_read({tab}), network_list({tab}). Failures say how to recover. End with session_close({session}).

@@ -139,27 +139,20 @@ CommandDefinition AcceptCertificateCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "certificate.accept";
   command.description =
-      "Accepts a certificate that the browser does not trust, for the rest of "
-      "the session, after a page or a part of it was refused for that reason. "
-      "Do it only if you know why the site has such a certificate, for example "
-      "because it is a device in your own network, and never to get past a "
-      "warning on a public site. It counts for exactly this certificate at "
-      "this "
-      "address, and the answer says so. Then load the page again with tab.goto "
+      "Accepts a refused page/resource certificate for this session, exactly "
+      "at this address; returns what was accepted. Only if you know why, like "
+      "a local device; never bypass a public site's warning. Then tab.goto "
       "or tab.reload.";
-  Json scheme = TextProperty(
-      "The scheme, from the same place. Without it: https. wss is for what a "
-      "page wanted over a WebSocket.");
+  Json scheme =
+      TextProperty("From refusal. Default: https; wss for WebSockets.");
   scheme["enum"] = {"https", "wss"};
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
        {"scheme", std::move(scheme)},
-       {"host", TextProperty("The host, from the error or the event.")},
-       {"port", NumberProperty("The port, from the same place.")},
-       {"address",
-        TextProperty("The address that it led to, from the same place.")},
-       {"fingerprint",
-        TextProperty("The certificate's fingerprint, from the same place.")}},
+       {"host", TextProperty("From the refusal error/event.")},
+       {"port", NumberProperty("From the same refusal.")},
+       {"address", TextProperty("Resolved address, from the same refusal.")},
+       {"fingerprint", TextProperty("From the same refusal.")}},
       {"session", "host", "port", "address", "fingerprint"});
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,

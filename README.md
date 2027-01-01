@@ -66,8 +66,8 @@ Start T1000 first, and then the agent, as the same user.
 claude mcp add --scope user t1000 -- t1000-mcp-stdio
 ```
 
-**OpenCode 2:** put this into `~/.config/opencode/opencode.json`. Without `"codemode": false` the
-model does not see the tools.
+**OpenCode 2:** put this into `~/.config/opencode/opencode.json`. Recommended: `"codemode": false`
+shows the compact tools directly.
 
 ```json
 {
@@ -78,6 +78,13 @@ model does not see the tools.
   }
 }
 ```
+
+Code Mode is an option: set `"codemode": true` to let the agent discover tools and
+call them through JavaScript. In tests with 0.1.0 it reduced the first request from
+about 13,300 to 3,500 tokens. DeepSeek completed 8/8 first attempts with it; the
+local Qwen 9B completed 4/8 in either mode but made more wrong calls with Code Mode.
+The strong-model direct comparison was incomplete because of its provider's free limit.
+See [the guide](docs/AGENTS-GUIDE.md#connect) for the tradeoff.
 
 **Others**, like Codex, Cursor and Claude Desktop: let them start the program `t1000-mcp-stdio` as an
 MCP server. See the [guide for agents](docs/AGENTS-GUIDE.md#connect).
