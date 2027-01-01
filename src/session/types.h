@@ -206,6 +206,8 @@ struct ReadPageOptions : SnapshotOptions {
   // overview. "": nobody who remembers.
   std::string reader;
   bool full = false;
+  size_t from =
+      0;  // One-based line in this caller's last reading; 0: ordinary.
 };
 
 enum class PageError {

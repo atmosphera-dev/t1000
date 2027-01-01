@@ -90,7 +90,11 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    `t1000-mcp-stdio` has ended; of agents that connect over HTTP it does not. `session_list`
    says with `yours` which sessions the agent has opened itself.
 
-An agent gets the whole page only once. From then on `page_read` and `"read": true` tell what is
+An agent gets the start of the page once, about 12,000 characters by default.
+A cut answer says how to read on with `from` and lists up to 20 remaining headings,
+their refs and line numbers. `from` refers to a line in your last reading;
+changes come first if the page changed between parts. Unread lines are not "as before".
+From then on `page_read` and `"read": true` tell what is
 new (`+`), changed (`~`) and gone (`x`) since it last read the page; all other lines are as
 before, with the same refs. Another page is told whole. An agent that no longer has the page, for
 example because its context was summed up, calls `page_read` with `"full": true`. So does one that

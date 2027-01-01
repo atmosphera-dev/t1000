@@ -21,7 +21,7 @@ struct SnapshotOptions {
   size_t max_depth = 0;
   // Of everything below the header, but for our hints at the end, which say
   // what is cut.
-  size_t max_characters = 30000;
+  size_t max_characters = 12000;
 };
 
 // What a snapshot says about the tab.
@@ -49,6 +49,7 @@ struct PageText {
   std::string instead;     // What to say if there are no lines.
   size_t below_depth = 0;  // So many are left out,
   size_t too_deep = 0;     // and so many elements that nobody can ask for.
+  std::string tab;         // For continuation hints.
 };
 
 // The line as it stands in a snapshot, without its end.
@@ -63,6 +64,16 @@ PageStart StartOf(const PageText& page, size_t max_characters);
 
 // The same with the header and our hints, which say what is left out.
 PageStart DescribeStart(const PageText& page, size_t max_characters);
+
+// A part with whole lines. |from| is zero-based; a single oversized first line
+// is allowed when |whole_first|, so continuation can always make progress.
+PageStart ReadPart(const PageText& page,
+                   size_t from,
+                   size_t max_characters,
+                   bool whole_first);
+// Up to 20 headings of the rest, with their references and one-based lines.
+std::vector<size_t> RemainingHeadings(const PageText& page, size_t from);
+std::string ReadOn(const PageText& page, size_t from);
 
 // Our hints at the end of a snapshot, after an empty line, or "".
 std::string NotesOn(size_t lines_cut,

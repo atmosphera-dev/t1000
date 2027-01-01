@@ -137,6 +137,38 @@ class ApiTest(ApiTestCase):
         self.assertEqual(event["data"]["reason"], "closed")
         self.assert_stops(service)
 
+    def test_default_parts_join_to_one_complete_read(self):
+        self.server.pages["/parts"] = "<!doctype html><title>Parts</title>" + "".join(
+            (f"<h2>Section {i}</h2>" if i % 40 == 0 else "") +
+            f"<p>Paragraph {i}: {'tea ' * 20}</p>" for i in range(400))
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url("/parts"))
+
+        def lines(text):
+            return [line for line in text.splitlines() if re.match(r"^\s*- ", line)]
+
+        whole = lines(client.call("page.read", tab=tab, full=True,
+                                  characters=1_000_000)["text"])
+        answer = client.call("page.read", tab=tab, full=True)
+        joined, previous, parts = [], 0, 0
+        while True:
+            parts += 1
+            self.assertNotIn("changes", answer)
+            joined.extend(lines(answer["text"]))
+            hint = re.search(r"from: (\d+)", answer["text"])
+            if not hint:
+                break
+            following = int(hint[1])
+            self.assertGreater(following, previous)
+            previous = following
+            answer = client.call("page.read", **{"tab": tab, "from": following})
+        self.assertGreater(parts, 1)
+        self.assertEqual(joined, whole)
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
     def test_a_read_after_an_action_has_what_the_action_brings(self):
         self.server.pages["/asks"] = """<!doctype html><title>asks</title><p>Before</p>
 <button onclick="fetch('/held').then(answer => answer.text()).then(() => {

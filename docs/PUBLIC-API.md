@@ -206,7 +206,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `dialog.answer` | `tab`, `accept`, `text`?, `dialog`? | `answer`: `ok` or `cancel`, or `leave` or `stay`, and for a prompt `entered`, the text that was; or the next `dialog`. See "Dialogs" |
 | `popup.accept` | `popup`, `width`?, `height`? | `tab` |
 | `popup.refuse` | `popup` | |
-| `page.read` | `tab`, `full`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. With `changes`: `true`, only what has changed. See "Reading a page again" |
+| `page.read` | `tab`, `full`?, `from`?, `ref`?, `interactive`?, `depth`?, `characters`? | `text`, with a `ref` like `e12` for each element one can use. Without `characters`: about 12,000. With `changes`: `true`, what has changed, followed by the requested part when `from` is given. See "Reading a page again" |
 | `page.screenshot` | `tab`, `ref`?, `format`? (`png` or `jpeg`), `max_side`? | `image` (`mime`, and `data` in base64), `pixels`, `area` (`x`, `y`, `width`, `height` in CSS pixels) |
 | `page.act` | `tab`, `ref`, `action`, `value`?, `read`? | With `read` the page as `text`, and a `note` if there is something to say, for example that a click has hit something else; so for all of `page.` below. `set-value` on a drop-down list or another list of options chooses the one with this text, or else with this value. If several can be chosen, the others stay |
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
@@ -377,7 +377,7 @@ takes at most 3 seconds, or 5 if the page is loading. For what takes longer, use
 
 ## Reading a page again
 
-Whoever reads a page for the first time gets all of it. After that, `page.read` and every
+Whoever reads a page for the first time gets its start. After that, `page.read` and every
 command with `read` tell the same caller only what has changed since they last read it. The
 result then has `changes`: `true`, and the `text` looks like this:
 
@@ -415,6 +415,18 @@ all of it, without `changes`:
 - if more than half of it has changed, or the changes would be longer than the page,
 - if `characters` is larger than the limit that has cut it before,
 - if the last answer did not reach you, or if four others have read the page since.
+
+A long answer ends with the number of remaining lines, a `page_read` example with
+`from`, and up to 20 headings of the rest with their refs and line numbers. `from`
+is a one-based line in this caller's last reading of the whole page, not a line
+in the formatted answer. It continues with whole lines; a single long first line
+may exceed `characters` so that reading on cannot get stuck. Unread lines are
+never counted as "as before". If the page has changed, those changes come first,
+and the requested line is found in the new page. If the previous reading is lost,
+or the page cannot be matched, the answer explicitly restarts at the top.
+Use `from` only for a whole-page reading, without `full`, `ref`, `interactive` or
+`depth`. A `ref` reads just that element; the line number of a heading reads on
+through its section.
 
 A reading with `ref`, `interactive` or `depth` is always complete and changes nothing about this.
 Agents that share an MCP connection are one caller, and so are those that connect over HTTP with

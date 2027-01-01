@@ -4618,11 +4618,16 @@ class SessionManager::State final : public SessionActions,
         !options.interactive_only && options.max_depth == 0) {
       ToldPage told =
           tab.seen.Tell(options.reader, page.first_document(), lines,
-                        options.max_characters, options.full);
+                        options.max_characters, options.full, options.from);
       result.text = std::move(told.text);
       result.is_changes = told.is_changes;
       result.receipt = ReceiptFor(tab, options.reader, told.number);
       known_lines = told.known_lines;
+      for (const size_t i : told.told_lines) {
+        if (!lines->lines[i].ref.empty()) {
+          tab.refs.Told(page, lines->lines[i].ref);
+        }
+      }
     } else {
       PageStart start = DescribeStart(*lines, options.max_characters);
       result.text = std::move(start.text);

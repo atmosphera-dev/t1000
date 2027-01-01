@@ -148,6 +148,32 @@ TEST_F(PageChangesTest, ReadingAPartOfThePageDoesNotCount) {
   }
 }
 
+TEST_F(PageChangesTest, ContinuesTheCallersReadingAfterThePageChanges) {
+  const std::string start = TextOf(Read({{"characters", 60}}));
+  EXPECT_NE(start.find("from: 3"), std::string::npos) << start;
+  std::vector<Element> changed = Shop("Sold");
+  changed.insert(changed.begin(), Make(99, "link", "New"));
+  Show(changed);
+  const CallAnswer answer = Read({{"from", 3}, {"characters", 60}});
+  ASSERT_EQ(answer.code(), "");
+  const std::string part = TextOf(answer);
+  EXPECT_LT(part.find("~ - button \"Sold\""),
+            part.find("\n- link \"Offer 11\""))
+      << part;
+  EXPECT_NE(part.find("not read yet"), std::string::npos) << part;
+  EXPECT_NE(part.find("from: 6"), std::string::npos) << part;
+}
+
+TEST_F(PageChangesTest, RejectsContinuationOfAFilteredOrFullReading) {
+  for (const Json& conflict :
+       {Json{{"full", true}}, Json{{"ref", "e1"}}, Json{{"interactive", true}},
+        Json{{"depth", 1}}}) {
+    Json parameters = conflict;
+    parameters["from"] = 2;
+    EXPECT_EQ(Read(parameters).code(), "bad-parameters") << parameters;
+  }
+}
+
 TEST_F(PageChangesTest, AnotherPageIsToldWhole) {
   Read();
   const CallAnswer answer =

@@ -165,10 +165,21 @@ class Report {
     }
   }
 
-  void Same() { ++same_; }
+  void Same() {
+    EndUnread();
+    ++same_;
+  }
+
+  void Unread(size_t line) {
+    EndSame();
+    if (unread_++ == 0) {
+      unread_from_ = line;
+    }
+  }
 
   void Tell(const char* mark, const PageLine& line) {
     EndSame();
+    EndUnread();
     text_ += mark + LineOf(line) + "\n";
   }
 
@@ -193,12 +204,14 @@ class Report {
 
   std::string Finish() && {
     EndSame();
+    EndUnread();
     return std::move(text_);
   }
 
  private:
   void Gone(const PageLine& line) {
     EndSame();
+    EndUnread();
     const std::string_view start = FirstCharacters(line.text, kLongGone);
     text_ += "x " + std::string(line.depth * 2, ' ') + std::string(start);
     const std::string ref = "[ref=" + line.ref + "]";
@@ -219,18 +232,50 @@ class Report {
     }
   }
 
+  void EndUnread() {
+    if (unread_ > 0) {
+      text_ += "  ... " + CountLines(unread_) +
+               " not read yet. Read with \"from\": " +
+               std::to_string(unread_from_ + 1) + ".\n";
+      unread_ = 0;
+    }
+  }
+
   std::set<std::string> there_;  // The references that the page has now.
   size_t same_ = 0;              // Lines that have not been told yet.
+  size_t unread_ = 0;
+  size_t unread_from_ = 0;
   std::string text_;
 };
+
+std::string UnreadNotes(const std::vector<bool>& known) {
+  std::string notes;
+  for (size_t first = 0; first < known.size();) {
+    if (known[first]) {
+      ++first;
+      continue;
+    }
+    size_t end = first + 1;
+    while (end < known.size() && !known[end]) {
+      ++end;
+    }
+    notes += "  ... " + CountLines(end - first) +
+             " not read yet. Read with \"from\": " + std::to_string(first + 1) +
+             ".\n";
+    first = end;
+  }
+  return notes;
+}
 
 }  // namespace
 
 std::optional<std::string> DescribeChanges(const PageText& before,
-                                           const PageText& now) {
-  std::map<std::string, int> known;
-  const std::vector<int> old_numbers = Number(before.lines, known);
-  const auto matches = Match(old_numbers, Number(now.lines, known));
+                                           const PageText& now,
+                                           const std::vector<bool>* known,
+                                           std::vector<bool>* told) {
+  std::map<std::string, int> numbers;
+  const std::vector<int> old_numbers = Number(before.lines, numbers);
+  const auto matches = Match(old_numbers, Number(now.lines, numbers));
   if (!matches) {
     return std::nullopt;
   }
@@ -272,8 +317,20 @@ std::optional<std::string> DescribeChanges(const PageText& before,
   bool has_shortened = false;
   size_t old = 0;  // The first one not told yet.
   const auto tell_gone = [&](size_t end) {
-    report.Gone(before.lines.begin() + std::ptrdiff_t(old),
-                before.lines.begin() + std::ptrdiff_t(end));
+    size_t first = old;
+    while (first < end) {
+      if (known && !(*known)[first]) {
+        ++first;
+        continue;
+      }
+      size_t last = first + 1;
+      while (last < end && (!known || (*known)[last])) {
+        ++last;
+      }
+      report.Gone(before.lines.begin() + std::ptrdiff_t(first),
+                  before.lines.begin() + std::ptrdiff_t(last));
+      first = last;
+    }
     old = end;
   };
   for (size_t i = 0; i < now.lines.size(); ++i) {
@@ -287,6 +344,9 @@ std::optional<std::string> DescribeChanges(const PageText& before,
       }
       tell_gone(end);
       report.Tell("+ ", line);
+      if (told) {
+        (*told)[i] = true;
+      }
       has_shortened |= line.is_shortened;
       continue;
     }
@@ -294,9 +354,17 @@ std::optional<std::string> DescribeChanges(const PageText& before,
     ++old;
     if (!is_same(i)) {
       report.Tell("~ ", line);
+      if (told) {
+        (*told)[i] = true;
+      }
       has_shortened |= line.is_shortened;
     } else if (is_around[i]) {
       report.Tell("  ", line);
+      if (told) {
+        (*told)[i] = true;
+      }
+    } else if (known && !(*known)[match]) {
+      report.Unread(i);
     } else {
       report.Same();
     }
@@ -314,7 +382,8 @@ ToldPage SeenPages::Tell(const std::string& caller,
                          uint64_t document,
                          std::shared_ptr<const PageText> page,
                          size_t max_characters,
-                         bool full) {
+                         bool full,
+                         size_t from) {
   const auto found =
       std::find_if(seen_.begin(), seen_.end(),
                    [&](const Seen& seen) { return seen.caller == caller; });
@@ -323,39 +392,114 @@ ToldPage SeenPages::Tell(const std::string& caller,
     before = std::move(*found);
     seen_.erase(found);
   }
-  PageStart start = DescribeStart(*page, max_characters);
-  ToldPage told{std::move(start.text), false, start.lines, ++last_number_};
-  size_t cut_at = start.lines < page->lines.size() ? max_characters : 0;
-  // Who wants more than the start they have seen gets it from the top.
-  if (before && !full && before->document == document &&
-      (before->cut_at == 0 || max_characters <= before->cut_at)) {
-    const bool is_same = page->lines == before->page->lines;
-    std::optional<std::string> changes =
-        is_same
-            ? "No line has changed yet since you last read it. Read the page "
-              "with \"full\" to get all of it.\n"
-            : DescribeChanges(*before->page, *page);
-    if (changes) {
-      *changes = page->header + *changes;
-      if (before->cut_at > 0) {
-        *changes +=
-            "\nYou have seen only the start of this page. Read it with a "
-            "larger \"characters\", or one element with its reference as "
-            "\"ref\".\n";
+  ToldPage told;
+  told.number = ++last_number_;
+  std::vector<bool> known(page->lines.size(), false);
+  std::vector<bool> sent(page->lines.size(), false);
+  size_t first = 0;
+  std::string read_on;
+  bool continuation = from > 0 && before && before->document == document;
+  const PageStart start = ReadPart(*page, 0, max_characters, false);
+  told.text = page->header;
+  std::optional<size_t> cut_at = start.lines < page->lines.size()
+                                     ? std::optional(max_characters)
+                                     : std::nullopt;
+  if (before && before->document == document && !full) {
+    std::map<std::string, int> numbers;
+    const auto old_numbers = Number(before->page->lines, numbers);
+    const auto matches = Match(old_numbers, Number(page->lines, numbers));
+    if (matches) {
+      for (size_t i = 0; i < matches->size(); ++i) {
+        const size_t old = (*matches)[i];
+        known[i] = old != kNone && before->known[old] &&
+                   before->page->lines[old] == page->lines[i];
+      }
+      if (continuation) {
+        // The requested line belongs to the previous answer's snapshot. If it
+        // went away, continue at the next surviving line, not at its old
+        // offset.
+        first = page->lines.size();
+        for (size_t i = 0; i < matches->size(); ++i) {
+          if ((*matches)[i] != kNone && (*matches)[i] >= from - 1) {
+            first = i;
+            break;
+          }
+        }
+      }
+    } else {
+      continuation = false;  // No safe correspondence: explicitly restart.
+    }
+    if (matches && (continuation || !before->cut_at ||
+                    max_characters <= *before->cut_at)) {
+      const bool is_same = page->lines == before->page->lines;
+      std::optional<std::string> changes;
+      if (is_same) {
+        if (!continuation) {
+          changes =
+              "No line has changed yet since you last read it. Read the "
+              "page with \"full\" to get all of it.\n";
+          *changes += UnreadNotes(known);
+        }
+      } else {
+        changes = DescribeChanges(*before->page, *page, &before->known, &sent);
+      }
+      if (continuation && !is_same && !changes) {
+        continuation = false;
+        first = 0;
+      }
+      if (changes &&
+          (continuation || is_same ||
+           CountCharacters(*changes) < CountCharacters(start.text))) {
+        told.text += *changes;
+        told.is_changes = true;
+        for (size_t i = 0; i < known.size(); ++i) {
+          known[i] = known[i] || sent[i];
+        }
+        if (!continuation) {
+          cut_at = before->cut_at;
+        }
+      } else if (!continuation) {
+        known.assign(known.size(), false);
+        sent.assign(sent.size(), false);
+        told.text += "This is the whole page, not only what has changed.\n";
       }
     }
-    if (is_same ||
-        (changes && CountCharacters(*changes) < CountCharacters(told.text))) {
-      told.text = std::move(*changes);
-      told.is_changes = true;
-      told.known_lines = page->lines.size();
-      cut_at = before->cut_at;
-    } else {
-      told.text.insert(page->header.size(),
-                       "This is the whole page, not only what has changed.\n");
+  }
+  if (continuation || !told.is_changes) {
+    if (from > 0 && !continuation) {
+      told.text +=
+          "Your previous reading cannot be continued. Read again from "
+          "the top.\n";
+    }
+    const PageStart part = ReadPart(*page, first, max_characters,
+                                    continuation && max_characters > 0);
+    told.text += page->lines.empty() ? page->instead : part.text;
+    for (size_t i = first; i < first + part.lines; ++i) {
+      known[i] = sent[i] = true;
+    }
+    const size_t next = first + part.lines;
+    read_on = ReadOn(*page, next);
+    for (const size_t i : RemainingHeadings(*page, next)) {
+      sent[i] =
+          true;  // Outline references are usable; the body is still unread.
+    }
+    cut_at = next < page->lines.size() ? std::optional(max_characters)
+                                       : std::nullopt;
+  }
+  while (told.known_lines < known.size() && known[told.known_lines]) {
+    ++told.known_lines;
+  }
+  for (size_t i = 0; i < sent.size(); ++i) {
+    if (sent[i]) {
+      told.told_lines.push_back(i);
     }
   }
-  seen_.push_back({caller, document, std::move(page), cut_at, told.number});
+  const bool has_shortened = std::ranges::any_of(
+      told.told_lines, [&](size_t i) { return page->lines[i].is_shortened; });
+  told.text += NotesOn(0, page->below_depth, has_shortened, page->too_deep);
+  told.text += read_on;
+  seen_.push_back({caller, document, std::move(page), cut_at, told.number,
+                   std::move(known)});
   if (seen_.size() > kMostCallers) {
     seen_.erase(seen_.begin());
   }
