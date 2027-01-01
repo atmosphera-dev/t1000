@@ -12,13 +12,12 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 41] = [
+const TOOLS: [&str; 38] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
     "clipboard_read",
     "clipboard_write",
-    "console_read",
     "dialog_answer",
     "download_list",
     "download_read",
@@ -31,10 +30,8 @@ const TOOLS: [&str; 41] = [
     "help_status",
     "help_withdraw",
     "login_answer",
-    "network_list",
-    "network_read",
     "page_act",
-    "page_measure",
+    "page_inspect",
     "page_mouse",
     "page_read",
     "page_run",
@@ -257,7 +254,12 @@ async fn advertised_limits_do_not_weaken_command_validation() {
     assert_eq!(width["minimum"], 1);
     assert!(width.get("maximum").is_none(), "{width}");
     assert_eq!(resize.input_schema["properties"]["scale"]["maximum"], 8);
-    for name in ["page_read", "element_read", "page_screenshot"] {
+    for name in [
+        "page_inspect",
+        "page_read",
+        "element_read",
+        "page_screenshot",
+    ] {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();
         assert_eq!(
             tool.annotations.as_ref().unwrap().read_only_hint,
@@ -613,8 +615,8 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
     assert_eq!(nothing["value"], "nothing");
 
     // The error is from before the first question. Requests are not told then.
-    let errors = json!({"tab": tab, "level": "error"});
-    let said = agent.result("console_read", errors.clone()).await;
+    let errors = json!({"tab": tab, "what": "console", "level": "error"});
+    let said = agent.result("page_inspect", errors.clone()).await;
     let error = said["messages"].to_string();
     assert!(error.contains("no stock"), "{said}");
     assert!(error.contains("/stock-page:3:"), "it says where: {said}");
@@ -631,19 +633,23 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
         wrong,
         json!({"value": "rgb(255, 0, 0)", "rule": "h1", "at": where_it_is})
     );
-    let first = agent.result("network_list", in_tab.clone()).await;
+    let first = agent
+        .result("page_inspect", json!({"tab": tab, "what": "network-list"}))
+        .await;
     assert!(first["note"].to_string().contains("tab_reload"), "{first}");
 
     agent.result("tab_reload", in_tab.clone()).await;
     agent.result("page_run", look.clone()).await;
-    let measured = agent.result("page_measure", in_tab.clone()).await;
+    let measured = agent
+        .result("page_inspect", json!({"tab": tab, "what": "measure"}))
+        .await;
     assert!(measured["times"]["loaded"].is_u64(), "{measured}");
-    let failed = json!({"tab": tab, "failed": true, "text": "/stock"});
-    let list = agent.result("network_list", failed.clone()).await;
+    let failed = json!({"tab": tab, "what": "network-list", "failed": true, "text": "/stock"});
+    let list = agent.result("page_inspect", failed.clone()).await;
     assert_eq!(list["requests"][0]["status"], 500, "{list}");
     let request = &list["requests"][0]["request"];
-    let headers = json!({"tab": tab, "request": request});
-    let headers = agent.result("network_read", headers).await;
+    let headers = json!({"tab": tab, "what": "network-read", "request": request});
+    let headers = agent.result("page_inspect", headers).await;
     assert_eq!(headers["received"]["content-length"], "17", "{headers}");
     let ask = "return await (await fetch('/stock')).text()";
     let ask = json!({"tab": tab, "script": ask});
@@ -654,9 +660,9 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
     agent.result("tab_reload", in_tab.clone()).await;
     assert_eq!(agent.result("page_run", look).await["value"], 3);
     assert_eq!(color().await["value"], "rgb(0, 128, 0)");
-    let list = agent.result("network_list", failed).await;
+    let list = agent.result("page_inspect", failed).await;
     assert_eq!(list["requests"], json!([]));
-    let said = agent.result("console_read", errors).await;
+    let said = agent.result("page_inspect", errors).await;
     assert_eq!(said["messages"], json!([]));
     t1000.stop().await;
 }

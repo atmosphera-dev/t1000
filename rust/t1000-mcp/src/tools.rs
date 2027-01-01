@@ -57,6 +57,16 @@ const GROUPS: &[Group] = &[
             ("page.scroll", "scroll"),
         ],
     },
+    Group {
+        name: "page_inspect",
+        selector: "what",
+        commands: &[
+            ("page.measure", "measure"),
+            ("console.read", "console"),
+            ("network.list", "network-list"),
+            ("network.read", "network-read"),
+        ],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -101,6 +111,27 @@ fn properties(command: &Command) -> JsonObject {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
+}
+
+/// A shared field has one schema, but distinct action-specific guidance must
+/// survive too (for example, ref defaults to the viewport center for scrolling).
+fn merge_property(combined: &mut JsonObject, name: String, property: Value, action: &str) {
+    if let Some(existing) = combined.get_mut(&name) {
+        if let Some(text) = property.get("description").and_then(Value::as_str) {
+            let previous = existing
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !previous.contains(text) {
+                let description = format!("{previous} {action}: {text}");
+                if let Some(object) = existing.as_object_mut() {
+                    object.insert("description".to_owned(), description.trim().into());
+                }
+            }
+        }
+    } else {
+        combined.insert(name, property);
+    }
 }
 
 /// Conditional shapes not expressible in a flat advertised object. The core
@@ -337,7 +368,7 @@ impl Tools {
                         lines.push(text.to_owned());
                     }
                 } else {
-                    combined.entry(name).or_insert(property);
+                    merge_property(&mut combined, name, property, &labels);
                 }
             }
         }
@@ -875,5 +906,134 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    type VariantCase = (&'static str, &'static str, &'static [&'static str], Value);
+
+    fn contract_tools(cases: &[VariantCase]) -> Tools {
+        let commands: Vec<_> = cases.iter().map(|(command, _, needs, given)| {
+            let props: JsonObject = given.as_object().unwrap().keys()
+                .map(|key| (key.clone(), json!({"description": format!("For {command}.")}))).collect();
+            json!({"name": command, "description": format!("Does {command}."), "audience": "agent",
+                "schema": {"type": "object", "properties": props, "required": needs,
+                    "additionalProperties": false}})
+        }).collect();
+        Tools::from_command_list(json!({"commands": commands})).unwrap()
+    }
+
+    fn assert_group_contract(group: &str, selector: &str, cases: &[VariantCase]) -> Tools {
+        let tools = contract_tools(cases);
+        let listed = tools.list();
+        assert_eq!(listed.len(), 1, "{group}");
+        let tool = &listed[0];
+        assert_eq!(tool.name, group);
+        assert!(tool.input_schema.get("oneOf").is_none());
+        assert_eq!(tool.input_schema["additionalProperties"], false);
+        let names: Vec<_> = cases.iter().map(|(_, action, _, _)| *action).collect();
+        assert_eq!(
+            tool.input_schema["properties"][selector]["enum"],
+            json!(names)
+        );
+        for (command, action, needs, expected) in cases {
+            let mut given = expected.as_object().unwrap().clone();
+            given.insert(selector.to_owned(), (*action).into());
+            assert_eq!(
+                tools.resolve(group, given.clone()).unwrap(),
+                ((*command).to_owned(), expected.as_object().unwrap().clone())
+            );
+            let old = tool_name(command);
+            assert!(tools.contains(&old), "{old}");
+            assert_eq!(
+                tools
+                    .resolve(&old, expected.as_object().unwrap().clone())
+                    .unwrap(),
+                ((*command).to_owned(), expected.as_object().unwrap().clone())
+            );
+            if old != group {
+                assert!(listed.iter().all(|tool| tool.name != old));
+            }
+            assert_eq!(
+                tools.in_words_of_tools(command),
+                format!("{group} with {action:?}")
+            );
+            let description = tool.description.as_deref().unwrap();
+            assert!(
+                description.contains(&format!("{action:?}: needs ")),
+                "{description}"
+            );
+            for field in *needs {
+                let mut missing = given.clone();
+                missing.remove(*field);
+                assert_eq!(
+                    tools.resolve(group, missing).unwrap_err(),
+                    format!("{group} {action:?} needs {field}.")
+                );
+            }
+            given.insert("foreign_field".to_owned(), true.into());
+            let error = tools.resolve(group, given).unwrap_err();
+            assert!(
+                error.starts_with(&format!(
+                    "{group} {action:?} does not take foreign_field; takes "
+                )),
+                "{error}"
+            );
+            for field in expected.as_object().unwrap().keys() {
+                assert!(error.contains(field), "{error}");
+                assert!(
+                    tool.input_schema["properties"].get(field).is_some(),
+                    "{field}"
+                );
+            }
+        }
+        tools
+    }
+
+    #[test]
+    fn inspect_contract_covers_all_read_only_actions() {
+        let tools = assert_group_contract(
+            "page_inspect",
+            "what",
+            &[
+                ("page.measure", "measure", &["tab"], json!({"tab": "t"})),
+                (
+                    "console.read",
+                    "console",
+                    &["tab"],
+                    json!({"tab": "t", "level": "error", "after": 2}),
+                ),
+                (
+                    "network.list",
+                    "network-list",
+                    &["tab"],
+                    json!({"tab": "t", "failed": true, "kind": "fetch", "text": "stock", "after": 2}),
+                ),
+                (
+                    "network.read",
+                    "network-read",
+                    &["tab", "request"],
+                    json!({"tab": "t", "request": "r1", "part": "received", "characters": 100}),
+                ),
+            ],
+        );
+        assert_eq!(
+            tools.list()[0].annotations.as_ref().unwrap().read_only_hint,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a_shared_field_keeps_each_distinct_condition_and_default_once() {
+        let mut combined = JsonObject::new();
+        let original = json!({"type": "string", "description": "Element ref."});
+        merge_property(&mut combined, "ref".to_owned(), original.clone(), "press");
+        let scroll = json!({"type": "string", "description": "Box ref. Default: viewport center."});
+        merge_property(&mut combined, "ref".to_owned(), scroll.clone(), "scroll");
+        merge_property(&mut combined, "ref".to_owned(), scroll, "scroll");
+        assert_eq!(
+            combined["ref"]["description"],
+            "Element ref. scroll: Box ref. Default: viewport center."
+        );
+        assert_eq!(combined["ref"]["type"], "string");
+        assert_eq!(original["description"], "Element ref.");
     }
 }
