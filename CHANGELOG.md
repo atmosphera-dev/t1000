@@ -11,7 +11,9 @@ release; this file then says so.
 - Sessions start faster: 20 at once with a page each in less than 5 seconds instead of 6 to 7.
 - The sound of a tab is taken only while somebody listens.
 - `tab_goto` to a film or a sound file returns the status of the server, and not 0.
-- The engine is Alloy 0.3.8.
+- Pages of developer.mozilla.org (MDN) no longer end the session. Any page could do that with a frame whose
+  server clears the data of its site.
+- The engine is Alloy 0.3.9.
 
 ### Known limits
 
@@ -19,7 +21,6 @@ As for 0.1.0, but for these:
 
 - A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
   it or somebody watches. About 10 seconds after the last one it rests.
-- Pages of developer.mozilla.org (MDN) still end the session a few seconds after they have loaded.
 - In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
   with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
 

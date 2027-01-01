@@ -163,6 +163,24 @@ class ApiTest(ApiTestCase):
         self.assertIn("Before", body["text"])
         self.assert_stops(service)
 
+    def test_a_frame_that_clears_its_site_ends_nothing(self):
+        # Up to Alloy 0.3.8 it ended the session, as on most pages of MDN.
+        self.server.files["/clears"] = ("text/html", b"<!doctype html><p>It is clean",
+                                        {"Clear-Site-Data": '"*"'})
+        other = self.server.url("/clears").replace("localhost", "127.0.0.1")
+        self.server.pages["/around"] = (
+            f"<!doctype html><title>around</title><p>Around<iframe src='{other}'></iframe>")
+        service = self.serve_api()
+        client = self.connect()
+        session = client.call("session.open")["session"]
+        tab = client.call("tab.open", session=session)["tab"]
+        for _ in range(3):
+            client.call("tab.goto", tab=tab, url=self.server.url("/around"))
+            client.call("wait", tab=tab, until="element", text="It is clean")
+        self.assertEqual(client.call("session.list")["sessions"][0]["state"], "open")
+        self.assertIn("Around", client.call("page.read", tab=tab, full=True)["text"])
+        self.assert_stops(service)
+
     def test_the_example_hears_why_it_was_refused(self):
         path = str(self.home / "refusing.sock")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listening:

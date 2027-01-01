@@ -126,8 +126,6 @@ certificates of their own, or use T1000 from another machine, write
   blocking.
 - A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
   it or somebody watches. About 10 seconds after the last one it rests.
-- Pages of developer.mozilla.org (MDN) end the session a few seconds after they have loaded. This is a fault
-  of the engine; a later version is to fix it.
 - Ad blocking is strict. Now and then it hides something that is no advertisement.
 - Videos are decoded on the CPU. YouTube may stop a video after a while, because it takes T1000 for a
   bot.
