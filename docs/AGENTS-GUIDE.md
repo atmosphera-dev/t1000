@@ -26,12 +26,19 @@ In OpenCode we recommend `"codemode": false`: the agent gets the compact tool
 definitions directly. `opencode mcp add` does not set it, so add it to that entry.
 
 Code Mode (`"codemode": true`) is an integration option, not missing tools: the
-agent can search for their definitions and call them through JavaScript. In 0.1.0
-trials the first request was about 3,500 tokens instead of 13,300. DeepSeek finished
-8/8 first attempts with it; its direct-tool run was provider-limited, so that is not
-proof of a completion advantage. Qwen 9B finished 4/8 first attempts in either mode,
-but Code Mode produced 35 wrong-parameter attempts and 15 JavaScript errors versus
-7 and 0 directly. These are single-run observations, not timing distributions.
+agent can search for their definitions and call them through JavaScript. Shorter
+descriptions reduced the measured catalog from 10,758 to 8,236 tokens and its
+instructions from 744 to 503, still with 47 tools. In the corrected candidate's
+first attempts, Qwen 9B finished 4/8 in either mode, but passed different tasks.
+Direct tools produced 2 wrong-parameter attempts and no JavaScript errors;
+Code Mode produced 19 and 3. Neither row used a wrong tool name.
+
+For the same task's first request, reported input was 11,276 tokens directly
+versus 3,278 with Code Mode. This is one sample, not a distribution or isolated
+catalog overhead. All new strong-model attempts were provider-refused, so they
+establish neither an accuracy comparison nor absence of regressions. Historically,
+0.1.0 DeepSeek finished 8/8 with Code Mode, but its provider-limited direct run
+did not establish a completion advantage.
 
 Code Mode results are objects. Extract handles rather than passing the whole result:
 
