@@ -49,6 +49,9 @@ set(viewer_files
   address_view.js
   connection.js
   dialog_view.js
+  icon-16.png
+  icon-32.png
+  icon-192.png
   input.js
   login_view.js
   lost_input.js

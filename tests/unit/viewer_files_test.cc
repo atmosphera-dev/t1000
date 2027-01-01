@@ -29,10 +29,20 @@ TEST(ViewerFilesTest, KeepsEveryByte) {
   EXPECT_NE(list->content.find("Mozilla Public"), std::string_view::npos);
 }
 
+TEST(ViewerFilesTest, HasIconsThatThePageMayShow) {
+  for (const char* path : {"/icon-16.png", "/icon-32.png", "/icon-192.png"}) {
+    const ViewerFile* const icon = FindViewerFile(path);
+    ASSERT_TRUE(icon) << path;
+    EXPECT_TRUE(icon->content.starts_with("\x89PNG\r\n\x1a\n")) << path;
+  }
+  EXPECT_NE(kViewerPolicy.find("img-src 'self';"), std::string_view::npos);
+}
+
 TEST(ContentTypeOfTest, GoesByTheEnding) {
   EXPECT_EQ(ContentTypeOf("a.html"), "text/html; charset=utf-8");
   EXPECT_EQ(ContentTypeOf("a.js"), "text/javascript; charset=utf-8");
   EXPECT_EQ(ContentTypeOf("a.css"), "text/css; charset=utf-8");
+  EXPECT_EQ(ContentTypeOf("a.png"), "image/png");
   EXPECT_EQ(ContentTypeOf("a.dat"), "text/plain; charset=utf-8");
 }
 

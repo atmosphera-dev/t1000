@@ -70,7 +70,8 @@ class MakeArchiveTest(unittest.TestCase):
         self.work = Path(directory.name)
         self.root, self.build = self.work / "root", self.work / "root/build"
         for name in ("README.md", "CHANGELOG.md", "LICENSE", "docs/A.md", "include/t1000/a.h",
-                     "LICENSES/T1000.txt", "packaging/t1000.service", "sdk/LICENSES/alloy.txt",
+                     "LICENSES/T1000.txt", "packaging/t1000.service",
+                     "packaging/icons/hicolor/16x16/apps/t1000.png", "sdk/LICENSES/alloy.txt",
                      "build/dist/Resources/icudtl.dat", "build/dist/packaging/guest.in",
                      "build/dist/lib/lists/NOTICES.md", "build/dist/lib/chrome-sandbox",
                      "build/dist/lib/t1000_session_tests"):
@@ -109,7 +110,8 @@ class MakeArchiveTest(unittest.TestCase):
             "LICENSES/nlohmann-json.txt", "LICENSES/rust-packages.txt",
             "Resources/icudtl.dat", "lib/icudtl.dat", "lib/lists/NOTICES.md", "lib/t1000",
             "lib/plugins/t1000-mcp.so", "lib/plugins/t1000-recorder.so",
-            "packaging/guest.in", "packaging/t1000.service", "t1000-mcp-stdio"})
+            "packaging/guest.in", "packaging/t1000.service",
+            "packaging/icons/hicolor/16x16/apps/t1000.png", "t1000-mcp-stdio"})
         self.assertEqual(os.readlink(unpacked / NAME / "lib/icudtl.dat"),
                          "../Resources/icudtl.dat")
         self.assertTrue(os.access(unpacked / NAME / "t1000-mcp-stdio", os.X_OK))

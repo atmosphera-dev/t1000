@@ -1,3 +1,6 @@
+<img src="packaging/icons/hicolor/128x128/apps/t1000.png" width="128" height="128"
+  alt="The logo of T1000: a dark box with a glowing red scanner line">
+
 # T1000
 
 A browser for AI agents that you can watch, and take over whenever you want.

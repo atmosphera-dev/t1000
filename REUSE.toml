@@ -10,6 +10,12 @@ path = "viewer/public_suffix_list.dat"
 SPDX-License-Identifier = "MPL-2.0"
 SPDX-FileCopyrightText = "The Public Suffix List contributors"
 
+# The logo, in all its sizes. Nothing else names it, so that it can be exchanged.
+[[annotations]]
+path = ["packaging/icons/**", "viewer/icon-*.png"]
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+SPDX-FileCopyrightText = "2026 Alex Indigo"
+
 # lists/ and its licenses, as tools/ad-lists/pins.json has them. The updater compares
 # both. "override", because the files have notices of their own in many forms.
 

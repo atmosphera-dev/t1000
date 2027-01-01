@@ -7,7 +7,7 @@ namespace t1000 {
 // "connect-src" is for the WebSocket: 'self' stands for ws: and wss: as well.
 const std::string_view kViewerPolicy =
     "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; base-uri 'none'; form-action 'none'; "
+    "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
     "frame-ancestors 'none'";
 
 const ViewerFile* FindViewerFile(std::string_view path) {
@@ -32,6 +32,9 @@ std::string_view ContentTypeOf(std::string_view name) {
   }
   if (name.ends_with(".css")) {
     return "text/css; charset=utf-8";
+  }
+  if (name.ends_with(".png")) {
+    return "image/png";
   }
   return "text/plain; charset=utf-8";
 }

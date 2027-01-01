@@ -75,6 +75,7 @@ def copy_texts(root, target):
     for name in ("docs", "include"):
         shutil.copytree(root / name, target / name)
     shutil.copy(root / "packaging/t1000.service", target / "packaging")
+    shutil.copytree(root / "packaging/icons", target / "packaging/icons")
 
 
 def copy_licenses(root, sdk, system, target):
