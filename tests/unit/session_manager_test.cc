@@ -1643,6 +1643,57 @@ TEST_F(PageReadingTest, ANewTabHasNoPageYet) {
   EXPECT_TRUE(Shows(*answer, tab_));
 }
 
+TEST_F(PageReadingTest, TellsFollowersWhenOnlyEngineLoadingChanges) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  std::vector<bool> loading;
+  const PageFollowerId follower = manager_->FollowPage(
+      tab_,
+      [&loading](const PageView& page) {
+        loading.push_back(page.loading);
+        return false;
+      },
+      [](PageError) { ADD_FAILURE() << "the page is still there"; });
+  Run();
+  EXPECT_EQ(loading, (std::vector<bool>{false}));
+  Tell({"http://a/", false, false, true});
+  EXPECT_TRUE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(loading, (std::vector<bool>{false, true}));
+  const auto old = Read();
+  ASSERT_TRUE(old);
+  EXPECT_TRUE(Shows(*old, "Old")) << "plain reads still take the known tree";
+  Tell({"http://a/", false, false, true});
+  EXPECT_EQ(loading, (std::vector<bool>{false, true}));
+  Tell({"http://a/", false, false, false});
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(loading, (std::vector<bool>{false, true, false}));
+  manager_->StopFollowing(tab_, follower);
+  Run();
+}
+
+TEST_F(PageReadingTest, DoesNotRetellBehindEngineLoadingToFollowers) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  Tell({"http://a/", false, false, true});
+  std::vector<bool> loading;
+  const PageFollowerId follower = manager_->FollowPage(
+      tab_,
+      [&loading](const PageView& page) {
+        loading.push_back(page.loading);
+        return false;
+      },
+      [](PageError) { ADD_FAILURE() << "the page is still there"; });
+  Run();
+  EXPECT_EQ(loading, (std::vector<bool>{true}));
+  Complete(0, 1, 0, 1, 200);
+  EXPECT_EQ(loading, (std::vector<bool>{true, false}));
+  Pass(milliseconds(250));  // The address fallback still holds the old state.
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(loading, (std::vector<bool>{true, false}));
+  manager_->StopFollowing(tab_, follower);
+  Run();
+}
+
 TEST_F(PageReadingTest, WaitsForTheDescriptionOfALoadedPage) {
   Load(1);
   const auto first = Read();

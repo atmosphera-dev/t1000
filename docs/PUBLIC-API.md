@@ -376,7 +376,7 @@ from a document change and a confirmed history move or reload. Read the page aga
 ## Reading after an action
 
 Without `read`, an action says when T1000 knows that the tab is loading another
-page: `The tab is loading another page. page.read waits for it.` Existing notes
+page: `The tab is loading another page. Use wait with until "loaded", then page.read.` Existing notes
 about the action stay. This is a loading hint, not a promise about the result.
 
 An action with `read` answers once the page has not changed for 0.3 seconds. If the action has

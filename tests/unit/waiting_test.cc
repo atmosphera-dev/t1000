@@ -266,6 +266,46 @@ TEST_F(WaitingTest, NoticesALoadThatThePageStarted) {
   EXPECT_EQ(OutcomeOf(answer), WaitOutcome::kFound);
 }
 
+TEST_F(WaitingTest, WaitsForEngineNavigationWithoutAnotherPageDescription) {
+  EXPECT_EQ(OutcomeOf(WaitForLoad()), WaitOutcome::kFound);
+  Engine([](auto& events) {
+    events.OnNavigationState(1, {"http://a/", false, false, true});
+  });
+  EXPECT_TRUE(manager_->IsNavigating(tab_));
+  WaitOptions now;
+  now.time_limit = seconds(0);
+  EXPECT_EQ(OutcomeOf(Start(now)), WaitOutcome::kTimeout);
+  const auto answer = WaitForLoad();
+  EXPECT_FALSE(*answer) << "the complete old tree is not the end of this load";
+  Engine([](auto& events) {
+    events.OnNavigationState(1, {"http://a/", false, false, true});
+  });
+  EXPECT_FALSE(*answer);
+  Engine([](auto& events) {
+    events.OnNavigationState(1, {"http://a/", false, false, false});
+  });
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(OutcomeOf(answer), WaitOutcome::kFound);
+  ASSERT_TRUE(*answer);
+  EXPECT_EQ((*answer)->page_state, sequence_) << "the tree did not change";
+}
+
+TEST_F(WaitingTest, IgnoresEngineLoadingThatNavigationCompletionLeftBehind) {
+  Engine([](auto& events) {
+    events.OnNavigationState(1, {"http://a/", false, false, true});
+  });
+  const auto answer = WaitForLoad();
+  EXPECT_FALSE(*answer);
+  Engine(
+      [&](auto& events) { events.OnNavigationComplete(1, 0, document_, 200); });
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(OutcomeOf(answer), WaitOutcome::kFound);
+  EXPECT_EQ(OutcomeOf(WaitForLoad()), WaitOutcome::kFound);
+  Pass(std::chrono::milliseconds(250));
+  EXPECT_FALSE(manager_->IsNavigating(tab_));
+  EXPECT_EQ(OutcomeOf(WaitForLoad()), WaitOutcome::kFound);
+}
+
 TEST_F(WaitingTest, FindsALoadThatEndedBeforeTheWaitStarted) {
   const uint64_t seen = Last();
   Load(2);

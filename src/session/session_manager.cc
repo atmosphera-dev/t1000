@@ -2142,9 +2142,7 @@ class SessionManager::State final : public SessionActions,
     }
     const Tab& tab =
         sessions_.at(found->second.first).tabs.at(found->second.second);
-    return tab.state == LifeState::kOpen &&
-           (!tab.requests.empty() ||
-            (!tab.navigation_is_behind && tab.navigation.is_loading));
+    return tab.state == LifeState::kOpen && HasPendingNavigation(tab);
   }
 
   InputCheck WhileOnPage(const std::string& handle) {
@@ -3266,11 +3264,13 @@ class SessionManager::State final : public SessionActions,
   // The engine has told this, or has nothing newer to tell for now.
   void NavigationTold(Session& session,
                       Tab& tab,
-                      const NavigationState& navigation) {
+                      const NavigationState& navigation,
+                      bool is_behind = false) {
+    const bool was_loading = IsLoading(tab);
     const bool has_gone = navigation.url != tab.url;
     tab.navigation = navigation;
     tab.tells_navigation = true;
-    tab.navigation_is_behind = false;
+    tab.navigation_is_behind = is_behind;
     if (has_gone) {
       tab.url = navigation.url;
       tab.url_period = PeriodOf(session, tab);
@@ -3305,6 +3305,9 @@ class SessionManager::State final : public SessionActions,
     if (!tab.clears_history) {
       ClearPrivateHistory(session, tab);  // It may work now.
     }
+    if (was_loading != IsLoading(tab)) {
+      ShowPage(session, tab);  // Followers may destroy the manager.
+    }
   }
 
   // The answers to requests that have worked wait for the address, but not for
@@ -3326,8 +3329,7 @@ class SessionManager::State final : public SessionActions,
                        // It has nothing new to tell, or is late. So this says
                        // nothing about the page, see AddressDocument.
                        const NavigationState same = found->second.navigation;
-                       state.NavigationTold(late, found->second, same);
-                       found->second.navigation_is_behind = true;
+                       state.NavigationTold(late, found->second, same, true);
                      }
                    });
   }
@@ -4348,8 +4350,13 @@ class SessionManager::State final : public SessionActions,
     }
   }
 
+  static bool HasPendingNavigation(const Tab& tab) {
+    return !tab.requests.empty() ||
+           (!tab.navigation_is_behind && tab.navigation.is_loading);
+  }
+
   static bool IsLoading(const Tab& tab) {
-    return !tab.requests.empty() || !IsComplete(tab);
+    return HasPendingNavigation(tab) || !IsComplete(tab);
   }
 
   // Whether nothing more comes of the page that is here, if there is one.

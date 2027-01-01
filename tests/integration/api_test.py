@@ -231,10 +231,23 @@ class ApiTest(ApiTestCase):
         ref = re.search(r'link "Next" \[ref=(e\d+)\]', text)[1]
         pressed = client.call("page.act", tab=tab, ref=ref, action="press")
         self.assertTrue(self.server.held.wait(HANG_SECONDS))
-        self.assertIn("The tab is loading another page", pressed["note"])
-        self.assertIn("page.read waits for it.", pressed["note"])
+        self.assertEqual(pressed["note"], 'The tab is loading another page. '
+                         'Use wait with until "loaded", then page.read.')
+        self.assertNotIn("Arrived", client.call("page.read", tab=tab)["text"])
+        self.assert_fails("timeout", client.call, "wait", until="loaded", seconds=0)
+        client.start("wait", until="loaded")
+        # A following call on the same connection is a barrier, not a delay:
+        # the held load must not answer the wait before this call answers.
+        client.start("session.list")
+        barrier = client.last_id
+        while not client.answers:
+            client.receive()
+        self.assertEqual(client.answers[0]["id"], barrier)
+        self.assertEqual(client.finish()["sessions"][0]["session"], session)
+        self.assertFalse(client.answers)
+        self.assertFalse(self.server.release.is_set())
         self.server.release.set()
-        client.call("wait", until="loaded")
+        self.assertEqual(client.finish()["loaded"], True)
         self.assertIn("Arrived", client.call("page.read", tab=tab)["text"])
         client.call("session.close", session=session)
         self.assert_stops(service)

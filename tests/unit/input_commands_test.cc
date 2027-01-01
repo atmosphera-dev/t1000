@@ -79,9 +79,9 @@ TEST_F(InputCommandsTest, SaysWhenAnActionHasStartedLoadingAnotherPage) {
   Engine().OnNavigationState(1, {"http://next/", false, true, true});
   Sent();
   ASSERT_EQ(press.code(), "");
-  EXPECT_NE(
-      press.value().value("note", "").find("The tab is loading another page"),
-      std::string::npos);
+  EXPECT_EQ(press.value().value("note", ""),
+            "The tab is loading another page. Use wait with until \"loaded\", "
+            "then page.read.");
 }
 
 TEST_F(InputCommandsTest, SaysWhatAnElementCanDoInstead) {

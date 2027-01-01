@@ -120,7 +120,8 @@ CommandResult MentionNavigation(const SessionServices& services,
     const std::string before = result.value.value("note", "");
     result.value["note"] =
         (before.empty() ? "" : before + " ") +
-        "The tab is loading another page. page.read waits for it.";
+        "The tab is loading another page. Use wait with until \"loaded\", "
+        "then page.read.";
   }
   return result;
 }
