@@ -113,6 +113,11 @@ const GROUPS: &[Group] = &[
             ("download.remove", "remove"),
         ],
     },
+    Group {
+        name: "clipboard",
+        selector: "action",
+        commands: &[("clipboard.read", "read"), ("clipboard.write", "write")],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -1297,6 +1302,40 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn clipboard_contract_keeps_read_and_write_separate() {
+        let tools = assert_group_contract(
+            "clipboard",
+            "action",
+            &[
+                (
+                    "clipboard.read",
+                    "read",
+                    &["session"],
+                    json!({"session": "s"}),
+                ),
+                (
+                    "clipboard.write",
+                    "write",
+                    &["session", "text"],
+                    json!({"session": "s", "text": "tea", "html": "<b>tea</b>"}),
+                ),
+            ],
+        );
+        for given in [
+            json!({"session": "s"}),
+            json!({"session": "s", "action": "copy"}),
+            json!({"session": "s", "action": 1}),
+        ] {
+            assert_eq!(
+                tools
+                    .resolve("clipboard", given.as_object().unwrap().clone())
+                    .unwrap_err(),
+                "clipboard needs action: read, write."
+            );
+        }
     }
 
     #[test]

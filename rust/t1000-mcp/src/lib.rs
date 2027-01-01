@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Alex Indigo
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Offers T1000's commands to agents over MCP. There is no browser logic in here:
-//! every tool is one command, with its description and its schema.
+//! a tool may select a command, with its description and parameters.
 
 mod access;
 mod clients;

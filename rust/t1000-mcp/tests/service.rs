@@ -12,10 +12,9 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 24] = [
+const TOOLS: [&str; 23] = [
     "certificate_accept",
-    "clipboard_read",
-    "clipboard_write",
+    "clipboard",
     "download",
     "element_read",
     "events_read",
@@ -59,6 +58,273 @@ fn all_tools() -> Vec<&'static str> {
         tools.sort_unstable();
     }
     tools
+}
+
+/// Independent expected exposure of the real command inventory, not adapter data.
+const MERGED_COMMANDS: &[(&str, &str, &str, &str)] = &[
+    ("page.act", "page_act", "action", ""),
+    ("page.press", "page_act", "action", "press-keys"),
+    ("page.type", "page_act", "action", "type"),
+    ("page.scroll", "page_act", "action", "scroll"),
+    ("page.click", "page_mouse", "action", "click"),
+    ("page.move", "page_mouse", "action", "move"),
+    ("page.drag", "page_mouse", "action", "drag"),
+    ("page.measure", "page_inspect", "what", "measure"),
+    ("console.read", "page_inspect", "what", "console"),
+    ("network.list", "page_inspect", "what", "network-list"),
+    ("network.read", "page_inspect", "what", "network-read"),
+    ("tab.back", "tab_go", "action", "back"),
+    ("tab.forward", "tab_go", "action", "forward"),
+    ("tab.reload", "tab_go", "action", "reload"),
+    ("tab.stop", "tab_go", "action", "stop"),
+    ("tab.emulate", "tab_emulate", "action", "settings"),
+    ("tab.resize", "tab_emulate", "action", "resize"),
+    ("dialog.answer", "page_answer", "action", "dialog"),
+    ("popup.accept", "page_answer", "action", "popup-accept"),
+    ("popup.refuse", "page_answer", "action", "popup-refuse"),
+    ("files.answer", "page_answer", "action", "files"),
+    ("files.refuse", "page_answer", "action", "files-refuse"),
+    ("help.ask", "help", "action", "ask"),
+    ("help.status", "help", "action", "status"),
+    ("help.withdraw", "help", "action", "withdraw"),
+    ("blindfold.on", "help", "action", "blindfold-on"),
+    ("blindfold.off", "help", "action", "blindfold-off"),
+    ("download.list", "download", "action", "list"),
+    ("download.read", "download", "action", "read"),
+    ("download.remove", "download", "action", "remove"),
+    ("clipboard.read", "clipboard", "action", "read"),
+    ("clipboard.write", "clipboard", "action", "write"),
+];
+
+fn hidden_names() -> Vec<String> {
+    MERGED_COMMANDS
+        .iter()
+        .filter(|(command, tool, _, _)| command.replace('.', "_") != *tool)
+        .flat_map(|(command, _, _, _)| [command.to_string(), command.replace('.', "_")])
+        .collect()
+}
+
+fn assert_public_prose(text: &str, hidden: &[String]) {
+    for name in hidden {
+        assert!(!text.contains(name), "hidden name {name:?} in {text:?}");
+    }
+}
+
+/// Visit schema positions only: a literal object may itself have a description.
+fn assert_schema_prose(schema: &Value, hidden: &[String]) {
+    if let Some(text) = schema.get("description").and_then(Value::as_str) {
+        assert_public_prose(text, hidden);
+    }
+    for key in [
+        "properties",
+        "$defs",
+        "definitions",
+        "patternProperties",
+        "dependentSchemas",
+    ] {
+        if let Some(children) = schema.get(key).and_then(Value::as_object) {
+            for child in children.values() {
+                assert_schema_prose(child, hidden);
+            }
+        }
+    }
+    for key in [
+        "items",
+        "additionalProperties",
+        "not",
+        "if",
+        "then",
+        "else",
+        "contains",
+        "propertyNames",
+        "unevaluatedProperties",
+        "unevaluatedItems",
+    ] {
+        if let Some(child) = schema.get(key) {
+            assert_schema_prose(child, hidden);
+        }
+    }
+    for key in ["allOf", "anyOf", "oneOf", "prefixItems"] {
+        if let Some(children) = schema.get(key).and_then(Value::as_array) {
+            for child in children {
+                assert_schema_prose(child, hidden);
+            }
+        }
+    }
+}
+
+#[test]
+fn schema_prose_scan_skips_literals_but_checks_nested_descriptions() {
+    let hidden = hidden_names();
+    assert_schema_prose(
+        &json!({"default": {"description": "page_click"},
+        "enum": ["page.click"], "examples": [{"description": "page_click"}],
+        "properties": {"text": {"description": "Visible text."}}}),
+        &hidden,
+    );
+    for schema in [
+        json!({"properties": {"path": {"items": {"description": "page_click"}}}}),
+        json!({"allOf": [{"$defs": {"x": {"description": "page.click"}}}]}),
+    ] {
+        assert!(std::panic::catch_unwind(|| assert_schema_prose(&schema, &hidden)).is_err());
+    }
+}
+
+#[test]
+fn instructions_only_name_current_tools() {
+    let instructions = include_str!("../src/instructions.txt");
+    assert!(instructions.lines().count() <= 15);
+    assert_public_prose(instructions, &hidden_names());
+    assert!(!instructions.contains("page_act/press"));
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn real_command_inventory_has_public_tools_actions_and_prose() {
+    let home = Home::new();
+    let t1000 = home.start_t1000_with_person().await;
+    let agent = home.connect("inventory").await;
+    let inventory = agent.as_person("command.list", json!({})).await;
+    let tools = agent.tools().await;
+    let mut mapped = std::collections::BTreeSet::new();
+    let mut seen_merged = std::collections::BTreeSet::new();
+    let mut seen_recording = std::collections::BTreeSet::new();
+    for command in inventory["commands"].as_array().expect("real command.list") {
+        if command["audience"] != "agent" {
+            continue;
+        }
+        let name = command["name"].as_str().unwrap();
+        let alias = name.replace('.', "_");
+        let mapping = MERGED_COMMANDS.iter().find(|(old, _, _, _)| *old == name);
+        let public = mapping.map_or(alias.as_str(), |(_, tool, _, _)| *tool);
+        assert!(
+            TOOLS.contains(&public)
+                || RECORDER_TOOLS.contains(&public)
+                || ["person_call", "person_heard"].contains(&public),
+            "unmapped agent command {name}"
+        );
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == public)
+            .unwrap_or_else(|| panic!("{name} has no listed tool {public}"));
+        mapped.insert(public.to_owned());
+        if name.starts_with("recording.") {
+            seen_recording.insert(alias.clone());
+        }
+        if let Some((_, _, selector, fixed)) = mapping {
+            seen_merged.insert(name);
+            let actions: Vec<&str> = if fixed.is_empty() {
+                command["schema"]["properties"]["action"]["enum"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| value.as_str().unwrap())
+                    .collect()
+            } else {
+                vec![fixed]
+            };
+            let description = tool.description.as_deref().unwrap();
+            let required: Vec<_> = command["schema"]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap())
+                .filter(|field| field != selector)
+                .collect();
+            for action in actions {
+                assert!(
+                    tool.input_schema["properties"][selector]["enum"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(action)),
+                    "{name}: missing {action}"
+                );
+                let line = description
+                    .lines()
+                    .find(|line| {
+                        line.split(": needs ").next().is_some_and(|labels| {
+                            labels
+                                .split('/')
+                                .any(|label| label == format!("{action:?}"))
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("{name}: no requirements for {action} in {description}")
+                    });
+                let needs = line
+                    .split_once(": needs ")
+                    .unwrap()
+                    .1
+                    .split('.')
+                    .next()
+                    .unwrap();
+                let expected = if required.is_empty() {
+                    "no parameters".to_owned()
+                } else {
+                    required.join(", ")
+                };
+                assert_eq!(needs, expected, "{name}: {action}");
+            }
+            if alias != public {
+                assert!(
+                    tools.iter().all(|tool| tool.name != alias),
+                    "{alias} still listed"
+                );
+            }
+        }
+    }
+    assert_eq!(seen_merged.len(), MERGED_COMMANDS.len());
+    if has_recorder() {
+        assert_eq!(
+            seen_recording,
+            RECORDER_TOOLS.iter().map(|name| name.to_string()).collect()
+        );
+    }
+    assert_eq!(
+        mapped,
+        tools.iter().map(|tool| tool.name.to_string()).collect()
+    );
+    let hidden = hidden_names();
+    for tool in tools {
+        assert_public_prose(tool.description.as_deref().unwrap_or(""), &hidden);
+        assert_schema_prose(&Value::Object((*tool.input_schema).clone()), &hidden);
+    }
+    instructions_only_name_current_tools();
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
+async fn merged_and_legacy_clipboard_routes_read_back_the_written_text() {
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("clipboard").await;
+    let (session, _) = agent.open_tab().await;
+    for legacy in [false, true] {
+        let text = if legacy {
+            "Legacy clipboard text"
+        } else {
+            "Merged clipboard text"
+        };
+        let mut write = json!({"session": session, "text": text, "html": format!("<b>{text}</b>")});
+        let mut read = json!({"session": session});
+        let (write_tool, read_tool) = if legacy {
+            ("clipboard_write", "clipboard_read")
+        } else {
+            write["action"] = "write".into();
+            read["action"] = "read".into();
+            ("clipboard", "clipboard")
+        };
+        agent.result(write_tool, write).await;
+        // Text is a content block, not structuredContent, just like page text.
+        let copied = agent.call(read_tool, read).await;
+        assert_eq!(copied.is_error, Some(false), "{copied:?}");
+        assert_eq!(copied.content.last().unwrap().as_text().unwrap().text, text);
+        let metadata: Value =
+            serde_json::from_str(&copied.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(metadata["html"], format!("<b>{text}</b>"), "{copied:?}");
+    }
+    t1000.stop().await;
 }
 
 #[tokio::test]
