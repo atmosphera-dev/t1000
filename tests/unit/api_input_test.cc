@@ -695,9 +695,10 @@ TEST_F(LiveInputTest, NothingIsHeldWhenThePersonTakesControlAgain) {
 TEST_F(LiveInputTest, WhatIsHeldStaysSoWhenAnAgentAsksForHelp) {
   Key("down", "Control", "ControlLeft");
   Sent();
-  EXPECT_EQ(
-      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}}).code(),
-      "");
+  EXPECT_EQ(Ask("help.ask",
+                {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}})
+                .code(),
+            "");
   Type("a", "KeyA");
   EXPECT_EQ(Sent(), (Lines{"key down 65 C", "key up 65 C"}));
 }

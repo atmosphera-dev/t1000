@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "commands/help_commands.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -13,9 +14,13 @@
 #include "commands/event_json.h"
 #include "commands/schema_parts.h"
 #include "commands/session_problems.h"
+#include "commands/wait_commands.h"
 
 namespace t1000 {
 namespace {
+
+// MCP clients normally give up after 60 seconds.
+constexpr int kHelpWaitSeconds = 50;
 
 const char* StateName(ControlState state) {
   switch (state) {
@@ -96,47 +101,107 @@ bool HasJustGotControl(const SessionServices& services,
          services.told->IsNew(call.caller, call.session, last.end_entry);
 }
 
+CommandResult NotePreviousHelp(const SessionServices& services,
+                               const CommandCall& call,
+                               bool was_given,
+                               CommandResult result) {
+  if (was_given && !result.error &&
+      result.value.value("state", "") != "given" &&
+      result.value.value("state", "") != "withdrawn") {
+    const bool may_read =
+        !services.sharing->Check(call.caller, call.session, SessionUse::kSee);
+    const std::string previous =
+        std::string(
+            "A person had control and has given it back since your last "
+            "call. ") +
+        (may_read ? "Read the page first. If you do not need them any more, "
+                    "call help.withdraw; otherwise wait with until "
+                    "\"help-ended\"."
+                  : "A blindfold is still on, so you cannot read the page. "
+                    "Wait with until \"help-ended\".");
+    const std::string note = result.value.value("note", "");
+    result.value["note"] = previous + (note.empty() ? "" : " " + note);
+  }
+  return result;
+}
+
+void WaitForRequestedHelp(const SessionServices& services,
+                          const CommandCall& call,
+                          bool was_given,
+                          const CommandResult& asked,
+                          const CommandDone& reply) {
+  const int seconds = call.parameters.value("seconds", kHelpWaitSeconds);
+  if (asked.error || seconds == 0) {
+    return reply(NotePreviousHelp(services, call, was_given, asked));
+  }
+  WaitOptions options;
+  options.what = WaitFor::kHelpEnded;
+  options.session = call.session;
+  options.time_limit = std::chrono::seconds(seconds);
+  const auto record = services.sharing->LatestControl(call.session);
+  CommandCall later = call;
+  later.at_end = nullptr;
+  const WaitId wait = services.waits->Start(
+      call.caller, options,
+      [services, call = std::move(later), was_given, reply, options,
+       record](const WaitResult& waited) {
+        CommandResult result;
+        if (waited.outcome == WaitOutcome::kTimeout) {
+          const ControlInfo control =
+              services.sharing->Control(call.caller, call.session, *record);
+          result = Succeeded(ControlJson(control));
+          if (control.state == ControlState::kWaiting ||
+              control.state == ControlState::kTaken) {
+            result.value["note"] =
+                "Nobody has given control back yet. Wait with until "
+                "\"help-ended\".";
+          }
+        } else {
+          result = DescribeWait(options, waited,
+                                services.journals->Read(call.session, 0),
+                                services.sharing->Blindfold(call.session));
+        }
+        result.period = services.sharing->Period(call.session);
+        reply(NotePreviousHelp(services, call, was_given, std::move(result)));
+      });
+  call.at_end([waits = services.waits, wait] { waits->Stop(wait); });
+}
+
 CommandDefinition AskCommand(const SessionServices& services) {
   CommandDefinition command = SessionCommand(
       "help.ask",
       "Asks a person to do something in this session that you cannot or should "
       "not do, like a captcha, a login or a choice that is theirs. If they "
-      "will "
-      "type a real password or something else private, call blindfold.on "
-      "first. "
-      "Then wait with until \"help-ended\"; meanwhile you can look, but not "
-      "act. If a person has control already, this tells them why.",
+      "will type something private, use private: true: the blindfold is on "
+      "before they see the request. Waits for control to be given back, up to "
+      "50 seconds; seconds: 0 does not wait. If nobody has given it back, wait "
+      "with until \"help-ended\". If a person has control already, this tells "
+      "them why.",
       services,
       [](Sharing& sharing, const CommandCall& call) {
         return sharing.AskForHelp(call.caller, call.session,
-                                  call.parameters["reason"]);
+                                  call.parameters["reason"],
+                                  call.parameters.value("private", false));
       },
       DescribeControl);
+  Json seconds = NumberProperty("Wait at most this many seconds. Without it: " +
+                                std::to_string(kHelpWaitSeconds) +
+                                ". 0 returns the request without waiting.");
+  seconds["maximum"] = kHelpWaitSeconds;
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
        {"reason",
         TextProperty("What the person should do, and when they are done. They "
-                     "see only this and the page.")}},
+                     "see only this and the page.")},
+       {"private", FlagProperty("Turn the blindfold on before showing the "
+                                "request. For passwords or anything private.")},
+       {"seconds", std::move(seconds)}},
       {"session", "reason"});
   command.handler = [services, ask = std::move(command.handler)](
                         const CommandCall& call, const CommandDone& reply) {
     const bool was_given = HasJustGotControl(services, call);
     ask(call, [services, call, reply, was_given](const CommandResult& asked) {
-      CommandResult result = asked;
-      if (was_given && !result.error) {
-        const bool may_read = !services.sharing->Check(
-            call.caller, call.session, SessionUse::kSee);
-        result.value["note"] =
-            std::string(
-                "A person had control and has given it back since your last "
-                "call. ") +
-            (may_read ? "Read the page first. If you do not need them any "
-                        "more, call help.withdraw; otherwise wait with until "
-                        "\"help-ended\"."
-                      : "A blindfold is still on, so you cannot read the page. "
-                        "Wait with until \"help-ended\".");
-      }
-      reply(result);
+      WaitForRequestedHelp(services, call, was_given, asked, reply);
     });
   };
   return command;

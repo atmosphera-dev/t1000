@@ -829,7 +829,8 @@ TEST_F(ViewerNewsTest, TellsOnlyPeopleOfTroubleUnderABlindfold) {
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   OpenTab();
   EXPECT_FALSE(List().contains("control"));
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   EXPECT_EQ(List()["control"], Json({{"state", "waiting"},
                                      {"request", 1},
                                      {"reason", "Log in."},

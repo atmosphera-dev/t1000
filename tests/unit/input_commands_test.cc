@@ -579,8 +579,10 @@ TEST_F(InputCommandsTest, APersonInControlHasThePageForThemselves) {
       Do("page.act", {{"ref", "e1"}, {"action", "press"}});
   Engine().OnTitleChanged(1, document_ + 1, "Bank");
   const CallAnswer late = Do("page.scroll", {{"down", 1}, {"ref", "e1"}});
-  EXPECT_EQ(Ask("help.ask", {{"session", session_}, {"reason", "?"}}).code(),
-            "");
+  EXPECT_EQ(
+      Ask("help.ask", {{"session", session_}, {"reason", "?"}, {"seconds", 0}})
+          .code(),
+      "");
   EXPECT_EQ(Do("page.press", {{"keys", "b"}}, kPerson).code(),
             "not-in-control");
   EXPECT_FALSE(running);

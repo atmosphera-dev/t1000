@@ -315,12 +315,16 @@ with "Take control", and again once that person presses "Give control". They can
 time. Meanwhile the agent can look, but what it does ends as `not-in-control`: wait with
 `wait` until `help-ended`, and read the page again before you go on.
 
-An agent that needs a person asks with `help_ask` and waits in the same way. Say in the
-`reason` what to do and when it is done. Afterwards the agent gets a list of what the person
+An agent that needs a person asks with `help_ask`, which waits by itself for up to
+50 seconds. `given` means they are done; otherwise wait until `help-ended`.
+`seconds`: 0 does not wait. Say in the `reason` what to do and when it is done.
+Afterwards the agent gets a list of what the person
 did, so a person can also show an agent how something is done.
 
 **The agent sees everything a person types, also passwords**, unless a blindfold is
-on. An agent turns it on with `blindfold_on` before it asks for something private;
+on. Use `help_ask` with `private`: `true` for private input: it turns the blindfold
+on before the request can be seen. A refusal leaves no new request or blindfold. `blindfold_on` can
+still turn it on separately;
 a person who has control can turn it on as well. While it is on, no agent gets anything of the
 pages, and nothing of that time is told later. Files that were downloading while it was
 on stay hidden from agents.

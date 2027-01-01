@@ -141,7 +141,8 @@ TEST_F(WaitCommandsTest, SaysWhatToDoWhenTheTimeIsUp) {
   EXPECT_FALSE(standard);
   Pass(seconds(1));
   EXPECT_EQ(standard.code(), "timeout");
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   const CallAnswer help = WaitUntil("help-ended", Json::object());
   Pass(seconds(59));
   EXPECT_FALSE(help) << "people take longer";

@@ -211,6 +211,37 @@ class ApiTest(ApiTestCase):
         client.call("session.close", session=session)
         self.assert_stops(service)
 
+    def test_private_help_hides_before_the_request_and_waits_for_give_back(self):
+        self.server.pages["/private-help"] = """<!doctype html><title>Private</title>
+<label>Name <input></label>"""
+        self.server.pages["/done"] = "<!doctype html><title>Done</title><p>Finished</p>"
+        service = self.serve_api()
+        agent = self.connect("agent")
+        person = self.connect("person", "person")
+        watcher = self.connect("watcher")
+        person.call("events.subscribe", prefixes=["help.asked"])
+        session, tab = self.open_tab(agent)
+        agent.call("tab.goto", tab=tab, url=self.server.url("/private-help"))
+        agent.start("help.ask", session=session, reason="Enter your name.",
+                    private=True)
+        self.assertEqual(person.next_event()["name"], "help.asked")
+        self.assertTrue(person.call("session.list")["sessions"][0]["blindfold"])
+        person.call("control.take", session=session)
+        text = person.call("page.read", tab=tab)["text"]
+        ref = re.search(r'textbox "Name" \[ref=(e\d+)\]', text)[1]
+        secret = "private-name-not-for-the-agent"
+        person.call("page.act", tab=tab, ref=ref, action="set-value", value=secret)
+        self.assert_fails("blindfolded", watcher.call, "page.read", tab=tab)
+        person.call("tab.goto", tab=tab, url=self.server.url("/done"))
+        person.call("control.give", session=session)
+        given = agent.finish()
+        self.assertEqual(given["state"], "given")
+        self.assertNotIn("actions", given)
+        self.assertNotIn(secret, json.dumps(given))
+        self.assertIn("Finished", agent.call("page.read", tab=tab)["text"])
+        agent.call("session.close", session=session)
+        self.assert_stops(service)
+
     def test_a_read_after_an_action_has_what_the_action_brings(self):
         self.server.pages["/asks"] = """<!doctype html><title>asks</title><p>Before</p>
 <button onclick="fetch('/held').then(answer => answer.text()).then(() => {
@@ -376,7 +407,7 @@ class ApiTest(ApiTestCase):
         helper = self.connect("helper", "person")
         session, tab = self.open_tab(agent)
         agent.call("blindfold.on", session=session)
-        agent.call("help.ask", session=session, reason="Log in.")
+        agent.call("help.ask", session=session, reason="Log in.", seconds=0)
         for client in (agent, watcher):
             client.call("events.subscribe", prefixes=[""])
         helper.call("control.take", session=session)

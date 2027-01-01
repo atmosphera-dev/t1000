@@ -94,7 +94,7 @@ class ViewerPageTest(ViewerTestCase):
         """An agent who wants help with this page."""
         agent = self.connect("agent")
         session, tab = self.show(agent, path)
-        agent.call("help.ask", session=session, reason=reason)
+        agent.call("help.ask", session=session, reason=reason, seconds=0)
         return agent, session, tab
 
     def take(self):

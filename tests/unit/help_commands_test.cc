@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,8 @@ class HelpCommandsTest : public SessionCommandTest {
 
   Json InSession() const { return {{"session", session_}}; }
   CallAnswer AskForHelp() {
-    return Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+    return Ask("help.ask",
+               {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   }
 };
 
@@ -49,6 +51,136 @@ TEST_F(HelpCommandsTest, APersonHelpsAndTheAgentHearsWhatTheyDid) {
   EXPECT_EQ(ended.value()["actions"][0]["event"], "input.click");
   // All of it is in the answer already.
   EXPECT_EQ(EventsWith(ended), Names{});
+}
+
+TEST_F(HelpCommandsTest, AskingWaitsByDefaultUntilControlIsGivenBack) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  EXPECT_FALSE(asked);
+  TakeControl();
+  Happen("input.click");
+  GiveControl();
+  ASSERT_EQ(asked.code(), "");
+  ASSERT_EQ(asked.value()["state"], "given");
+  EXPECT_EQ(asked.value()["actions"][0]["event"], "input.click");
+}
+
+TEST_F(HelpCommandsTest, PrivateHelpCanBeAskedWithoutWaiting) {
+  const CallAnswer asked = Ask("help.ask", {{"session", session_},
+                                            {"reason", "Log in."},
+                                            {"private", true},
+                                            {"seconds", 0}});
+  ASSERT_EQ(asked.code(), "");
+  EXPECT_EQ(asked.value()["state"], "waiting");
+  EXPECT_TRUE(services.sharing->HasBlindfold(session_));
+}
+
+TEST_F(HelpCommandsTest, TheBlindfoldIsOnBeforeTheRequestCanBeSeen) {
+  const auto hidden = std::make_shared<bool>(false);
+  services.journals->AddObserver(
+      [sharing = std::weak_ptr(services.sharing), hidden](
+          const std::string& session, const JournalEntry& entry) {
+        if (entry.event.kind == "help.asked") {
+          if (const auto owner = sharing.lock()) {
+            *hidden = owner->HasBlindfold(session);
+          }
+        }
+      });
+  const CallAnswer asked =
+      Ask("help.ask",
+          {{"session", session_}, {"reason", "Log in."}, {"private", true}});
+  EXPECT_TRUE(*hidden);
+  EXPECT_FALSE(asked);
+  TakeControl();
+  Happen("input.type");
+  GiveControl();
+  ASSERT_EQ(asked.code(), "");
+  EXPECT_EQ(asked.value()["state"], "given");
+  EXPECT_FALSE(asked.value().contains("actions"));
+  EXPECT_FALSE(services.sharing->HasBlindfold(session_));
+}
+
+TEST_F(HelpCommandsTest, ARefusalLeavesNoNewBlindfoldOrRequest) {
+  const Json parameters = {{"session", session_},
+                           {"reason", "Log in."},
+                           {"private", true},
+                           {"seconds", 0}};
+  EXPECT_EQ(CallAs(kPerson, "help.ask", parameters).code(), "only-agents");
+  EXPECT_FALSE(services.sharing->HasBlindfold(session_));
+  EXPECT_EQ(services.sharing->Control(kAgent, session_).state,
+            ControlState::kNone);
+  Json invalid = parameters;
+  invalid["seconds"] = 51;
+  EXPECT_EQ(Ask("help.ask", invalid).code(), "bad-parameters");
+  EXPECT_FALSE(services.sharing->HasBlindfold(session_));
+  EXPECT_EQ(services.sharing->Control(kAgent, session_).state,
+            ControlState::kNone);
+  AskForHelp();
+  EXPECT_EQ(Ask("help.ask", parameters).code(), "already-asked");
+  EXPECT_FALSE(services.sharing->HasBlindfold(session_));
+  EXPECT_EQ(services.sharing->Control(kAgent, session_).request, 1u);
+}
+
+TEST_F(HelpCommandsTest, PrivateHelpForAnUnknownOrEndedSessionDoesNotChangeIt) {
+  Json parameters = {{"session", "s-missing"},
+                     {"reason", "Log in."},
+                     {"private", true},
+                     {"seconds", 0}};
+  EXPECT_EQ(Ask("help.ask", parameters).code(), "unknown-session");
+  EXPECT_FALSE(services.sharing->AnyBlindfold());
+  Engine().OnClosed("closed");
+  Run();
+  parameters["session"] = session_;
+  EXPECT_EQ(Ask("help.ask", parameters).code(), "session-ended");
+  EXPECT_FALSE(services.sharing->AnyBlindfold());
+  EXPECT_EQ(services.sharing->Control(kAgent, session_).state,
+            ControlState::kNone);
+}
+
+TEST_F(HelpCommandsTest,
+       GivesControlStateAtTheDefaultDeadlineWithoutWithdrawing) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Pass(std::chrono::seconds(49));
+  EXPECT_FALSE(asked);
+  Pass(std::chrono::seconds(1));
+  ASSERT_EQ(asked.code(), "");
+  EXPECT_EQ(asked.value()["state"], "waiting");
+  EXPECT_EQ(
+      asked.value()["note"],
+      "Nobody has given control back yet. Wait with until \"help-ended\".");
+  EXPECT_EQ(services.sharing->Control(kAgent, session_).state,
+            ControlState::kWaiting);
+}
+
+TEST_F(HelpCommandsTest,
+       CancellationEndsOnlyTheWaitAndWithdrawalEndsTheRequest) {
+  const CallAnswer cancelled =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  registry_->Cancel("mcp", last_call_);
+  Run();
+  EXPECT_EQ(cancelled.code(), "cancelled");
+  EXPECT_EQ(services.sharing->Control(kAgent, session_).state,
+            ControlState::kWaiting);
+  Ask("help.withdraw", InSession());
+  const CallAnswer withdrawn =
+      Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
+  Ask("help.withdraw", InSession());
+  EXPECT_EQ(withdrawn.value()["state"], "withdrawn");
+}
+
+TEST_F(HelpCommandsTest, AReplyAtTheDeadlineDoesNotCallGivenControlMissing) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  TakeControl();
+  services.core->PostDelayed(std::chrono::seconds(50), [this] {
+    EXPECT_FALSE(services.sharing->GiveControl(kPerson, session_));
+  });
+  Pass(std::chrono::seconds(50));
+  ASSERT_EQ(asked.code(), "");
+  EXPECT_EQ(asked.value()["state"], "given");
+  EXPECT_EQ(asked.value()["note"].get<std::string>().find("Nobody"),
+            std::string::npos);
 }
 
 TEST_F(HelpCommandsTest, UnderABlindfoldTheAgentHearsOnlyThatItIsOver) {

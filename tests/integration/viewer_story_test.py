@@ -314,7 +314,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.until_drawn(20, 20, GREEN)
         self.assertEqual(self.browser.run("document.title"), "T1000")
 
-        agent.call("help.ask", session=session, reason=REASON)
+        agent.call("help.ask", session=session, reason=REASON, seconds=0)
         self.until_title("The agent needs your help")
         self.assertEqual(self.browser.run("document.title"), "Help: Order boots - T1000")
         self.assertEqual(self.text("#status blockquote"), REASON)
@@ -583,7 +583,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.open_viewer()
         self.until_title("The agent has control")
         self.until_drawn(640, 600, (255, 255, 255))
-        agent.call("help.ask", session=session, reason="Type.")
+        agent.call("help.ask", session=session, reason="Type.", seconds=0)
         self.until_title("The agent needs your help")
         self.press("Tab")
         self.assertEqual(self.focused(), "menu")
@@ -686,7 +686,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
     def test_says_who_else_has_control_and_when_nobody_is_needed(self):
         service = self.serve_viewer()
         agent, session, _ = self.visit("/review", "Shared")
-        agent.call("help.ask", session=session, reason="Look.")
+        agent.call("help.ask", session=session, reason="Look.", seconds=0)
         self.open_viewer()
         self.until_title("The agent needs your help")
         other = self.connect("other", "person")
@@ -701,7 +701,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.assertTrue(self.text("#status .text").startswith("It withdrew its request"))
         self.take_control()
         # The agent needs something of the person who is there already.
-        agent.call("help.ask", session=session, reason="Look again.")
+        agent.call("help.ask", session=session, reason="Look again.", seconds=0)
         self.until("document.querySelector('blockquote').textContent === 'Look again.'")
         self.assertEqual(self.text("#status h1"), "You have control")
         self.give_control()
@@ -788,7 +788,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
     def test_keeps_control_when_the_tab_was_gone(self):
         service = self.serve_viewer()
         agent, session, tab = self.visit("/keys", "Quick")
-        agent.call("help.ask", session=session, reason="Click.")
+        agent.call("help.ask", session=session, reason="Click.", seconds=0)
         self.open_viewer()
         self.until_title("The agent needs your help")
         self.until_drawn(640, 600, (255, 255, 255))
@@ -949,7 +949,7 @@ class ViewerStoryTest(ViewerStoryTestCase):
         self.open_viewer()
         self.until_title("The agent has control")
         agent, session, tab = self.visit("/keys", "Second")
-        agent.call("help.ask", session=session, reason="Type.")
+        agent.call("help.ask", session=session, reason="Type.", seconds=0)
         self.until("document.title === 'Help: Second - T1000'")
         self.until("document.querySelector('#elsewhere').textContent"
                    " === 'Help is wanted in: Second'")
@@ -1019,7 +1019,7 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
         self.serve_viewer()
         agent, session, tab = self.visit("/button", "shop")
         agent.call("page.run", tab=tab, script="window.said = confirm('Sure?')")
-        agent.call("help.ask", session=session, reason="Answer it.")
+        agent.call("help.ask", session=session, reason="Answer it.", seconds=0)
         self.open_viewer()
         self.until("isSeen('#dialog')")
         self.until_title("The agent needs your help")
@@ -1038,7 +1038,7 @@ document.documentElement.style.background = name == 'Ann B' ? 'lime' : 'red'; th
 <input type=password oninput="if (value === 'abc') setTimeout(() => alert('Update now!'))">"""
         self.serve_viewer()
         agent, session, tab = self.visit("/login", "shop")
-        agent.call("help.ask", session=session, reason="Log in.")
+        agent.call("help.ask", session=session, reason="Log in.", seconds=0)
         self.open_viewer()
         self.until_title("The agent needs your help")
         self.until_drawn(640, 400, (0, 0, 255))
@@ -1129,7 +1129,7 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.assertFalse(self.seen("#login"))
         self.assert_fails("login-needed", agent.call, "tab.goto", tab=tab,
                           url=self.server.url("/orders"))
-        agent.call("help.ask", session=session, reason="Sign in to the shop.")
+        agent.call("help.ask", session=session, reason="Sign in to the shop.", seconds=0)
         self.until("isSeen('#login')")
         self.assertEqual(self.text("#login h2"),
                          f"{self.server.url('')} wants a user name and a password")
@@ -1205,7 +1205,7 @@ class LoginStoryTest(ViewerStoryTestCase):
         self.assertEqual(self.browser.run(FIELDS), ["", ""])
         self.assertFalse(self.browser.run("document.querySelector('#page textarea').disabled"))
         self.give_control()
-        agent.call("help.ask", session=session, reason="Sign in.")
+        agent.call("help.ask", session=session, reason="Sign in.", seconds=0)
         self.until_title("The agent needs your help")
         self.assertFalse(self.seen("#login"))
         # The box does not wait for T1000 to say that they have control.
@@ -1278,7 +1278,7 @@ class LayoutTest(ViewerStoryTestCase):
     def test_uses_the_window(self):
         service = self.serve_viewer()
         agent, session, tab = self.visit(self.address, "Order boots")
-        agent.call("help.ask", session=session, reason=REASON)
+        agent.call("help.ask", session=session, reason=REASON, seconds=0)
         self.open_viewer()
         self.until_title("The agent needs your help")
         self.until_drawn(20, 20, GREEN)
@@ -1337,7 +1337,7 @@ class LayoutTest(ViewerStoryTestCase):
     def test_the_parts_of_the_panel_line_up(self):
         service = self.serve_viewer()
         agent, session, _ = self.visit(self.address, "Order boots")
-        agent.call("help.ask", session=session, reason=REASON)
+        agent.call("help.ask", session=session, reason=REASON, seconds=0)
         self.open_viewer()
         self.until_title("The agent needs your help")
         self.click_on(".take")

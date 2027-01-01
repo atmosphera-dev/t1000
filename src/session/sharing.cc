@@ -171,7 +171,8 @@ std::optional<SharingError> Sharing::TurnBlindfoldOff(
 
 std::optional<SharingError> Sharing::AskForHelp(const Caller& caller,
                                                 const std::string& handle,
-                                                const std::string& reason) {
+                                                const std::string& reason,
+                                                bool privately) {
   if (caller.kind != CallerKind::kAgent) {
     return SharingError::kOnlyAgents;
   }
@@ -182,6 +183,13 @@ std::optional<SharingError> Sharing::AskForHelp(const Caller& caller,
   const bool is_for_people = IsForPeople(*session);
   if (is_for_people && session->control->request > 0) {
     return SharingError::kAlreadyAsked;
+  }
+  // Validate everything first. A refused request must not leave a blindfold.
+  // Observers may show help.asked at once, so hide before publishing it.
+  if (privately) {
+    if (const auto error = TurnBlindfoldOn(caller, handle)) {
+      return error;
+    }
   }
   if (!is_for_people) {
     session->control = std::make_shared<ControlRecord>();

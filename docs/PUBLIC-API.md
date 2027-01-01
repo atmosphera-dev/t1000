@@ -230,7 +230,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `files.refuse` | `session`, `picker` | |
 | `clipboard.read` | `session` | `text`, `html`, or `empty`. After a click on a page's own "Copy" button, wait for the event `clipboard.written` first |
 | `clipboard.write` | `session`, `text`, `html`? | |
-| `help.ask` | `session`, `reason` | As `help.status`. For agents |
+| `help.ask` | `session`, `reason`, `private`?, `seconds`? | As `help.status`. For agents. With `private`: `true`, the blindfold is on before the request is shown. Waits for control to be given back, at most 50 seconds by default; `seconds` is 0-50, and 0 does not wait. A timeout is a successful state answer with a note to wait until `help-ended`, not a withdrawn request |
 | `help.status` | `session` | `state` (`none`, `waiting`, `taken`, `given` or `withdrawn`), `request` (its number in this session), `reason`, `asked_by`, `holder`, `actions`, `note`. If a person has taken control without being asked, there is no `request`, `reason` or `asked_by` |
 | `help.withdraw` | `session` | `state`. For agents, as long as nobody has taken control |
 | `control.take` | `session` | As `help.status`. For people |
@@ -493,6 +493,13 @@ with `control.give`. Everybody can look all the time.
 - **An agent asks** a person to take control with `help.ask`, and waits from then on. It can
   withdraw that until somebody has taken control. If a person has control already, the
   request tells them what the agent needs.
+
+`help.ask` waits by itself for up to 50 seconds and returns `given` when the person
+is done. If nobody has given control back, it says so; keep waiting with `wait`
+until `help-ended`. `seconds`: 0 returns immediately. A cancelled call stops only
+its wait, not the request. For private input, use `private`: `true`: validation
+finishes before anything changes, and the blindfold is on before `help.asked`
+can be shown. A refused request leaves no new request or blindfold.
 
 A person needs control to turn the blindfold on or off, and it ends when they give control.
 

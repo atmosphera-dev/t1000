@@ -474,7 +474,8 @@ TEST_F(RecorderPluginTest, NothingOfABlindfoldedTimeReachesAFile) {
   CodeOf("page.type", {{"tab", tab_}, {"text", kSecret}});
   CodeOf("page.read", {{"tab", tab_}});
   CodeOf("no.such", {{"tab", tab_}, {"text", kSecret}});
-  CodeOf("help.ask", {{"session", session_}, {"reason", kSecret}});
+  CodeOf("help.ask",
+         {{"session", session_}, {"reason", kSecret}, {"seconds", 0}});
   CodeOf("help.withdraw", {{"session", session_}});
   // A step that starts under the blindfold and ends after it.
   const Pending late = Begin(

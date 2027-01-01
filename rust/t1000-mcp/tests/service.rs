@@ -230,7 +230,7 @@ async fn a_person_helps_and_takes_control() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
 
-    let help = json!({"session": session, "reason": "Open the page you like."});
+    let help = json!({"session": session, "reason": "Open the page you like.", "seconds": 0});
     assert_eq!(agent.result("help_ask", help).await["state"], "waiting");
     let page = json!({"tab": tab, "url": pages.url("/")});
     let error = agent.error("tab_goto", page.clone()).await;
@@ -517,7 +517,7 @@ async fn what_a_session_kept_under_a_blindfold_stays_hidden() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
     agent.result("blindfold_on", in_session.clone()).await;
-    let help = json!({"session": session, "reason": "Get the statement."});
+    let help = json!({"session": session, "reason": "Get the statement.", "seconds": 0});
     agent.result("help_ask", help).await;
     agent.as_person("control.take", in_session.clone()).await;
     let private = json!({"tab": tab, "url": pages.url("/private"), "read": true});
@@ -617,7 +617,7 @@ async fn a_blindfold_hides_what_the_person_does() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
     agent.result("blindfold_on", in_session.clone()).await;
-    let help = json!({"session": session, "reason": "Log in."});
+    let help = json!({"session": session, "reason": "Log in.", "seconds": 0});
     agent.result("help_ask", help).await;
     agent.as_person("control.take", in_session.clone()).await;
     let account = json!({"tab": tab, "url": pages.url("/account")});
@@ -1014,7 +1014,7 @@ async fn an_agent_records_itself() {
     // A person types something private where everybody could read it, and takes
     // it away again.
     agent.result("blindfold_on", in_session.clone()).await;
-    let help = json!({"session": session, "reason": "Your real name, please."});
+    let help = json!({"session": session, "reason": "Your real name, please.", "seconds": 0});
     agent.result("help_ask", help).await;
     agent.as_person("control.take", in_session.clone()).await;
     let secret = act(&page, name, "set-value", Some(SECRET));
