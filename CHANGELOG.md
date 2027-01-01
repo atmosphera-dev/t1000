@@ -3,11 +3,13 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
-## Unreleased
+## 0.1.2 - 2027-01-01
 
-- Graphics cards are tested in a private guest before agents use them. A failed trial selects the next
-  card or the CPU instead of losing an agent's first session. `t1000 check` uses the same trial and
-  explains a fallback. Two later session failures before a read picture also refuse the card.
+- Sessions open again on machines where the graphics card crashes the engine, as it can happen in virtual
+  machines. T1000 now tries each card by itself, before any agent uses it, and takes the next one or the CPU if
+  that fails. On such a machine the first session after a start waits some seconds for it.
+- `t1000 check` does the same trial, and says why a card is not used.
+- If two sessions in a row fail before a picture of theirs was read, new ones no longer use that card.
 
 ## 0.1.1 - 2026-12-31
 
