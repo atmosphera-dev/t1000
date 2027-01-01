@@ -129,9 +129,8 @@ certificates of their own, or use T1000 from another machine, write
 - Ad blocking is strict. Now and then it hides something that is no advertisement.
 - Videos are decoded on the CPU. YouTube may stop a video after a while, because it takes T1000 for a
   bot.
-- Pages are drawn on the graphics card if there is one. Nobody has tried that with NVIDIA yet.
-- In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
-  with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
+- Pages are drawn on the graphics card after a private drawing trial succeeds. Otherwise T1000 uses
+  the CPU; `t1000 check` says why. Nobody has tried that with NVIDIA yet.
 - A page that was open under a blindfold has to be loaded again before an agent can run
   scripts in it or look at its styles.
 

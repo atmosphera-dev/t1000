@@ -6,11 +6,16 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "fake_clock.h"
+#include "fake_engine.h"
 
 namespace t1000 {
 namespace {
@@ -105,7 +110,7 @@ class CardsTest : public testing::Test {
 
 TEST_F(CardsTest, TriesEachCardOnceAndSaysSo) {
   Cards cards = Make({"a", "b"});
-  EXPECT_FALSE(cards.Choose());
+  cards.StartTrials(std::make_shared<TaskQueue>(), {});
   EXPECT_FALSE(cards.Choose());
   EXPECT_EQ(opened_, (Names{"a", "b"}));
   EXPECT_EQ(told_, (Names{"the graphics card a: broken. New sessions try the "
@@ -129,6 +134,7 @@ TEST_F(CardsTest, DoesNotChooseOneThatASessionHasRefused) {
   cards.Refuse("b", "too old");
   cards.Refuse("b", "too old");
   EXPECT_EQ(told_.size(), 1u) << "several sessions may find out";
+  cards.StartTrials(std::make_shared<TaskQueue>(), {});
   EXPECT_FALSE(cards.Choose());
   EXPECT_EQ(opened_, Names{"a"});
 }
@@ -139,25 +145,523 @@ TEST_F(CardsTest, ForgivesASessionThatEndedForAnotherReason) {
     cards.HasEndedEarly("a", "refused");
   }
   cards.HasEndedEarly("a", "failed");
-  cards.HasStarted("a");
+  cards.HasReadPicture("a");
   cards.HasEndedEarly("a", "failed");
   EXPECT_EQ(told_, Names());
-  cards.Choose();
+  cards.StartTrials(std::make_shared<TaskQueue>(), {});
   EXPECT_EQ(opened_, (Names{"a", "b"}));
 }
 
 TEST_F(CardsTest, RefusesACardWithWhichSessionsKeepFailing) {
   Cards cards = Make({"a", "b"});
   cards.HasEndedEarly("a", "failed");
-  cards.HasStarted("b");
+  cards.HasReadPicture("b");
   cards.HasEndedEarly("a", "failed");
-  EXPECT_EQ(told_, Names{"the graphics card a: two sessions in a row did not "
-                         "start with it. New sessions try the next one"});
+  EXPECT_EQ(
+      told_,
+      Names{"the graphics card a: two sessions in a row ended "
+            "before their first read picture. New sessions try the next one"});
   // That was not about this one.
   cards.HasEndedEarly("b", "failed");
   EXPECT_EQ(told_.size(), 1u);
-  cards.Choose();
+  cards.StartTrials(std::make_shared<TaskQueue>(), {});
   EXPECT_EQ(opened_, Names{"b"});
+}
+
+TEST_F(CardsTest, PreparationIsNotAReadPicture) {
+  Cards cards = Make({"a"});
+  // Preparation no longer reports success to Cards at all.
+  cards.HasEndedEarly("a", "failed");
+  cards.HasEndedEarly("a", "failed");
+  EXPECT_FALSE(told_.empty())
+      << "preparation cannot forgive a card without a read picture";
+}
+
+TEST_F(CardsTest, WaitersRunOnlyAfterSelectionHasFinished) {
+  Cards cards = Make({"a", "b"});
+  Names order;
+  cards.WhenReady([&] { order.push_back("first"); });
+  cards.WhenReady([&] { order.push_back("second"); });
+  EXPECT_FALSE(cards.ready());
+  EXPECT_TRUE(order.empty());
+  EXPECT_FALSE(cards.Choose());
+  EXPECT_TRUE(opened_.empty());
+  cards.StartTrials(std::make_shared<TaskQueue>(), {});
+  EXPECT_TRUE(cards.ready());
+  EXPECT_EQ(opened_, (Names{"a", "b"}));
+  EXPECT_EQ(order, (Names{"first", "second"}));
+  cards.WhenReady([&] { order.push_back("third"); });
+  EXPECT_EQ(order, (Names{"first", "second", "third"}));
+}
+
+TEST(CardSessionHealthTest, FailureBeforeCleanupIsStillAnEarlyFailure) {
+  CardSessionHealth health;
+  health.EngineFailed();
+  health.EndRequested();  // SessionManager reacts to FAILED with Close.
+  health.EndRequested();  // Its forced teardown must not change the origin.
+  EXPECT_TRUE(health.EndedEarly());
+}
+
+TEST(CardSessionHealthTest, AnIntentionalStopDoesNotBlameTheCard) {
+  CardSessionHealth health;
+  health.EndRequested();
+  health.EngineFailed();  // Even a failed teardown was requested first.
+  EXPECT_FALSE(health.EndedEarly());
+}
+
+TEST(CardSessionHealthTest, OnlyAReadPictureMakesASessionSuccessful) {
+  CardSessionHealth health;
+  EXPECT_TRUE(health.EndedEarly());
+  EXPECT_TRUE(health.ReadPicture());
+  EXPECT_FALSE(health.ReadPicture());
+  health.EngineFailed();
+  EXPECT_FALSE(health.EndedEarly());
+}
+
+class TrialPicture final : public CardPicture {
+ public:
+  explicit TrialPicture(int stage) : stage_(stage) {}
+  bool Read(uint8_t* pixels, size_t size) override {
+    if (size != 64 * 64 * 4 || stage_ < 0) {
+      return false;
+    }
+    std::fill_n(pixels, size, 0);
+    const std::array<std::array<uint8_t, 4>, 4> colors = {
+        {{60, 30, 200, 255},
+         {70, 160, 20, 255},
+         stage_ == 2 ? std::array<uint8_t, 4>{255, 255, 255, 255}
+                     : std::array<uint8_t, 4>{220, 80, 40, 255},
+         {10, 210, 250, 255}}};
+    for (int y = 0; y < 64; ++y) {
+      for (int x = 0; x < 64; ++x) {
+        const auto& color = colors[2 * (y / 32) + x / 32];
+        std::copy(color.begin(), color.end(), pixels + 4 * (64 * y + x));
+      }
+    }
+    if (stage_ == 0) {
+      std::fill_n(pixels, size, 255);
+    }
+    return true;
+  }
+
+ private:
+  const int stage_;
+};
+
+class CardTrialTest : public testing::Test {
+ protected:
+  void TearDown() override {
+    if (trial_) {
+      trial_->Cancel();
+    }
+  }
+  void Start() {
+    trial_ = CardTrial::Start(
+        core_,
+        [this](std::weak_ptr<EngineSessionEvents> events) {
+          return engine_.StartSession({.allow_unprotected = true}, events);
+        },
+        [this](const std::string& error) {
+          EXPECT_FALSE(result_);
+          result_ = error;
+        });
+  }
+  FakeEngineSession& session() { return *engine_.sessions.at(0); }
+  void OpenPage() {
+    session().events()->OnPrepared({}, {"gpu_pictures"});
+    EXPECT_FALSE(result_);
+    session().events()->OnStateChanged("ACTIVE");
+    session().events()->OnViewReady(1);
+    session().events()->OnNavigationComplete(1, 1, 9, 200);
+  }
+  void Picture(int stage,
+               uint64_t document = 9,
+               bool card = true,
+               int width = 64) {
+    PictureInfo info;
+    info.document = document;
+    info.width = width;
+    info.height = 64;
+    info.stride = 4u * width;
+    auto picture = std::make_shared<TrialPicture>(stage);
+    if (card) {
+      session().streams.at(0)->OnCardPicture(info, picture);
+    } else {
+      session().streams.at(0)->OnPicture(
+          info, [picture](uint8_t* pixels, size_t size) {
+            return picture->Read(pixels, size);
+          });
+    }
+    core_->RunDue();
+  }
+  void Pass(std::chrono::seconds duration) {
+    clock_.Advance(duration);
+    core_->RunDue();
+  }
+  void Expire() { Pass(std::chrono::seconds(10)); }
+  FakeClock clock_;
+  std::shared_ptr<TaskQueue> core_ =
+      std::make_shared<TaskQueue>(clock_.AsClock());
+  FakeEngine engine_;
+  std::shared_ptr<CardTrial> trial_;
+  std::optional<std::string> result_;
+};
+
+TEST_F(CardTrialTest, APreparedGuestThatDiesHasNotPassed) {
+  Start();
+  OpenPage();
+  session().events()->OnClosed("failed");
+  EXPECT_EQ(result_, "the engine crashed in the trial");
+  Expire();
+  EXPECT_EQ(result_, "the engine crashed in the trial");
+}
+
+TEST_F(CardTrialTest, AGuestThatDiesBeforePreparationHasNotPassed) {
+  Start();
+  session().events()->OnClosed("failed");
+  EXPECT_EQ(result_, "the engine crashed in the trial");
+}
+
+TEST_F(CardTrialTest, ReadsColorsAndMotionThenWaitsForGuestCleanup) {
+  Start();
+  OpenPage();
+  Picture(0, 8);  // An old document cannot fail or pass the trial.
+  Picture(1);
+  EXPECT_NE(session().calls.back(), "terminate");
+  Picture(1);
+  EXPECT_FALSE(result_);
+  Picture(2);
+  EXPECT_EQ(session().calls.back(), "terminate");
+  EXPECT_FALSE(result_) << "the guest has not been reaped";
+  session().events()->OnClosed("closed");
+  ASSERT_TRUE(result_);
+  EXPECT_EQ(*result_, "");
+  Expire();
+}
+
+TEST_F(CardTrialTest, GoodPicturesDoNotForgiveAFailedFinalCallback) {
+  Start();
+  OpenPage();
+  Picture(1);
+  Picture(2);
+  session().events()->OnClosed("failed");
+  EXPECT_EQ(result_, "the engine crashed in the trial");
+}
+
+TEST_F(CardTrialTest, BlankAndWrongSizeCanBeFollowedByBothGoodStages) {
+  Start();
+  OpenPage();
+  Picture(0);
+  EXPECT_NE(session().calls.back(), "terminate");
+  Picture(1, 9, true, 63);
+  EXPECT_NE(session().calls.back(), "terminate");
+  Picture(1);
+  Picture(2);
+  session().events()->OnClosed("closed");
+  ASSERT_TRUE(result_);
+  EXPECT_EQ(*result_, "");
+}
+
+TEST_F(CardTrialTest, PersistentWrongColorsFailAtThePictureDeadline) {
+  Start();
+  OpenPage();
+  Picture(0);
+  EXPECT_NE(session().calls.back(), "terminate");
+  Pass(std::chrono::seconds(2));
+  Picture(0);
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture had wrong colors in the trial");
+}
+
+TEST_F(CardTrialTest,
+       AWrongPictureBetweenTheTwoGoodStagesDoesNotRefuseTheCard) {
+  Start();
+  OpenPage();
+  Picture(1);
+  Picture(0);
+  EXPECT_NE(session().calls.back(), "terminate");
+  Picture(2);
+  session().events()->OnClosed("closed");
+  ASSERT_TRUE(result_);
+  EXPECT_EQ(*result_, "");
+}
+
+TEST_F(CardTrialTest, AnUnreadablePictureCanBeFollowedByBothGoodStages) {
+  Start();
+  OpenPage();
+  Picture(-1);
+  EXPECT_NE(session().calls.back(), "terminate");
+  Picture(1);
+  Picture(2);
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "");
+  Expire();
+}
+
+TEST_F(CardTrialTest, TheLastBadPictureReasonWinsAtThePictureDeadline) {
+  Start();
+  OpenPage();
+  Picture(0);
+  Pass(std::chrono::seconds(2));
+  Picture(-1);
+  Picture(1);  // Good evidence does not erase the last bad reason.
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture could not be read in the trial");
+}
+
+TEST_F(CardTrialTest, WrongColorsCanReplaceAnUnreadablePictureReason) {
+  Start();
+  OpenPage();
+  Picture(-1);
+  Pass(std::chrono::seconds(2));
+  Picture(0);
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture had wrong colors in the trial");
+}
+
+TEST_F(CardTrialTest, LateBadPicturesCannotExtendTheOverallDeadline) {
+  Start();
+  OpenPage();
+  Pass(std::chrono::seconds(8));
+  Picture(0);
+  Pass(std::chrono::seconds(1));
+  Picture(-1);
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture could not be read in the trial");
+  Pass(std::chrono::seconds(2));  // No second completion at the picture limit.
+}
+
+TEST_F(CardTrialTest, ALateStillPictureCannotExtendTheOverallDeadline) {
+  Start();
+  OpenPage();
+  Pass(std::chrono::seconds(8));
+  Picture(1);
+  Pass(std::chrono::seconds(1));
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the engine hung in the trial");
+}
+
+TEST_F(CardTrialTest, OnlyTheLoadedDocumentStartsThePictureDeadline) {
+  Start();
+  OpenPage();
+  Picture(0, 8);
+  Pass(std::chrono::seconds(4));
+  EXPECT_FALSE(result_);
+  Picture(-1);
+  Pass(std::chrono::seconds(2));
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture could not be read in the trial");
+}
+
+TEST_F(CardTrialTest, BadPicturesDoNotHideACrash) {
+  Start();
+  OpenPage();
+  Picture(0);
+  session().events()->OnClosed("failed");
+  EXPECT_EQ(result_, "the engine crashed in the trial");
+  Expire();
+}
+
+TEST_F(CardTrialTest, BadPicturesDoNotDelayASoftwareFallback) {
+  Start();
+  OpenPage();
+  Picture(0);
+  Picture(1, 9, false);
+  EXPECT_EQ(session().calls.back(), "terminate");
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine used the CPU in the trial");
+  Expire();
+}
+
+TEST_F(CardTrialTest, ThePictureDeadlineDoesNotShortenTerminalTeardown) {
+  Start();
+  OpenPage();
+  Picture(0);
+  Picture(1);
+  Picture(2);
+  Pass(std::chrono::seconds(3));
+  EXPECT_FALSE(result_) << "terminal teardown still has the overall deadline";
+  session().events()->OnClosed("failed");
+  EXPECT_EQ(result_, "the engine crashed in the trial");
+  Expire();
+}
+
+TEST_F(CardTrialTest, BadEvidenceDoesNotReplaceAHungTeardown) {
+  Start();
+  OpenPage();
+  Picture(0);
+  Picture(1);
+  Picture(2);
+  Expire();
+  EXPECT_EQ(result_, "the engine hung in the trial");
+}
+
+TEST_F(CardTrialTest, DestructionCancelsAPendingPictureTrial) {
+  Start();
+  OpenPage();
+  Picture(0);
+  session().streams.clear();  // Release the view's shared ownership.
+  trial_.reset();
+  EXPECT_EQ(session().calls.back(), "terminate");
+  Expire();
+  EXPECT_FALSE(result_);
+}
+
+TEST_F(CardTrialTest, EndsAHungGuestEvenWithoutItsFinalCallback) {
+  Start();
+  Expire();
+  EXPECT_EQ(result_, "the engine hung in the trial");
+  EXPECT_EQ(session().calls.back(), "terminate");
+}
+
+TEST_F(CardTrialTest, AStillPictureIsNotMotion) {
+  Start();
+  OpenPage();
+  Picture(1);
+  Pass(std::chrono::seconds(2));
+  Picture(1);
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the engine hung in the trial");
+}
+
+TEST_F(CardTrialTest, RefusesWrongColorsAtThePictureDeadline) {
+  Start();
+  OpenPage();
+  Picture(0);
+  Pass(std::chrono::seconds(2));
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture had wrong colors in the trial");
+}
+
+TEST_F(CardTrialTest, RefusesUnreadablePicturesAtThePictureDeadline) {
+  Start();
+  OpenPage();
+  Picture(-1);
+  Pass(std::chrono::seconds(2));
+  EXPECT_FALSE(result_);
+  Pass(std::chrono::seconds(1));
+  EXPECT_EQ(result_, "the picture could not be read in the trial");
+}
+
+TEST_F(CardTrialTest, DoesNotCreditASoftwareFallback) {
+  Start();
+  OpenPage();
+  Picture(1, 9, false);
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine used the CPU in the trial");
+}
+
+TEST_F(CardTrialTest, CancellationEndsTheTrialAndIgnoresLateFrames) {
+  Start();
+  OpenPage();
+  auto stream = session().streams.at(0);
+  auto events = session().events();
+  Picture(0);
+  trial_->Cancel();
+  EXPECT_EQ(result_, "T1000 stopped during the trial");
+  Picture(1);
+  Picture(2);
+  events->OnClosed("closed");
+  Expire();
+}
+
+TEST_F(CardTrialTest, RejectedStartDoesNotWaitForTheDeadline) {
+  engine_.starts = false;
+  Start();
+  EXPECT_EQ(result_, "the engine could not start the trial");
+}
+
+TEST_F(CardTrialTest, MissingCapabilityExplainsTheFallback) {
+  Start();
+  ProtectionReached protection;
+  protection.limits = R"({"gpu_pictures":"not available"})";
+  session().events()->OnPrepared(protection, {});
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "not available");
+}
+
+TEST_F(CardTrialTest, RefusedAcceptanceEndsTheTrial) {
+  Start();
+  session().accepts = false;
+  session().events()->OnPrepared({}, {"gpu_pictures"});
+  session().events()->OnClosed("refused");
+  EXPECT_EQ(result_, "the engine refused the trial");
+}
+
+TEST_F(CardTrialTest, RefusedViewEndsTheTrial) {
+  Start();
+  session().creates_views = false;
+  session().events()->OnStateChanged("ACTIVE");
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine could not draw the trial");
+}
+
+TEST_F(CardTrialTest, RefusedNavigationEndsTheTrial) {
+  Start();
+  session().accepts_urls = false;
+  OpenPage();
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine could not load the trial");
+}
+
+TEST_F(CardTrialTest, FailedNavigationEndsTheTrial) {
+  Start();
+  OpenPage();
+  session().events()->OnNavigationComplete(1, 1, 9, -2);
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine could not load the trial");
+}
+
+TEST_F(CardTrialTest, AClosedViewEndsTheTrial) {
+  Start();
+  OpenPage();
+  session().events()->OnViewClosed(1, "failed");
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine lost the trial page");
+}
+
+TEST_F(CardTrialTest, GraphicsFallbackCannotPassAsASuccess) {
+  Start();
+  session().events()->OnGraphics({});
+  session().events()->OnClosed("closed");
+  EXPECT_EQ(result_, "the engine used the CPU in the trial");
+}
+
+TEST_F(CardTrialTest, TeardownIsBoundedToo) {
+  Start();
+  OpenPage();
+  Picture(1);
+  Picture(2);
+  Expire();
+  EXPECT_EQ(result_, "the engine hung in the trial");
+}
+
+TEST(CardTrialPictureTest, ChecksSizeSurfaceAndReadResult) {
+  PictureInfo info;
+  info.width = info.height = 64;
+  info.stride = 256;
+  TrialPicture picture(1);
+  const PixelReader read = [&picture](uint8_t* pixels, size_t size) {
+    return picture.Read(pixels, size);
+  };
+  EXPECT_EQ(ReadCardTrialPicture(info, read), 1);
+  info.surface = Surface::kDropDown;
+  EXPECT_EQ(ReadCardTrialPicture(info, read), -1);
+  info.surface = Surface::kPage;
+  info.width = 63;
+  EXPECT_EQ(ReadCardTrialPicture(info, read), -1);
+  info.width = 64;
+  info.stride = 255;
+  EXPECT_EQ(ReadCardTrialPicture(info, read), -1);
+  EXPECT_TRUE(CardTrialPage().starts_with("data:text/html;base64,"));
 }
 
 TEST(ReasonAgainstCardTest, IsWhatAlloySays) {
