@@ -3,7 +3,7 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
-## 0.1.0
+## 0.1.0 - 2026-12-31
 
 The first release.
 
@@ -39,6 +39,8 @@ The first release.
 - Linux x86-64 only. Tried on Arch Linux and on Debian 13.
 - Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
 - The first page of a session takes about 0.7 seconds longer than the others, because of the ad blocking.
+- A page with something that moves all the time can keep one or two CPU cores busy, also while nobody
+  looks. Close sessions that you do not need. The next version changes that.
 - Ad blocking is strict, and now and then hides something that is no advertisement.
 - Videos are decoded on the CPU, and YouTube may stop them after a while.
 - Graphics cards from NVIDIA have not been tried.

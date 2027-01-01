@@ -121,6 +121,8 @@ certificates of their own, or use T1000 from another machine, write
 - Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
 - The first page of a session takes about 0.7 seconds longer than the others, because of the ad
   blocking.
+- A page with something that moves all the time can keep one or two CPU cores busy, also while nobody
+  looks. Close sessions that you do not need. The next version changes that.
 - Ad blocking is strict. Now and then it hides something that is no advertisement.
 - Videos are decoded on the CPU. YouTube may stop a video after a while, because it takes T1000 for a
   bot.
