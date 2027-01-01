@@ -8,6 +8,12 @@ describes the interface, and is all a plugin in C needs. `pictures.h`, `sound.h`
 `page_log.h` beside it are for plugins that want to know what tabs show and play, and what
 their pages say and load.
 
+In the `requests` from `page_log.h`, `transferred` counts bytes over the connection,
+not the decoded body's size, just as in `network.list` and `network.read`.
+The recorder keeps that key as it came. Recordings made before the rename keep
+`bytes` as stored, including recorded call answers; T1000 does not rewrite or
+migrate them. See [RECORDING.md](RECORDING.md).
+
 **The interface is version 0: it may change with every release.** T1000 refuses a plugin that was built for
 another version of it, and says so.
 

@@ -520,6 +520,8 @@ TEST_F(RecorderPluginTest, RecordsWhatPagesSayAndLoad) {
   Request("1", "http://a/buy");
   Say("Network.responseReceived",
       {{"requestId", "1"}, {"response", {{"status", 500}}}});
+  Say("Network.loadingFinished",
+      {{"requestId", "1"}, {"encodedDataLength", 74}});
   CodeOf("tab.resize", {{"tab", tab_}, {"width", -1}, {"height", 1}});
   Blindfold(true);
   SayError(kSecret);
@@ -545,6 +547,15 @@ TEST_F(RecorderPluginTest, RecordsWhatPagesSayAndLoad) {
       Call("recording.step", {{"recording", recording}, {"step", 1}});
   EXPECT_EQ(step["console"][0]["text"], "Out of tea");
   EXPECT_EQ(step["requests"][0]["url"], "http://a/buy");
+  EXPECT_EQ(step["requests"][0]["transferred"], 74);
+  EXPECT_FALSE(step["requests"][0].contains("bytes"));
+  const Json requests = Call("recording.search", {{"recording", recording},
+                                                  {"what", "request"},
+                                                  {"text", "buy"}})["found"];
+  ASSERT_EQ(requests.size(), 1u);
+  EXPECT_EQ(requests[0]["step"], 1);
+  EXPECT_EQ(requests[0]["transferred"], 74);
+  EXPECT_FALSE(requests[0].contains("bytes"));
   const Json found = Call("recording.search", {{"recording", recording},
                                                {"what", "console"},
                                                {"text", "last"},

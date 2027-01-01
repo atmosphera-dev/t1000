@@ -202,6 +202,25 @@ TEST_F(RecorderLogAnswersTest, KeepsErrorsIfThereIsTooMuch) {
   EXPECT_FALSE(step.contains("requests_left_out"));
 }
 
+TEST_F(RecorderLogAnswersTest, KeepsLegacyRequestSizesAsStored) {
+  Json request = Load("http://a/old", 200);
+  request["bytes"] = 74;
+  Step call = MakeStep(10, "");
+  call.command = "network.list";
+  call.result = {{"requests", Json::array({request})}};
+  history_->AddStep(call);
+  history_->AddLog("network", 11, request);
+  const HistoryReader read = Read();
+  const Json step = DescribeStep(*read.ReadStep(1), read.ReadLog(1), 0);
+  EXPECT_EQ(step["result"], call.result) << "recorded answers stay as stored";
+  EXPECT_EQ(step["requests"][0]["bytes"], 74);
+  EXPECT_FALSE(step["requests"][0].contains("transferred"));
+  const Json found = SearchLog(read, {.what = "request"})["found"];
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0]["bytes"], 74);
+  EXPECT_FALSE(found[0].contains("transferred"));
+}
+
 TEST_F(RecorderLogAnswersTest, FindsWhatPagesSaid) {
   history_->AddLog("console", 1, Say("Early bird", "info"));
   history_->AddStep(MakeStep(10, "a"));
