@@ -6,6 +6,7 @@ An agent does what they say, so each name must exist. For that they are written 
 they can be found: a parameter or a value in quotes, or as `with until "event"` or
 `read: true`.
 """
+import ast
 from pathlib import Path
 import re
 
@@ -50,8 +51,6 @@ def sentences():
                 text = "".join(re.findall(LITERAL, literals[0]))
                 if " " in text:
                     yield file.name, text.replace(r"\"", '"').replace(r"\n", "\n")
-    for line in (SOURCES / INSTRUCTIONS).read_text().splitlines():
-        yield "instructions.txt", line
 
 
 def names_in(text):
@@ -90,3 +89,235 @@ def names_of(commands):
     for command in commands:
         add(command["schema"])
     return names
+
+
+def check_core(text, commands, document):
+    """Native prose names native commands, never their MCP adapter aliases."""
+    by_name = {command["name"]: command for command in commands}
+    parameters = names_of(commands)
+    names, dotted = names_in(text)
+    assert not names - parameters, f"unknown native names: {names - parameters}"
+    assert not {name for name in dotted - by_name.keys() if f"`{name}`" not in document}, text
+    # Source literals can be fragments of a dynamically assembled call. Names
+    # still belong to the native contract; full object parsing belongs to MCP docs.
+    for name in re.findall(r"\b([a-z][a-z_.]*)\s*\(\s*\{", text):
+        assert name in by_name, f"not a native command: {name}"
+    for name in re.findall(r"`([a-z][a-z_]*)`", text):
+        assert name in by_name or name in parameters, f"not a native command: {name}"
+    for name, used in uses_in(text, by_name):
+        assert not used - names_of([by_name[name]]), (name, used)
+
+
+# Only the merged surface and selector names, not a second copy of resolver rules.
+MERGED = {
+    "page_mouse": "action", "page_act": "action", "page_inspect": "what",
+    "tab_go": "action", "tab_emulate": "action", "page_answer": "action",
+    "help": "action", "download": "action", "clipboard": "action",
+}
+PROBE = "__guidance_reject_probe"
+OUTPUT_KEYS = {"ad_problem", "largest_paint", "still_open"}
+IDENTIFIER = r"[a-zA-Z_$][\w$]*"
+STRING = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"""
+
+
+def listed_tools(agent):
+    """Read the actual catalog, including every advertised page."""
+    tools, cursors, parameters = [], set(), {}
+    while True:
+        answer = agent.send("tools/list", **parameters)
+        tools.extend(answer["tools"])
+        cursor = answer.get("nextCursor")
+        if cursor is None:
+            break
+        assert cursor not in cursors, "tools/list repeated a cursor"
+        cursors.add(cursor)
+        parameters = {"cursor": cursor}
+    assert len({tool["name"] for tool in tools}) == len(tools), "duplicate listed tools"
+    return tools
+
+
+def resolver_fields(agent, tools):
+    """Ask resolve for branch fields, always refusing before underlying dispatch."""
+    branches = {}
+    for tool in tools:
+        name = tool["name"]
+        if name not in MERGED:
+            continue
+        selector = MERGED[name]
+        properties = tool["inputSchema"]["properties"]
+        assert PROBE not in properties, "reserved refusal key became a real parameter"
+        choices = properties[selector]["enum"]
+        assert choices and all(isinstance(choice, str) for choice in choices), name
+        branches[name] = {}
+        for choice in choices:
+            arguments = dict.fromkeys(properties)
+            arguments.update({selector: choice, PROBE: None})
+            text, refused = agent.call(name, **arguments)
+            prefix = (rf'{re.escape(name)} "{re.escape(choice)}" does not take ([^;]+); '
+                      rf'takes ([^.]*)\. \(error: bad-parameters\)')
+            match = re.fullmatch(prefix, text)
+            assert refused and match, f"unexpected resolver refusal for {name}/{choice}: {text}"
+            extras = set(match[1].split(", "))
+            fields = set(match[2].split(", ")) if match[2] else set()
+            assert PROBE in extras and fields <= properties.keys(), (name, choice, text)
+            allowed = fields | {selector}
+            assert extras == arguments.keys() - allowed, (name, choice, text)
+            branches[name][choice] = allowed
+    assert branches.keys() == MERGED.keys(), "missing merged tool in live catalog"
+    return branches
+
+
+def split_object(text, separator=","):
+    """Split only at the outer JS/object level, retaining nested values and strings."""
+    parts, start, stack, position = [], 0, [], 0
+    while position < len(text):
+        string = re.match(STRING, text[position:], re.DOTALL)
+        if string:
+            position += string.end()
+            continue
+        character = text[position]
+        if character in "\"'`":
+            raise AssertionError("unterminated documented string")
+        if character in "{[(":
+            stack.append(character)
+        elif character in "}])":
+            assert stack and stack.pop() == {"}": "{", "]": "[", ")": "("}[character], \
+                "unbalanced documented object"
+        elif character == separator and not stack:
+            parts.append(text[start:position].strip())
+            start = position + 1
+        position += 1
+    assert not stack, "unbalanced documented object"
+    parts.append(text[start:].strip())
+    return parts
+
+
+def literal_value(text):
+    """A literal selector value, or None for a symbolic pedagogical placeholder."""
+    if re.fullmatch(STRING, text, re.DOTALL):
+        assert not text.startswith("`"), "template values are not documented selectors"
+        return ast.literal_eval(text)
+    if text in ("true", "false", "null") or re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+        return False  # A non-string literal cannot name an action; it is not symbolic.
+    return None
+
+
+def object_fields(text):
+    """Top-level keys, including shorthand; no evaluation of document JavaScript."""
+    fields = {}
+    for entry in split_object(text):
+        if not entry:
+            continue
+        pair = split_object(entry, ":")
+        key = pair[0]
+        if re.fullmatch(STRING, key):
+            key = ast.literal_eval(key)
+        assert re.fullmatch(IDENTIFIER, key), f"unsupported documented key: {key}"
+        assert key not in fields, f"duplicate documented key: {key}"
+        fields[key] = literal_value(":".join(pair[1:]).strip()) if len(pair) > 1 else None
+    return fields
+
+
+def call_spans(text):
+    """Tool-shaped object calls; strings and nested script contents stay opaque."""
+    pattern = rf"(?<![\w.])((?:{IDENTIFIER}\.)*{IDENTIFIER})\s*\(\s*(?=\{{)"
+    position = 0
+    while match := re.search(pattern, text[position:]):
+        start = position + match.start()
+        opening = position + match.end()
+        depth, end = 0, opening
+        while end < len(text):
+            string = re.match(STRING, text[end:], re.DOTALL)
+            if string:
+                end += string.end()
+                continue
+            if text[end] == "{":
+                depth += 1
+            elif text[end] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        assert depth == 0, "unbalanced documented call"
+        assert re.match(r"\s*\)", text[end + 1:]), "documented call lacks closing parenthesis"
+        yield start, end + 1, match[1], object_fields(text[opening + 1:end])
+        position = end + 1
+
+
+def object_calls(text):
+    """Only the tool name and its arguments from the supported written call subset."""
+    for _, _, name, fields in call_spans(text):
+        yield name.removeprefix("tools.t1000."), fields
+
+
+def tool_mentions(text, parameters, output_keys):
+    """Tool references, not parameter/output keys or quoted non-tool page examples."""
+    # All underscore names, not an alternation of known tools: typos must be seen.
+    pattern = (r"(?<![\w.])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w.])"
+               r"|`(?:help|download|clipboard|wait)`"
+               r"|\b(?:help|download|clipboard)\b(?=\s+(?:action|with))"
+               r"|(?<=[Cc]all )`[a-z.]+`|(?<=[Uu]se )`[a-z.]+`"
+               r"|(?<=[Cc]all )[a-z]+\.[a-z]+|(?<=[Uu]se )[a-z]+\.[a-z]+")
+    for match in re.finditer(pattern, text):
+        name = match[0].strip("`")
+        if name in MERGED or name == "wait" or name not in parameters | output_keys:
+            yield match.start(), name
+
+
+class McpGuidance:
+    """The listed MCP contract owns both instructions and the operational guide."""
+
+    def __init__(self, tools, branches):
+        self.tools = {tool["name"]: tool["inputSchema"] for tool in tools}
+        self.branches = branches
+        assert branches.keys() == self.tools.keys() & MERGED.keys(), \
+            "every listed merged tool needs resolver branch fields"
+        self.parameters = set().union(*(schema.get("properties", {}).keys()
+                                        for schema in self.tools.values()))
+        for name, choices in branches.items():
+            selector = MERGED[name]
+            assert set(choices) == set(self.tools[name]["properties"][selector]["enum"]), name
+            assert all(fields <= self.tools[name]["properties"].keys()
+                       and selector in fields for fields in choices.values()), name
+
+    def check_fields(self, name, fields):
+        assert name in self.tools, f"unknown tool: {name}"
+        schema = self.tools[name]
+        assert fields.keys() <= schema.get("properties", {}).keys(), \
+            f"{name} fields not in tool: {fields.keys() - schema.get('properties', {}).keys()}"
+        for selector in ("action", "what"):
+            if selector in fields and fields[selector] is not None:
+                choices = schema.get("properties", {}).get(selector, {}).get("enum")
+                assert choices is not None and fields[selector] in choices, \
+                    f"{name} invalid {selector}: {fields[selector]}"
+        if name not in self.branches:
+            return
+        selector = MERGED[name]
+        choices = self.branches[name]
+        value = fields.get(selector, schema["properties"][selector].get("default"))
+        if value is not None:
+            assert value in choices, f"{name} invalid {selector}: {value}"
+            candidates = [choices[value]]
+        else:
+            candidates = choices.values()
+        assert any(fields.keys() <= allowed for allowed in candidates), \
+            f"{name} fields do not fit {selector} {value}: {sorted(fields)}"
+
+    def check(self, text, document, output_keys=OUTPUT_KEYS):
+        """Validate calls and prose through the same tool/selector/field checks."""
+        prose = list(text)
+        for start, end, name, fields in call_spans(text):
+            self.check_fields(name.removeprefix("tools.t1000."), fields)
+            prose[start:end] = " " * (end - start)
+        prose = "".join(prose)
+        mentions = list(tool_mentions(prose, self.parameters, output_keys))
+        for index, (position, name) in enumerate(mentions):
+            assert name in self.tools, f"{document}: unknown tool: {name}"
+            end = mentions[index + 1][0] if index + 1 < len(mentions) else len(prose)
+            segment = prose[position:end].replace("`", "")
+            # Each occurrence belongs to this tool's own enum, including repeated
+            # selectors in an inline/table explanation, not the union of all enums.
+            for selector, value in re.findall(
+                    r'\b(action|what)\s*:?\s*["\']([^"\']+)["\']', segment,
+                    flags=re.IGNORECASE):
+                self.check_fields(name, {selector.lower(): value})
