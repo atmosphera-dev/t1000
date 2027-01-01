@@ -102,8 +102,11 @@ PictureInfo DescribeFrame(AlloyGuestFrame& frame,
 class AlloyCardPicture final : public CardPicture {
  public:
   AlloyCardPicture(CefRefPtr<AlloyGuestFrame> frame,
-                   std::shared_ptr<CardReader> card)
-      : frame_(std::move(frame)), card_(std::move(card)) {}
+                   std::shared_ptr<CardReader> card,
+                   std::function<void()> read)
+      : frame_(std::move(frame)),
+        card_(std::move(card)),
+        read_(std::move(read)) {}
   AlloyCardPicture(const AlloyCardPicture&) = delete;
   AlloyCardPicture& operator=(const AlloyCardPicture&) = delete;
 
@@ -123,12 +126,17 @@ class AlloyCardPicture final : public CardPicture {
                               buffer->GetPlaneOffset(i)});
     }
     image.finished = UniqueFd(buffer->CopyAcquireFence());
-    return card_->Read(image, pixels, size);
+    const bool read = card_->Read(image, pixels, size);
+    if (read) {
+      read_();
+    }
+    return read;
   }
 
  private:
   const CefRefPtr<AlloyGuestFrame> frame_;
   const std::shared_ptr<CardReader> card_;
+  const std::function<void()> read_;
 };
 
 const char* StorageModeName(StorageMode storage) {
@@ -413,11 +421,12 @@ class AlloySession final : public EngineSession,
  public:
   AlloySession(std::shared_ptr<TaskQueue> core,
                std::weak_ptr<EngineSessionEvents> events,
-               std::shared_ptr<Cards> cards)
+               std::shared_ptr<Cards> cards,
+               std::shared_ptr<CardReader> card = nullptr)
       : core_(std::move(core)),
         events_(std::move(events)),
         cards_(std::move(cards)),
-        card_(cards_->Choose()) {}
+        card_(std::move(card)) {}
   AlloySession(const AlloySession&) = delete;
   AlloySession& operator=(const AlloySession&) = delete;
 
@@ -449,6 +458,26 @@ class AlloySession final : public EngineSession,
           settings, new SessionBridge(Link(), !lists.empty()));
     }
     return !!session_;
+  }
+
+  void WaitForCards(const EngineSessionOptions& options,
+                    const std::string& lists) {
+    cards_->WhenReady([weak = weak_from_this(), options, lists] {
+      if (const auto session = weak.lock(); session && !session->is_ending_) {
+        session->card_ = session->cards_->Choose();
+        if (!session->Start(options, lists)) {
+          session->Closed("failed");
+        }
+      }
+    });
+  }
+
+  void ReadPicture() {
+    if (card_health_.ReadPicture()) {
+      if (cards_ && card_) {
+        cards_->HasReadPicture(card_->node());
+      }
+    }
   }
 
   // EngineSession:
@@ -532,16 +561,22 @@ class AlloySession final : public EngineSession,
   }
 
   void Close() override {
+    card_health_.EndRequested();
     is_ending_ = true;
     if (session_) {
       session_->Close();
+    } else {
+      ClosedLater("closed");
     }
   }
 
   void Terminate() override {
+    card_health_.EndRequested();
     is_ending_ = true;
     if (session_) {
       session_->Terminate();
+    } else {
+      ClosedLater("closed");
     }
   }
 
@@ -887,22 +922,24 @@ class AlloySession final : public EngineSession,
 
   void Prepared(const ProtectionReached& reached,
                 const std::vector<std::string>& capabilities) {
-    is_prepared_ = true;
     if (card_ && std::find(capabilities.begin(), capabilities.end(),
                            "gpu_pictures") == capabilities.end()) {
       RefuseCard(ReasonAgainstCard(reached.limits));
-    } else if (card_) {
-      cards_->HasStarted(card_->node());
     }
     if (const auto receiver = events()) {
-      receiver->OnGraphics(card_ ? Graphics{card_->node(), ""}
-                                 : Graphics{"", cards_->why_none()});
+      receiver->OnGraphics(
+          card_ ? Graphics{card_->node(), ""}
+                : Graphics{"", cards_ ? cards_->why_none() : card_problem_});
       receiver->OnPrepared(reached, capabilities);
     }
   }
 
   void Closed(const std::string& reason) {
-    if (card_ && !is_prepared_ && !is_ending_) {
+    if (closed_) {
+      return;
+    }
+    closed_ = true;
+    if (cards_ && card_ && card_health_.EndedEarly()) {
       cards_->HasEndedEarly(card_->node(), reason);
     }
     views_.clear();
@@ -910,6 +947,15 @@ class AlloySession final : public EngineSession,
     session_ = nullptr;
     if (const auto receiver = events()) {
       receiver->OnClosed(reason);
+    }
+  }
+
+  void StateChanged(const std::string& state) {
+    if (state == kEngineStateFailed) {
+      card_health_.EngineFailed();
+    }
+    if (const auto receiver = events()) {
+      receiver->OnStateChanged(state);
     }
   }
 
@@ -1019,11 +1065,21 @@ class AlloySession final : public EngineSession,
   }
 
   void RefuseCard(const std::string& reason) {
-    cards_->Refuse(card_->node(), reason);
+    if (cards_) {
+      cards_->Refuse(card_->node(), reason);
+    }
+    card_problem_ = reason;
     card_ = nullptr;
   }
 
   Bridge Link() { return Bridge(core_, weak_from_this()); }
+
+  // Like Alloy's final callback, this must run after the caller has finished
+  // using its session. In particular SessionManager's BeginClose still owns a
+  // reference into its map until Close() returns.
+  void ClosedLater(const std::string& reason) {
+    Link().Post([reason](AlloySession& session) { session.Closed(reason); });
+  }
 
   // What a new view needs before its page can ask for anything.
   std::function<void(AlloyGuestView&)> Preparation(EngineViewId id) {
@@ -1048,7 +1104,9 @@ class AlloySession final : public EngineSession,
   const std::weak_ptr<EngineSessionEvents> events_;
   const std::shared_ptr<Cards> cards_;
   std::shared_ptr<CardReader> card_;  // Null if the CPU draws.
-  bool is_prepared_ = false;
+  std::string card_problem_;
+  CardSessionHealth card_health_;
+  bool closed_ = false;
   bool is_ending_ = false;  // Because we want it to.
   const std::shared_ptr<SessionClock> clock_ = std::make_shared<SessionClock>();
   int comparisons_ = 0;  // Of the clocks.
@@ -1094,9 +1152,7 @@ void SessionBridge::OnStateChanged(CefRefPtr<AlloyGuestSession> guest,
   }
   holds_active_ = false;  // It is closing already.
   bridge_.Post([name = state.ToString()](AlloySession& session) {
-    if (const auto events = session.events()) {
-      events->OnStateChanged(name);
-    }
+    session.StateChanged(name);
   });
 }
 
@@ -1110,7 +1166,7 @@ void SessionBridge::TellActive(bool is_aggressive) {
   bridge_.Post([blocking](AlloySession& session) {
     if (const auto events = session.events()) {
       events->OnAdBlocking(blocking);
-      events->OnStateChanged(std::string(kEngineStateActive));
+      session.StateChanged(std::string(kEngineStateActive));
     }
   });
 }
@@ -1282,10 +1338,17 @@ void StreamBridge::OnFrame(CefRefPtr<AlloyGuestFrame> frame) {
   if (frame->GetGpuBuffer()) {
     info.stride = size_t{4} * info.width;
     return stream_->OnCardPicture(
-        info, std::make_shared<AlloyCardPicture>(frame, card_));
+        info,
+        std::make_shared<AlloyCardPicture>(frame, card_, [bridge = bridge_] {
+          bridge.Post([](AlloySession& session) { session.ReadPicture(); });
+        }));
   }
-  stream_->OnPicture(info, [&frame](uint8_t* pixels, size_t size) {
-    return frame->ReadPixels(pixels, size, 0) == size;
+  stream_->OnPicture(info, [&frame, this](uint8_t* pixels, size_t size) {
+    const bool read = frame->ReadPixels(pixels, size, 0) == size;
+    if (read && card_) {
+      bridge_.Post([](AlloySession& session) { session.ReadPicture(); });
+    }
+    return read;
   });
 }
 
@@ -1359,16 +1422,32 @@ AlloyEngine::AlloyEngine(std::shared_ptr<TaskQueue> core,
       cards_(std::make_shared<Cards>(FindCards(cards, "/dev/dri"),
                                      CardReader::Open,
                                      std::move(tell))) {
-  // Now, because this takes a while and the first session should not wait.
-  cards_->Choose();
+  cards_->StartTrials(core_, [core = core_](std::shared_ptr<CardReader> card,
+                                            CardTrial::Done done) {
+    return CardTrial::Start(
+        core,
+        [core, card](std::weak_ptr<EngineSessionEvents> events) {
+          auto session = std::make_shared<AlloySession>(core, std::move(events),
+                                                        nullptr, card);
+          // Our fixed, network-free page needs no write protection. A host's
+          // inability to enforce it is not evidence against the graphics card.
+          return session->Start({.allow_unprotected = true}, "") ? session
+                                                                 : nullptr;
+        },
+        std::move(done));
+  });
 }
 
 std::shared_ptr<EngineSession> AlloyEngine::StartSession(
     const EngineSessionOptions& options,
     std::weak_ptr<EngineSessionEvents> events) {
-  auto session =
-      std::make_shared<AlloySession>(core_, std::move(events), cards_);
-  return session->Start(options, lists_) ? session : nullptr;
+  auto session = std::make_shared<AlloySession>(core_, std::move(events),
+                                                cards_, cards_->Choose());
+  if (cards_->ready()) {
+    return session->Start(options, lists_) ? session : nullptr;
+  }
+  session->WaitForCards(options, lists_);
+  return session;
 }
 
 bool AlloyEngine::OffersWriteProtection() const {
