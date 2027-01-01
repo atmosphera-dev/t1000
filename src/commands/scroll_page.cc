@@ -3,7 +3,9 @@
 #include "commands/scroll_page.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <optional>
@@ -22,7 +24,8 @@ constexpr int kMostRounds = 20;
 // Finds what the wheel moves at [x, y] in that direction: the innermost box
 // that has room there. Returns its size and its room, or null if that is in a
 // frame of another site, where nobody can look.
-constexpr const char* kFindBox = R"js((([x, y, right, down]) => {
+// It is kept under the name |slot|, for kHowFar.
+constexpr const char* kFindBox = R"js((([x, y, right, down, slot]) => {
   const styleOf = element =>
       element.ownerDocument.defaultView.getComputedStyle(element);
   const rootOf = page => page.scrollingElement || page.documentElement;
@@ -82,15 +85,15 @@ constexpr const char* kFindBox = R"js((([x, y, right, down]) => {
         at.ownerDocument.defaultView?.frameElement;
   }
   const room = roomIn(box, right, down);
-  globalThis[Symbol.for('t1000.scroll')] = {
+  globalThis[Symbol.for(slot)] = {
     box, right, down, roomIn, from: [box.scrollLeft, box.scrollTop]
   };
   return {size: [box.clientWidth, box.clientHeight], room};
 }))js";
 
 // How far that box has gone since, once it stands still, and its room now.
-constexpr const char* kHowFar = R"js(await (async () => {
-  const key = Symbol.for('t1000.scroll');
+constexpr const char* kHowFar = R"js(await (async slot => {
+  const key = Symbol.for(slot);
   const {box, right, down, roomIn, from} = globalThis[key];
   delete globalThis[key];
   const end = performance.now() + 3000;
@@ -109,7 +112,7 @@ constexpr const char* kHowFar = R"js(await (async () => {
   }
   return {moved: [Math.round(last[0] - from[0]), Math.round(last[1] - from[1])],
           room: roomIn(box, right, down)};
-})())js";
+}))js";
 
 // Two numbers, for the two directions.
 std::optional<ScrollWish> ReadPair(const Json& value, const char* name) {
@@ -120,6 +123,18 @@ std::optional<ScrollWish> ReadPair(const Json& value, const char* name) {
     return std::nullopt;
   }
   return ScrollWish{(*found)[0].get<int>(), (*found)[1].get<int>()};
+}
+
+// What is left of |wish|. Nothing if it has gone further than that, as a page
+// may that snaps to places of its own.
+int LeftOf(int wish, int moved) {
+  return wish > 0 ? std::max(0, wish - moved) : std::min(0, wish - moved);
+}
+
+// Several calls can be at work in one page.
+std::string NewSlot() {
+  static std::atomic<uint64_t> last = 0;
+  return "t1000.scroll " + std::to_string(++last);
 }
 
 // |wish|, but not further than |room|.
@@ -148,7 +163,7 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
     const ScrollWish left = Left();
     const Json asked = {static_cast<int>(area_.x + area_.width / 2),
                         static_cast<int>(area_.y + area_.height / 2),
-                        left.right, left.down};
+                        left.right, left.down, slot_};
     Ask(std::string(kFindBox) + "(" + ToText(asked) + ")",
         [self = shared_from_this(), left](const Json& box) {
           const auto size = ReadPair(box, "size");
@@ -171,7 +186,7 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
 
  private:
   ScrollWish Left() const {
-    return {wish_.right - moved_.right, wish_.down - moved_.down};
+    return {LeftOf(wish_.right, moved_.right), LeftOf(wish_.down, moved_.down)};
   }
 
   // Calls |next| with what the |script| returns in the page, or null.
@@ -213,7 +228,9 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
   }
 
   void Measure(InputResult result) {
-    Ask(kHowFar, [self = shared_from_this(),
+    const std::string how_far =
+        std::string(kHowFar) + "(" + ToText(Json(slot_)) + ")";
+    Ask(how_far, [self = shared_from_this(),
                   result = std::move(result)](const Json& answer) mutable {
       const auto moved = ReadPair(answer, "moved");
       const auto room = ReadPair(answer, "room");
@@ -253,6 +270,7 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
   const PageRect area_;
   const ScrollWish wish_;
   const Done done_;
+  const std::string slot_ = NewSlot();
   ScrollWish moved_;
   int rounds_ = 0;
 };

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -483,6 +484,52 @@ TEST_F(ScrollCommandTest, GoesOnIfThePageHasGrown) {
   EXPECT_EQ(turned_,
             (Lines{"wheel 640,400 by 0,500", "wheel 640,400 by 0,300"}));
   EXPECT_EQ(answer.value(), Json({{"down", 800}}));
+}
+
+// It snaps to places of its own.
+TEST_F(ScrollCommandTest, DoesNotTurnRoundIfThePageGoesFurther) {
+  boxes_ = {Box(5000), Box(5000)};
+  moves_ = {Moved(800, 4200), Moved(-800, 5000)};
+  const CallAnswer answer = Do("page.scroll", {{"down", 500}});
+  Go();
+  EXPECT_EQ(turned_, Lines{"wheel 640,400 by 0,500"});
+  EXPECT_EQ(answer.value(), Json({{"down", 800}}));
+}
+
+TEST_F(ScrollCommandTest, GoesOnOnlyInTheDirectionThatIsNotDone) {
+  const auto box = [](int right, int down) {
+    return Json{{"size", {1280, 800}}, {"room", {right, down}}};
+  };
+  boxes_ = {box(300, 5000), box(700, 4200)};
+  moves_ = {{{"moved", {-300, -800}}, {"room", {700, 4200}}},
+            {{"moved", {-200, 0}}, {"room", {500, 4200}}}};
+  const CallAnswer answer =
+      Do("page.scroll", {{"right", -500}, {"down", -500}});
+  Go();
+  EXPECT_EQ(turned_,
+            (Lines{"wheel 640,400 by -300,-500", "wheel 640,400 by -200,0"}));
+  EXPECT_EQ(answer.value(), Json({{"right", -500}, {"down", -800}}));
+}
+
+TEST_F(ScrollCommandTest, EachCallMeasuresItsOwnBox) {
+  const auto slots = [this] {
+    std::set<std::string> found;
+    for (const std::string& command : page().tools_commands[1]) {
+      for (size_t at = command.find("t1000.scroll "); at != std::string::npos;
+           at = command.find("t1000.scroll ", at + 1)) {
+        found.insert(
+            command.substr(at, command.find_first_of("\\\"'", at) - at));
+      }
+    }
+    return found;
+  };
+  for (size_t call = 1; call <= 2; ++call) {
+    boxes_ = {Box(900)};
+    moves_ = {Moved(100, 800)};
+    Do("page.scroll", {{"down", 100}});
+    Go();
+    EXPECT_EQ(slots().size(), call);
+  }
 }
 
 TEST_F(ScrollCommandTest, SaysThatNothingHasMoved) {

@@ -384,6 +384,14 @@ class PointerTest(viewer_test.ViewerTestCase):
         self.assertEqual(seen(), [100, 0, 1500])
         self.assertEqual(scroll(ref=ref[1], down=5000), {"down": 1300, "at_end": True})
         self.assertEqual(seen(), [100, 0, 2800])
+        # This one goes to the start of the next part by itself, and stays there.
+        self.server.pages["/parts"] = """<!doctype html><title>parts</title>
+<style>*{margin:0} html{scroll-snap-type:y mandatory} p{height:100vh;scroll-snap-align:start}</style>
+<p>1<p>2<p>3<p>4"""
+        self.go(agent, tab, "/parts")
+        part = agent.call("page.run", tab=tab, script="innerHeight")["value"]
+        self.assertEqual(scroll(down=part * 2 // 3)["down"], part)
+        self.assertEqual(agent.call("page.run", tab=tab, script="scrollY")["value"], part)
         self.assert_stops(service)
 
     def test_draws_with_its_way(self):
