@@ -12,13 +12,11 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 26] = [
+const TOOLS: [&str; 24] = [
     "certificate_accept",
     "clipboard_read",
     "clipboard_write",
-    "download_list",
-    "download_read",
-    "download_remove",
+    "download",
     "element_read",
     "events_read",
     "help",
@@ -1331,6 +1329,44 @@ async fn an_agent_downloads_and_uploads() {
     let report = json!({"session": session, "download": list["downloads"][0]["download"]});
     let report = agent.page("download_read", report).await;
     assert_eq!(report, "month,sum\njune,7\n");
+
+    let merged = agent
+        .result("download", json!({"action": "list", "session": session}))
+        .await;
+    assert_eq!(merged, list);
+    let download = merged["downloads"][0]["download"].clone();
+    let report = agent
+        .page(
+            "download",
+            json!({"action": "read", "session": session, "download": download,
+                "offset": 0, "size": 30000}),
+        )
+        .await;
+    assert_eq!(report, "month,sum\njune,7\n");
+    agent
+        .result(
+            "download",
+            json!({"action": "remove", "session": session, "download": download}),
+        )
+        .await;
+    let empty = agent
+        .result("download", json!({"action": "list", "session": session}))
+        .await;
+    assert_eq!(empty, json!({"downloads": []}));
+    let missing = agent
+        .error(
+            "download",
+            json!({"action": "read", "session": session, "download": download}),
+        )
+        .await;
+    assert!(missing.ends_with("(error: unknown-download)"), "{missing}");
+    let missing = agent
+        .error(
+            "download_remove",
+            json!({"session": session, "download": download}),
+        )
+        .await;
+    assert!(missing.ends_with("(error: unknown-download)"), "{missing}");
 
     // The page is still the same one, with its title and its references.
     let after = json!({"tab": tab, "full": true});

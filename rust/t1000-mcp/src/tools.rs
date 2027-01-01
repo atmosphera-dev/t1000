@@ -104,6 +104,15 @@ const GROUPS: &[Group] = &[
             ("blindfold.off", "blindfold-off"),
         ],
     },
+    Group {
+        name: "download",
+        selector: "action",
+        commands: &[
+            ("download.list", "list"),
+            ("download.read", "read"),
+            ("download.remove", "remove"),
+        ],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -1260,6 +1269,34 @@ mod tests {
         assert_eq!(input.call_context("page.act", &JsonObject::new()), None);
         assert_eq!(input.call_context("no.such", &JsonObject::new()), None);
         assert_eq!(tools().call_context("tab.open", &JsonObject::new()), None);
+    }
+
+    #[test]
+    fn download_contract_keeps_list_read_and_remove_separate() {
+        assert_group_contract(
+            "download",
+            "action",
+            &[
+                (
+                    "download.list",
+                    "list",
+                    &["session"],
+                    json!({"session": "s"}),
+                ),
+                (
+                    "download.read",
+                    "read",
+                    &["session", "download"],
+                    json!({"session": "s", "download": 1, "offset": 0, "size": 30000}),
+                ),
+                (
+                    "download.remove",
+                    "remove",
+                    &["session", "download"],
+                    json!({"session": "s", "download": 1}),
+                ),
+            ],
+        );
     }
 
     #[test]
