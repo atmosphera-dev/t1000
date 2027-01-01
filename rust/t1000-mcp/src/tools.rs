@@ -93,6 +93,17 @@ const GROUPS: &[Group] = &[
             ("files.refuse", "files-refuse"),
         ],
     },
+    Group {
+        name: "help",
+        selector: "action",
+        commands: &[
+            ("help.ask", "ask"),
+            ("help.status", "status"),
+            ("help.withdraw", "withdraw"),
+            ("blindfold.on", "blindfold-on"),
+            ("blindfold.off", "blindfold-off"),
+        ],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -228,6 +239,18 @@ impl Tools {
 
     pub fn list(&self) -> Vec<Tool> {
         self.tools.values().cloned().collect()
+    }
+
+    /// The selected operation, also when a hidden legacy name was used.
+    pub fn call_context(&self, command: &str, parameters: &JsonObject) -> Option<String> {
+        self.commands.get(command)?;
+        let (group, fixed) = group_for(command)?;
+        let action = if fixed.is_empty() {
+            parameters.get("action")?.as_str()?
+        } else {
+            fixed
+        };
+        Some(format!("{} {action:?}", group.name))
     }
 
     /// Select before dispatch. Never drop parameters belonging to another action.
@@ -1178,6 +1201,65 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn help_contract_covers_requests_status_withdrawal_and_blindfolds() {
+        assert_group_contract(
+            "help",
+            "action",
+            &[
+                (
+                    "help.ask",
+                    "ask",
+                    &["session", "reason"],
+                    json!({"session": "s", "reason": "Sign in", "private": true, "seconds": 0}),
+                ),
+                (
+                    "help.status",
+                    "status",
+                    &["session"],
+                    json!({"session": "s"}),
+                ),
+                (
+                    "help.withdraw",
+                    "withdraw",
+                    &["session"],
+                    json!({"session": "s"}),
+                ),
+                (
+                    "blindfold.on",
+                    "blindfold-on",
+                    &["session"],
+                    json!({"session": "s"}),
+                ),
+                (
+                    "blindfold.off",
+                    "blindfold-off",
+                    &["session"],
+                    json!({"session": "s"}),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn call_context_identifies_fixed_and_element_actions_only_when_known() {
+        let input = input_tools();
+        assert_eq!(
+            input.call_context(
+                "page.act",
+                json!({"action": "set-value"}).as_object().unwrap()
+            ),
+            Some("page_act \"set-value\"".to_owned())
+        );
+        assert_eq!(
+            input.call_context("page.press", &JsonObject::new()),
+            Some("page_act \"press-keys\"".to_owned())
+        );
+        assert_eq!(input.call_context("page.act", &JsonObject::new()), None);
+        assert_eq!(input.call_context("no.such", &JsonObject::new()), None);
+        assert_eq!(tools().call_context("tab.open", &JsonObject::new()), None);
     }
 
     #[test]

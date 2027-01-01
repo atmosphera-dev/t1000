@@ -11,16 +11,14 @@ use crate::{core::CommandError, tools::Tools};
 /// of their own. The rest becomes text as well, and structured content, but not
 /// together with a page's text or a picture: some clients show the model only the
 /// structured content if there is any.
-/// `note` and the separate `read_on` hint are T1000's own words. Only those get
-/// tool names; the latter is appended to the page without translating its text.
+/// Only known core guidance gets tool names. Page/user text and recorded command
+/// fields stay literal; the separate read_on hint is appended to the page.
 pub fn describe_result(result: Value, tools: &Tools) -> CallToolResult {
     let mut rest = match result {
         Value::Object(members) => members,
         _ => JsonObject::new(),
     };
-    if let Some(Value::String(note)) = rest.get_mut("note") {
-        *note = tools.in_words_of_tools(note);
-    }
+    rewrite_guidance(&mut rest, tools);
     let text = take_text(&mut rest, tools);
     let image = take_image(&mut rest);
     let is_only_data = text.is_none() && image.is_none() && !rest.is_empty();
@@ -47,7 +45,8 @@ pub fn describe_error(error: CommandError, tools: &Tools) -> CallToolResult {
         structured["details"] = details;
     }
     let mut content = vec![ContentBlock::text(text)];
-    if let Some(events) = error.events {
+    if let Some(mut events) = error.events {
+        rewrite_events(&mut events, tools);
         let events = json!({"events": events});
         content.push(ContentBlock::text(events.to_string()));
         structured["events"] = events["events"].clone();
@@ -55,6 +54,58 @@ pub fn describe_error(error: CommandError, tools: &Tools) -> CallToolResult {
     let mut described = CallToolResult::error(content);
     described.structured_content = Some(structured);
     described
+}
+
+fn rewrite_field(object: &mut JsonObject, field: &str, tools: &Tools) {
+    if let Some(Value::String(text)) = object.get_mut(field) {
+        *text = tools.in_words_of_tools(text);
+    }
+}
+
+fn rewrite_events(events: &mut Value, tools: &Tools) {
+    let Some(events) = events.as_array_mut() else {
+        return;
+    };
+    for event in events {
+        let Some(object) = event.as_object_mut() else {
+            continue;
+        };
+        rewrite_field(object, "earlier", tools);
+        rewrite_field(object, "note", tools);
+        if let Some(error) = object.get_mut("error").and_then(Value::as_object_mut)
+            && error.contains_key("code")
+        {
+            rewrite_field(error, "message", tools);
+        }
+    }
+}
+
+fn rewrite_control(control: &mut JsonObject, tools: &Tools) {
+    rewrite_field(control, "note", tools);
+    if let Some(actions) = control.get_mut("actions") {
+        rewrite_events(actions, tools);
+    }
+}
+
+fn rewrite_guidance(result: &mut JsonObject, tools: &Tools) {
+    rewrite_control(result, tools);
+    if let Some(events) = result.get_mut("events") {
+        rewrite_events(events, tools);
+    }
+    if let Some(sessions) = result.get_mut("sessions").and_then(Value::as_array_mut) {
+        for session in sessions {
+            if let Some(control) = session.get_mut("control").and_then(Value::as_object_mut) {
+                rewrite_control(control, tools);
+            }
+        }
+    }
+    if let Some(downloads) = result.get_mut("downloads").and_then(Value::as_array_mut) {
+        for download in downloads {
+            if let Some(download) = download.as_object_mut() {
+                rewrite_field(download, "reason", tools);
+            }
+        }
+    }
 }
 
 fn take_text(result: &mut JsonObject, tools: &Tools) -> Option<String> {
@@ -79,6 +130,76 @@ fn take_image(result: &mut JsonObject) -> Option<ContentBlock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_mouse_words() -> Tools {
+        let commands: Vec<_> = ["page.click", "events.read"]
+            .into_iter()
+            .map(|name| {
+                json!({
+                    "name": name, "description": "", "schema": {"type": "object", "properties": {}},
+                    "audience": "agent"
+                })
+            })
+            .collect();
+        Tools::from_command_list(json!({"commands": commands})).unwrap()
+    }
+
+    #[test]
+    fn nested_core_guidance_uses_tools_but_page_and_recording_data_stay_literal() {
+        let literal = "Use page.click.";
+        let result = json!({
+            "note": literal, "title": literal, "value": {"note": literal},
+            "events": [{"earlier": "Use events.read."},
+                {"event": "dialog.opened", "text": literal},
+                {"event": "help.asked", "reason": literal}],
+            "actions": [{"earlier": "Use events.read."}],
+            "sessions": [{"name": literal, "control": {"note": literal}}],
+            "downloads": [{"name": literal, "reason": literal}],
+            "steps": [{"command": "page.click", "parameters": {"text": literal}}]
+        });
+        let described = describe_result(result, &with_mouse_words());
+        let data = described.structured_content.unwrap();
+        let mapped = "Use page_mouse with \"click\".";
+        assert_eq!(data["note"], mapped);
+        assert_eq!(data["sessions"][0]["control"]["note"], mapped);
+        assert_eq!(data["downloads"][0]["reason"], mapped);
+        assert_eq!(data["events"][0]["earlier"], "Use events_read.");
+        assert_eq!(data["actions"][0]["earlier"], "Use events_read.");
+        for value in [
+            &data["title"],
+            &data["value"]["note"],
+            &data["sessions"][0]["name"],
+            &data["downloads"][0]["name"],
+            &data["events"][1]["text"],
+            &data["events"][2]["reason"],
+            &data["steps"][0]["parameters"]["text"],
+        ] {
+            assert_eq!(value, literal);
+        }
+        assert_eq!(data["steps"][0]["command"], "page.click");
+    }
+
+    #[test]
+    fn error_events_translate_their_own_hints_and_error_messages() {
+        let error = CommandError {
+            code: "failed".to_owned(),
+            message: "Use page.click.".to_owned(),
+            details: None,
+            events: Some(json!([{"earlier": "Use events.read."},
+                {"event": "call.finished", "command": "page.click",
+                    "error": {"code": "failed", "message": "Use page.click."}}])),
+        };
+        let data = describe_error(error, &with_mouse_words())
+            .structured_content
+            .unwrap();
+        assert_eq!(data["message"], "Use page_mouse with \"click\".");
+        assert_eq!(data["events"][0]["earlier"], "Use events_read.");
+        assert_eq!(
+            data["events"][1]["error"]["message"],
+            "Use page_mouse with \"click\"."
+        );
+        assert_eq!(data["events"][1]["command"], "page.click");
+    }
 
     fn described(result: Value) -> Value {
         let tools = Tools::default();

@@ -12,9 +12,7 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 30] = [
-    "blindfold_off",
-    "blindfold_on",
+const TOOLS: [&str; 26] = [
     "certificate_accept",
     "clipboard_read",
     "clipboard_write",
@@ -23,9 +21,7 @@ const TOOLS: [&str; 30] = [
     "download_remove",
     "element_read",
     "events_read",
-    "help_ask",
-    "help_status",
-    "help_withdraw",
+    "help",
     "login_answer",
     "page_act",
     "page_answer",
@@ -235,6 +231,66 @@ async fn merged_keyboard_and_scroll_keep_their_page_effects() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn merged_help_preserves_privacy_status_and_withdrawal() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("help").await;
+    let (session, tab) = agent.open_tab().await;
+    agent
+        .page(
+            "tab_goto",
+            json!({"tab": tab, "url": pages.url("/"), "read": true}),
+        )
+        .await;
+    agent
+        .result(
+            "help",
+            json!({"action": "blindfold-on", "session": session}),
+        )
+        .await;
+    assert!(
+        agent
+            .error("page_read", json!({"tab": tab}))
+            .await
+            .ends_with("(error: blindfolded)")
+    );
+    agent
+        .result(
+            "help",
+            json!({"action": "blindfold-off", "session": session}),
+        )
+        .await;
+    assert!(
+        agent
+            .page("page_read", json!({"tab": tab, "full": true}))
+            .await
+            .contains("Hello")
+    );
+    let request = json!({"action": "ask", "session": session, "reason": "Sign in", "private": true, "seconds": 0});
+    assert_eq!(agent.result("help", request).await["state"], "waiting");
+    assert!(
+        agent
+            .error("page_read", json!({"tab": tab}))
+            .await
+            .ends_with("(error: blindfolded)")
+    );
+    let status = agent
+        .result("help", json!({"action": "status", "session": session}))
+        .await;
+    assert_eq!(status["state"], "waiting");
+    let withdrawn = agent
+        .result("help", json!({"action": "withdraw", "session": session}))
+        .await;
+    assert_eq!(withdrawn["state"], "withdrawn");
+    agent
+        .result("session_close", json!({"session": session}))
+        .await;
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn merged_and_legacy_dialog_answers_unblock_the_page() {
     let pages = Pages::start().await;
     let home = Home::new();
@@ -375,6 +431,7 @@ async fn advertised_limits_do_not_weaken_command_validation() {
             )
             .await;
         assert!(error.ends_with("(error: bad-parameters)"), "{error}");
+        assert!(error.starts_with("tab_emulate \"resize\":"), "{error}");
     }
     agent
         .result("session_close", json!({"session": session}))
@@ -572,11 +629,11 @@ async fn a_person_helps_and_takes_control() {
     let (session, tab) = agent.open_tab().await;
     let in_session = json!({"session": session});
 
-    let help = json!({"session": session, "reason": "Open the page you like.", "seconds": 0});
-    assert_eq!(agent.result("help_ask", help).await["state"], "waiting");
+    let help = json!({"action": "ask", "session": session, "reason": "Open the page you like.", "seconds": 0});
+    assert_eq!(agent.result("help", help).await["state"], "waiting");
     let page = json!({"tab": tab, "url": pages.url("/")});
     let error = agent.error("tab_goto", page.clone()).await;
-    assert!(error.contains("help_withdraw"), "{error}");
+    assert!(error.contains("help with \"withdraw\""), "{error}");
     assert!(error.ends_with("(error: not-in-control)"), "{error}");
     let until_ended = json!({"tab": tab, "until": "help-ended"});
     let work = async {
@@ -605,7 +662,9 @@ async fn a_person_helps_and_takes_control() {
         "{error}"
     );
     agent.as_person("control.give", in_session.clone()).await;
-    let status = agent.result("help_status", in_session).await;
+    let status = agent
+        .result("help", json!({"action": "status", "session": session}))
+        .await;
     assert_eq!(status["state"], "given");
     assert_eq!(agent.result("tab_goto", page).await["title"], "A page");
     t1000.stop().await;

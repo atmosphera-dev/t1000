@@ -86,6 +86,12 @@ impl Core for TestCore {
                 let caller = caller.unwrap();
                 assert_eq!(caller.kind, CallerKind::Agent);
                 let parameters: Value = serde_json::from_str(parameters).unwrap();
+                if command == "page.click" && parameters["x"] == "bad" {
+                    done(Err(
+                        r#"{"code":"bad-parameters","message":"The parameter \"x\" must be an integer."}"#,
+                    ));
+                    return Some(HELD);
+                }
                 let echo = json!({"caller": caller.label, "parameters": parameters});
                 done(Ok(&echo.to_string()));
             }
@@ -592,4 +598,43 @@ fn merged_calls_and_hidden_names_reach_the_same_core() {
         );
     });
     fixture.server.stop();
+}
+
+#[test]
+fn native_validation_errors_keep_the_selected_action() {
+    let fixture = Fixture::start();
+    run_client(async {
+        let client = connect(fixture.server.url(), "bad mouse", current()).await;
+        let arguments = json!({"action": "click", "tab": "t", "x": "bad", "y": 2})
+            .as_object()
+            .unwrap()
+            .clone();
+        let result = client
+            .call_tool(CallToolRequestParams::new("page_mouse").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            text(&result),
+            "page_mouse \"click\": The parameter \"x\" must be an integer. (error: bad-parameters)"
+        );
+    });
+    fixture.server.stop();
+}
+
+#[test]
+fn action_context_does_not_change_non_validation_errors() {
+    for code in ["unknown-tab", "not-in-control", "failed"] {
+        let error = CommandError {
+            code: code.to_owned(),
+            message: "Original.".to_owned(),
+            details: Some(json!({"field": "tab"})),
+            events: Some(json!([])),
+        };
+        let error = in_action_context(error, Some("page_mouse \"click\""));
+        assert_eq!(error.message, "Original.");
+        assert_eq!(error.code, code);
+        assert_eq!(error.details, Some(json!({"field": "tab"})));
+        assert_eq!(error.events, Some(json!([])));
+    }
 }

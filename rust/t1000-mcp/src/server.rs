@@ -330,14 +330,26 @@ impl Shared {
                     .into());
                 }
             };
+        let context = tools.call_context(&command, &arguments);
         let parameters = Value::Object(arguments).to_string();
         let result = run(&*self.core, Some(caller), &command, &parameters).await;
         Ok(match result {
             Ok(result) => describe_result(result, &tools),
-            Err(error) => describe_error(error, &tools),
+            Err(error) => describe_error(in_action_context(error, context.as_deref()), &tools),
         }
         .into())
     }
+}
+
+/// Core validation still owns types, nested fields and bounds. Keep its exact
+/// explanation, but identify the merged action that selected that schema.
+fn in_action_context(mut error: CommandError, context: Option<&str>) -> CommandError {
+    if error.code == "bad-parameters"
+        && let Some(context) = context
+    {
+        error.message = format!("{context}: {}", error.message);
+    }
+    error
 }
 
 impl ServerHandler for AgentSide {
