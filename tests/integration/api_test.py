@@ -365,6 +365,10 @@ class ApiTest(ApiTestCase):
         service = self.serve_api()
         commands = self.connect().call("command.list")["commands"]
         self.assert_stops(service)
+        self.assert_core_hints(commands)
+
+    def assert_core_hints(self, commands):
+        """The same complete native corpus/uses contract for both private fixtures."""
         uses = 0
         document = (EXAMPLES.parent / "PUBLIC-API.md").read_text()
         sentences = list(hints.sentences())
@@ -374,13 +378,20 @@ class ApiTest(ApiTestCase):
                 hints.check_core(text, commands, document)
                 uses += len(list(hints.uses_in(text, [command["name"] for command in commands])))
         self.assertGreater(uses, 5)
+        return len(sentences), uses
 
     @unittest.skipUnless(serve_test.WITH_RUST, "built without the Rust MCP plugin")
     def test_mcp_guidance_matches_the_live_catalog(self):
         service = self.serve_api(mcp={"enabled": True})
         agent = McpAgent(json.loads(self.access_file().read_text()))
         tools = hints.listed_tools(agent)
-        checker = hints.McpGuidance(tools, hints.resolver_fields(agent, tools))
+        core = self.connect("guidance-core")
+        commands = core.call("command.list")["commands"]
+        sentences, uses = self.assert_core_hints(commands)
+        print(f"Core guidance: {sentences} sentences, {uses} command uses", flush=True)
+        hidden = hints.hidden_aliases(commands, tools)
+        self.assertIn("page_click", hidden)
+        checker = hints.McpGuidance(tools, hints.resolver_fields(agent, tools), hidden)
         instructions = agent.initialized["instructions"]
         self.assertEqual(instructions, (hints.SOURCES / hints.INSTRUCTIONS).read_text())
         guide = (EXAMPLES.parent / "AGENTS-GUIDE.md").read_text()
@@ -398,17 +409,41 @@ class ApiTest(ApiTestCase):
                     ('page_inspect({tab, what: "measure", request: "r1"})', "fields"),
                     ('page_act({tab, action, ref, text})', "fields"),
                     ('tab_emulate({tab, width: 800})', "fields"),
-                    ('page_act({tab, action: "press", value: "tea"})', "fields")):
+                    ('page_act({tab, action: "press", value: "tea"})', "fields"),
+                    ('Use page_act with "missing-action".', "action"),
+                    ('Use page_act and "measure".', "action"),
+                    ('Use page_inspect and "read".', "what"),
+                    ('Use page_act with "action": "missing-action".', "action"),
+                    ('tools.t1000.invented()', "unknown tool"),
+                    ('Call `tab`.', "unknown tool"),
+                    ('Call `largest_paint`.', "unknown tool"),
+                    ('page_act({tab, ref, action: "missing-action" + ""})',
+                     "unsupported selector expression"),
+                    ('page_run({tab, script: "page_click"})', "hidden alias"),
+                    ('page_run({tab, args: [{name: "page_click"}], script: "42"})',
+                     "hidden alias")):
                 with self.subTest(document=document, invalid=invalid):
                     with self.assertRaisesRegex(AssertionError, reason):
                         checker.check(text + "\n" + invalid, document)
         for valid in ('page_act({tab, ref, action, read: true})',
                       'page_act({tab, action: "set-value", ref, value: "tea"})',
                       'tab_emulate({tab})',
-                      'tab_emulate({tab, action: "resize", width: 800})'):
-            checker.check(valid, "instructions.txt")
-        self.assertEqual(self.connect().call("session.list"), {"sessions": []})
-        self.assert_stops(service)
+                      'tab_emulate({tab, action: "resize", width: 800})',
+                      'Use page_act with "press" and "focus".',
+                      'Use page_act and "ref".',
+                      'page_inspect with "request".',
+                      'tools.t1000.page_act()',
+                      'page_act({tab, ref, action: selected.action})',
+                      'The parameter `tab` names a tab. The result has `largest_paint`.',
+                      'document.querySelectorAll("li").length; '
+                      'Object.assign({}, {arbitrary_key: "data"});',
+                      'page_run({tab, script: "application_function({x: 1}); '
+                      'tools.t1000.invented(); not_page_click_suffix"})'):
+            for document in ("instructions.txt", "AGENTS-GUIDE.md"):
+                with self.subTest(document=document, positive=valid):
+                    checker.check(valid, document)
+        self.assertEqual(core.call("session.list"), {"sessions": []})
+        self.assertEqual(service.stop(), 0)
 
     def test_names_in_hints_are_found(self):
         for text, names in {
@@ -426,12 +461,13 @@ class ApiTest(ApiTestCase):
             "name": "page_inspect", "inputSchema": {"properties": {
                 "tab": {}, "what": {"enum": ["measure", "network-read"]}, "request": {}}}},
             {"name": "page_act", "inputSchema": {"properties": {
-                "tab": {}, "action": {"enum": ["press", "set-value", "type"]},
+                "tab": {}, "action": {"enum": ["press", "focus", "set-value", "type"]},
                 "ref": {}, "value": {}, "text": {}}}}]
         branches = {
             "page_inspect": {"measure": {"tab", "what"},
                              "network-read": {"tab", "what", "request"}},
             "page_act": {"press": {"tab", "action", "ref"},
+                         "focus": {"tab", "action", "ref"},
                          "set-value": {"tab", "action", "ref", "value"},
                          "type": {"tab", "action", "text"}}}
         checker = hints.McpGuidance(tools, branches)
@@ -453,10 +489,36 @@ class ApiTest(ApiTestCase):
                     ('page_act({tab, action: null})', "action"),
                     ('page_inspect({tab, action: "measure"})', "fields"),
                     ('`page_act` action "measure".', "action"),
-                    ('`page_inspect` what "measure"; what "missing".', "what")):
+                    ('`page_inspect` what "measure"; what "missing".', "what"),
+                    ('Use page_act with "missing-action".', "action"),
+                    ('Use page_act and "measure".', "action"),
+                    ('tools.t1000.invented()', "unknown tool"),
+                    ('tools.t1000.page_click()', "unknown tool"),
+                    ('Call `tab`.', "unknown tool"),
+                    ('Call `largest_paint`.', "unknown tool"),
+                    ('page_act({tab, ref, action: "missing-action" + ""})',
+                     "unsupported selector expression"),
+                    ('page_act({tab, ref, action: selected || "press"})',
+                     "unsupported selector expression"),
+                    ('page_act({tab, ref, action: `press`})',
+                     "unsupported selector expression")):
                 with self.subTest(document=document, text=text):
                     with self.assertRaisesRegex(AssertionError, reason):
                         checker.check(text, document)
+            for text in ('Use page_act with "press" and "focus".',
+                         'Use page_act and "ref".',
+                         'page_inspect with "request".',
+                         'tools.t1000.page_act()',
+                         'page_act({tab, ref, action: selected.action})',
+                         'page_act({tab, ref, action})',
+                         'The parameter `tab` names a tab. The result has `largest_paint`.',
+                         '`page_inspect` and "read": true are ways to observe a page.',
+                         '`page_act` with action "press".\n'
+                         '```\nRead the page with "full" to get all of it.\n```',
+                         'document.querySelectorAll("li").length; '
+                         'Object.assign({}, {arbitrary_key: "data"});'):
+                with self.subTest(document=document, positive=text):
+                    checker.check(text, document)
 
     def test_mcp_guidance_parses_nested_strings_shorthand_and_prose(self):
         tools = [{"name": "page_inspect", "inputSchema": {"properties": {
@@ -468,21 +530,25 @@ class ApiTest(ApiTestCase):
                              "network-read": {"tab", "what", "request"}}})
         text = """`page_inspect` with what "measure".
         tools.t1000.page_inspect({tab, what, request});
-        page_run({tab, script: "const x = {bad: 'a,b'}; page_fake({nope}); x",
+        page_run({tab, script: "const x = {bad: 'a,b'}; page_fake({nope}); tools.t1000.invented(); x",
                   args: [{nested: [1, {other: "x:y,z"}]}]});
         Results have `output_key`, not a tool. The parameter `request` is a handle."""
         # Output fields are explicitly distinguished from operational tool references.
         checker.check(text, "AGENTS-GUIDE.md", output_keys={"output_key"})
         self.assertEqual(list(hints.object_calls(text)), [
             ("page_inspect", {"tab": None, "what": None, "request": None}),
-            ("page_run", {"tab": None, "script": "const x = {bad: 'a,b'}; page_fake({nope}); x",
-                          "args": None})])
+            ("page_run", {"tab": None,
+                          "script": "const x = {bad: 'a,b'}; page_fake({nope}); tools.t1000.invented(); x",
+                          "args": hints.EXPRESSION})])
         checker.check('page_inspect({"tab": tab, "what": "network-read", request,})',
                       "instructions.txt")
         with self.assertRaisesRegex(AssertionError, "needs resolver branch fields"):
             hints.McpGuidance(tools, {})
         checker.check('Use the parameter `request`, the output `output_key`, and mcp.token_file.',
                       "AGENTS-GUIDE.md", output_keys={"output_key"})
+        checker.check('page_run({tab, script: `application_function({x: 1}); '
+                      'tools.t1000.invented()`})', "AGENTS-GUIDE.md")
+        checker.check('page_run({tab, script: buildScript()})', "AGENTS-GUIDE.md")
         for text in ('page_run({tab, script: "unterminated})',
                      'page_run({tab, args: [1, 2})',
                      'page_run({tab, tab})'):
@@ -536,6 +602,26 @@ class ApiTest(ApiTestCase):
                 with self.assertRaisesRegex(AssertionError, reason):
                     hints.listed_tools(agent)
 
+    def test_mcp_guidance_hidden_aliases_precede_script_masking(self):
+        tools = [{"name": "page_run", "inputSchema": {"properties": {
+            "tab": {}, "script": {}, "args": {}}}}]
+        commands = [{"name": "page.run", "audience": "agent"},
+                    {"name": "page.click", "audience": "agent"},
+                    {"name": "person.secret", "audience": "person"}]
+        hidden = hints.hidden_aliases(commands, tools)
+        self.assertEqual(hidden, {"page_click"})
+        checker = hints.McpGuidance(tools, {}, hidden)
+        for document in ("instructions.txt", "AGENTS-GUIDE.md"):
+            for text in ('page_run({tab, script: "page_click"})',
+                         'page_run({tab, args: [{name: "page_click"}], script: "42"})',
+                         'Older `page_click` remains accepted.',
+                         'The quoted name "page_click" is hidden.'):
+                with self.subTest(document=document, text=text):
+                    with self.assertRaisesRegex(AssertionError, "hidden alias"):
+                        checker.check(text, document)
+            checker.check('page_run({tab, script: "page_fake({nope}); '
+                          'tools.t1000.invented(); not_page_click_suffix"})', document)
+
     def test_core_guidance_owns_dotted_commands_not_mcp_names(self):
         commands = [{"name": "page.read", "schema": {"properties": {"tab": {}}}},
                     {"name": "wait", "schema": {"properties": {"until": {
@@ -548,6 +634,28 @@ class ApiTest(ApiTestCase):
             with self.subTest(text=text):
                 with self.assertRaises(AssertionError):
                     hints.check_core(text, commands, "")
+
+    def test_core_guidance_distinguishes_operational_references_from_data(self):
+        for name, native in {"wait": True, "page.read": True, "page_read": True,
+                             "page.set-value": True, "help": True, "until": True,
+                             "Symbol.for": False, "Reflect.get": False,
+                             "document.querySelector": False}.items():
+            with self.subTest(name=name):
+                self.assertEqual(hints.is_native_word(name), native)
+        commands = [{"name": "wait", "schema": {"properties": {"until": {
+            "enum": ["loaded"]}}}}]
+        for text in ("Call help().", "Call `until`."):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(AssertionError, "not a native command"):
+                    hints.check_core(text, commands, "")
+        for text in ("Ask for help. The `until` parameter names the condition.",
+                     'Call wait().', 'Use `wait` with until "loaded".',
+                     'Read on with wait({until: ',
+                     'delete globalThis[Symbol.for(',
+                     'const entry = Reflect.get(',
+                     'Call document.querySelector().'):
+            with self.subTest(text=text):
+                hints.check_core(text, commands, "")
 
     def test_what_a_hint_says_to_use_with_a_command_is_found(self):
         for text, uses in {
