@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 
+#include "print_input.h"
+
 namespace t1000 {
 namespace {
 
@@ -17,6 +19,17 @@ TEST(PrintTypesTest, PrintsNames) {
   EXPECT_EQ(PrintToString(OpenTabError::kBadSize), "kBadSize");
   EXPECT_EQ(PrintToString(NavigationOutcome::kCrashed), "kCrashed");
   EXPECT_EQ(PrintToString(LifeState::kClosing), "kClosing");
+  EXPECT_EQ(PrintToString(PageError::kNavigatedReference),
+            "kNavigatedReference");
+  EXPECT_EQ(PrintToString(PageError::kHistoryReference), "kHistoryReference");
+  EXPECT_EQ(PrintToString(PageError::kForwardReference), "kForwardReference");
+  EXPECT_EQ(PrintToString(PageError::kReloadedReference), "kReloadedReference");
+  EXPECT_EQ(PrintToString(InputError::kNavigatedReference),
+            "kNavigatedReference");
+  EXPECT_EQ(PrintToString(InputError::kHistoryReference), "kHistoryReference");
+  EXPECT_EQ(PrintToString(InputError::kForwardReference), "kForwardReference");
+  EXPECT_EQ(PrintToString(InputError::kReloadedReference),
+            "kReloadedReference");
   EXPECT_EQ(PrintToString(EndReason::kIdle), "kIdle");
   EXPECT_EQ(PrintToString(SessionEvent::Kind::kTabEnded), "kTabEnded");
   EXPECT_EQ(PrintToString(std::optional(OpenSessionError::kFailed)),

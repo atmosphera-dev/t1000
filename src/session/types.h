@@ -186,6 +186,7 @@ struct NavigationResult {
   std::optional<RefusedCertificate> certificate{};
   // If that is why, and it is known who wants it.
   std::optional<WantedLogin> login{};
+  bool references_lost = false;  // A confirmed move to a different document.
 };
 
 // Whether somebody may still do in a session what they have asked for. For work
@@ -220,7 +221,33 @@ enum class PageError {
   // About the reference:
   kUnknownReference,
   kStaleReference,  // The element is gone. Take a new snapshot.
+  kNavigatedReference,
+  kHistoryReference,
+  kForwardReference,
+  kReloadedReference,
 };
+
+inline std::optional<PageError> ErrorOfReference(const RefResult& found) {
+  if (found.state == RefState::kUnknown) {
+    return PageError::kUnknownReference;
+  }
+  if (found.state == RefState::kFound) {
+    return std::nullopt;
+  }
+  switch (found.cause) {
+    case RefCause::kElement:
+      return PageError::kStaleReference;
+    case RefCause::kPage:
+      return PageError::kNavigatedReference;
+    case RefCause::kHistory:
+      return PageError::kHistoryReference;
+    case RefCause::kForward:
+      return PageError::kForwardReference;
+    case RefCause::kReload:
+      return PageError::kReloadedReference;
+  }
+  return PageError::kStaleReference;
+}
 
 struct ReadPageResult {
   std::optional<PageError> error;

@@ -169,6 +169,29 @@ class ApiTest(ApiTestCase):
         client.call("session.close", session=session)
         self.assert_stops(service)
 
+    def test_old_references_explain_history_and_reload(self):
+        self.server.pages["/before"] = "<!doctype html><title>Before</title><button>Before</button>"
+        self.server.pages["/after"] = "<!doctype html><title>After</title><button>After</button>"
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        client.call("tab.goto", tab=tab, url=self.server.url("/before"))
+        client.call("page.read", tab=tab)
+        client.call("tab.goto", tab=tab, url=self.server.url("/after"))
+        for command, why in (("tab.back", "another page and back"),
+                             ("tab.forward", "gone forward"),
+                             ("tab.reload", "reloaded")):
+            text = client.call("page.read", tab=tab, full=True)["text"]
+            ref = re.search(r'button "[^"]+" \[ref=(e\d+)\]', text)[1]
+            moved = client.call(command, tab=tab)
+            self.assertIn("references from before", moved["note"])
+            with self.assertRaises(T1000Error) as raised:
+                client.call("page.act", tab=tab, ref=ref, action="press")
+            self.assertEqual(raised.exception.code, "stale-reference")
+            self.assertIn(why, str(raised.exception))
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
     def test_a_read_after_an_action_has_what_the_action_brings(self):
         self.server.pages["/asks"] = """<!doctype html><title>asks</title><p>Before</p>
 <button onclick="fetch('/held').then(answer => answer.text()).then(() => {

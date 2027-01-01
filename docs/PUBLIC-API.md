@@ -194,8 +194,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `session.close` | `session` | `forced`: `true` if its pages held up the end for too long |
 | `tab.open` | `session`, `url`?, `read`?, `width`?, `height`? | `tab`. With `url` also what `tab.goto` returns. If that fails, the tab is open all the same, and the error has it in `details`, too |
 | `tab.goto` | `tab`, `url`, `read`? | `status` (HTTP, or 0 if there is none), `title`; once the page has loaded. With `read` the page as `text` instead of the title. If the tab has gone on to another page by then, it is that page, and `status` is left out |
-| `tab.back` | `tab`, `read`? | As `tab.goto` |
-| `tab.forward` | `tab`, `read`? | As `tab.goto` |
+| `tab.back` | `tab`, `read`? | As `tab.goto`. Without `read`, a note says when the old references are gone |
+| `tab.forward` | `tab`, `read`? | As `tab.back` |
 | `tab.reload` | `tab`, `ignore_cache`?, `read`? | As `tab.goto`. If an agent reloads a page that was open under a blindfold, T1000 goes to its address anew, so that the page does not learn again which one led to it. One that came from a form is asked for without the form then |
 | `login.answer` | `tab`, `login`, `user`, `password`, `read`? | As `tab.goto`. For a tab whose page has ended with `login-needed`. `login` is the one named there, in `login.needed` or in `session.list`; it is over when the tab goes elsewhere. Only the server that it is about gets the answer. The user name and the password are `"..."` in events |
 | `tab.stop` | `tab`, `read`? | `was_loading`; with `read` the page as `text`, too. Also ends a `login.answer` whose page does not load yet |
@@ -367,6 +367,11 @@ would say nothing are left out:
 
 A link without a name has the end of its address: `- link [ref=e7] [to="vote"]`. The text of a
 frame stands on a line of its own below `- iframe`.
+
+References do not survive a different document, including going back or forward
+to one seen before, or reloading. Without `read`, those commands say when old
+references are gone. A stale reference distinguishes an element that disappeared
+from a document change and a confirmed history move or reload. Read the page again.
 
 ## Reading after an action
 

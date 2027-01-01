@@ -102,7 +102,11 @@ T1000 cannot tell from another agent, because they share an MCP connection or, o
 name of their client.
 [PUBLIC-API.md](PUBLIC-API.md#reading-a-page-again) has the details.
 
-A ref means the same element until that is gone from the page. A result says that
+A ref means the same element until that or its document is gone. Going back,
+forward or reloading can invalidate old refs; without `read`, the answer warns
+when that happened. A stale ref says whether the element went away or the tab
+loaded another document, went through history or reloaded. Read the page again.
+A result says that
 the browser has done something, not that the page has reacted to it. With `"read": true` it
 waits until the page seems to have reacted, for at most 3 seconds. That is a guess: if what you expect is
 not there, or takes longer, use `wait`.

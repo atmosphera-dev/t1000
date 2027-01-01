@@ -495,6 +495,14 @@ CommandResult DescribeInput(const InputResult& result, CallerKind caller) {
       return DescribePageError(PageError::kUnknownReference);
     case InputError::kStaleReference:
       return DescribePageError(PageError::kStaleReference);
+    case InputError::kNavigatedReference:
+      return DescribePageError(PageError::kNavigatedReference);
+    case InputError::kHistoryReference:
+      return DescribePageError(PageError::kHistoryReference);
+    case InputError::kForwardReference:
+      return DescribePageError(PageError::kForwardReference);
+    case InputError::kReloadedReference:
+      return DescribePageError(PageError::kReloadedReference);
     case InputError::kUnsupported:
       return Failed("unsupported",
                     "This element cannot do that: " + result.detail +

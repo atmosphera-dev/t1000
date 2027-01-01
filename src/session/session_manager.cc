@@ -119,6 +119,8 @@ struct Request {
   bool is_for_login = false;  // See LoginRun.
   std::string url;            // Empty for a move: only the engine knows it.
   uint64_t period = 0;        // In which somebody asked for it.
+  uint64_t document_before = 0;
+  uint64_t refs_before = 0;
 };
 
 // Somebody waits until nothing private is left in the tab's history.
@@ -842,7 +844,7 @@ class SessionManager::State final : public SessionActions,
     order.limit = options.limit;
     if (!result.page_error && !options.ref.empty()) {
       const RefResult found = Resolve(*tab, options.ref);
-      result.page_error = ErrorOf(found.state);
+      result.page_error = ErrorOfReference(found);
       if (!result.page_error) {
         order.element = PathTo(tab->page, found.place);
       }
@@ -1417,7 +1419,7 @@ class SessionManager::State final : public SessionActions,
       return Report(done, result);
     }
     const RefResult found = Resolve(*tab, options.ref);
-    result.page_error = ErrorOf(found.state);
+    result.page_error = ErrorOfReference(found);
     if (result.page_error) {
       return Report(done, result);
     }
@@ -1690,7 +1692,7 @@ class SessionManager::State final : public SessionActions,
               ref.empty() ? RefResult{RefState::kFound, RootNow(tab), false}
                           : Resolve(tab, ref);
           LocateResult result;
-          result.error = ErrorOf(found.state);
+          result.error = ErrorOfReference(found);
           if (!result.error && found.place) {
             result.bounds = found.place.node->bounds;
             result.in_view = PartInView(tab.page, found.place);
@@ -2604,8 +2606,10 @@ class SessionManager::State final : public SessionActions,
                               tab.page.Root() &&
                               tab.page.geometry() == tab.geometry;
       if (found.state == RefState::kStale) {
-        return is_current && tab.page.HasAllFrames()
-                   ? StepResult(InputResult{InputError::kStaleReference, ""})
+        return (is_current && tab.page.HasAllFrames()) ||
+                       found.cause != RefCause::kElement
+                   ? StepResult(
+                         InputResult{ReferenceInputError(found.cause), ""})
                    : AskAgain{InputError::kStaleReference};
       }
       return is_current ? step(tab.page, found.place) : AskAgain();
@@ -3188,6 +3192,8 @@ class SessionManager::State final : public SessionActions,
       request.done = OnceLoginIsKnown(tab, std::move(request.done));
     }
     request.done = OnceToolsHaveTold(tab, std::move(request.done));
+    request.document_before = CurrentDocument(tab);
+    request.refs_before = tab.refs.last_number();
     const uint64_t id = ask(*session.engine, tab.view);
     if (id == 0) {
       // A move needs only a view that is there.
@@ -3460,6 +3466,17 @@ class SessionManager::State final : public SessionActions,
       result.move = found->second.move;
       result.status = status;
       result.document = document;
+      result.references_lost = result.outcome == NavigationOutcome::kLoaded &&
+                               found->second.move &&
+                               found->second.refs_before > 0 &&
+                               document != found->second.document_before;
+      if (result.references_lost) {
+        const RefCause cause =
+            *found->second.move == PageMove::kBack      ? RefCause::kHistory
+            : *found->second.move == PageMove::kForward ? RefCause::kForward
+                                                        : RefCause::kReload;
+        tab.refs.Navigated(cause, found->second.refs_before);
+      }
       result.certificate = certificate;
       if (document != 0 && document == tab.title_document) {
         result.title = tab.title;
@@ -4567,23 +4584,27 @@ class SessionManager::State final : public SessionActions,
     WakeReaders(session, tab);
   }
 
-  static std::optional<PageError> ErrorOf(RefState state) {
-    switch (state) {
-      case RefState::kFound:
-        return std::nullopt;
-      case RefState::kStale:
-        return PageError::kStaleReference;
-      case RefState::kUnknown:
-        break;
+  static InputError ReferenceInputError(RefCause cause) {
+    switch (cause) {
+      case RefCause::kElement:
+        return InputError::kStaleReference;
+      case RefCause::kPage:
+        return InputError::kNavigatedReference;
+      case RefCause::kHistory:
+        return InputError::kHistoryReference;
+      case RefCause::kForward:
+        return InputError::kForwardReference;
+      case RefCause::kReload:
+        return InputError::kReloadedReference;
     }
-    return PageError::kUnknownReference;
+    return InputError::kStaleReference;
   }
 
   // An element of the page before is gone, even if the engine has not told so.
   static RefResult Resolve(const Tab& tab, const std::string& ref) {
     const RefResult found = tab.refs.Resolve(tab.page, ref);
     return found.state == RefState::kFound && IsPageBefore(tab)
-               ? RefResult{RefState::kStale, {}}
+               ? RefResult{RefState::kStale, {}, false, RefCause::kPage}
                : found;
   }
 
@@ -4591,7 +4612,7 @@ class SessionManager::State final : public SessionActions,
     NodePlace root;
     if (!options.root.empty()) {
       const RefResult found = Resolve(tab, options.root);
-      if (const auto error = ErrorOf(found.state)) {
+      if (const auto error = ErrorOfReference(found)) {
         return {error, "", 0};
       }
       root = found.place;

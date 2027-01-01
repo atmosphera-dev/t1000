@@ -421,7 +421,7 @@ TEST_F(WaitingTest, AnElementOfThePageBeforeIsGone) {
   EXPECT_EQ(OutcomeOf(before), WaitOutcome::kFound);
   EXPECT_FALSE((*before)->element);
   EXPECT_EQ(OutcomeOf(after), WaitOutcome::kPageError);
-  EXPECT_EQ((*after)->page_error, PageError::kStaleReference);
+  EXPECT_EQ((*after)->page_error, PageError::kNavigatedReference);
 }
 
 TEST_F(WaitingTest, RefusesReferencesThatLeadNowhere) {

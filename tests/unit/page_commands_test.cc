@@ -266,6 +266,41 @@ TEST_F(PageCommandsTest, SaysWhichReferenceIsWrong) {
   EXPECT_EQ(Ask("page.read", InTab({{"ref", "e2"}})).code(), "stale-reference");
 }
 
+TEST_F(PageCommandsTest, ExplainsAReferenceFromBeforeGoingBack) {
+  Ask("page.read", InTab());
+  GoTo("Elsewhere", {Make(3, "button", "Elsewhere")});
+  Engine().OnNavigationState(1, {"http://b/", true, true, false});
+  const CallAnswer back = Ask("tab.back", InTab());
+  Load("Shop", {Make(2, "heading", "Offers"), Make(3, "button", "Buy")});
+  Engine().OnNavigationState(1, {"http://a/", true, true, false});
+  Run();
+  ASSERT_EQ(back.code(), "");
+  EXPECT_NE(back.value().value("note", "").find("references from before"),
+            std::string::npos);
+  const CallAnswer stale = Ask("page.read", InTab({{"ref", "e1"}}));
+  ASSERT_EQ(stale.code(), "stale-reference");
+  EXPECT_NE(stale.error().message.find("another page and back"),
+            std::string::npos)
+      << stale.error().message;
+  Draw(1280, 800);
+  for (const auto& [command, extra] : std::vector<std::pair<std::string, Json>>{
+           {"page.act", {{"action", "press"}}},
+           {"page.run", {{"script", "1"}}},
+           {"element.read", Json::object()},
+           {"wait", {{"until", "changed"}, {"seconds", 0}}},
+           {"page.screenshot", Json::object()}}) {
+    Json parameters = InTab(extra);
+    parameters["ref"] = "e1";
+    const CallAnswer answer = Ask(command, parameters);
+    AcceptInput();
+    Pass(seconds(1));
+    ASSERT_EQ(answer.code(), "stale-reference") << command;
+    EXPECT_NE(answer.error().message.find("another page and back"),
+              std::string::npos)
+        << command << ": " << answer.error().message;
+  }
+}
+
 TEST_F(PageCommandsTest, GoesToAPageAndReadsIt) {
   const CallAnswer answer =
       Ask("tab.goto", InTab({{"url", "http://b/"}, {"read", true}}));

@@ -119,6 +119,44 @@ TEST_F(ElementRefsTest, AnotherDocumentMakesAllStale) {
   EXPECT_EQ(RefFor(2), "e2");
 }
 
+TEST_F(ElementRefsTest,
+       RecordsConfirmedMovesOnlyForReferencesBeforeTheRequest) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kPage);
+  const std::string current = RefFor(2);
+  refs_.Navigated(RefCause::kHistory, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kHistory);
+  EXPECT_EQ(Resolve(current), "new");
+  PageUpdate removed = PageChange(3, {Page({})});
+  removed.document = 2;
+  Send(removed);
+  EXPECT_EQ(refs_.Resolve(tree_, current).cause, RefCause::kElement);
+}
+
+TEST_F(ElementRefsTest, TellsAReloadFromAnElementBeingRemoved) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  refs_.Navigated(RefCause::kReload, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kReload);
+}
+
+TEST_F(ElementRefsTest, RecordsAForwardMoveAsForward) {
+  const std::string before = RefFor(2);
+  const uint64_t through = refs_.last_number();
+  PageUpdate next = WholePage(2, {Page({"new"})});
+  next.document = 2;
+  Send(next);
+  refs_.Navigated(RefCause::kForward, through);
+  EXPECT_EQ(refs_.Resolve(tree_, before).cause, RefCause::kForward);
+}
+
 TEST_F(ElementRefsTest, SurvivesThatThePageIsDescribedAnew) {
   const std::string save = RefFor(2);
   const std::string cancel = RefFor(3);

@@ -238,9 +238,9 @@ TEST_F(PageTest, AnotherPageMakesReferencesStale) {
   EXPECT_TRUE(far.bounds);
   EXPECT_FALSE(far.in_view);
   GoTo("/b");
-  EXPECT_EQ(Locate("e1").error, PageError::kStaleReference);
+  EXPECT_EQ(Locate("e1").error, PageError::kNavigatedReference);
   EXPECT_EQ(Body(), "- button \"Save\" [ref=e3]\n");
-  EXPECT_EQ(Locate("e1").error, PageError::kStaleReference);
+  EXPECT_EQ(Locate("e1").error, PageError::kNavigatedReference);
 }
 
 }  // namespace

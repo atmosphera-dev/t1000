@@ -1791,7 +1791,7 @@ TEST_F(PageReadingTest, KeepsReferencesAndTitleAfterADownload) {
   // The next page is another one.
   Load(3);
   Send(Page(4, 3, "Save"));
-  EXPECT_EQ(locate()->error, PageError::kStaleReference);
+  EXPECT_EQ(locate()->error, PageError::kNavigatedReference);
   EXPECT_TRUE(Shows(*Read(), "Page: \"\""));
 }
 
@@ -1847,9 +1847,9 @@ TEST_F(PageReadingTest, NeverTellsThePageBeforeAsThisOne) {
   EXPECT_FALSE(Shows(*page, "Old"));
   EXPECT_TRUE(Shows(*page, "There is no page yet."));
   ASSERT_TRUE(place);
-  EXPECT_EQ(place->error, PageError::kStaleReference);
+  EXPECT_EQ(place->error, PageError::kNavigatedReference);
   ASSERT_TRUE(element);
-  EXPECT_EQ(element->error, PageError::kStaleReference);
+  EXPECT_EQ(element->error, PageError::kNavigatedReference);
   Send(Page(2, 2, "New"));
   EXPECT_TRUE(Shows(*Read(), "- button \"New\""));
 }
@@ -2013,8 +2013,8 @@ TEST_F(PageReadingTest, ReadsAndLocatesAnElement) {
   Load(2);
   Send(Page(2, 2, "Save"));
   options.root = "e1";
-  EXPECT_EQ(Read(options)->error, PageError::kStaleReference);
-  EXPECT_EQ(Locate("e1")->error, PageError::kStaleReference);
+  EXPECT_EQ(Read(options)->error, PageError::kNavigatedReference);
+  EXPECT_EQ(Locate("e1")->error, PageError::kNavigatedReference);
 }
 
 TEST_F(PageReadingTest, AReaderLearnsThatTheTabHasEnded) {

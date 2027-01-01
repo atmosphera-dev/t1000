@@ -70,6 +70,10 @@ inline void PrintTo(PageError error, std::ostream* out) {
     T1000_PRINT_NAME(PageError, kNoAnswer);
     T1000_PRINT_NAME(PageError, kUnknownReference);
     T1000_PRINT_NAME(PageError, kStaleReference);
+    T1000_PRINT_NAME(PageError, kNavigatedReference);
+    T1000_PRINT_NAME(PageError, kHistoryReference);
+    T1000_PRINT_NAME(PageError, kForwardReference);
+    T1000_PRINT_NAME(PageError, kReloadedReference);
   }
 }
 

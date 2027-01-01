@@ -408,6 +408,11 @@ std::function<void(const NavigationResult&)> AnswerWhenLoaded(
           reply](const NavigationResult& navigation) {
     if (!read || navigation.outcome != NavigationOutcome::kLoaded) {
       CommandResult result = DescribeNavigation(navigation);
+      if (!result.error && navigation.references_lost) {
+        result.value["note"] =
+            "The references from before are gone. Use read: true, or read "
+            "the page again with page.read.";
+      }
       // If a login is wanted, there was a second load, to learn from whom.
       result.tells =
           [first = TellsOfLoad(navigation.load),

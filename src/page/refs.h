@@ -21,11 +21,14 @@ enum class RefState {
   kUnknown,  // This tab never had such a reference.
 };
 
+enum class RefCause { kElement, kPage, kHistory, kForward, kReload };
+
 struct RefResult {
   RefState state = RefState::kUnknown;
   NodePlace place;  // Of a found one. Valid until the next update.
   // It is not as it was when somebody was last told about it.
   bool changed = false;
+  RefCause cause = RefCause::kElement;
 };
 
 // Short names, like "e12", for the elements of one tab. A reference means one
@@ -41,6 +44,10 @@ class ElementRefs {
   void Told(const PageTree& tree, std::string_view ref);
 
   RefResult Resolve(const PageTree& tree, std::string_view ref) const;
+  uint64_t last_number() const { return last_number_; }
+  // A confirmed navigation. Only references from before its request are
+  // covered, even if the new page was read before the load answer arrived.
+  void Navigated(RefCause cause, uint64_t through);
 
  private:
   using Key = std::pair<std::string, int32_t>;  // Frame and node ID.
@@ -75,9 +82,14 @@ class ElementRefs {
   static Look LookOf(const PageTree& tree, const NodePlace& place);
 
   static bool StillThere(const PageTree& tree, Element& element);
+  RefCause CauseOf(uint64_t number) const;
 
   uint64_t document_ = 0;
   uint64_t last_number_ = 0;
+  uint64_t page_through_ = 0;
+  uint64_t history_through_ = 0;
+  uint64_t forward_through_ = 0;
+  uint64_t reload_through_ = 0;
   std::map<uint64_t, Element> elements_;
   std::map<Key, uint64_t> numbers_;
 };
