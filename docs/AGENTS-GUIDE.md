@@ -130,7 +130,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
 | `login_answer` | A user name and a password for a server that wants them |
 | `certificate_accept` | Opens a site whose certificate the browser does not trust. See below |
-| `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
+| `popup_accept`, `popup_refuse` | Only windows a page opens by itself, offered in `popup.offered`; not links or element refs |
 | `page_read` | The page, or one element, as text. The second time, what has changed |
 | `page_screenshot` | A picture of the tab, or of one element |
 | `page_act` | Uses an element: press, click, set-value, select-text, expand, hover and more |
@@ -140,7 +140,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_measure` | Load times, jumping layout, busy scripts and memory of a page |
 | `element_read` | HTML, place and styles of an element, with the rules that set them |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
-| `network_list`, `network_read` | What the page has loaded, with status, headers and content |
+| `network_list`, `network_read` | What the page has loaded, with status, headers and content. `transferred` counts bytes over the connection, not the decoded body size |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
 | `events_read` | What happened in a session, from any point on |
 | `download_list`, `download_read`, `download_remove` | Files the pages have downloaded |

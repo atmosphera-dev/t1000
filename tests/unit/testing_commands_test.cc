@@ -1611,6 +1611,21 @@ TEST(DescribeRequestTest, SaysThatAnEmptyListIsNotNoRequests) {
   EXPECT_FALSE(DescribeRequests(list).value.contains("note"));
 }
 
+TEST(DescribeRequestTest, NamesTheBytesTransferredRatherThanTheBodySize) {
+  NetworkRequest request;
+  request.bytes = 74;
+  ListRequestsResult list;
+  list.network.requests = {request};
+  const Json listed = DescribeRequests(list).value["requests"][0];
+  EXPECT_EQ(listed.value("transferred", 0), 74);
+  EXPECT_FALSE(listed.contains("bytes"));
+  ReadRequestResult read;
+  read.request = request;
+  const Json single = DescribeRequest(read, RequestPart::kHeaders, 100).value;
+  EXPECT_EQ(single.value("transferred", 0), 74);
+  EXPECT_FALSE(single.contains("bytes"));
+}
+
 TEST(DescribeRequestTest, CutsABody) {
   ReadRequestResult read;
   read.body = "123456789\u00e4";
