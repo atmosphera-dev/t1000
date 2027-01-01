@@ -115,6 +115,7 @@ add_library(t1000_core STATIC
   src/commands/running_calls.cc
   src/commands/schema.cc
   src/commands/schema_parts.cc
+  src/commands/scroll_page.cc
   src/commands/session_commands.cc
   src/commands/session_guard.cc
   src/commands/session_problems.cc

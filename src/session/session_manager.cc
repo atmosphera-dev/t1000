@@ -1675,6 +1675,14 @@ class SessionManager::State final : public SessionActions,
   void LocateElement(const std::string& handle,
                      const std::string& ref,
                      const std::function<void(const LocateResult&)>& done) {
+    const Tab* const open = FindTab(handle).second;
+    if (ref.empty() && open && IsPageHere(*open)) {
+      // A page fills the view, whatever it is like now. One that never stops
+      // changing could take seconds to tell.
+      const PageRect view{0, 0, double(open->size.width),
+                          double(open->size.height)};
+      return Report(done, LocateResult{{}, view, view});
+    }
     WithPage(
         handle,
         [this, ref, done](Session&, Tab& tab) {

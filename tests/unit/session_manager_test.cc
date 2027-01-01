@@ -3176,6 +3176,11 @@ TEST_F(PausedPageTest, AnActionThatNeverBeginsDoesNotKeepItGoing) {
 
 TEST_F(PausedPageTest, TheMouseDoesNotNeedIt) {
   Pause();
+  Answer<LocateResult> middle;
+  manager_->LocateElement(tab_, "", middle.Function());
+  Run();
+  ASSERT_TRUE(middle) << "whatever the page is like, it fills the tab";
+  EXPECT_EQ(middle->in_view->width, 1280);
   const auto clicked = SendTo(tab_, ClickAt{{5, 6}});
   AcceptAll();
   ASSERT_TRUE(clicked);
