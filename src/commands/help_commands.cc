@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -62,7 +63,7 @@ CommandDefinition SessionCommand(
     const SessionServices& services,
     std::function<std::optional<SharingError>(Sharing&, const CommandCall&)>
         action,
-    std::function<Json(Sharing&, const CommandCall&)> answer) {
+    std::function<CommandResult(Sharing&, const CommandCall&)> answer) {
   CommandDefinition command;
   command.name = name;
   command.description = description;
@@ -80,17 +81,17 @@ CommandDefinition SessionCommand(
       return reply(DescribeSharingError(
           *error, services.sharing->Blindfold(call.session)));
     }
-    reply(Succeeded(answer(*services.sharing, call)));
+    reply(answer(*services.sharing, call));
   };
   return command;
 }
 
-Json DescribeControl(Sharing& sharing, const CommandCall& call) {
-  return ControlJson(sharing.Control(call.caller, call.session));
+CommandResult DescribeControl(Sharing& sharing, const CommandCall& call) {
+  return DescribeControlResult(sharing.Control(call.caller, call.session));
 }
 
-Json BlindfoldIs(bool on) {
-  return {{"blindfold", on}};
+CommandResult BlindfoldIs(bool on) {
+  return Succeeded({{"blindfold", on}});
 }
 
 // Whether a person has given control back, and the caller does not know yet.
@@ -132,7 +133,10 @@ void WaitForRequestedHelp(const SessionServices& services,
                           const CommandDone& reply) {
   const int seconds = call.parameters.value("seconds", kHelpWaitSeconds);
   if (asked.error || seconds == 0) {
-    return reply(NotePreviousHelp(services, call, was_given, asked));
+    CommandResult result = asked;
+    result.period = services.sharing->Period(call.session);
+    return reply(
+        NotePreviousHelp(services, call, was_given, std::move(result)));
   }
   WaitOptions options;
   options.what = WaitFor::kHelpEnded;
@@ -149,7 +153,7 @@ void WaitForRequestedHelp(const SessionServices& services,
         if (waited.outcome == WaitOutcome::kTimeout) {
           const ControlInfo control =
               services.sharing->Control(call.caller, call.session, *record);
-          result = Succeeded(ControlJson(control));
+          result = DescribeControlResult(control);
           if (control.state == ControlState::kWaiting ||
               control.state == ControlState::kTaken) {
             result.value["note"] =
@@ -197,6 +201,7 @@ CommandDefinition AskCommand(const SessionServices& services) {
                                 "request. For passwords or anything private.")},
        {"seconds", std::move(seconds)}},
       {"session", "reason"});
+  command.page_use = PageUse::kFilter;
   command.handler = [services, ask = std::move(command.handler)](
                         const CommandCall& call, const CommandDone& reply) {
     const bool was_given = HasJustGotControl(services, call);
@@ -232,7 +237,7 @@ CommandDefinition WithdrawCommand(const SessionServices& services) {
         return sharing.WithdrawHelp(call.caller, call.session);
       },
       [](Sharing&, const CommandCall&) {
-        return Json{{"state", StateName(ControlState::kWithdrawn)}};
+        return Succeeded({{"state", StateName(ControlState::kWithdrawn)}});
       });
 }
 
@@ -262,7 +267,7 @@ CommandDefinition GiveCommand(const SessionServices& services) {
         return sharing.GiveControl(call.caller, call.session);
       },
       [](Sharing&, const CommandCall&) {
-        return Json{{"state", StateName(ControlState::kGiven)}};
+        return Succeeded({{"state", StateName(ControlState::kGiven)}});
       });
   command.audience = Audience::kPerson;
   return command;
@@ -326,6 +331,24 @@ Json ControlJson(const ControlInfo& control) {
     json["note"] = note.substr(note.find_first_not_of(' '));
   }
   return json;
+}
+
+CommandResult DescribeControlResult(const ControlInfo& control) {
+  CommandResult result = Succeeded(ControlJson(control));
+  std::set<uint64_t> told;
+  for (const JournalEntry& action : control.actions) {
+    told.insert(action.number);
+  }
+  // There can be another turn already. The answer says nothing of that one.
+  result.tells = [told = std::move(told),
+                  end = control.end_entry](const JournalEntry& entry) {
+    const std::string& kind = entry.event.kind;
+    const bool is_about_control =
+        kind.starts_with("help.") || kind.starts_with("control.");
+    return (is_about_control && entry.number <= end) ||
+           told.contains(entry.number);
+  };
+  return result;
 }
 
 void RegisterHelpCommands(CommandRegistry& registry,

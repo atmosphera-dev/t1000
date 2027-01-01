@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -271,24 +270,6 @@ CommandResult DescribeTimeout(const WaitOptions& options,
   return Failed("timeout", message);
 }
 
-CommandResult DescribeEndOfHelp(const ControlInfo& help) {
-  CommandResult result = Succeeded(ControlJson(help));
-  std::set<uint64_t> told;
-  for (const JournalEntry& action : help.actions) {
-    told.insert(action.number);
-  }
-  // There can be another turn already. The answer says nothing of that one.
-  result.tells = [told = std::move(told),
-                  end = help.end_entry](const JournalEntry& entry) {
-    const std::string& kind = entry.event.kind;
-    const bool is_about_control =
-        kind.starts_with("help.") || kind.starts_with("control.");
-    return (is_about_control && entry.number <= end) ||
-           told.contains(entry.number);
-  };
-  return result;
-}
-
 CommandResult DescribeFound(const WaitOptions& options,
                             const WaitResult& result) {
   switch (options.what) {
@@ -315,7 +296,7 @@ CommandResult DescribeFound(const WaitOptions& options,
       return found;
     }
     case WaitFor::kHelpEnded:
-      return DescribeEndOfHelp(*result.help);
+      return DescribeControlResult(*result.help);
   }
   std::abort();
 }

@@ -25,6 +25,35 @@ class HelpCommandsTest : public SessionCommandTest {
     return Ask("help.ask",
                {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   }
+
+  // Journal observers post the wait's completion before this task, which runs
+  // before the registry delivers that completion.
+  void BlindfoldAfterHelpResult(const CallAnswer& answer) {
+    services.journals->AddObserver(
+        [this, answer](const std::string&, const JournalEntry& entry) {
+          if (entry.event.kind == "control.given") {
+            core_->Post([this, answer] {
+              EXPECT_FALSE(answer);
+              EXPECT_FALSE(services.sharing->TurnBlindfoldOn(kAgent, session_));
+            });
+          }
+        });
+  }
+
+  void ExpectHiddenHelp(const CallAnswer& answer, size_t before) {
+    ASSERT_TRUE(answer);
+    EXPECT_EQ(answer.code(), "blindfold-changed");
+    const Json delivered =
+        answer.code().empty() ? answer.value() : ErrorJson(answer.error());
+    EXPECT_EQ(delivered.dump().find("input.click"), std::string::npos);
+    if (answer.code() == "blindfold-changed") {
+      EXPECT_EQ(answer.error().message,
+                "A blindfold was just turned on or off. Call this again.");
+    }
+    for (size_t i = before; i < emitted_.size(); ++i) {
+      EXPECT_EQ(emitted_[i].data.dump().find("input.click"), std::string::npos);
+    }
+  }
 };
 
 TEST_F(HelpCommandsTest, APersonHelpsAndTheAgentHearsWhatTheyDid) {
@@ -63,6 +92,56 @@ TEST_F(HelpCommandsTest, AskingWaitsByDefaultUntilControlIsGivenBack) {
   ASSERT_EQ(asked.code(), "");
   ASSERT_EQ(asked.value()["state"], "given");
   EXPECT_EQ(asked.value()["actions"][0]["event"], "input.click");
+  EXPECT_EQ(EventsWith(asked), Names{});
+}
+
+TEST_F(HelpCommandsTest, AskingChecksPrivacyBetweenCompletionAndDelivery) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  TakeControl();
+  Happen("input.click");
+  const size_t before = emitted_.size();
+  BlindfoldAfterHelpResult(asked);
+  GiveControl();
+  ExpectHiddenHelp(asked, before);
+}
+
+TEST_F(HelpCommandsTest, WaitingChecksPrivacyBetweenCompletionAndDelivery) {
+  AskForHelp();
+  const CallAnswer waited =
+      Ask("wait", {{"session", session_}, {"until", "help-ended"}});
+  TakeControl();
+  Happen("input.click");
+  const size_t before = emitted_.size();
+  BlindfoldAfterHelpResult(waited);
+  GiveControl();
+  ExpectHiddenHelp(waited, before);
+}
+
+TEST_F(HelpCommandsTest, StatusChecksPrivacyBetweenCompletionAndDelivery) {
+  TakeControl();
+  Happen("input.click");
+  GiveControl();
+  CallAnswer status;
+  registry_->Call("mcp", kAgent, "help.status", InSession(), status.Function());
+  const size_t before = emitted_.size();
+  core_->Post([this, status] {
+    EXPECT_FALSE(status);
+    EXPECT_FALSE(services.sharing->TurnBlindfoldOn(kAgent, session_));
+  });
+  Run();
+  ExpectHiddenHelp(status, before);
+}
+
+TEST_F(HelpCommandsTest, StatusDoesNotRepeatCompletedActionsInEvents) {
+  TakeControl();
+  Happen("input.click");
+  GiveControl();
+  const CallAnswer status = Ask("help.status", InSession());
+  ASSERT_EQ(status.code(), "");
+  ASSERT_EQ(status.value()["actions"].size(), 1u);
+  EXPECT_EQ(status.value()["actions"][0]["event"], "input.click");
+  EXPECT_EQ(EventsWith(status), Names{});
 }
 
 TEST_F(HelpCommandsTest, PrivateHelpCanBeAskedWithoutWaiting) {
@@ -173,6 +252,7 @@ TEST_F(HelpCommandsTest, AReplyAtTheDeadlineDoesNotCallGivenControlMissing) {
   const CallAnswer asked =
       Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
   TakeControl();
+  Happen("input.click");
   services.core->PostDelayed(std::chrono::seconds(50), [this] {
     EXPECT_FALSE(services.sharing->GiveControl(kPerson, session_));
   });
@@ -181,6 +261,57 @@ TEST_F(HelpCommandsTest, AReplyAtTheDeadlineDoesNotCallGivenControlMissing) {
   EXPECT_EQ(asked.value()["state"], "given");
   EXPECT_EQ(asked.value()["note"].get<std::string>().find("Nobody"),
             std::string::npos);
+  ASSERT_EQ(asked.value()["actions"].size(), 1u);
+  EXPECT_EQ(asked.value()["actions"][0]["event"], "input.click");
+  EXPECT_EQ(EventsWith(asked), Names{});
+}
+
+TEST_F(HelpCommandsTest, ADeadlineAnswerStillNamesOnlyTheTurnItWaitedFor) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  TakeControl();
+  Happen("input.click");
+  services.core->PostDelayed(std::chrono::seconds(50), [this] {
+    EXPECT_FALSE(services.sharing->GiveControl(kPerson, session_));
+    EXPECT_FALSE(services.sharing->TakeControl(kPerson, session_));
+  });
+  Pass(std::chrono::seconds(50));
+  ASSERT_EQ(asked.code(), "");
+  EXPECT_EQ(asked.value()["state"], "given");
+  ASSERT_EQ(asked.value()["actions"].size(), 1u);
+  EXPECT_EQ(asked.value()["actions"][0]["event"], "input.click");
+  EXPECT_EQ(EventsWith(asked), Names{"control.taken"});
+}
+
+TEST_F(HelpCommandsTest, ADeadlineAnswerChecksPrivacyBeforeDelivery) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  TakeControl();
+  Happen("input.click");
+  const size_t before = emitted_.size();
+  services.core->PostDelayed(std::chrono::seconds(50), [this, asked] {
+    EXPECT_FALSE(services.sharing->GiveControl(kPerson, session_));
+    core_->Post([this, asked] {
+      EXPECT_FALSE(asked);
+      EXPECT_FALSE(services.sharing->TurnBlindfoldOn(kAgent, session_));
+    });
+  });
+  Pass(std::chrono::seconds(50));
+  ExpectHiddenHelp(asked, before);
+}
+
+TEST_F(HelpCommandsTest, ADeadlineWhileTakenKeepsItsHelpfulNote) {
+  const CallAnswer asked =
+      Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  TakeControl();
+  Happen("input.click");
+  Pass(std::chrono::seconds(50));
+  ASSERT_EQ(asked.code(), "");
+  EXPECT_EQ(asked.value()["state"], "taken");
+  EXPECT_FALSE(asked.value().contains("actions"));
+  EXPECT_EQ(
+      asked.value()["note"],
+      "Nobody has given control back yet. Wait with until \"help-ended\".");
 }
 
 TEST_F(HelpCommandsTest, UnderABlindfoldTheAgentHearsOnlyThatItIsOver) {
@@ -380,6 +511,26 @@ TEST(ControlJsonTest, SaysWhatIsMissing) {
   control.actions_dropped = 3;
   EXPECT_EQ(ControlJson(control)["note"],
             "The first 3 of their actions are lost.");
+}
+
+TEST(ControlJsonTest, ControlResultTellsOnlyItsActionsAndPastControlEvents) {
+  ControlInfo control;
+  control.state = ControlState::kGiven;
+  control.end_entry = 8;
+  control.actions = {{5, {"input.click", "t-1", {}}}};
+  const CommandResult result = DescribeControlResult(control);
+  EXPECT_EQ(result.value, ControlJson(control));
+  ASSERT_TRUE(result.tells);
+  EXPECT_TRUE(result.tells({5, {"input.click", "t-1", {}}}));
+  EXPECT_FALSE(result.tells({6, {"input.type", "t-1", {}}}));
+  EXPECT_TRUE(result.tells({3, {"help.asked", "", {}}}));
+  EXPECT_TRUE(result.tells({8, {"control.given", "", {}}}));
+  EXPECT_FALSE(result.tells({9, {"control.taken", "", {}}}));
+  EXPECT_FALSE(result.tells({10, {"help.asked", "", {}}}));
+  EXPECT_FALSE(result.tells({7, {"download.ended", "t-1", {}}}));
+  const CommandResult waiting = DescribeControlResult({});
+  ASSERT_TRUE(waiting.tells);
+  EXPECT_FALSE(waiting.tells({1, {"control.taken", "", {}}}));
 }
 
 // The answer is about the turn that is over, and says nothing of the next one.
