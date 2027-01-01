@@ -12,7 +12,7 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 35] = [
+const TOOLS: [&str; 34] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
@@ -46,7 +46,6 @@ const TOOLS: [&str; 35] = [
     "tab_go",
     "tab_goto",
     "tab_open",
-    "tab_resize",
     "wait",
 ];
 
@@ -240,13 +239,74 @@ async fn merged_keyboard_and_scroll_keep_their_page_effects() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn merged_emulation_keeps_settings_resize_and_reset_effects() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("emulation").await;
+    let (_, tab) = agent.open_tab().await;
+    agent
+        .page(
+            "tab_goto",
+            json!({"tab": tab, "url": pages.url("/"), "read": true}),
+        )
+        .await;
+    let script =
+        json!({"tab": tab, "script": "matchMedia('(prefers-color-scheme: dark)').matches"});
+    let original = agent.result("page_run", script.clone()).await["value"].clone();
+    for (color, dark) in [("dark", true), ("light", false)] {
+        agent
+            .result(
+                "tab_emulate",
+                json!({"action": "settings", "tab": tab, "color_scheme": color}),
+            )
+            .await;
+        assert_eq!(
+            agent.result("page_run", script.clone()).await["value"],
+            dark
+        );
+    }
+    agent.result("tab_emulate", json!({"tab": tab})).await;
+    assert_eq!(agent.result("page_run", script).await["value"], original);
+    for (legacy, width, height) in [(false, 390, 844), (true, 640, 480)] {
+        let mut arguments = json!({"tab": tab, "width": width, "height": height, "scale": 2});
+        let tool = if legacy {
+            "tab_resize"
+        } else {
+            arguments["action"] = "resize".into();
+            "tab_emulate"
+        };
+        agent.result(tool, arguments).await;
+        let page = agent
+            .page("page_read", json!({"tab": tab, "full": true}))
+            .await;
+        assert!(
+            page.contains(&format!("viewport {width}x{height}")),
+            "{page}"
+        );
+        let actual = agent
+            .result(
+                "page_run",
+                json!({"tab": tab, "script": "[innerWidth, innerHeight]"}),
+            )
+            .await;
+        assert_eq!(actual["value"], json!([width, height]), "{actual}");
+    }
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn advertised_limits_do_not_weaken_command_validation() {
     let home = Home::new();
     let t1000 = home.start_t1000().await;
     let agent = home.connect("schema").await;
     let tools = agent.tools().await;
     assert_eq!(agent.tool_names().await, all_tools());
-    let resize = tools.iter().find(|tool| tool.name == "tab_resize").unwrap();
+    let resize = tools
+        .iter()
+        .find(|tool| tool.name == "tab_emulate")
+        .unwrap();
     let width = &resize.input_schema["properties"]["width"];
     assert_eq!(width["minimum"], 1);
     assert!(width.get("maximum").is_none(), "{width}");
@@ -267,8 +327,8 @@ async fn advertised_limits_do_not_weaken_command_validation() {
     for width in [0_i64, 2147483648_i64] {
         let error = agent
             .error(
-                "tab_resize",
-                json!({"tab": tab, "width": width, "height": 800}),
+                "tab_emulate",
+                json!({"action": "resize", "tab": tab, "width": width, "height": 800}),
             )
             .await;
         assert!(error.ends_with("(error: bad-parameters)"), "{error}");

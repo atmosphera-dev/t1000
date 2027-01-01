@@ -77,6 +77,11 @@ const GROUPS: &[Group] = &[
             ("tab.stop", "stop"),
         ],
     },
+    Group {
+        name: "tab_emulate",
+        selector: "action",
+        commands: &[("tab.emulate", "settings"), ("tab.resize", "resize")],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -224,10 +229,10 @@ impl Tools {
         let Some(group) = GROUPS.iter().find(|group| group.name == tool) else {
             return Ok((command_name(tool), given));
         };
-        // tab_emulate already existed without an action. Preserve that old call
-        // form, although new clients see the required selector.
+        // This name already existed. Omission still means settings/reset, and
+        // goes through the same branch validation as an explicit settings call.
         if tool == "tab_emulate" && !given.contains_key(group.selector) {
-            return Ok((command_name(tool), given));
+            given.insert(group.selector.to_owned(), "settings".into());
         }
         let choices: Vec<_> = group
             .commands
@@ -386,7 +391,11 @@ impl Tools {
             group.selector.to_owned(),
             json!({"type": "string", "enum": names}),
         );
-        common.push(group.selector.to_owned());
+        if group.name == "tab_emulate" {
+            combined.get_mut(group.selector).unwrap()["default"] = "settings".into();
+        } else {
+            common.push(group.selector.to_owned());
+        }
         let mut schema = json!({"type": "object", "properties": combined,
             "required": common, "additionalProperties": false});
         self.advertise_schema(&mut schema);
@@ -1059,6 +1068,65 @@ mod tests {
         );
         assert_eq!(combined["ref"]["type"], "string");
         assert_eq!(original["description"], "Element ref.");
+    }
+
+    #[test]
+    fn emulation_contract_keeps_resize_and_the_legacy_reset_default() {
+        let tools = assert_group_contract(
+            "tab_emulate",
+            "action",
+            &[
+                (
+                    "tab.emulate",
+                    "settings",
+                    &["tab"],
+                    json!({"tab": "t", "color_scheme": "dark",
+                "reduced_motion": true, "touch": true, "network": "slow", "language": "de",
+                "locale": "de-DE", "timezone": "Europe/Berlin"}),
+                ),
+                (
+                    "tab.resize",
+                    "resize",
+                    &["tab", "width", "height"],
+                    json!({"tab": "t", "width": 390, "height": 844, "scale": 2}),
+                ),
+            ],
+        );
+        assert_eq!(
+            tools
+                .resolve(
+                    "tab_emulate",
+                    json!({"tab": "t"}).as_object().unwrap().clone()
+                )
+                .unwrap(),
+            (
+                "tab.emulate".to_owned(),
+                json!({"tab": "t"}).as_object().unwrap().clone()
+            )
+        );
+        let listed = tools.list();
+        assert_eq!(
+            listed[0].input_schema["properties"]["action"]["default"],
+            "settings"
+        );
+        assert_eq!(listed[0].input_schema["required"], json!(["tab"]));
+        let error = tools
+            .resolve("tab_emulate", json!({}).as_object().unwrap().clone())
+            .unwrap_err();
+        assert_eq!(error, "tab_emulate \"settings\" needs tab.");
+        let error = tools
+            .resolve(
+                "tab_emulate",
+                json!({"tab": "t", "width": 390})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap_err();
+        assert!(
+            error.contains("\"settings\" does not take width; takes "),
+            "{error}"
+        );
     }
 
     #[test]
