@@ -190,12 +190,15 @@ class CardTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_TRUE(CheckAlloyAbi().matches);
-    // A virtual one may only pretend.
-    Cards cards(FindCards({}, "/dev/dri"), CardReader::Open,
-                [](const auto&) {});
-    if (!cards.Choose()) {
-      GTEST_SKIP() << cards.why_none();
+    // Opening an EGL reader alone does not prove that a guest can draw on it.
+    const auto page = Open(engine_, "<body style='background:red'>");
+    ASSERT_TRUE(page->WaitForPicture());
+    if (page->graphics().card.empty()) {
+      GTEST_SKIP() << page->graphics().why_cpu;
     }
+    core_.queue()->Post([page] { page->Close(); });
+    ASSERT_EQ(page->WaitForClose(), "closed");
+    pages_.clear();
   }
 
   void TearDown() override {

@@ -3,6 +3,14 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
+## 0.1.2 - 2027-01-01
+
+- Sessions open again on machines where the graphics card crashes the engine, as it can happen in virtual
+  machines. T1000 now tries each card by itself, before any agent uses it, and takes the next one or the CPU if
+  that fails. On such a machine the first session after a start waits some seconds for it.
+- `t1000 check` does the same trial, and says why a card is not used.
+- If two sessions in a row fail before a picture of theirs was read, new ones no longer use that card.
+
 ## 0.1.1 - 2026-12-31
 
 - An open page that nobody reads costs next to nothing, also if something in it moves all the time. A
@@ -21,8 +29,6 @@ As for 0.1.0, but for these:
 
 - A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
   it or somebody watches. About 10 seconds after the last one it rests.
-- In a virtual machine with a virtual graphics card, the first page after a start can crash, before T1000 goes on
-  with the CPU. There, put `{"graphics": {"card": "none"}}` into `~/.config/t1000/config.json`.
 
 ## 0.1.0 - 2026-12-31
 

@@ -95,8 +95,18 @@ Otherwise the CPU draws them. For the card it needs
   `libgbm1` and `libgl1-mesa-dri`.
 
 T1000 says when it starts what draws the pages, and `t1000 check` and the command
-`session.protection` say it, too, with the reason if it is the CPU. A card that turns out not to work
-is not tried again until the next start. With several cards T1000 takes the first that works;
+`session.protection` say it, too, with the reason if it is the CPU. Before any agent session uses a
+card, a private guest draws a small moving page and T1000 reads its colors back. This starts in the
+background without delaying the ready notice; sessions opened meanwhile wait for it. Transient bad
+pictures have three seconds from the loaded page's first picture to recover, within a ten-second
+overall limit. A crash or a trial that cannot pass within those limits refuses the card, tries the
+next one, and then uses the CPU.
+The trial is not a session in the public API, the viewer or recordings. `t1000 check` uses the same
+trial and reports the reason for a fallback.
+
+A card that turns out not to work is not tried again until the next start. If two sessions in a row
+fail before their first picture is read, new sessions stop using that card. Merely starting a guest
+does not count as success. With several cards T1000 takes the first that works;
 `graphics.card` names another one, also by a link that stays the same like those in
 `/dev/dri/by-path/`, and `"none"` leaves the drawing to the CPU.
 
