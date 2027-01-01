@@ -80,11 +80,11 @@ shows the compact tools directly.
 ```
 
 Code Mode (`"codemode": true`) offers tool discovery and JavaScript calls instead.
-In the latest Qwen 9B first attempts, direct tools finished 6/8 tasks and Code Mode 3/8,
-versus 4/8 each before tool consolidation. Code Mode made more wrong calls.
-Historically, 0.1.0 DeepSeek finished 8/8 with Code Mode, but its provider-limited direct
-run did not establish an advantage. Later strong-model attempts were provider-refused;
-the latest strong-model comparison was not run. See [the measured limits](docs/AGENTS-GUIDE.md#connect).
+In the corrected Qwen 9B trial, Code Mode finished 2/8 tasks, versus its previous 3/8.
+The inherited direct-tools result was 6/8 and was not rerun. These single attempts
+do not establish a general advantage. Historically, 0.1.0 DeepSeek finished 8/8 with
+Code Mode; the only new DeepSeek request received HTTP 429 (`provider.free-limit`),
+and the remaining 15 tasks were not run. See [the setup guide](docs/AGENTS-GUIDE.md#connect).
 
 **Others**, like Codex, Cursor and Claude Desktop: let them start the program `t1000-mcp-stdio` as an
 MCP server. See the [guide for agents](docs/AGENTS-GUIDE.md#connect).
