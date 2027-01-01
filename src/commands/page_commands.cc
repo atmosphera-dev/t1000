@@ -40,7 +40,8 @@ CommandDefinition ReadCommand(const SessionServices& services) {
   command.name = "page.read";
   command.description =
       "Page text: role, name, state, value and actionable refs. Later reads "
-      "return changes only; use full if you lost the earlier page.";
+      "return changes only (\"+\" new, \"~\" changed, \"x\" gone); use full if "
+      "you lost the earlier page.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"ref", TextProperty("Whole element subtree. Default: page.")},

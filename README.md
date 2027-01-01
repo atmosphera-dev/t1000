@@ -79,12 +79,9 @@ shows the compact tools directly.
 }
 ```
 
-Code Mode is an option: set `"codemode": true` to let the agent discover tools and
-call them through JavaScript. In tests with 0.1.0 it reduced the first request from
-about 13,300 to 3,500 tokens. DeepSeek completed 8/8 first attempts with it; the
-local Qwen 9B completed 4/8 in either mode but made more wrong calls with Code Mode.
-The strong-model direct comparison was incomplete because of its provider's free limit.
-See [the guide](docs/AGENTS-GUIDE.md#connect) for the tradeoff.
+Code Mode (`"codemode": true`) saves context through tool discovery and JavaScript calls.
+Strong models do well with it; small local models make more wrong calls.
+See [the guide](docs/AGENTS-GUIDE.md#connect).
 
 **Others**, like Codex, Cursor and Claude Desktop: let them start the program `t1000-mcp-stdio` as an
 MCP server. See the [guide for agents](docs/AGENTS-GUIDE.md#connect).
