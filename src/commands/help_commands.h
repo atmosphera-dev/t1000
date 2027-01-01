@@ -18,6 +18,9 @@ void RegisterHelpCommands(CommandRegistry& registry,
 // without what there is not.
 Json ControlJson(const ControlInfo& control);
 
+// The control answer, including which journal entries it already tells.
+CommandResult DescribeControlResult(const ControlInfo& control);
+
 }  // namespace t1000
 
 #endif  // T1000_COMMANDS_HELP_COMMANDS_H_

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "page/refs.h"
 
+#include <algorithm>
 #include <charconv>
 
 #include "page/roles.h"
@@ -128,6 +129,7 @@ ElementRefs::Look ElementRefs::LookOf(const PageTree& tree,
 
 void ElementRefs::Follow(const PageTree& tree) {
   if (tree.first_document() != document_) {
+    page_through_ = last_number_;
     document_ = tree.first_document();
     elements_.clear();
     numbers_.clear();
@@ -172,14 +174,43 @@ RefResult ElementRefs::Resolve(const PageTree& tree,
   }
   const auto found = elements_.find(number);
   if (found == elements_.end()) {
-    return {RefState::kStale, {}};
+    return {RefState::kStale, {}, false, CauseOf(number)};
   }
   const Key& key = found->second.key;
   const NodePlace place = tree.Find(key.first, key.second);
   if (!place) {
-    return {RefState::kStale, {}};
+    return {RefState::kStale, {}, false, CauseOf(number)};
   }
   return {RefState::kFound, place, LookOf(tree, place) != found->second.look};
+}
+
+RefCause ElementRefs::CauseOf(std::string_view ref) const {
+  const uint64_t number = ParseRef(ref);
+  return number == 0 || number > last_number_ ? RefCause::kElement
+                                              : CauseOf(number);
+}
+
+void ElementRefs::Navigated(RefCause cause, uint64_t through) {
+  if (cause == RefCause::kHistory) {
+    history_through_ = std::max(history_through_, through);
+  } else if (cause == RefCause::kForward) {
+    forward_through_ = std::max(forward_through_, through);
+  } else if (cause == RefCause::kReload) {
+    reload_through_ = std::max(reload_through_, through);
+  }
+}
+
+RefCause ElementRefs::CauseOf(uint64_t number) const {
+  if (number <= history_through_) {
+    return RefCause::kHistory;
+  }
+  if (number <= forward_through_) {
+    return RefCause::kForward;
+  }
+  if (number <= reload_through_) {
+    return RefCause::kReload;
+  }
+  return number <= page_through_ ? RefCause::kPage : RefCause::kElement;
 }
 
 }  // namespace t1000

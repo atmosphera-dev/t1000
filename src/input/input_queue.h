@@ -29,11 +29,15 @@ enum class InputError {
   // About an element:
   kUnknownReference,
   kStaleReference,  // The element is gone. Take a new snapshot.
-  kUnsupported,     // It has no such action, or is disabled. |detail| says
-                    // why, and what it can do instead.
-  kUnknownOption,   // Of a list; |detail| has those there are.
-  kNotOnScreen,     // It has no place where the pointer could go.
-  kBadInput,        // There is no such key, or no such text.
+  kNavigatedReference,
+  kHistoryReference,
+  kForwardReference,
+  kReloadedReference,
+  kUnsupported,    // It has no such action, or is disabled. |detail| says
+                   // why, and what it can do instead.
+  kUnknownOption,  // Of a list; |detail| has those there are.
+  kNotOnScreen,    // It has no place where the pointer could go.
+  kBadInput,       // There is no such key, or no such text.
   // Why it did not get through:
   kNoPicture,  // The page has not drawn anything in time. It cannot take input
                // before that.

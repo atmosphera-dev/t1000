@@ -21,7 +21,10 @@ CommandDefinition AcceptCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "popup.accept";
   command.description =
-      "Accepts popup.offered as a same-session tab; returns tab. "
+      "Only for a window a page opened by itself, not for links or element "
+      "refs. "
+      "Accepts the popup handle from popup.offered as a same-session tab; "
+      "returns tab. "
       "Its page has loaded: page.read next. Event has the address.";
   command.schema =
       ObjectSchema({{"popup", PopupProperty()},

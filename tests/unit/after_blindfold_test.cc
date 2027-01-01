@@ -184,7 +184,9 @@ class ClipboardAfterBlindfoldTest : public AfterBlindfoldTest,
                                     public testing::WithParamInterface<WayOut> {
  protected:
   void TurnOn() {
-    EXPECT_EQ(Ask("help.ask", In({{"reason", "Log in."}})).code(), "");
+    EXPECT_EQ(
+        Ask("help.ask", In({{"reason", "Log in."}, {"seconds", 0}})).code(),
+        "");
     EXPECT_EQ(CallAs(kPerson, "control.take", In()).code(), "");
     Blindfold(true, GetParam().by_person ? kPerson : kAgent);
   }
@@ -389,7 +391,7 @@ TEST_F(AfterBlindfoldTest, TheEndOfTheSessionLeavesNoClipboard) {
 }
 
 TEST_F(AfterBlindfoldTest, AnAgentCannotEndTheBlindfoldOfAPerson) {
-  Ask("help.ask", In({{"reason", "Log in."}}));
+  Ask("help.ask", In({{"reason", "Log in."}, {"seconds", 0}}));
   Blindfold(true, kPerson);
   Copy(kSecret);
   EXPECT_EQ(Ask("help.withdraw", In()).code(), "not-in-control");

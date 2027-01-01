@@ -110,7 +110,12 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
    `t1000-mcp-stdio` has ended; of agents that connect over HTTP it does not. `session_list`
    says with `yours` which sessions the agent has opened itself.
 
-An agent gets the whole page only once. From then on `page_read` and `"read": true` tell what is
+An agent gets the start of the page once, about 12,000 characters by default.
+A cut answer says how to read on with `from` and lists up to 20 remaining headings,
+their refs and line numbers. `from` refers to a line in your last reading;
+changes come first if the page changed between parts. Unread lines are not "as before".
+The continuation hint uses your tool names, while the page's own words are never translated.
+From then on `page_read` and `"read": true` tell what is
 new (`+`), changed (`~`) and gone (`x`) since it last read the page; all other lines are as
 before, with the same refs. Another page is told whole. An agent that no longer has the page, for
 example because its context was summed up, calls `page_read` with `"full": true`. So does one that
@@ -118,10 +123,18 @@ T1000 cannot tell from another agent, because they share an MCP connection or, o
 name of their client.
 [PUBLIC-API.md](PUBLIC-API.md#reading-a-page-again) has the details.
 
-A ref means the same element until that is gone from the page. A result says that
+A ref means the same element until that or its document is gone. Going back,
+forward or reloading can invalidate old refs; without `read`, the answer warns
+when that happened. A stale ref says whether the element went away or the tab
+loaded another document, went through history or reloaded. Read the page again.
+A result says that
 the browser has done something, not that the page has reacted to it. With `"read": true` it
 waits until the page seems to have reacted, for at most 3 seconds. That is a guess: if what you expect is
 not there, or takes longer, use `wait`.
+Without `read`, an action says when the tab is loading another page. Use `wait`
+with `until: "loaded"`, then `page_read`. A page wait can omit the tab when your
+session has only one open tab. With neither handle, it uses your only open tab in sessions you opened;
+if there is a choice, name the tab.
 
 What an agent has typed and clicked is in the page before its next `page_act` begins.
 T1000 cannot make sure of that in a frame from another site: there, look with
@@ -138,7 +151,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `tab_back`, `tab_forward`, `tab_reload`, `tab_stop` | The buttons beside the address bar |
 | `login_answer` | A user name and a password for a server that wants them |
 | `certificate_accept` | Opens a site whose certificate the browser does not trust. See below |
-| `popup_accept`, `popup_refuse` | Windows that pages open. The event `popup.offered` tells of them |
+| `popup_accept`, `popup_refuse` | Only windows a page opens by itself, offered in `popup.offered`; not links or element refs |
 | `page_read` | The page, or one element, as text. The second time, what has changed |
 | `page_screenshot` | A picture of the tab, or of one element |
 | `page_act` | Uses an element: press, click, set-value, select-text, expand, hover and more |
@@ -148,7 +161,7 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 | `page_measure` | Load times, jumping layout, busy scripts and memory of a page |
 | `element_read` | HTML, place and styles of an element, with the rules that set them |
 | `console_read` | What the page has said in its console, and errors that nobody caught |
-| `network_list`, `network_read` | What the page has loaded, with status, headers and content |
+| `network_list`, `network_read` | What the page has loaded, with status, headers and content. `transferred` counts bytes over the connection, not the decoded body size |
 | `wait` | Until the page has loaded, an element is there, gone or changed, an event has come, or a person is done |
 | `events_read` | What happened in a session, from any point on |
 | `download_list`, `download_read`, `download_remove` | Files the pages have downloaded |
@@ -323,12 +336,16 @@ with "Take control", and again once that person presses "Give control". They can
 time. Meanwhile the agent can look, but what it does ends as `not-in-control`: wait with
 `wait` until `help-ended`, and read the page again before you go on.
 
-An agent that needs a person asks with `help_ask` and waits in the same way. Say in the
-`reason` what to do and when it is done. Afterwards the agent gets a list of what the person
+An agent that needs a person asks with `help_ask`, which waits by itself for up to
+50 seconds. `given` means they are done; otherwise wait until `help-ended`.
+`seconds`: 0 does not wait. Say in the `reason` what to do and when it is done.
+Afterwards the agent gets a list of what the person
 did, so a person can also show an agent how something is done.
 
 **The agent sees everything a person types, also passwords**, unless a blindfold is
-on. An agent turns it on with `blindfold_on` before it asks for something private;
+on. Use `help_ask` with `private`: `true` for private input: it turns the blindfold
+on before the request can be seen. A refusal leaves no new request or blindfold. `blindfold_on` can
+still turn it on separately;
 a person who has control can turn it on as well. While it is on, no agent gets anything of the
 pages, and nothing of that time is told later. Files that were downloading while it was
 on stay hidden from agents.

@@ -34,6 +34,12 @@ CommandResult NoPicture() {
                 "crashed, go to a page with tab.goto.");
 }
 
+bool HasConflictingContinuation(const ReadPageOptions& options) {
+  return options.from > 0 &&
+         (options.full || !options.root.empty() || options.interactive_only ||
+          options.max_depth > 0);
+}
+
 CommandDefinition ReadCommand(const SessionServices& services) {
   const SnapshotOptions standard;
   CommandDefinition command;
@@ -41,13 +47,16 @@ CommandDefinition ReadCommand(const SessionServices& services) {
   command.description =
       "Page text: role, name, state, value and actionable refs. Later reads "
       "return changes only (\"+\" new, \"~\" changed, \"x\" gone); use full if "
-      "you lost the earlier page.";
+      "you lost the earlier page. Unread lines say so. A cut answer gives "
+      "from to read on, and remaining headings with refs and line numbers.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
        {"ref", TextProperty("Whole element subtree. Default: page.")},
        {"interactive", FlagProperty("Flat list of actionable elements only.")},
        {"full", FlagProperty(
                     "Whole page, not changes. Use after losing earlier text.")},
+       {"from", NumberProperty("Read on from the hinted line of your last "
+                               "reading. Changes come first.")},
        {"depth",
         NumberProperty("Maximum nesting depth. Default/0: unlimited.")},
        {"characters",
@@ -60,6 +69,11 @@ CommandDefinition ReadCommand(const SessionServices& services) {
     ReadPageOptions options = PageOptionsFrom(call.parameters);
     options.reader = InputCaller(call.caller);
     options.full = call.parameters.value("full", false);
+    if (HasConflictingContinuation(options)) {
+      return reply(
+          Failed("bad-parameters",
+                 "Use \"from\" without full, ref, interactive or depth."));
+    }
     manager->ReadPage(
         call.parameters["tab"], options,
         [reply](const ReadPageResult& read) { reply(DescribePage(read)); });
@@ -256,6 +270,7 @@ ReadPageOptions PageOptionsFrom(const Json& parameters) {
   options.max_depth = parameters.value("depth", options.max_depth);
   options.max_characters =
       parameters.value("characters", options.max_characters);
+  options.from = parameters.value("from", size_t{0});
   return options;
 }
 
@@ -264,6 +279,9 @@ CommandResult DescribePage(const ReadPageResult& read) {
     return DescribePageError(*read.error);
   }
   CommandResult result = Succeeded({{"text", read.text}});
+  if (!read.read_on.empty()) {
+    result.value["read_on"] = read.read_on;
+  }
   if (read.is_changes) {
     result.value["changes"] = true;
   }

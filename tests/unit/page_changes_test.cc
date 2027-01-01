@@ -364,10 +364,11 @@ class SeenPagesTest : public testing::Test {
                 const std::string& caller = "one",
                 uint64_t document = 1,
                 size_t max_characters = 30'000,
-                bool full = false) {
+                bool full = false,
+                size_t from = 0) {
     return seen_.Tell(caller, document,
                       std::make_shared<const PageText>(Page(lines)),
-                      max_characters, full);
+                      max_characters, full, from);
   }
 
   static bool Has(const ToldPage& told, const std::string& text) {
@@ -444,16 +445,103 @@ TEST_F(SeenPagesTest, KeepsWhatTheLastFewCallersHaveSeen) {
 
 TEST_F(SeenPagesTest, WhoHasSeenOnlyTheStartCanGetTheRest) {
   const ToldPage start = Tell(first_, "one", 1, 200);
-  EXPECT_TRUE(Has(start, "cut here. Read the page with a larger \"characters"));
+  EXPECT_NE(start.read_on.find("more lines. Read on with page.read"),
+            std::string::npos);
   EXPECT_LT(start.known_lines, 21u);
   const ToldPage changes = Tell(first_, "one", 1, 200);
   EXPECT_TRUE(changes.is_changes);
-  EXPECT_TRUE(Has(changes, "\n\nYou have seen only the start of this page."))
+  EXPECT_TRUE(Has(changes, "not read yet. Read with \"from\":"))
       << changes.text;
   const ToldPage more = Tell(first_, "one", 1, 30'000);
   EXPECT_FALSE(more.is_changes);
   EXPECT_TRUE(Has(more, "- text: More 19\n"));
   EXPECT_FALSE(Has(Tell(second_, "one", 1, 200), "only the start"));
+}
+
+TEST_F(SeenPagesTest, NeverCallsUnreadLinesAsBefore) {
+  const ToldPage start = Tell(first_, "one", 1, 40);
+  ASSERT_LT(start.known_lines, first_.size());
+  const ToldPage again = Tell(first_, "one", 1, 40);
+  EXPECT_LT(again.known_lines, first_.size());
+  EXPECT_TRUE(Has(again, "not read yet")) << again.text;
+  EXPECT_FALSE(Has(again, "21 lines as before")) << again.text;
+}
+
+TEST_F(SeenPagesTest, DefaultReadingIsTwelveThousandCharacters) {
+  EXPECT_EQ(SnapshotOptions().max_characters, 12000u);
+}
+
+TEST_F(SeenPagesTest, AZeroCharacterLimitDoesNotCountAsAnUncutRead) {
+  EXPECT_EQ(Tell(first_, "one", 1, 0).known_lines, 0u);
+  const ToldPage more = Tell(first_, "one", 1, 10000);
+  EXPECT_FALSE(more.is_changes);
+  EXPECT_EQ(more.known_lines, first_.size());
+}
+
+TEST_F(SeenPagesTest, PartsJoinToTheWholeWithoutCuttingALineTwice) {
+  std::vector<std::string> lines = first_;
+  lines[4] = "- text: " + std::string(100, 'x');
+  std::string joined;
+  size_t from = 1;
+  do {
+    const ToldPage part = Tell(lines, "one", 1, 60, false, from);
+    ASSERT_GE(part.known_lines, from);
+    std::string expected;
+    for (size_t i = from - 1; i < part.known_lines; ++i) {
+      expected += lines[i] + "\n";
+    }
+    std::string actual;
+    std::istringstream returned(part.text);
+    for (std::string line; std::getline(returned, line);) {
+      if (line.starts_with("- ")) {
+        actual += line + "\n";
+      }
+    }
+    EXPECT_EQ(actual, expected) << part.text;
+    joined += actual;
+    from = part.known_lines + 1;
+  } while (from <= lines.size());
+  EXPECT_EQ(joined, StartOf(Page(lines), 10000).text);
+}
+
+TEST_F(SeenPagesTest, ContinuationFollowsTheOldLineAcrossAnInsertion) {
+  const ToldPage first = Tell(first_, "one", 1, 80);
+  ASSERT_GT(first.known_lines, 0u);
+  const size_t next = first.known_lines;
+  std::vector<std::string> changed = first_;
+  changed.insert(changed.begin(), "- link \"New\" [ref=e99]");
+  changed[1] = "- button \"Sold\" [ref=e1]";
+  const ToldPage part = Tell(changed, "one", 1, 80, false, next + 1);
+  EXPECT_TRUE(part.is_changes) << part.text;
+  EXPECT_LT(part.text.find("~ - button \"Sold\""),
+            part.text.find("\n" + first_[next] + "\n"))
+      << part.text;
+  EXPECT_TRUE(Has(part, "+ - link \"New\" [ref=e99]")) << part.text;
+  EXPECT_TRUE(Has(part, "\n" + first_[next] + "\n")) << part.text;
+  EXPECT_TRUE(Has(part, "not read yet")) << part.text;
+  EXPECT_LT(part.known_lines, changed.size());
+}
+
+TEST_F(SeenPagesTest, ContinuationOfAnotherDocumentRestartsExplicitly) {
+  Tell(first_, "one", 1, 80);
+  const ToldPage part = Tell(second_, "one", 2, 80, false, 3);
+  EXPECT_TRUE(Has(part, "cannot be continued")) << part.text;
+  EXPECT_TRUE(Has(part, "- button \"Sold\"")) << part.text;
+  EXPECT_FALSE(part.is_changes);
+}
+
+TEST_F(SeenPagesTest, OutlineHasAtMostTwentyUsableHeadingRefsAndLines) {
+  std::vector<std::string> lines = {"- button \"Buy\" [ref=e1]"};
+  for (int i = 2; i <= 25; ++i) {
+    lines.push_back("- heading \"Part " + std::to_string(i) + "\" [ref=e" +
+                    std::to_string(i) + "]");
+  }
+  const ToldPage part = Tell(lines, "one", 1, 27);
+  EXPECT_EQ(part.known_lines, 1u);
+  EXPECT_TRUE(Has(part, "from 2: - heading \"Part 2\" [ref=e2]"));
+  EXPECT_TRUE(Has(part, "from 21: - heading \"Part 21\" [ref=e21]"));
+  EXPECT_FALSE(Has(part, "ref=e22"));
+  EXPECT_EQ(part.told_lines.size(), 21u);
 }
 
 }  // namespace

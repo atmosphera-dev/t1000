@@ -508,6 +508,18 @@ TEST(DescribeOpenedSessionTest, GivesTheReasonOfTheEngine) {
       std::string::npos);
 }
 
+TEST(DescribeOpenedSessionTest, AnUpdateUnderARunningProcessNeedsARestart) {
+  OpenSessionResult opened;
+  opened.error = OpenSessionError::kWrongEngineBuild;
+  const CommandResult result = DescribeOpenedSession(opened);
+  ASSERT_TRUE(result.error);
+  EXPECT_EQ(result.error->code, "wrong-alloy-build");
+  EXPECT_NE(result.error->message.find("Restart T1000"), std::string::npos);
+  EXPECT_NE(result.error->message.find("update"), std::string::npos);
+  EXPECT_EQ(result.error->message.find("Install T1000 again"),
+            std::string::npos);
+}
+
 TEST(DescribeOpenedTabTest, HasACodeForEveryError) {
   const std::vector<std::pair<OpenTabError, std::string>> codes = {
       {OpenTabError::kUnknownSession, "unknown-session"},
@@ -829,7 +841,8 @@ TEST_F(ViewerNewsTest, TellsOnlyPeopleOfTroubleUnderABlindfold) {
 TEST_F(ViewerNewsTest, ListsOpenRequestsForHelp) {
   OpenTab();
   EXPECT_FALSE(List().contains("control"));
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   EXPECT_EQ(List()["control"], Json({{"state", "waiting"},
                                      {"request", 1},
                                      {"reason", "Log in."},

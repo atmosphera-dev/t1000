@@ -4,11 +4,11 @@ tab_open({session, url, read: true}) -> tab handle and page text.
 Use the returned session/tab handles. Next: page_act({tab, ref, action, read: true}), page_read({tab}), tab_goto({tab, url, read: true}).
 Optional Code Mode: results are objects; const {session} = await tools.t1000.session_open({}).
 Use refs like "e12": page_act/press for buttons, links, checkboxes and options; set-value for fields and drop-downs. Screenshots are for looks; coordinate clicks for things without refs. Coordinates are CSS pixels from the viewport's top-left; held keys use "+".
-read: true returns page text too. First read: whole page. Later reads: only changes ("+" new, "~" changed, "x" gone); other lines and refs stay. Lost the earlier page? page_read({tab, full: true}). Stale ref? Read again.
+read: true returns page text too. First read: whole page. Later reads: only changes ("+" new, "~" changed, "x" gone); other lines and refs stay. A cut answer gives from to read on; follow that hint before requesting full. Lost the earlier page? page_read({tab, full: true}). Stale ref? Read again.
 "Done" confirms browser input, not page reaction. read: true waits up to 3 seconds for likely reaction, including caused requests; if the expected result is missing, use wait, not repeated reads.
 Results' events cover changes since your last call (downloads, pickers, crashes, human input); url reports an address you do not yet know.
-dialog in a result or dialog-open: the page is blocked; use dialog_answer. If that also returns dialog-open, help_ask or tab_close. popup.offered -> popup_accept; file picker -> files_answer; for downloads wait for download.ended, then download_read.
-For a captcha, personal login or human choice: help_ask, then wait({session, until: "help-ended"}). not-in-control means someone took control: wait likewise, then read before acting. Before private input, blindfold_on then help_ask; nothing is visible until control returns.
+dialog in a result or dialog-open: the page is blocked; use dialog_answer. If that also returns dialog-open, help_ask or tab_close. popup.offered -> popup_accept (never a link/ref); file picker -> files_answer; for downloads wait for download.ended, then download_read.
+For a captcha, personal login or human choice: help_ask({session, reason, private: true}) for private input; it blindfolds before asking and waits up to 50 seconds. If still waiting, wait({session, until: "help-ended"}). not-in-control means someone took control: wait likewise, then read before acting. Nothing is visible under a blindfold until control returns.
 Tabs share cookies/logins within a session; sessions share nothing. session_list includes other agents' sessions.
 certificate_accept is only for a known device/test server, never to bypass a public site's warning.
 Testing: page_measure({tab}), console_read({tab}), network_list({tab}). Failures say how to recover. End with session_close({session}).

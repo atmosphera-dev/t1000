@@ -332,7 +332,8 @@ TEST_F(LiveTabsTest, GivingBackEndsTheBlindfoldForWhoWatches) {
   OpenTab();
   GoTo("A page");
   Watch(Client(kAgent));
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   CallAs(kPerson, "control.take", {{"session", session_}});
   Blindfold(true, kPerson);
   DrawLater();

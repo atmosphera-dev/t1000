@@ -19,10 +19,13 @@ namespace t1000 {
 
 inline void PrintTo(InputError error, std::ostream* out) {
   constexpr const char* kNames[] = {
-      "kUnknownTab",     "kNotReady",    "kClosed",        "kUnknownReference",
-      "kStaleReference", "kUnsupported", "kUnknownOption", "kNotOnScreen",
-      "kBadInput",       "kNoPicture",   "kPageChanged",   "kRefused",
-      "kNoAnswer",       "kCallerGone",  "kExcluded",      "kBlindfoldChanged",
+      "kUnknownTab",       "kNotReady",         "kClosed",
+      "kUnknownReference", "kStaleReference",   "kNavigatedReference",
+      "kHistoryReference", "kForwardReference", "kReloadedReference",
+      "kUnsupported",      "kUnknownOption",    "kNotOnScreen",
+      "kBadInput",         "kNoPicture",        "kPageChanged",
+      "kRefused",          "kNoAnswer",         "kCallerGone",
+      "kExcluded",         "kNotInControl",     "kBlindfoldChanged",
       "kDialogOpen"};
   *out << kNames[static_cast<size_t>(error)];
 }

@@ -154,6 +154,20 @@ CommandResult DescribePageError(PageError error) {
       return Failed("stale-reference",
                     "The element is gone from the page. Read the page again "
                     "with page.read, and use a reference from there.");
+    case PageError::kNavigatedReference:
+      return Failed("stale-reference",
+                    "The tab has loaded another page since. Read it again.");
+    case PageError::kHistoryReference:
+      return Failed("stale-reference",
+                    "The tab has gone to another page and back since. Read it "
+                    "again.");
+    case PageError::kReloadedReference:
+      return Failed("stale-reference",
+                    "The tab has reloaded the page since. Read it again.");
+    case PageError::kForwardReference:
+      return Failed("stale-reference",
+                    "The tab has gone forward to another page since. Read it "
+                    "again.");
   }
   std::abort();
 }

@@ -408,7 +408,7 @@ Json WholeRequestJson(const NetworkRequest& request) {
     told["type"] = request.type;
   }
   if (request.bytes > 0) {
-    told["bytes"] = request.bytes;
+    told["transferred"] = request.bytes;
   }
   if (request.milliseconds) {
     told["ms"] = std::lround(*request.milliseconds);

@@ -74,8 +74,8 @@ const std::vector<CommandCase> kCommands = {
       {"files", Json::array({{{"name", "a.txt"}, {"text", "x"}}})}}},
     {"files.refuse", PageUse::kAct, {{"session", "SESSION"}, {"picker", 1}}},
     {"help.ask",
-     PageUse::kNone,
-     {{"session", "SESSION"}, {"reason", "Log in."}}},
+     PageUse::kFilter,
+     {{"session", "SESSION"}, {"reason", "Log in."}, {"seconds", 0}}},
     {"help.status", PageUse::kFilter, {{"session", "SESSION"}}},
     {"help.withdraw",
      PageUse::kNone,
@@ -487,7 +487,7 @@ TEST_F(SessionGuardRulesTest, PeopleHearWhatABlindfoldHides) {
 }
 
 TEST_F(SessionGuardRulesTest, LetsGoOfACallerThatHasLeft) {
-  Ask("help.ask", {{"session", session_}, {"reason", "x"}});
+  Ask("help.ask", {{"session", session_}, {"reason", "x"}, {"seconds", 0}});
   CallAs(kPerson, "control.take", {{"session", session_}});
   // Holds a button, as a viewer does while somebody drags.
   Draw(1280, 800);
@@ -660,8 +660,10 @@ TEST_F(SessionGuardRulesTest, AnswersDoNotRepeatWhatTheyTell) {
   EXPECT_EQ(EventsWith(Ask("blindfold.on", {{"session", session_}})), Names{});
   TakeControl();
   GiveControl();
-  EXPECT_EQ(EventsWith(Ask("help.status", {{"session", session_}})),
-            (Names{"control.taken", "blindfold.off", "control.given"}));
+  const CallAnswer status = Ask("help.status", {{"session", session_}});
+  EXPECT_EQ(status.value()["state"], "given");
+  EXPECT_EQ(status.value()["holder"], "Ann");
+  EXPECT_EQ(EventsWith(status), (Names{"blindfold.off"}));
 }
 
 }  // namespace

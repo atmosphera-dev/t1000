@@ -45,6 +45,38 @@ TEST_F(WaitCommandsTest, FindsAnElement) {
             std::string::npos);
 }
 
+TEST_F(WaitCommandsTest, UsesTheCallersOnlyTabWhenNoneIsNamed) {
+  EXPECT_EQ(Ask("wait", {{"until", "loaded"}}).code(), "");
+  EXPECT_EQ(Ask("wait", {{"until", "element"}, {"text", "Buy"}}).code(), "");
+  EXPECT_EQ(Ask("wait", {{"until", "loaded"}, {"session", session_}}).code(),
+            "");
+}
+
+TEST_F(WaitCommandsTest, DoesNotGuessBetweenTabsOrBorrowAnotherCallersTab) {
+  const Caller other{"other", CallerKind::kAgent};
+  EXPECT_EQ(CallAs(other, "wait", {{"until", "loaded"}}).code(),
+            "bad-parameters");
+  EXPECT_EQ(CallAs(other, "wait", {{"until", "loaded"}, {"session", session_}})
+                .code(),
+            "");
+  Ask("tab.open", {{"session", session_}});
+  Engine().OnViewReady(engine->sessions[0]->views.back());
+  Run();
+  EXPECT_EQ(Ask("wait", {{"until", "loaded"}}).code(), "bad-parameters");
+  EXPECT_EQ(Ask("wait", {{"until", "loaded"}, {"session", session_}}).code(),
+            "bad-parameters");
+}
+
+TEST_F(WaitCommandsTest, InferredTabsUseTheSameDialogAndBlindfoldGuard) {
+  Engine().OnDialogOpened(1, {1, DialogKind::kAlert, "Stop", "http://a", ""});
+  Run();
+  EXPECT_EQ(Ask("wait", {{"until", "loaded"}}).code(), "dialog-open");
+  Blindfold(true);
+  const CallAnswer hidden = Ask("wait", {{"until", "loaded"}});
+  EXPECT_EQ(hidden.code(), "blindfolded");
+  EXPECT_EQ(hidden.error().message.find("Stop"), std::string::npos);
+}
+
 TEST_F(WaitCommandsTest, SeesThatAnElementIsGoneOrChanged) {
   const std::string ref =
       WaitUntil("element", {{"role", "button"}}).value()["ref"];
@@ -109,7 +141,8 @@ TEST_F(WaitCommandsTest, SaysWhatToDoWhenTheTimeIsUp) {
   EXPECT_FALSE(standard);
   Pass(seconds(1));
   EXPECT_EQ(standard.code(), "timeout");
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   const CallAnswer help = WaitUntil("help-ended", Json::object());
   Pass(seconds(59));
   EXPECT_FALSE(help) << "people take longer";
@@ -149,7 +182,9 @@ TEST_F(WaitCommandsTest, SaysWhatIsMissing) {
            {{"until", "event"}, {"event", "tab.crashed"}},
            {{"until", "help-ended"}},
        }) {
-    EXPECT_EQ(Ask("wait", wait).code(), "bad-parameters") << wait;
+    const Caller without_a_session{"without a session", CallerKind::kAgent};
+    EXPECT_EQ(CallAs(without_a_session, "wait", wait).code(), "bad-parameters")
+        << wait;
   }
 }
 

@@ -225,7 +225,8 @@ TEST_F(TestingCommandsTest, AReloadDoesNotGoOnUnderAPerson) {
     const CallAnswer answer = Ask("tab.reload", {{"tab", tab_}});
     EXPECT_EQ(page().calls.back(), "go http://a/");
     const auto take_over = [this] {
-      Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
+      Ask("help.ask",
+          {{"session", session_}, {"reason", "Look."}, {"seconds", 0}});
       CallAs(kPerson, "control.take", {{"session", session_}});
     };
     if (step == 1) {
@@ -330,7 +331,7 @@ TEST_F(TestingCommandsTest, DoesNotStartAScriptOnceAPersonHelps) {
   ASSERT_NE(ToText(LatestCommand()).find("t1000Input.wait"), std::string::npos);
   const CallAnswer waiting = Run("buy()");
   EXPECT_EQ(waiting.code(), "none");
-  Ask("help.ask", {{"session", session_}, {"reason", "Look."}});
+  Ask("help.ask", {{"session", session_}, {"reason", "Look."}, {"seconds", 0}});
   CallAs(kPerson, "control.take", {{"session", session_}});
   Pass(std::chrono::seconds(5));
   EXPECT_NE(waiting.code(), "none");
@@ -921,7 +922,8 @@ TEST_F(LoginCommandTest, FindsWhoAsksBehindAMoveInTheHistory) {
 TEST_F(LoginCommandTest, AnAgentsLoginDoesNotGoOnUnderAPerson) {
   const Json login = Meet().error().details["login"];
   const CallAnswer late = LogIn(login, kAgent);
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   CallAs(kPerson, "control.take", {{"session", session_}});
   const size_t before = page().calls.size();
   AnswerTools();
@@ -945,7 +947,8 @@ TEST_F(LoginCommandTest, AnAgentsLoginIsNotGivenOnceAPersonHelps) {
   const Json login = Meet().error().details["login"];
   const CallAnswer late = LogIn(login, kAgent);
   Listen();
-  Ask("help.ask", {{"session", session_}, {"reason", "Log in."}});
+  Ask("help.ask",
+      {{"session", session_}, {"reason", "Log in."}, {"seconds", 0}});
   CallAs(kPerson, "control.take", {{"session", session_}});
   Challenge("Shop");
   End(401);
@@ -1606,6 +1609,21 @@ TEST(DescribeRequestTest, SaysThatAnEmptyListIsNotNoRequests) {
   list.network.requests.clear();
   list.network.is_complete = true;
   EXPECT_FALSE(DescribeRequests(list).value.contains("note"));
+}
+
+TEST(DescribeRequestTest, NamesTheBytesTransferredRatherThanTheBodySize) {
+  NetworkRequest request;
+  request.bytes = 74;
+  ListRequestsResult list;
+  list.network.requests = {request};
+  const Json listed = DescribeRequests(list).value["requests"][0];
+  EXPECT_EQ(listed.value("transferred", 0), 74);
+  EXPECT_FALSE(listed.contains("bytes"));
+  ReadRequestResult read;
+  read.request = request;
+  const Json single = DescribeRequest(read, RequestPart::kHeaders, 100).value;
+  EXPECT_EQ(single.value("transferred", 0), 74);
+  EXPECT_FALSE(single.contains("bytes"));
 }
 
 TEST(DescribeRequestTest, CutsABody) {

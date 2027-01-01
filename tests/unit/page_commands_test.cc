@@ -148,6 +148,46 @@ TEST_F(PageChangesTest, ReadingAPartOfThePageDoesNotCount) {
   }
 }
 
+TEST_F(PageChangesTest, ContinuesTheCallersReadingAfterThePageChanges) {
+  const CallAnswer start = Read({{"characters", 60}});
+  EXPECT_NE(start.value().value("read_on", "").find("from: 3"),
+            std::string::npos);
+  std::vector<Element> changed = Shop("Sold");
+  changed.insert(changed.begin(), Make(99, "link", "New"));
+  Show(changed);
+  const CallAnswer answer = Read({{"from", 3}, {"characters", 60}});
+  ASSERT_EQ(answer.code(), "");
+  const std::string part = TextOf(answer);
+  const size_t changed_at = part.find("~ - button \"Sold\"");
+  const size_t continued_at = part.find("\n- link \"Offer 11\"");
+  ASSERT_NE(changed_at, std::string::npos) << part;
+  ASSERT_NE(continued_at, std::string::npos) << part;
+  EXPECT_LT(changed_at, continued_at) << part;
+  EXPECT_NE(part.find("not read yet"), std::string::npos) << part;
+  EXPECT_NE(answer.value().value("read_on", "").find("from: 6"),
+            std::string::npos);
+}
+
+TEST_F(PageChangesTest, CarriesTheContinuationHintOutsideThePageText) {
+  const CallAnswer answer = Read({{"characters", 60}});
+  ASSERT_EQ(answer.code(), "");
+  const std::string hint = answer.value().value("read_on", "");
+  EXPECT_NE(hint.find("page.read({tab: \"" + tab_ + "\", from: 3})"),
+            std::string::npos)
+      << hint;
+  EXPECT_EQ(TextOf(answer).find("Read on with"), std::string::npos);
+}
+
+TEST_F(PageChangesTest, RejectsContinuationOfAFilteredOrFullReading) {
+  for (const Json& conflict :
+       {Json{{"full", true}}, Json{{"ref", "e1"}}, Json{{"interactive", true}},
+        Json{{"depth", 1}}}) {
+    Json parameters = conflict;
+    parameters["from"] = 2;
+    EXPECT_EQ(Read(parameters).code(), "bad-parameters") << parameters;
+  }
+}
+
 TEST_F(PageChangesTest, AnotherPageIsToldWhole) {
   Read();
   const CallAnswer answer =
@@ -223,10 +263,22 @@ TEST_F(PageCommandsTest, SaysWithWhichParametersToSeeMore) {
       {Json::object(), "ref"}};
   for (auto [parameters, name] : cuts) {
     parameters["full"] = true;
-    const std::string page = TextOf(Ask("page.read", InTab(parameters)));
-    // The hints are the last lines, after an empty one.
-    const std::string hints = page.substr(page.rfind("\n\n"));
-    EXPECT_NE(hints.find("\"" + name + "\""), std::string::npos) << hints;
+    const CallAnswer answer = Ask("page.read", InTab(parameters));
+    ASSERT_EQ(answer.code(), "");
+    const std::string page = TextOf(answer);
+    const std::string read_on = answer.value().value("read_on", "");
+    EXPECT_EQ(page.find("Read on with"), std::string::npos) << page;
+    if (name == "characters") {
+      EXPECT_EQ(read_on,
+                "\n... 2 more lines. Read on with page.read({tab: \"" + tab_ +
+                    "\", from: 4}). Or read one element by \"ref\", or raise "
+                    "\"characters\".\n");
+    } else {
+      EXPECT_TRUE(read_on.empty()) << read_on;
+      // Depth and shortened-element hints still follow the page's text.
+      const std::string hints = page.substr(page.rfind("\n\n"));
+      EXPECT_NE(hints.find("\"" + name + "\""), std::string::npos) << hints;
+    }
     EXPECT_TRUE(schema.contains(name));
   }
 }
@@ -238,6 +290,41 @@ TEST_F(PageCommandsTest, SaysWhichReferenceIsWrong) {
   Ask("page.read", InTab());
   Show({});
   EXPECT_EQ(Ask("page.read", InTab({{"ref", "e2"}})).code(), "stale-reference");
+}
+
+TEST_F(PageCommandsTest, ExplainsAReferenceFromBeforeGoingBack) {
+  Ask("page.read", InTab());
+  GoTo("Elsewhere", {Make(3, "button", "Elsewhere")});
+  Engine().OnNavigationState(1, {"http://b/", true, true, false});
+  const CallAnswer back = Ask("tab.back", InTab());
+  Load("Shop", {Make(2, "heading", "Offers"), Make(3, "button", "Buy")});
+  Engine().OnNavigationState(1, {"http://a/", true, true, false});
+  Run();
+  ASSERT_EQ(back.code(), "");
+  EXPECT_NE(back.value().value("note", "").find("references from before"),
+            std::string::npos);
+  const CallAnswer stale = Ask("page.read", InTab({{"ref", "e1"}}));
+  ASSERT_EQ(stale.code(), "stale-reference");
+  EXPECT_NE(stale.error().message.find("another page and back"),
+            std::string::npos)
+      << stale.error().message;
+  Draw(1280, 800);
+  for (const auto& [command, extra] : std::vector<std::pair<std::string, Json>>{
+           {"page.act", {{"action", "press"}}},
+           {"page.run", {{"script", "1"}}},
+           {"element.read", Json::object()},
+           {"wait", {{"until", "changed"}, {"seconds", 0}}},
+           {"page.screenshot", Json::object()}}) {
+    Json parameters = InTab(extra);
+    parameters["ref"] = "e1";
+    const CallAnswer answer = Ask(command, parameters);
+    AcceptInput();
+    Pass(seconds(1));
+    ASSERT_EQ(answer.code(), "stale-reference") << command;
+    EXPECT_NE(answer.error().message.find("another page and back"),
+              std::string::npos)
+        << command << ": " << answer.error().message;
+  }
 }
 
 TEST_F(PageCommandsTest, GoesToAPageAndReadsIt) {

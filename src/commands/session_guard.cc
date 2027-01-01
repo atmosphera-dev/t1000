@@ -10,6 +10,7 @@
 #include "commands/dialog_commands.h"
 #include "commands/event_json.h"
 #include "commands/session_problems.h"
+#include "commands/wait_commands.h"
 
 namespace t1000 {
 namespace {
@@ -33,15 +34,15 @@ class SessionCall final : public GuardedCall {
         for_plugin_(call.for_plugin),
         needs_page_(NeedsPage(call)),
         waits_for_event_(!needs_page_ && call.command == "wait"),
-        tab_(TextOf(call.parameters, "tab")),
+        tab_(call.command == "wait" ? WaitTabFor(services, call)
+                                    : TextOf(call.parameters, "tab")),
         names_tab_(!tab_.empty()),
         names_popup_(!TextOf(call.parameters, "popup").empty()),
         names_session_(!TextOf(call.parameters, "session").empty()),
-        session_(
-            services.manager->SessionOf(TextOf(call.parameters,
-                                               names_tab_     ? "tab"
-                                               : names_popup_ ? "popup"
-                                                              : "session"))),
+        session_(services.manager->SessionOf(
+            names_tab_
+                ? tab_
+                : TextOf(call.parameters, names_popup_ ? "popup" : "session"))),
         period_(PeriodNow()),
         is_about_private_dialog_(IsAboutPrivateDialog()) {
     if (!session_.empty()) {
