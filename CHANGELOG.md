@@ -5,7 +5,8 @@ release; this file then says so.
 
 ## Unreleased
 
-- Shorter MCP descriptions and clearer examples of result objects in Code Mode.
+- Shorter MCP descriptions and Code Mode guidance distinguishing handle objects
+  from page text, with a copyable example.
 - Related MCP operations share nine tools: `page_mouse`, `page_act`, `page_inspect`,
   `tab_go`, `tab_emulate`, `page_answer`, `help`, `download` and `clipboard`.
   Calls use a flat action selector (`what` for inspection) and the selected operation's

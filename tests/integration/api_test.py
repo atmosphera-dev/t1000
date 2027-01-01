@@ -29,6 +29,10 @@ from web_client import Refused, WebSocket  # noqa: E402
 
 EXAMPLE = [sys.executable, "-B", str(EXAMPLES / "t1000_client.py")]
 AS_ROOT = ["sudo", "-n"]
+CODE_MODE_EXAMPLE = (
+    "const {session} = await tools.t1000.session_open({}); "
+    "const {tab} = await tools.t1000.tab_open({session}); "
+    "return await tools.t1000.tab_goto({tab, url, read: true});")
 
 
 def can_be_root():
@@ -380,6 +384,73 @@ class ApiTest(ApiTestCase):
         self.assertGreater(uses, 5)
         return len(sentences), uses
 
+    def assert_page_text_result(self, result, tab):
+        """Page content stays text even when a separate JSON metadata block precedes it."""
+        self.assertFalse(result.get("isError", False), result)
+        self.assertNotIn("structuredContent", result)
+        texts = [part["text"] for part in result["content"] if part["type"] == "text"]
+        self.assertTrue(texts)
+        for metadata in texts[:-1]:
+            self.assertTrue(metadata.startswith("{"), metadata)
+            self.assertIsInstance(json.loads(metadata), dict)
+        page = texts[-1]
+        self.assertTrue(page.startswith(f"Page: {json.dumps(TITLE, ensure_ascii=False)}\n"), page)
+        self.assertIn(f"Tab: {tab}, viewport ", page)
+        self.assertIn("Hello", page)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads("\n".join(texts))
+
+    @unittest.skipUnless(serve_test.WITH_RUST, "built without the Rust MCP plugin")
+    def test_code_mode_guidance_matches_real_result_shapes(self):
+        service = self.serve_api(mcp={"enabled": True})
+        agent = McpAgent(json.loads(self.access_file().read_text()))
+        opened = agent.send("tools/call", name="session_open", arguments={})
+        self.assertFalse(opened.get("isError", False), opened)
+        session = opened["structuredContent"]["session"]
+        self.assertTrue(session.startswith("s-"), session)
+        try:
+            opened = agent.send("tools/call", name="tab_open", arguments={"session": session})
+            self.assertFalse(opened.get("isError", False), opened)
+            tab = opened["structuredContent"]["tab"]
+            self.assertTrue(tab.startswith("t-"), tab)
+            url = self.server.url("/")
+            opened = agent.send("tools/call", name="tab_open",
+                                arguments={"session": session, "url": url, "read": True})
+            metadata = json.loads(opened["content"][0]["text"])
+            self.assertEqual(metadata["status"], 200)
+            self.assert_page_text_result(opened, metadata["tab"])
+            went = agent.send("tools/call", name="tab_goto",
+                              arguments={"tab": tab, "url": url, "read": True})
+            metadata = json.loads(went["content"][0]["text"])
+            self.assertEqual(metadata["status"], 200)
+            self.assert_page_text_result(went, tab)
+            read = agent.send("tools/call", name="page_read",
+                              arguments={"tab": tab, "full": True})
+            self.assert_page_text_result(read, tab)
+            # Both saved handles remain usable after the page-text calls.
+            self.assertEqual(agent.result("session_list")["sessions"][0]["session"], session)
+            self.assertFalse(agent.send("tools/call", name="tab_close",
+                                        arguments={"tab": tab}).get("isError", False))
+            print("Five real Code Mode response contracts observed; saved handles reused",
+                  flush=True)
+            instructions = agent.initialized["instructions"]
+            self.assertEqual(instructions, (hints.SOURCES / hints.INSTRUCTIONS).read_text())
+            guide = (EXAMPLES.parent / "AGENTS-GUIDE.md").read_text()
+            for document, text in (("instructions.txt", instructions), ("AGENTS-GUIDE.md", guide)):
+                with self.subTest(document=document):
+                    self.assertFalse("Code Mode: results are objects" in text
+                                     or "Code Mode results are objects" in text,
+                                     f"{document}: false blanket object advice")
+                    self.assertTrue(CODE_MODE_EXAMPLE in text, f"{document}: safe example missing")
+                    self.assertIn("page text, not an object", text)
+                    self.assertIn("handles", text)
+                    self.assertIn("variables", text)
+                    self.assertIn("do not survive", text)
+        finally:
+            agent.result("session_close", session=session)
+            self.assertEqual(agent.result("session_list"), {"sessions": []})
+            self.assertEqual(service.stop(), 0)
+
     @unittest.skipUnless(serve_test.WITH_RUST, "built without the Rust MCP plugin")
     def test_mcp_guidance_matches_the_live_catalog(self):
         service = self.serve_api(mcp={"enabled": True})
@@ -398,6 +469,13 @@ class ApiTest(ApiTestCase):
         for document, text in (("instructions.txt", instructions), ("AGENTS-GUIDE.md", guide)):
             with self.subTest(document=document):
                 checker.check(text, document)
+                self.assertIn(CODE_MODE_EXAMPLE, text)
+                self.assertEqual(list(hints.object_calls(CODE_MODE_EXAMPLE)), [
+                    ("session_open", {}),
+                    ("tab_open", {"session": None}),
+                    # The checker represents non-string literals as False.
+                    ("tab_goto", {"tab": None, "url": None, "read": False})])
+                checker.check(CODE_MODE_EXAMPLE, document)
             for invalid, reason in (
                     ("invented_tool({tab})", "unknown tool"),
                     ("Use `invented_tool`.", "unknown tool"),

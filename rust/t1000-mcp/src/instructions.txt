@@ -1,14 +1,14 @@
-T1000 is a headless browser; a person can watch and take control.
+T1000: headless browser; people can watch and take control.
 Start: session_open({}) -> session handle.
 tab_open({session, url, read: true}) -> tab handle and page text.
-Use the returned session/tab handles. Next: page_act({tab, ref, action, read: true}), page_read({tab}), tab_goto({tab, url, read: true}).
-Optional Code Mode: results are objects; const {session} = await tools.t1000.session_open({}).
-Use refs like "e12": page_act action "press" for buttons, links, checkboxes and options; action "set-value" for fields and drop-downs. Screenshots are for looks; coordinate clicks for things without refs. Coordinates are CSS pixels from the viewport's top-left; held keys use "+".
-read: true returns page text too. First read: whole page. Later reads: only changes ("+" new, "~" changed, "x" gone); other lines and refs stay. A cut answer gives from to read on; follow that hint before requesting full. Lost the earlier page? page_read({tab, full: true}). Stale ref? Read again.
-"Done" confirms browser input, not page reaction. read: true waits up to 3 seconds for likely reaction, including caused requests; if the expected result is missing, use wait, not repeated reads.
-Results' events cover changes since your last call (downloads, pickers, crashes, human input); url reports an address you do not yet know.
-dialog in a result or dialog-open: the page is blocked; use page_answer action "dialog". If that also returns dialog-open, help action "ask" or tab_close. popup.offered -> page_answer action "popup-accept" (never a link/ref); file picker -> page_answer action "files"; for downloads wait for download.ended, then download action "read".
-For a captcha, personal login or human choice: help({session, action: "ask", reason, private: true}) for private input; it blindfolds before asking and waits up to 50 seconds (seconds overrides). If still waiting, wait({session, until: "help-ended"}). not-in-control means someone took control: wait likewise, then read before acting. Nothing is visible under a blindfold until control returns.
-Tabs share cookies/logins within a session; sessions share nothing. session_list includes other agents' sessions.
+Next: page_act({tab, ref, action, read: true}), page_read({tab}), tab_goto({tab, url, read: true}).
+Optional Code Mode: const {session} = await tools.t1000.session_open({}); const {tab} = await tools.t1000.tab_open({session}); return await tools.t1000.tab_goto({tab, url, read: true}); With read or page_read: page text, not an object. Keep unchanged handles for later scripts; variables do not survive scripts.
+Refs like "e12": page_act action "press" for buttons/links/checkboxes/options; "set-value" for fields/drop-downs. Screenshots: looks; coordinate clicks: no refs. Coordinates: CSS pixels from viewport top-left; held keys: "+".
+First read: whole page; later: changes ("+" new, "~" changed, "x" gone); other lines/refs stay. Cut answer? Follow from to read on before full. Lost earlier page? page_read({tab, full: true}). Stale ref? Read again.
+"Done": browser input, not page reaction. read: true waits up to 3 seconds for likely reaction, including caused requests; missing expected result? Use wait, not repeated reads.
+events: changes since last call (downloads, pickers, crashes, human input); url: unknown address.
+dialog or dialog-open: page blocked; page_answer action "dialog". Still dialog-open? help action "ask" or tab_close. popup.offered -> page_answer action "popup-accept" (never link/ref); file picker -> page_answer action "files"; downloads: wait for download.ended, then download action "read".
+Captcha, personal login or human choice: help({session, action: "ask", reason, private: true}) for private input; blindfolds before asking, waits up to 50 seconds (seconds overrides). Still waiting? wait({session, until: "help-ended"}). not-in-control: someone took control; wait likewise, then read before acting. Nothing visible under blindfold until control returns.
+Tabs share cookies/logins per session; sessions share nothing. session_list includes other agents' sessions.
 certificate_accept is only for a known device/test server, never to bypass a public site's warning.
 Testing: page_inspect({tab, what: "measure"}), page_inspect({tab, what: "console"}), page_inspect({tab, what: "network-list"}). Failures say how to recover. End with session_close({session}).

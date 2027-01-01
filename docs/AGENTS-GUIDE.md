@@ -22,58 +22,16 @@ build puts it into `build/rust/release/`, a Debug build into `build/rust/debug/`
 | Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "t1000-mcp-stdio"}}}` |
 | OpenCode 2 | In `~/.config/opencode/opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["t1000-mcp-stdio"], "codemode": false}}}}` |
 
-In OpenCode we recommend `"codemode": false`: the agent gets the compact tool
-definitions directly. `opencode mcp add` does not set it, so add it to that entry.
-
-Code Mode (`"codemode": true`) is an integration option, not missing tools: the
-agent can search for their definitions and call them through JavaScript.
-
-Tool consolidation reduced the measured catalog from 47 to 24 tools and from
-8,418 to 7,055 tool tokens; instructions grew from 547 to 598 tokens.
-Together that saves 1,312 tokens. These measurements used an unavailable recorder:
-only its start tool was listed. With a compatible recorder there are 32 tools,
-including its eight unchanged additional tools.
-
-This baseline already includes the shorter-answer changes. It differs from the
-earlier description-only comparison, which reduced tool tokens from 10,758 to
-8,236 and instructions from 744 to 503, still with 47 tools.
-
-The latest first attempts used Qwen3.5-9B-Q4_K_M and the consolidated tools
-(runtime `be63d38`). Counts below cover the eight tasks, not the separate wait trial:
-
-| Mode | Completed tasks | Before consolidation | Wrong tool names | Wrong parameters | JavaScript errors |
-|---|---|---|---|---|---|
-| Direct tools (a) | 6/8 | 4/8 | 0 | 3 | 3 |
-| Code Mode (b) | 3/8 | 4/8 | 2 | 76 | 17 |
-
-Before consolidation, direct tools had 0 wrong names, 2 wrong-parameter attempts
-and no JavaScript errors; Code Mode had 0, 19 and 3 respectively.
-The no-fewer-tasks and no-increase-in-wrong-calls criteria were not met.
-These single attempts do not establish behavioral equivalence or non-regression.
-
-For task 1's first request, reported input was 10,185 tokens directly versus
-3,368 with Code Mode, both with zero cache-read tokens. This is one same-task
-sample per mode, not a distribution or isolated catalog cost.
-
-In the separate wait trial, direct tools requested help and the person actually
-held control for 90.002849 seconds. There were seven primary model requests
-over the whole attempt, two strictly during the hold; of two T1000 waits,
-the first lacked the session and the second successfully waited for help to end.
-Code Mode made four primary model requests but never requested help, entered
-a control hold or called a wait. That is not a successful zero-duration hold
-or a symmetric 90-second comparison. Recorded host load and single attempts
-do not establish uncontended latency or a general wake-up bound.
-
-The latest strong-model rows (c/d) were not run. Earlier new strong-model
-attempts were provider-refused; they establish no accuracy comparison.
-Historically, 0.1.0 DeepSeek finished 8/8 with Code Mode, but its
-provider-limited direct run did not establish a completion advantage.
-
-Code Mode results are objects. Extract handles rather than passing the whole result:
+In OpenCode we recommend direct tools: add `"codemode": false` yourself because
+`opencode mcp add` does not set it.
+Code Mode (`"codemode": true`) saves context through tool discovery and suits
+agents that write reliable JavaScript.
+Handle-only results are objects, but with `read` or from `page_read` the result
+is page text, not an object.
+Keep handles for later scripts; variables do not survive between scripts.
 
 ```js
-const {session} = await tools.t1000.session_open({});
-const {tab, text} = await tools.t1000.tab_open({session, url: 'https://example.com', read: true});
+const {session} = await tools.t1000.session_open({}); const {tab} = await tools.t1000.tab_open({session}); return await tools.t1000.tab_goto({tab, url, read: true});
 ```
 
 `claude mcp list` and `opencode mcp list` then say `connected`. Claude Code checks only in
