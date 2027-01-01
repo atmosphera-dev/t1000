@@ -67,6 +67,16 @@ const GROUPS: &[Group] = &[
             ("network.read", "network-read"),
         ],
     },
+    Group {
+        name: "tab_go",
+        selector: "action",
+        commands: &[
+            ("tab.back", "back"),
+            ("tab.forward", "forward"),
+            ("tab.reload", "reload"),
+            ("tab.stop", "stop"),
+        ],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -984,6 +994,20 @@ mod tests {
                     "{field}"
                 );
             }
+            for (_, _, _, other) in cases {
+                for (field, value) in other.as_object().unwrap() {
+                    if !expected.as_object().unwrap().contains_key(field) {
+                        let mut wrong = expected.as_object().unwrap().clone();
+                        wrong.insert(selector.to_owned(), (*action).into());
+                        wrong.insert(field.clone(), value.clone());
+                        let error = tools.resolve(group, wrong).unwrap_err();
+                        assert!(
+                            error.contains(&format!("does not take {field}; takes ")),
+                            "{error}"
+                        );
+                    }
+                }
+            }
         }
         tools
     }
@@ -1035,5 +1059,39 @@ mod tests {
         );
         assert_eq!(combined["ref"]["type"], "string");
         assert_eq!(original["description"], "Element ref.");
+    }
+
+    #[test]
+    fn navigation_contract_covers_every_button_and_legacy_name() {
+        assert_group_contract(
+            "tab_go",
+            "action",
+            &[
+                (
+                    "tab.back",
+                    "back",
+                    &["tab"],
+                    json!({"tab": "t", "read": true}),
+                ),
+                (
+                    "tab.forward",
+                    "forward",
+                    &["tab"],
+                    json!({"tab": "t", "read": true}),
+                ),
+                (
+                    "tab.reload",
+                    "reload",
+                    &["tab"],
+                    json!({"tab": "t", "read": true, "ignore_cache": true}),
+                ),
+                (
+                    "tab.stop",
+                    "stop",
+                    &["tab"],
+                    json!({"tab": "t", "read": true}),
+                ),
+            ],
+        );
     }
 }

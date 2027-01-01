@@ -12,7 +12,7 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 38] = [
+const TOOLS: [&str; 35] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
@@ -41,15 +41,12 @@ const TOOLS: [&str; 38] = [
     "session_close",
     "session_list",
     "session_open",
-    "tab_back",
     "tab_close",
     "tab_emulate",
-    "tab_forward",
+    "tab_go",
     "tab_goto",
     "tab_open",
-    "tab_reload",
     "tab_resize",
-    "tab_stop",
     "wait",
 ];
 
@@ -636,7 +633,13 @@ async fn an_agent_finds_what_is_wrong_with_a_page() {
     let first = agent
         .result("page_inspect", json!({"tab": tab, "what": "network-list"}))
         .await;
-    assert!(first["note"].to_string().contains("tab_reload"), "{first}");
+    assert!(
+        first["note"]
+            .as_str()
+            .unwrap()
+            .contains("tab_go with \"reload\""),
+        "{first}"
+    );
 
     agent.result("tab_reload", in_tab.clone()).await;
     agent.result("page_run", look.clone()).await;
@@ -682,7 +685,9 @@ async fn an_agent_finds_its_way() {
         serde_json::to_string(&result.content).unwrap()
     };
     let in_tab = json!({"tab": tab});
-    let back = agent.error("tab_back", in_tab.clone()).await;
+    let back = agent
+        .error("tab_go", json!({"tab": tab, "action": "back"}))
+        .await;
     assert!(back.ends_with("(error: no-such-page)"), "{back}");
 
     let (links, welcome) = (pages.url("/links"), pages.url("/welcome?you"));
@@ -697,18 +702,20 @@ async fn an_agent_finds_its_way() {
     );
     let again = all_of("page_read", in_tab.clone()).await;
     assert!(!again.contains(&welcome), "told already: {again}");
-    let read = json!({"tab": tab, "read": true});
-    let before = all_of("tab_back", read.clone()).await;
+    let read = |action| json!({"tab": tab, "read": true, "action": action});
+    let before = all_of("tab_go", read("back")).await;
     assert!(
         before.contains("Go in") && before.contains(&links),
         "{before}"
     );
-    let after = all_of("tab_forward", read.clone()).await;
+    let after = all_of("tab_go", read("forward")).await;
     assert!(
         after.contains("Welcome") && after.contains(&welcome),
         "{after}"
     );
-    let reloaded = agent.result("tab_reload", in_tab.clone()).await;
+    let reloaded = agent
+        .result("tab_go", json!({"tab": tab, "action": "reload"}))
+        .await;
     assert_eq!(
         reloaded,
         json!({"status": 200, "title": "Welcome",
@@ -718,7 +725,9 @@ async fn an_agent_finds_its_way() {
     let held = agent.error("tab_goto", json!({"tab": tab, "url": pages.url("/held")}));
     let stop = async {
         pages.wait_until_held().await;
-        agent.result("tab_stop", in_tab.clone()).await
+        agent
+            .result("tab_go", json!({"tab": tab, "action": "stop"}))
+            .await
     };
     let (held, stopped) = tokio::join!(held, stop);
     assert!(held.ends_with("(error: stopped)"), "{held}");
