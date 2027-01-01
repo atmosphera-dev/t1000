@@ -152,7 +152,10 @@ class View final : public EngineSessionEvents,
     return is_there ? told_[next] : Told();
   }
   void Close() {
-    core_->Post([this] { session_->Close(); });
+    core_->Post([this] {
+      // None if the test has not come that far.
+      session_ ? session_->Close() : OnClosed("");
+    });
     closed_.Get();
   }
 
@@ -194,7 +197,9 @@ const auto kAny = [](const Told&) { return true; };
 
 TEST_F(EngineRestTest, TellsNothingOfAPausedPageAndAllOfItAfterwards) {
   // Until then an update does not tell when it was made.
+  const Time deadline = std::chrono::steady_clock::now() + kPatience;
   for (size_t seen = 0; !view_->WaitFor(seen, kAny).made;) {
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline);
     view_->Do([](EngineSession& session) { session.StartClock(kView); });
     seen = view_->Updates();
   }
