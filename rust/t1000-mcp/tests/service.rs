@@ -12,32 +12,28 @@ use support::{
     wait_for_video, within,
 };
 
-const TOOLS: [&str; 34] = [
+const TOOLS: [&str; 30] = [
     "blindfold_off",
     "blindfold_on",
     "certificate_accept",
     "clipboard_read",
     "clipboard_write",
-    "dialog_answer",
     "download_list",
     "download_read",
     "download_remove",
     "element_read",
     "events_read",
-    "files_answer",
-    "files_refuse",
     "help_ask",
     "help_status",
     "help_withdraw",
     "login_answer",
     "page_act",
+    "page_answer",
     "page_inspect",
     "page_mouse",
     "page_read",
     "page_run",
     "page_screenshot",
-    "popup_accept",
-    "popup_refuse",
     "session_close",
     "session_list",
     "session_open",
@@ -239,6 +235,48 @@ async fn merged_keyboard_and_scroll_keep_their_page_effects() {
 
 #[tokio::test]
 #[ignore = "needs T1000, run it with ctest"]
+async fn merged_and_legacy_dialog_answers_unblock_the_page() {
+    let pages = Pages::start().await;
+    let home = Home::new();
+    let t1000 = home.start_t1000().await;
+    let agent = home.connect("dialogs").await;
+    let (_, tab) = agent.open_tab().await;
+    let page = agent
+        .page(
+            "tab_goto",
+            json!({"tab": tab, "url": pages.url("/order"), "read": true}),
+        )
+        .await;
+    let order = reference(&page, "button \"Order\"");
+    for (legacy, accept, shown) in [(false, false, "Kept"), (true, true, "Ordered")] {
+        let opened = agent
+            .result(
+                "page_act",
+                json!({"tab": tab, "ref": order, "action": "press"}),
+            )
+            .await;
+        assert_eq!(opened["dialog"]["text"], "Go on?");
+        let mut given = json!({"tab": tab, "accept": accept, "dialog": opened["dialog"]["dialog"]});
+        let tool = if legacy {
+            "dialog_answer"
+        } else {
+            given["action"] = "dialog".into();
+            "page_answer"
+        };
+        agent.result(tool, given).await;
+        let page = agent
+            .page(
+                "wait",
+                json!({"tab": tab, "until": "element", "text": shown}),
+            )
+            .await;
+        assert!(page.contains(shown), "{page}");
+    }
+    t1000.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs T1000, run it with ctest"]
 async fn merged_emulation_keeps_settings_resize_and_reset_effects() {
     let pages = Pages::start().await;
     let home = Home::new();
@@ -277,13 +315,6 @@ async fn merged_emulation_keeps_settings_resize_and_reset_effects() {
             "tab_emulate"
         };
         agent.result(tool, arguments).await;
-        let page = agent
-            .page("page_read", json!({"tab": tab, "full": true}))
-            .await;
-        assert!(
-            page.contains(&format!("viewport {width}x{height}")),
-            "{page}"
-        );
         let actual = agent
             .result(
                 "page_run",
@@ -291,6 +322,18 @@ async fn merged_emulation_keeps_settings_resize_and_reset_effects() {
             )
             .await;
         assert_eq!(actual["value"], json!([width, height]), "{actual}");
+        // AX root bounds are optional in an incremental resize update. A reload
+        // gives a fresh root while keeping the resized viewport.
+        let page = agent
+            .page(
+                "tab_go",
+                json!({"tab": tab, "action": "reload", "read": true}),
+            )
+            .await;
+        assert!(
+            page.contains(&format!("viewport {width}x{height}")),
+            "{page}"
+        );
     }
     t1000.stop().await;
 }
@@ -1240,10 +1283,22 @@ async fn an_agent_downloads_and_uploads() {
     let opened = json!({"tab": tab, "until": "event", "event": "filepicker.opened"});
     let opened = agent.result("wait", opened).await;
     let photo = json!([{"name": "photo.txt", "base64": "Y2hlZXNl"}]);
-    let answer = json!({"session": session, "picker": opened["picker"], "files": photo});
-    agent.result("files_answer", answer).await;
+    let answer =
+        json!({"action": "files", "session": session, "picker": opened["picker"], "files": photo});
+    agent.result("page_answer", answer).await;
     let got = json!({"tab": tab, "until": "element", "text": "Got photo.txt with cheese"});
     agent.page("wait", got).await;
+    press(&page, "Your photo").await;
+    let opened = agent
+        .result(
+            "wait",
+            json!({"tab": tab, "until": "event", "event": "filepicker.opened"}),
+        )
+        .await;
+    let refuse = json!({"action": "files-refuse", "session": session, "picker": opened["picker"]});
+    agent.result("page_answer", refuse.clone()).await;
+    let closed = agent.error("page_answer", refuse).await;
+    assert!(closed.ends_with("(error: unknown-picker)"), "{closed}");
     t1000.stop().await;
 }
 
@@ -1283,17 +1338,17 @@ async fn an_agent_decides_about_popups() {
     agent.result("page_act", press.clone()).await;
     let popup = agent.result("wait", offered.clone()).await;
     assert!(popup["url"].as_str().unwrap().ends_with("/welcome?you"));
-    let accept = json!({"popup": popup["popup"]});
-    let child = agent.result("popup_accept", accept.clone()).await["tab"].clone();
+    let accept = json!({"action": "popup-accept", "popup": popup["popup"]});
+    let child = agent.result("page_answer", accept.clone()).await["tab"].clone();
     let page = agent.page("page_read", json!({"tab": child})).await;
     assert!(page.contains("heading \"Welcome\""), "{page}");
-    let error = agent.error("popup_accept", accept).await;
+    let error = agent.error("page_answer", accept).await;
     assert!(error.ends_with("(error: closed)"), "{error}");
 
     agent.result("page_act", press).await;
     let popup = agent.result("wait", offered).await;
-    let refuse = json!({"popup": popup["popup"]});
-    assert_eq!(agent.page("popup_refuse", refuse).await, "Done.");
+    let refuse = json!({"action": "popup-refuse", "popup": popup["popup"]});
+    assert_eq!(agent.page("page_answer", refuse).await, "Done.");
     let list = agent.result("session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["tabs"].as_array().unwrap().len(), 2);
     t1000.stop().await;

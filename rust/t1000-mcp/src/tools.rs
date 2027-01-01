@@ -82,6 +82,17 @@ const GROUPS: &[Group] = &[
         selector: "action",
         commands: &[("tab.emulate", "settings"), ("tab.resize", "resize")],
     },
+    Group {
+        name: "page_answer",
+        selector: "action",
+        commands: &[
+            ("dialog.answer", "dialog"),
+            ("popup.accept", "popup-accept"),
+            ("popup.refuse", "popup-refuse"),
+            ("files.answer", "files"),
+            ("files.refuse", "files-refuse"),
+        ],
+    },
 ];
 
 fn group_for(command: &str) -> Option<(&'static Group, &'static str)> {
@@ -1126,6 +1137,46 @@ mod tests {
         assert!(
             error.contains("\"settings\" does not take width; takes "),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn answer_contract_covers_dialogs_popups_and_file_pickers() {
+        assert_group_contract(
+            "page_answer",
+            "action",
+            &[
+                (
+                    "dialog.answer",
+                    "dialog",
+                    &["tab", "accept"],
+                    json!({"tab": "t", "accept": false, "text": "tea", "dialog": "d1"}),
+                ),
+                (
+                    "popup.accept",
+                    "popup-accept",
+                    &["popup"],
+                    json!({"popup": "p1", "width": 640, "height": 480}),
+                ),
+                (
+                    "popup.refuse",
+                    "popup-refuse",
+                    &["popup"],
+                    json!({"popup": "p1"}),
+                ),
+                (
+                    "files.answer",
+                    "files",
+                    &["session", "picker", "files"],
+                    json!({"session": "s", "picker": 1, "files": [{"name": "tea.txt", "text": "tea"}]}),
+                ),
+                (
+                    "files.refuse",
+                    "files-refuse",
+                    &["session", "picker"],
+                    json!({"session": "s", "picker": 1}),
+                ),
+            ],
         );
     }
 
