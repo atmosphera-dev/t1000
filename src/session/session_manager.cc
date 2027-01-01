@@ -2147,6 +2147,26 @@ class SessionManager::State final : public SessionActions,
             (!tab.navigation_is_behind && tab.navigation.is_loading));
   }
 
+  InputCheck WhileOnPage(const std::string& handle) {
+    const Tab* const tab = FindTab(handle).second;
+    const std::optional<uint64_t> document =
+        tab ? std::optional(CurrentDocument(*tab)) : std::nullopt;
+    return [weak = weak_from_this(), handle,
+            document]() -> std::optional<InputError> {
+      const auto state = weak.lock();
+      const Tab* const same = state ? state->FindTab(handle).second : nullptr;
+      if (!document) {
+        return InputError::kUnknownTab;
+      }
+      if (!same || same->state != LifeState::kOpen) {
+        return InputError::kClosed;
+      }
+      return IsStillThere(*same, *document)
+                 ? std::nullopt
+                 : std::optional(InputError::kPageChanged);
+    };
+  }
+
   void Touch(const std::string& handle) {
     Session* session = FindSession(handle);
     if (!session) {
@@ -5461,6 +5481,10 @@ std::string SessionManager::OnlyTab(
 
 bool SessionManager::IsNavigating(const std::string& tab) const {
   return state_->IsNavigating(tab);
+}
+
+InputCheck SessionManager::WhileOnPage(const std::string& tab) const {
+  return state_->WhileOnPage(tab);
 }
 
 std::optional<OpenDialog> SessionManager::DialogIn(

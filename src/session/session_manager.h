@@ -340,6 +340,10 @@ class SessionManager {
   std::string OnlyTab(
       const std::function<bool(const std::string& session)>& includes) const;
   bool IsNavigating(const std::string& tab) const;
+  // Pins the current page for a multi-step operation. The returned check uses
+  // the same document identity as SendInputIf, including same-page renumbering.
+  // Create and call it on the core thread.
+  InputCheck WhileOnPage(const std::string& tab) const;
 
   // The address of the page in the tab, or "" if there is none that agents may
   // know now. On the core thread only.

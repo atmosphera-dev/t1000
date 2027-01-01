@@ -25,7 +25,8 @@ constexpr int kMostRounds = 20;
 // that has room there. Returns its size and its room, or null if that is in a
 // frame of another site, where nobody can look.
 // It is kept under the name |slot|, for kHowFar.
-constexpr const char* kFindBox = R"js((([x, y, right, down, slot]) => {
+constexpr const char* kFindBox =
+    R"js((([x, y, right, down, slot, askedRight, askedDown]) => {
   const styleOf = element =>
       element.ownerDocument.defaultView.getComputedStyle(element);
   const rootOf = page => page.scrollingElement || page.documentElement;
@@ -44,11 +45,15 @@ constexpr const char* kFindBox = R"js((([x, y, right, down, slot]) => {
   const roomIn = (box, right, down) => {
     const wide = box.scrollWidth - box.clientWidth;
     const high = box.scrollHeight - box.clientHeight;
-    const low = styleOf(box).direction === 'rtl' ? -wide : 0;
+    const style = styleOf(box);
+    const low = style.direction === 'rtl' ? -wide : 0;
+    const top = /^(inline-)?flex$/.test(style.display) &&
+        style.flexDirection === 'column-reverse' ? -high : 0;
     const room = [
       right > 0 ? low + wide - box.scrollLeft
           : right < 0 ? box.scrollLeft - low : 0,
-      down > 0 ? high - box.scrollTop : down < 0 ? box.scrollTop : 0
+      down > 0 ? top + high - box.scrollTop
+          : down < 0 ? box.scrollTop - top : 0
     ];
     // Positions can have fractions, and never quite reach the end then.
     return [
@@ -86,7 +91,8 @@ constexpr const char* kFindBox = R"js((([x, y, right, down, slot]) => {
   }
   const room = roomIn(box, right, down);
   globalThis[Symbol.for(slot)] = {
-    box, right, down, roomIn, from: [box.scrollLeft, box.scrollTop]
+    box, right: askedRight, down: askedDown, roomIn,
+    from: [box.scrollLeft, box.scrollTop]
   };
   return {size: [box.clientWidth, box.clientHeight], room};
 }))js";
@@ -128,6 +134,9 @@ std::optional<ScrollWish> ReadPair(const Json& value, const char* name) {
 // What is left of |wish|. Nothing if it has gone further than that, as a page
 // may that snaps to places of its own.
 int LeftOf(int wish, int moved) {
+  if (wish == 0) {
+    return 0;
+  }
   return wish > 0 ? std::max(0, wish - moved) : std::min(0, wish - moved);
 }
 
@@ -157,13 +166,18 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
         reply_(std::move(reply)),
         area_(area),
         wish_(wish),
+        page_is_here_(services.manager->WhileOnPage(call.parameters["tab"])),
         done_(std::move(done)) {}
 
   void Go() {
     const ScrollWish left = Left();
     const Json asked = {static_cast<int>(area_.x + area_.width / 2),
                         static_cast<int>(area_.y + area_.height / 2),
-                        left.right, left.down, slot_};
+                        left.right,
+                        left.down,
+                        slot_,
+                        wish_.right,
+                        wish_.down};
     Ask(std::string(kFindBox) + "(" + ToText(asked) + ")",
         [self = shared_from_this(), left](const Json& box) {
           const auto size = ReadPair(box, "size");
@@ -185,24 +199,53 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
   }
 
  private:
+  void Finish(const InputResult& result) {
+    if (!finished_) {
+      finished_ = true;
+      done_(result);
+    }
+  }
+
+  bool CheckPage() {
+    if (finished_) {
+      return false;
+    }
+    if (const auto error = page_is_here_()) {
+      Finish(InputResult{*error, {}});
+      return false;
+    }
+    return true;
+  }
+
   ScrollWish Left() const {
     return {LeftOf(wish_.right, moved_.right), LeftOf(wish_.down, moved_.down)};
   }
 
   // Calls |next| with what the |script| returns in the page, or null.
   void Ask(const std::string& script, std::function<void(const Json&)> next) {
+    if (!CheckPage()) {
+      return;
+    }
     RunScriptOptions options;
     options.script = script;
     options.limit = std::chrono::seconds(5);
     Act(services_, call_, reply_,
-        [tab = call_.parameters["tab"], caller = InputCaller(call_.caller),
-         options, next = std::move(next)](SessionActions& actions) {
-          actions.RunScript(tab, caller, options, nullptr,
-                            [next](const RunScriptResult& result) {
-                              next(result.page_error || result.error
-                                       ? Json()
-                                       : result.script.value.value_or(Json()));
-                            });
+        [self = shared_from_this(), tab = call_.parameters["tab"],
+         caller = InputCaller(call_.caller), options,
+         next = std::move(next)](SessionActions& actions) {
+          if (!self->CheckPage()) {
+            return;
+          }
+          actions.RunScript(
+              tab, caller, options, [self] { return self->CheckPage(); },
+              [self, next](const RunScriptResult& result) {
+                if (!self->CheckPage()) {
+                  return;
+                }
+                next(result.page_error || result.error
+                         ? Json()
+                         : result.script.value.value_or(Json()));
+              });
         });
   }
 
@@ -216,14 +259,25 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
     wheel.most_down = most.down;
     Act(services_, call_, reply_,
         [self = shared_from_this(), wheel, can_tell](SessionActions& actions) {
-          actions.SendInput(
+          actions.SendInputIf(
+              InputConditions{self->page_is_here_},
               self->call_.parameters["tab"], InputCaller(self->call_.caller),
               wheel, [self, can_tell](const InputResult& result) {
                 if (result.error) {
-                  return self->done_(result);
+                  return self->ClearAfterFailure(result);
                 }
                 can_tell ? self->Measure(result) : self->Tell(result, {});
               });
+        });
+  }
+
+  void ClearAfterFailure(const InputResult& result) {
+    if (page_is_here_()) {
+      return Finish(result);  // The slot belonged to the old page.
+    }
+    Ask("delete globalThis[Symbol.for(" + ToText(Json(slot_)) + ")]",
+        [self = shared_from_this(), result](const Json&) {
+          self->Finish(result);
         });
   }
 
@@ -261,7 +315,7 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
 
   void Tell(InputResult result, const ScrollReport& report) {
     result.scrolled = report;
-    done_(result);
+    Finish(result);
   }
 
   const SessionServices services_;
@@ -269,10 +323,12 @@ class Scrolling final : public std::enable_shared_from_this<Scrolling> {
   const CommandDone reply_;
   const PageRect area_;
   const ScrollWish wish_;
+  const InputCheck page_is_here_;
   const Done done_;
   const std::string slot_ = NewSlot();
   ScrollWish moved_;
   int rounds_ = 0;
+  bool finished_ = false;
 };
 
 }  // namespace
