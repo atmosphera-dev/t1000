@@ -118,34 +118,29 @@ CommandDefinition WaitCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "wait";
   command.description =
-      "Waits until something has happened, and returns as soon as it has. Use "
-      "it after an action whose effect takes time, instead of reading the page "
-      "again and again.";
+      "Blocks until the condition holds. Use after delayed actions instead "
+      "of repeated page reads.";
   Json until = TextProperty(
-      "\"loaded\": the tab has loaded its page. \"element\": an element with "
-      "this role and text is there. \"gone\": it is not there. \"changed\": "
-      "the "
-      "element ref looks different, or is gone. \"event\": this event has come "
-      "since your last action. \"help-ended\": no person has control or is "
-      "asked to take it; the state in the answer says whether a person gave it "
-      "back (\"given\") or an agent withdrew the request (\"withdrawn\").");
+      "loaded: page loaded (tab). element/gone: match present/absent "
+      "(tab + role, text or both; both filters apply if given). "
+      "changed: ref differs or gone (tab + ref). "
+      "event: named event since last action (event). help-ended: nobody has "
+      "or is asked for control; result state given or withdrawn.");
   until["enum"] = ConditionNames();
   command.schema = ObjectSchema(
       {{"until", std::move(until)},
        {"tab", TabProperty()},
-       {"session", TextProperty("The session. Not needed with a tab.")},
-       {"role", TextProperty("As page.read shows it, like \"button\", or "
-                             "\"text\" for text, headings, links and "
-                             "buttons. It can be left out: a text alone finds "
-                             "every kind of element.")},
-       {"text", TextProperty("Part of the element's name, value or text.")},
-       {"ref", TextProperty("The element, as page.read returned it.")},
-       {"event", TextProperty("Like \"download.ended\", \"filepicker.opened\", "
-                              "\"page.loaded\" or \"tab.crashed\".")},
-       {"after", NumberProperty("Only events with a number above this one. "
-                                "Without it: those since your last action.")},
-       {"seconds", NumberProperty("How long to wait at most. 0 just looks. "
-                                  "Without it: " +
+       {"session", TextProperty("Session handle; required without tab.")},
+       {"role",
+        TextProperty("Role from page.read. \"text\" also matches "
+                     "headings/links/buttons. Omit to match any role.")},
+       {"text", TextProperty("Name/value/text substring.")},
+       {"ref", TextProperty("Ref from page.read.")},
+       {"event", TextProperty("E.g. download.ended, filepicker.opened, "
+                              "page.loaded, tab.crashed.")},
+       {"after", NumberProperty("Event number lower bound, exclusive. "
+                                "Default: last action.")},
+       {"seconds", NumberProperty("Timeout; 0 checks once. Default: " +
                                   std::to_string(kStandardSeconds) + ", and " +
                                   std::to_string(kStandardSecondsForHelp) +
                                   " for \"help-ended\".")}},
@@ -175,14 +170,11 @@ CommandDefinition ReadEventsCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "events.read";
   command.description =
-      "Lists what happened in a session: pages loaded, crashes, dialogs, "
-      "downloads, file pickers, what people did. New events come with the "
-      "results of other "
-      "calls by themselves; use this to see older ones again.";
+      "Reads older session events. New ones already accompany tool results.";
   command.schema = ObjectSchema(
       {{"session", SessionProperty()},
-       {"after", NumberProperty("Only events with a number above this one. "
-                                "Without it: from the start.")}},
+       {"after", NumberProperty("Event number lower bound, exclusive. "
+                                "Default: from start.")}},
       {"session"});
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call,

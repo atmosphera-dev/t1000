@@ -33,19 +33,19 @@ Json ListProperty(const std::string& description, Json items) {
 }
 
 Json SessionProperty() {
-  return TextProperty("The session, as session.open returned it.");
+  return TextProperty("Session handle.");
 }
 
 Json TabProperty() {
-  return TextProperty("The tab, as tab.open returned it.");
+  return TextProperty("Tab handle.");
 }
 
 Json SizeProperty(const std::string& what, int standard) {
   return {{"type", "integer"},
           {"minimum", 1},
           {"maximum", std::numeric_limits<int>::max()},
-          {"description", what + " of the page in pixels. Without it: " +
-                              std::to_string(standard) + "."}};
+          {"description",
+           what + " in pixels. Default: " + std::to_string(standard) + "."}};
 }
 
 }  // namespace t1000

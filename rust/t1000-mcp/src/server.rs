@@ -48,7 +48,7 @@ use crate::{
     presence::body_until,
     result::{describe_error, describe_result},
     settings::Settings,
-    tools::{Tools, command_name},
+    tools::Tools,
 };
 
 const INSTRUCTIONS: &str = include_str!("instructions.txt");
@@ -314,15 +314,42 @@ impl Shared {
             );
             return Err(ErrorData::invalid_params(message, None));
         }
-        let command = command_name(&request.name);
-        let parameters = Value::Object(request.arguments.unwrap_or_default()).to_string();
+        let (command, arguments) =
+            match tools.resolve(&request.name, request.arguments.unwrap_or_default()) {
+                Ok(resolved) => resolved,
+                Err(message) => {
+                    return Ok(describe_error(
+                        CommandError {
+                            code: "bad-parameters".to_owned(),
+                            message,
+                            details: None,
+                            events: None,
+                        },
+                        &tools,
+                    )
+                    .into());
+                }
+            };
+        let context = tools.call_context(&command, &arguments);
+        let parameters = Value::Object(arguments).to_string();
         let result = run(&*self.core, Some(caller), &command, &parameters).await;
         Ok(match result {
             Ok(result) => describe_result(result, &tools),
-            Err(error) => describe_error(error, &tools),
+            Err(error) => describe_error(in_action_context(error, context.as_deref()), &tools),
         }
         .into())
     }
+}
+
+/// Core validation still owns types, nested fields and bounds. Keep its exact
+/// explanation, but identify the merged action that selected that schema.
+fn in_action_context(mut error: CommandError, context: Option<&str>) -> CommandError {
+    if error.code == "bad-parameters"
+        && let Some(context) = context
+    {
+        error.message = format!("{context}: {}", error.message);
+    }
+    error
 }
 
 impl ServerHandler for AgentSide {

@@ -66,8 +66,8 @@ Start T1000 first, and then the agent, as the same user.
 claude mcp add --scope user t1000 -- t1000-mcp-stdio
 ```
 
-**OpenCode 2:** put this into `~/.config/opencode/opencode.json`. Without `"codemode": false` the
-model does not see the tools.
+**OpenCode 2:** put this into `~/.config/opencode/opencode.json`. Recommended: `"codemode": false`
+shows the compact tools directly.
 
 ```json
 {
@@ -78,6 +78,9 @@ model does not see the tools.
   }
 }
 ```
+
+Code Mode (`"codemode": true`) is an option that saves more context. It suits strong models; small
+local ones make many wrong calls with it. See [the guide](docs/AGENTS-GUIDE.md#connect).
 
 **Others**, like Codex, Cursor and Claude Desktop: let them start the program `t1000-mcp-stdio` as an
 MCP server. See the [guide for agents](docs/AGENTS-GUIDE.md#connect).

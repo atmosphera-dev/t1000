@@ -100,11 +100,11 @@ CommandResult UnknownDownload() {
 }
 
 Json DownloadProperty() {
-  return NumberProperty("Its number, from download.list or an event.");
+  return NumberProperty("Number from download.list or an event.");
 }
 
 Json PickerProperty() {
-  return NumberProperty("Its number, from the event filepicker.opened.");
+  return NumberProperty("Number from filepicker.opened.");
 }
 
 CommandResult DescribeReadError(const DownloadChunk& chunk) {
@@ -126,9 +126,8 @@ CommandResult DescribeReadError(const DownloadChunk& chunk) {
 CommandDefinition ListDownloadsCommand(const SessionServices& services) {
   return FilesCommand(
       "download.list",
-      "Lists the files that pages of this session have downloaded or are "
-      "downloading. To wait for one, wait with until \"event\" and event "
-      "\"download.ended\". Get its contents with download.read.",
+      "Lists this session's finished and running downloads. "
+      "wait for event \"download.ended\", then download.read.",
       PageUse::kSee, services, Json::object(), Json::array(),
       [](SessionFiles& files, const Caller& caller, const Json&) {
         return DescribeDownloads(files.ListDownloads(caller));
@@ -138,13 +137,12 @@ CommandDefinition ListDownloadsCommand(const SessionServices& services) {
 CommandDefinition ReadDownloadCommand(const SessionServices& services) {
   return FilesCommand(
       "download.read",
-      "Returns the contents of a complete download: text as it is, anything "
-      "else in base64. A long file comes in parts; the answer says where the "
-      "next one starts.",
+      "Reads a complete download: text or base64. Long files give the next "
+      "byte offset.",
       PageUse::kSee, services,
       {{"download", DownloadProperty()},
-       {"offset", NumberProperty("Where to start, in bytes. Without it: 0.")},
-       {"size", NumberProperty("How many bytes at most. Without it: " +
+       {"offset", NumberProperty("Byte offset. Default: 0.")},
+       {"size", NumberProperty("Maximum bytes. Default: " +
                                std::to_string(kStandardChunk) + ".")}},
       {"download"},
       [](SessionFiles& files, const Caller& caller, const Json& parameters) {
@@ -159,9 +157,8 @@ CommandDefinition ReadDownloadCommand(const SessionServices& services) {
 CommandDefinition RemoveDownloadCommand(const SessionServices& services) {
   return FilesCommand(
       "download.remove",
-      "Removes a download and frees its room; one that is running is "
-      "cancelled. Only needed when a session downloads a lot.",
-      PageUse::kAct, services, {{"download", DownloadProperty()}}, {"download"},
+      "Deletes a download to free space; cancels it if running.", PageUse::kAct,
+      services, {{"download", DownloadProperty()}}, {"download"},
       [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         return files.RemoveDownload(caller, parameters["download"])
                    ? Succeeded(Json::object())
@@ -203,23 +200,19 @@ GivenFiles ReadFiles(const Json& list) {
 
 CommandDefinition AnswerPickerCommand(const SessionServices& services) {
   const Json file = ObjectSchema(
-      {{"name", TextProperty("Like \"photo.png\". For a folder, with its path: "
-                             "\"photos/2026/photo.png\".")},
-       {"text", TextProperty("The contents, if they are text.")},
-       {"base64", TextProperty("The contents in base64, if they are not.")},
-       {"type", TextProperty("The MIME type. Without it, the browser goes by "
-                             "the name.")}},
+      {{"name", TextProperty("Filename; for folders a path, like "
+                             "photos/2026/photo.png.")},
+       {"text", TextProperty("Text contents; give text or base64, not both.")},
+       {"base64", TextProperty("Binary contents, base64-encoded.")},
+       {"type", TextProperty("MIME type. Default: inferred from name.")}},
       {"name"});
   return FilesCommand(
       "files.answer",
-      "Gives files to a page that asks for them. First press the page's upload "
-      "button; the event filepicker.opened then has the number of the picker "
-      "and what it accepts.",
+      "Answers an upload picker. Press the page's upload button first; "
+      "filepicker.opened gives its number and accepted types.",
       PageUse::kAct, services,
       {{"picker", PickerProperty()},
-       {"files", ListProperty("The files. A picker of the kind \"file\" takes "
-                              "one.",
-                              file)}},
+       {"files", ListProperty("Kind \"file\" takes one file.", file)}},
       {"picker", "files"},
       [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         GivenFiles given = ReadFiles(parameters["files"]);
@@ -242,10 +235,8 @@ CommandDefinition AnswerPickerCommand(const SessionServices& services) {
 
 CommandDefinition RefusePickerCommand(const SessionServices& services) {
   return FilesCommand(
-      "files.refuse",
-      "Closes a file picker without giving any file, as a person would with "
-      "Cancel.",
-      PageUse::kAct, services, {{"picker", PickerProperty()}}, {"picker"},
+      "files.refuse", "Cancels a file picker without uploading.", PageUse::kAct,
+      services, {{"picker", PickerProperty()}}, {"picker"},
       [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         return files.RefusePicker(caller, parameters["picker"])
                    ? Succeeded(Json::object())
@@ -256,11 +247,8 @@ CommandDefinition RefusePickerCommand(const SessionServices& services) {
 CommandDefinition ReadClipboardCommand(const SessionServices& services) {
   return FilesCommand(
       "clipboard.read",
-      "Returns what was copied in this session, for example by "
-      "a page's \"Copy\" "
-      "button. The copy comes a moment after the press: wait for it with until "
-      "\"event\" and event \"clipboard.written\". Every session has a "
-      "clipboard of its own.",
+      "Reads this session's clipboard. Page copy buttons finish later: "
+      "wait for event \"clipboard.written\" first.",
       PageUse::kSee, services, Json::object(), Json::array(),
       [](SessionFiles& files, const Caller& caller, const Json&) {
         return DescribeClipboard(files.ReadClipboard(caller));
@@ -270,12 +258,12 @@ CommandDefinition ReadClipboardCommand(const SessionServices& services) {
 CommandDefinition WriteClipboardCommand(const SessionServices& services) {
   return FilesCommand(
       "clipboard.write",
-      "Puts text into the clipboard of this session, to paste it into a page "
-      "with Control+V. To fill in a field, page.type is simpler.",
+      "Writes this session's clipboard; paste with Control+v. "
+      "For a field, page.type is simpler.",
       PageUse::kAct, services,
       {{"text", TextProperty("The text.")},
-       {"html", TextProperty("The same with its format, for pages that take "
-                             "that.")}},
+       {"html",
+        TextProperty("Optional formatted version, for pages accepting HTML.")}},
       {"text"},
       [](SessionFiles& files, const Caller& caller, const Json& parameters) {
         ClipboardContents contents;

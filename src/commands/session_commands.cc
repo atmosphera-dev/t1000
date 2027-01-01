@@ -127,36 +127,29 @@ CommandDefinition OpenSessionCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "session.open";
   command.description =
-      "Opens a browser session, which shares nothing with other sessions. "
-      "Returns its handle and whether it is protected, that is, kept from "
-      "writing to the files of this machine. Open a tab in it "
-      "with tab.open, and close it with session.close when you are done.";
+      "Opens an isolated session. Returns session handle, seed and protected "
+      "(cannot write this machine's files).";
   Json seed = NumberProperty(
-      "To run a test again just as it was: the seed that session.open told "
-      "then. The \"pointer\" has to be that of then, too. What varies in how "
-      "the mouse is used comes from the seed.");
+      "Replay mouse variation with a previous session's seed and pointer.");
   seed["minimum"] = 1;
   Json pointer = TextProperty(
-      "How the mouse moves and clicks. \"direct\": straight and fast. "
-      "\"natural\": as a person's hand does, to test what people meet. Without "
-      "it: as T1000 is configured, which is \"direct\" if nobody has changed "
-      "it.");
+      "direct: straight/fast; natural: human-like movement/clicks for testing. "
+      "Default: configured style (normally direct).");
   pointer["enum"] = {"direct", "natural"};
   command.schema = ObjectSchema(
       {{"storage",
         {{"type", "string"},
          {"enum", {"memory", "stateless"}},
          {"description",
-          "Whether the session keeps cookies and other site data in memory "
-          "until it ends, or none at all. Without it: memory."}}},
+          "Cookies/site data until session ends (memory) or never (stateless). "
+          "Default: memory."}}},
        {"name",
-        {{"type", "string"},
-         {"description", "Any text to tell sessions apart in session.list."}}},
+        {{"type", "string"}, {"description", "Label in session.list."}}},
        {"allow_unprotected",
         {{"type", "boolean"},
          {"description",
-          "Run without write protection, also where it would work. Only for "
-          "machines that cannot provide it."}}},
+          "Disable write protection even if available. Only for machines "
+          "that cannot provide it."}}},
        {"pointer", std::move(pointer)},
        {"seed", std::move(seed)}});
   command.handler = [services](const CommandCall& call,
@@ -186,9 +179,8 @@ CommandDefinition ListSessionsCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "session.list";
   command.description =
-      "Lists all sessions and their tabs, in the order they were opened. Use "
-      "it to find a handle again. It says of each session whether it is yours: "
-      "in the others somebody else may be at work.";
+      "Lists all sessions/tabs in opening order; recovers handles and marks "
+      "your sessions. Others may be in use by another agent.";
   command.schema = ObjectSchema(Json::object());
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call, CommandDone reply) {
@@ -251,9 +243,8 @@ CommandDefinition CloseSessionCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "session.close";
   command.description =
-      "Closes a session with all of its tabs, and returns once it is gone. "
-      "Closing it again is not an error. If a person has control there, "
-      "what they did on the page is lost.";
+      "Closes a session and all tabs; waits until gone. Safe to repeat. "
+      "Loses a controlling person's page work.";
   command.schema = ObjectSchema({{"session", SessionProperty()}}, {"session"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -313,17 +304,15 @@ CommandDefinition OpenTabCommand(
   CommandDefinition command;
   command.name = "tab.open";
   command.description =
-      "Opens a tab in a session and returns its handle. With url it also goes "
-      "to that page and answers like tab.goto. Without, the tab is empty.";
-  command.schema = ObjectSchema(
-      {{"session", SessionProperty()},
-       {"url", TextProperty("Go to this page. A complete URL, with its "
-                            "scheme.")},
-       {"read", FlagProperty("With url: also return the page, as page.read "
-                             "does.")},
-       {"width", SizeProperty("Width", standard.width)},
-       {"height", SizeProperty("Height", standard.height)}},
-      {"session"});
+      "Opens a tab; returns its handle. With url: navigates and answers like "
+      "tab.goto. Without: empty tab.";
+  command.schema =
+      ObjectSchema({{"session", SessionProperty()},
+                    {"url", TextProperty("Complete URL, including scheme.")},
+                    {"read", FlagProperty("With url: return the page too.")},
+                    {"width", SizeProperty("Width", standard.width)},
+                    {"height", SizeProperty("Height", standard.height)}},
+                   {"session"});
   command.handler = [services, registry](const CommandCall& call,
                                          const CommandDone& reply) {
     TabOptions options;
@@ -367,12 +356,9 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.close";
   command.description =
-      "Closes a tab and returns once it is gone. Closing it again is not an "
-      "error. If the page asks whether to leave it, the tab stays, and the "
-      "result says that it is still open and has the dialog: answer it with "
-      "dialog.answer, or call this once more to close the tab all the same. If "
-      "a person has control there, the page they work on is lost, but they "
-      "keep control until they give it back.";
+      "Closes a tab; waits until gone. Safe to repeat. A leave dialog keeps it "
+      "open: answer with dialog.answer or repeat to force close. Loses a "
+      "controlling person's page, but they keep control until giving it back.";
   command.schema = ObjectSchema({{"tab", TabProperty()}}, {"tab"});
   command.handler = [manager = services.manager](const CommandCall& call,
                                                  CommandDone reply) {
@@ -394,7 +380,7 @@ CommandDefinition CloseTabCommand(const SessionServices& services) {
 }
 
 Json ReadProperty() {
-  return FlagProperty("Also return the page, as page.read does.");
+  return FlagProperty("Return the page too.");
 }
 
 // Answers a command that has the parameter "read" when its page has loaded or
@@ -442,14 +428,13 @@ CommandDefinition GoToUrlCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.goto";
   command.description =
-      "Goes to a URL and returns once the page has loaded or failed. The "
-      "status is the HTTP status, also for an error page like 404, or 0 if the "
-      "page has none. With read you get the page at once, which saves a call; "
-      "if the tab has gone on to another page by then, it is that page, and "
-      "the status is left out.";
+      "Navigates; waits for load or failure. status is HTTP status (including "
+      "404), or 0 if absent. With read: page text; if another page has "
+      "replaced "
+      "it, returns that page without status.";
   command.schema =
       ObjectSchema({{"tab", TabProperty()},
-                    {"url", TextProperty("A complete URL, with its scheme.")},
+                    {"url", TextProperty("Complete URL, including scheme.")},
                     {"read", ReadProperty()}},
                    {"tab", "url"});
   command.page_use = PageUse::kAct;
@@ -493,41 +478,34 @@ CommandDefinition MoveCommand(const SessionServices& services,
 }
 
 CommandDefinition GoBackCommand(const SessionServices& services) {
-  return MoveCommand(
-      services, "tab.back",
-      "Goes back to the page before, like the browser's button, and answers "
-      "like tab.goto. What was typed on the page may be gone.",
-      Json::object(), [](const Json&) { return PageMove::kBack; });
+  return MoveCommand(services, "tab.back",
+                     "Back; answers like tab.goto. Typed input may be lost.",
+                     Json::object(),
+                     [](const Json&) { return PageMove::kBack; });
 }
 
 CommandDefinition GoForwardCommand(const SessionServices& services) {
   return MoveCommand(
-      services, "tab.forward",
-      "Goes forward again after tab.back, and answers like tab.goto.",
+      services, "tab.forward", "Forward after tab.back; answers like tab.goto.",
       Json::object(), [](const Json&) { return PageMove::kForward; });
 }
 
 CommandDefinition ReloadCommand(const SessionServices& services) {
-  return MoveCommand(
-      services, "tab.reload",
-      "Loads the page again and answers like tab.goto. A form is never sent "
-      "again.",
-      {{"ignore_cache",
-        FlagProperty("Load everything from the server, also what the browser "
-                     "still has.")}},
-      [](const Json& parameters) {
-        return parameters.value("ignore_cache", false)
-                   ? PageMove::kReloadWithoutCache
-                   : PageMove::kReload;
-      });
+  return MoveCommand(services, "tab.reload",
+                     "Reloads; answers like tab.goto. Never resends a form.",
+                     {{"ignore_cache", FlagProperty("Bypass the cache.")}},
+                     [](const Json& parameters) {
+                       return parameters.value("ignore_cache", false)
+                                  ? PageMove::kReloadWithoutCache
+                                  : PageMove::kReload;
+                     });
 }
 
 CommandDefinition StopCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "tab.stop";
   command.description =
-      "Stops a page that takes too long to load, and keeps what is there of "
-      "it. Calls that wait for the page end as well.";
+      "Stops loading, keeps partial content and ends calls waiting for it.";
   command.schema =
       ObjectSchema({{"tab", TabProperty()}, {"read", ReadProperty()}}, {"tab"});
   command.page_use = PageUse::kAct;
@@ -696,17 +674,13 @@ CommandDefinition AnswerLoginCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "login.answer";
   command.description =
-      "Gives a server the user name and the password that it wants before it "
-      "shows a page, and loads the page again. For a tab whose page has ended "
-      "with login-needed. Only the server named there gets them, and the "
-      "browser remembers them until the session ends.";
+      "Answers login-needed (HTTP login, not a form) and reloads. Only that "
+      "server gets credentials; remembered until session end.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
-       {"login", TextProperty("Which one, as login-needed or the "
-                              "event login.needed has named it.")},
-       {"user", TextProperty("The user name. It is kept secret as well.")},
-       {"password", TextProperty("The password. It is not shown "
-                                 "to anybody and not recorded.")},
+       {"login", TextProperty("Handle from login-needed or login.needed.")},
+       {"user", TextProperty("Secret user name; not shown or recorded.")},
+       {"password", TextProperty("Secret; not shown or recorded.")},
        {"read", ReadProperty()}},
       {"tab", "login", "user", "password"});
   command.page_use = PageUse::kAct;

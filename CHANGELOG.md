@@ -5,13 +5,18 @@ release; this file then says so.
 
 ## Unreleased
 
+- Agents see 24 tools instead of 47, and the descriptions are shorter: about 7,600 tokens instead of 11,500 in each
+  request. `page_act` also types, presses keys and scrolls. New are `page_mouse`, `page_inspect`, `page_answer`,
+  `tab_go`, `help`, `download` and `clipboard`; `tab_emulate` also changes the size. The old names still work, but
+  are not listed: if you allow or forbid single tools in your agent, look at that again.
+- A call with a parameter that is missing or belongs to another action is refused, and says what is needed.
 - `page_read` stops after about 12,000 characters instead of 30,000, and says how to read on from there, with the
   headings of the rest. Lines that an agent has not got yet are never told as known.
 - A reference that no longer works comes with the reason: the element is gone, or the tab has gone to another page,
   back, forward, or has loaded again.
 - An action says when the tab is loading another page. `wait` needs no tab if there is only one.
-- `help_ask` can hide the page in the same step, with `private`, and waits by itself for up to 50 seconds. What a
-  person did is not told if the page was hidden meanwhile.
+- Asking a person for help can hide the page in the same step, with `private`, and waits by itself for up to 50
+  seconds. What they do while the page is hidden is not told.
 - The size of a request is called `transferred`, and not `bytes`. Recordings from before keep the old name.
 - `page_scroll` no longer goes back on pages that move sideways or are written from top to bottom.
 - After an update under a running T1000, the error says to restart it, and not to install it again.

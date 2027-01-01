@@ -85,21 +85,15 @@ CommandDefinition AnswerCommand(const SessionServices& services) {
   CommandDefinition command;
   command.name = "dialog.answer";
   command.description =
-      "Answers a dialog that the page has opened: an alert, a confirm, a "
-      "prompt, or the question whether to leave the page. The page stands "
-      "still until then. What the dialog says is in the result of the call "
-      "that led to it, and in the event dialog.opened. The result has what was "
-      "entered into a prompt. If the page opens another dialog at once, that "
-      "is in the result, too.";
+      "Answers alert/confirm/prompt/leave; the page is blocked until then. "
+      "Read it in the triggering result or dialog.opened. Returns prompt "
+      "input and any immediately following dialog.";
   command.schema = ObjectSchema(
       {{"tab", TabProperty()},
-       {"accept",
-        FlagProperty("Yes or no: OK or Cancel, and Leave or Stay if the page "
-                     "asks whether to leave it.")},
-       {"text", TextProperty("What to enter into a prompt. Without it, what "
-                             "the page suggests.")},
-       {"dialog", TextProperty("Which one you mean, so that no other is "
-                               "answered if the page has opened a new one.")}},
+       {"accept", FlagProperty("true: OK/Leave; false: Cancel/Stay.")},
+       {"text", TextProperty("Prompt input. Default: page's suggestion.")},
+       {"dialog",
+        TextProperty("Handle to avoid answering a replacement dialog.")}},
       {"tab", "accept"});
   command.page_use = PageUse::kAct;
   command.handler = [services](const CommandCall& call,
