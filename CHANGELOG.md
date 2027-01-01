@@ -6,9 +6,14 @@ release; this file then says so.
 ## Unreleased
 
 - Shorter MCP descriptions and clearer examples of result objects in Code Mode.
-  Tool names, parameters and browser behavior stay the same.
+- Related MCP operations share nine tools: `page_mouse`, `page_act`, `page_inspect`,
+  `tab_go`, `tab_emulate`, `page_answer`, `help`, `download` and `clipboard`.
+  Calls use a flat action selector (`what` for inspection) and the selected operation's
+  fields, with strict per-operation validation. Older names and parameters remain
+  accepted but unlisted. Core commands and browser behavior are unchanged.
 - Implementation-only integer limits are omitted from MCP schemas, but still
-  checked by T1000. Page text, element inspection and screenshots are marked read-only.
+  checked by T1000. Page text, element inspection, screenshots and grouped page
+  inspection are marked read-only; console and network inspection still start listeners.
 - OpenCode still recommends direct tools; Code Mode is an optional integration.
 
 ## 0.1.1 - 2026-12-31

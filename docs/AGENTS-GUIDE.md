@@ -26,19 +26,48 @@ In OpenCode we recommend `"codemode": false`: the agent gets the compact tool
 definitions directly. `opencode mcp add` does not set it, so add it to that entry.
 
 Code Mode (`"codemode": true`) is an integration option, not missing tools: the
-agent can search for their definitions and call them through JavaScript. Shorter
-descriptions reduced the measured catalog from 10,758 to 8,236 tokens and its
-instructions from 744 to 503, still with 47 tools. In the corrected candidate's
-first attempts, Qwen 9B finished 4/8 in either mode, but passed different tasks.
-Direct tools produced 2 wrong-parameter attempts and no JavaScript errors;
-Code Mode produced 19 and 3. Neither row used a wrong tool name.
+agent can search for their definitions and call them through JavaScript.
 
-For the same task's first request, reported input was 11,276 tokens directly
-versus 3,278 with Code Mode. This is one sample, not a distribution or isolated
-catalog overhead. All new strong-model attempts were provider-refused, so they
-establish neither an accuracy comparison nor absence of regressions. Historically,
-0.1.0 DeepSeek finished 8/8 with Code Mode, but its provider-limited direct run
-did not establish a completion advantage.
+Tool consolidation reduced the measured catalog from 47 to 24 tools and from
+8,418 to 7,055 tool tokens; instructions grew from 547 to 598 tokens.
+Together that saves 1,312 tokens. These measurements used an unavailable recorder:
+only its start tool was listed. With a compatible recorder there are 32 tools,
+including its eight unchanged additional tools.
+
+This baseline already includes the shorter-answer changes. It differs from the
+earlier description-only comparison, which reduced tool tokens from 10,758 to
+8,236 and instructions from 744 to 503, still with 47 tools.
+
+The latest first attempts used Qwen3.5-9B-Q4_K_M and the consolidated tools
+(runtime `be63d38`). Counts below cover the eight tasks, not the separate wait trial:
+
+| Mode | Completed tasks | Before consolidation | Wrong tool names | Wrong parameters | JavaScript errors |
+|---|---|---|---|---|---|
+| Direct tools (a) | 6/8 | 4/8 | 0 | 3 | 3 |
+| Code Mode (b) | 3/8 | 4/8 | 2 | 76 | 17 |
+
+Before consolidation, direct tools had 0 wrong names, 2 wrong-parameter attempts
+and no JavaScript errors; Code Mode had 0, 19 and 3 respectively.
+The no-fewer-tasks and no-increase-in-wrong-calls criteria were not met.
+These single attempts do not establish behavioral equivalence or non-regression.
+
+For task 1's first request, reported input was 10,185 tokens directly versus
+3,368 with Code Mode, both with zero cache-read tokens. This is one same-task
+sample per mode, not a distribution or isolated catalog cost.
+
+In the separate wait trial, direct tools requested help and the person actually
+held control for 90.002849 seconds. There were seven primary model requests
+over the whole attempt, two strictly during the hold; of two T1000 waits,
+the first lacked the session and the second successfully waited for help to end.
+Code Mode made four primary model requests but never requested help, entered
+a control hold or called a wait. That is not a successful zero-duration hold
+or a symmetric 90-second comparison. Recorded host load and single attempts
+do not establish uncontended latency or a general wake-up bound.
+
+The latest strong-model rows (c/d) were not run. Earlier new strong-model
+attempts were provider-refused; they establish no accuracy comparison.
+Historically, 0.1.0 DeepSeek finished 8/8 with Code Mode, but its
+provider-limited direct run did not establish a completion advantage.
 
 Code Mode results are objects. Extract handles rather than passing the whole result:
 
@@ -170,7 +199,33 @@ T1000 cannot make sure of that in a frame from another site: there, look with
 Results have the `url` of the tab when it is not the one this agent knows: after a
 redirect or a link, or when somebody else has used the tab.
 
-Older tool names remain accepted, but new calls use the listed names above.
+Nine groups share related operations: `page_mouse`, `page_act`, `page_inspect`,
+`tab_go`, `tab_emulate`, `page_answer`, `help`, `download` and `clipboard`.
+The selector is `action`, except `page_inspect` uses `what`.
+Calls take one flat object: the selector and that operation's fields go side by
+side, not in a nested parameters object. For example:
+
+```js
+page_mouse({tab, action: "click", x: 100, y: 80});
+page_act({tab, action: "set-value", ref: "e2", value: "tea"});
+page_inspect({tab, what: "console"});
+```
+
+The tool descriptions say which fields each operation needs. Validation is
+strict for the selected operation: missing required fields, unknown fields
+and fields belonging only to another operation are rejected, not ignored.
+For example, `page_act` action "set-value" needs `value`; its other element
+actions do not take it. `tab_emulate` without an action means action "settings",
+so `tab_emulate({tab})` still ends emulation.
+
+Older tool names and their original parameters remain accepted for compatibility,
+but are not listed. New calls use the listed names above.
+Recordings retain the original command names and parameters; MCP grouping does
+not rename those saved steps.
+
+`page_read`, `page_screenshot`, `element_read` and `page_inspect` are marked
+read-only. Inspection still starts console or network listening as described
+below; read-only does not mean that listeners were already running.
 
 Results also have `events`: what happened in the session since this agent's last
 call, such as a download, a file picker, a dialog, a crash or a person's input. T1000 tells
@@ -240,7 +295,7 @@ animations, a touch screen, a slow network or none, another language, other date
 numbers (`locale`), another time zone. **Another open tab of the same site can see the
 `locale` and the `timezone`, too.** A test that needs them apart takes a session of its own.
 `session_list` shows it as `emulates`, with the name of who wanted it. **It stays until
-somebody ends it with a call that names only the tab, or the session ends**: T1000 does
+somebody ends it with `tab_emulate({tab})`, or the session ends**: T1000 does
 not notice when an MCP client leaves. If `session_list` still shows it after that, the
 browser has not ended it; then close the tab. Load the page again after
 it, because many pages look only once. Frames from another site do not notice it.
