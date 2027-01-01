@@ -41,6 +41,8 @@ The first release.
 - The first page of a session takes about 0.7 seconds longer than the others, because of the ad blocking.
 - A page with something that moves all the time can keep one or two CPU cores busy, also while nobody
   looks. Close sessions that you do not need. The next version changes that.
+- Pages of developer.mozilla.org (MDN) end the session a few seconds after they have loaded. This is a fault
+  of the engine; the next version is to fix it.
 - Ad blocking is strict, and now and then hides something that is no advertisement.
 - Videos are decoded on the CPU, and YouTube may stop them after a while.
 - Graphics cards from NVIDIA have not been tried.
