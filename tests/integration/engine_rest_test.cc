@@ -205,15 +205,17 @@ TEST_F(EngineRestTest, TellsNothingOfAPausedPageAndAllOfItAfterwards) {
   // What was on its way may still come.
   std::this_thread::sleep_for(seconds(1));
   const size_t before = view_->Updates();
+  const Time paused = std::chrono::steady_clock::now();
   std::this_thread::sleep_for(seconds(2));
   EXPECT_EQ(view_->Updates(), before) << "the page has counted on";
 
-  const Time resumed = std::chrono::steady_clock::now();
   view_->Do([](EngineSession& session) { session.ResumePage(kView); });
   const Told first = view_->WaitFor(before, kAny);
   EXPECT_TRUE(first.is_complete);
   ASSERT_TRUE(first.made);
-  EXPECT_GT(*first.made, resumed);
+  // This is the earliest that it can have been, so it may be a little before
+  // the page was asked to go on. PageNeed asks once more then.
+  EXPECT_GT(*first.made, paused);
   EXPECT_GT(first.count, 20) << "as it is now";
   EXPECT_GT(view_->WaitFor(before + 1, kAny).count, first.count);
 }
