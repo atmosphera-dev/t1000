@@ -4661,9 +4661,14 @@ class SessionManager::State final : public SessionActions,
   // An element of the page before is gone, even if the engine has not told so.
   static RefResult Resolve(const Tab& tab, const std::string& ref) {
     const RefResult found = tab.refs.Resolve(tab.page, ref);
-    return found.state == RefState::kFound && IsPageBefore(tab)
-               ? RefResult{RefState::kStale, {}, false, RefCause::kPage}
-               : found;
+    if (found.state == RefState::kFound && IsPageBefore(tab)) {
+      const RefCause cause = tab.refs.CauseOf(ref);
+      return {RefState::kStale,
+              {},
+              false,
+              cause == RefCause::kElement ? RefCause::kPage : cause};
+    }
+    return found;
   }
 
   ReadPageResult DescribeTab(Tab& tab, const ReadPageOptions& options) {

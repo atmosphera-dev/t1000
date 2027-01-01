@@ -44,6 +44,9 @@ class ElementRefs {
   void Told(const PageTree& tree, std::string_view ref);
 
   RefResult Resolve(const PageTree& tree, std::string_view ref) const;
+  // The recorded reason an issued reference is gone, even before a new tree.
+  // Invalid or unissued references have no recorded cause (kElement).
+  RefCause CauseOf(std::string_view ref) const;
   uint64_t last_number() const { return last_number_; }
   // A confirmed navigation. Only references from before its request are
   // covered, even if the new page was read before the load answer arrived.

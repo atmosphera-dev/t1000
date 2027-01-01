@@ -184,6 +184,12 @@ RefResult ElementRefs::Resolve(const PageTree& tree,
   return {RefState::kFound, place, LookOf(tree, place) != found->second.look};
 }
 
+RefCause ElementRefs::CauseOf(std::string_view ref) const {
+  const uint64_t number = ParseRef(ref);
+  return number == 0 || number > last_number_ ? RefCause::kElement
+                                              : CauseOf(number);
+}
+
 void ElementRefs::Navigated(RefCause cause, uint64_t through) {
   if (cause == RefCause::kHistory) {
     history_through_ = std::max(history_through_, through);

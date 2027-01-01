@@ -60,6 +60,38 @@ class InputCommandsTest : public SessionCommandTest {
     return sent;
   }
 
+  void ExpectStaleReference(const std::string& message) {
+    Draw(1280, 800);  // A current picture need not include a tree update.
+    const auto input = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+    // Focusing the tab is not using its stale ref.
+    EXPECT_TRUE(Sent().empty());
+    const auto read = Do("page.read", {{"ref", "e1"}});
+    const auto element = Do("element.read", {{"ref", "e1"}});
+    Pass(seconds(5));  // Let description deadlines expire without a new tree.
+    for (const auto& answer : {input, read, element}) {
+      ASSERT_TRUE(answer);
+      EXPECT_EQ(answer.code(), "stale-reference");
+      EXPECT_EQ(answer.error().message, message);
+    }
+  }
+
+  void CheckMoveReferenceCause(const std::string& command,
+                               const std::string& message) {
+    Engine().OnNavigationState(1, {"http://a/", true, true, false});
+    Run();
+    const auto moving = Do(command, Json::object());
+    ASSERT_FALSE(moving);
+    Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+    Engine().OnNavigationState(1, {"http://a/", true, true, false});
+    Run();
+    ASSERT_TRUE(moving);
+    ASSERT_EQ(moving.code(), "");
+    // Completion is confirmed without delivering the next PageUpdate.
+    ExpectStaleReference(message);
+    Show({Make(2, "button", "New")});
+    ExpectStaleReference(message);
+  }
+
   size_t seen_ = 0;
 };
 
@@ -82,6 +114,51 @@ TEST_F(InputCommandsTest, SaysWhenAnActionHasStartedLoadingAnotherPage) {
   EXPECT_EQ(press.value().value("note", ""),
             "The tab is loading another page. Use wait with until \"loaded\", "
             "then page.read.");
+}
+
+TEST_F(InputCommandsTest, ExplainsReloadedReferencesBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(
+      "tab.reload", "The tab has reloaded the page since. Read it again.");
+}
+
+TEST_F(InputCommandsTest, ExplainsBackReferencesBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(
+      "tab.back",
+      "The tab has gone to another page and back since. Read it again.");
+}
+
+TEST_F(InputCommandsTest, ExplainsForwardReferencesBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(
+      "tab.forward",
+      "The tab has gone forward to another page since. Read it again.");
+}
+
+TEST_F(InputCommandsTest, DoesNotInventAReferenceCauseForAPendingOrFailedMove) {
+  Engine().OnNavigationState(1, {"http://a/", true, true, false});
+  Run();
+  const auto moving = Do("tab.reload", Json::object());
+  ASSERT_FALSE(moving);
+  const auto pending = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  EXPECT_EQ(Sent(), Lines{"default main/2"});
+  ASSERT_EQ(pending.code(), "");
+  EXPECT_EQ(Do("page.read", {{"ref", "e1"}}).code(), "");
+  Engine().OnNavigationComplete(1, ++request_, document_, kNavigationAborted);
+  Engine().OnNavigationState(1, {"http://a/", true, true, false});
+  Run();
+  ASSERT_TRUE(moving);
+  EXPECT_EQ(Do("page.read", {{"ref", "e1"}}).code(), "");
+  const auto failed = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  EXPECT_EQ(Sent(), Lines{"default main/2"});
+  EXPECT_EQ(failed.code(), "");
+  // A later ordinary navigation must not inherit the unconfirmed reload.
+  const auto next = Do("tab.goto", {{"url", "http://b/"}});
+  Engine().OnNavigationComplete(1, ++request_, ++document_, 200);
+  Engine().OnNavigationState(1, {"http://b/", true, true, false});
+  Run();
+  ASSERT_EQ(next.code(), "");
+  ExpectStaleReference("The tab has loaded another page since. Read it again.");
+  Show({Make(2, "button", "New")});
+  ExpectStaleReference("The tab has loaded another page since. Read it again.");
 }
 
 TEST_F(InputCommandsTest, SaysWhatAnElementCanDoInstead) {

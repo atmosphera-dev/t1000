@@ -1607,6 +1607,54 @@ class PageReadingTest : public SessionManagerTest {
     return !result.error && result.text.find(text) != std::string::npos;
   }
 
+  void ExpectStaleReference(PageError page_error, InputError input_error) {
+    BringPicture(0, 2);  // Input readiness is independent of the retained tree.
+    Answer<InputResult> input;
+    manager_->ActOnElement(tab_, "agent", {"e1", ElementAction::kPress, "", {}},
+                           input.Function());
+    Run();
+    if (!fake(0).inputs.empty()) {
+      Engine(0, [&](auto& events) {
+        events.OnInputDone(1, fake(0).inputs.size(), "accepted");
+      });
+    }
+    const auto place = Locate("e1");
+    ReadPageOptions options;
+    options.root = "e1";
+    const auto root = Read(options);
+    Pass(seconds(5));  // The new document need not have a description yet.
+    ASSERT_TRUE(input);
+    EXPECT_EQ(input->error, input_error);
+    ASSERT_TRUE(place);
+    EXPECT_EQ(place->error, page_error);
+    EXPECT_FALSE(place->bounds);
+    ASSERT_TRUE(root);
+    EXPECT_EQ(root->error, page_error);
+    EXPECT_TRUE(root->text.empty());
+    for (const auto& sent : fake(0).inputs) {
+      EXPECT_TRUE(std::holds_alternative<FocusInput>(sent.input));
+    }
+  }
+
+  void CheckMoveReferenceCause(PageMove move,
+                               PageError page_error,
+                               InputError input_error) {
+    Load(1);
+    Send(Page(1, 1, "Old"));
+    ASSERT_TRUE(Shows(*Read(), "[ref=e1]"));
+    Tell({"http://a/", true, true, false});
+    const auto moving = Move(tab_, move);
+    ASSERT_FALSE(moving);
+    Complete(0, 1, ++request_, 2, 200);
+    Tell({"http://a/", true, true, false});
+    ASSERT_TRUE(moving);
+    ASSERT_TRUE(moving->references_lost);
+    // The successful completion is known, but the old tree is retained.
+    ExpectStaleReference(page_error, input_error);
+    Send(Page(2, 2, "New"));
+    ExpectStaleReference(page_error, input_error);
+  }
+
   std::string session_;
   std::string tab_;
   uint64_t request_ = 0;
@@ -2066,6 +2114,33 @@ TEST_F(PageReadingTest, ReadsAndLocatesAnElement) {
   options.root = "e1";
   EXPECT_EQ(Read(options)->error, PageError::kNavigatedReference);
   EXPECT_EQ(Locate("e1")->error, PageError::kNavigatedReference);
+}
+
+TEST_F(PageReadingTest, KeepsTheReloadCauseBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(PageMove::kReload, PageError::kReloadedReference,
+                          InputError::kReloadedReference);
+}
+
+TEST_F(PageReadingTest, KeepsTheBackCauseBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(PageMove::kBack, PageError::kHistoryReference,
+                          InputError::kHistoryReference);
+}
+
+TEST_F(PageReadingTest, KeepsTheForwardCauseBeforeTheNewTreeArrives) {
+  CheckMoveReferenceCause(PageMove::kForward, PageError::kForwardReference,
+                          InputError::kForwardReference);
+}
+
+TEST_F(PageReadingTest, AnOrdinaryNavigationHasNoMoreSpecificReferenceCause) {
+  Load(1);
+  Send(Page(1, 1, "Old"));
+  ASSERT_TRUE(Shows(*Read(), "[ref=e1]"));
+  Load(2);
+  ExpectStaleReference(PageError::kNavigatedReference,
+                       InputError::kNavigatedReference);
+  Send(Page(2, 2, "New"));
+  ExpectStaleReference(PageError::kNavigatedReference,
+                       InputError::kNavigatedReference);
 }
 
 TEST_F(PageReadingTest, AReaderLearnsThatTheTabHasEnded) {
