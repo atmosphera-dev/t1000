@@ -374,6 +374,9 @@ class MediaBridge final : public AlloyGuestMediaHandler {
   void OnUnavailable() override {}
   void OnClosed() override {}
 
+  // Whether somebody listens to what the view plays.
+  bool IsHeard() const { return stream_ && stream_->WantsSound(); }
+
  private:
   const Bridge bridge_;
   const EngineViewId id_;
@@ -643,7 +646,7 @@ class AlloySession final : public EngineSession,
   void StartClock(EngineViewId id) override {
     const auto found = views_.find(id);
     if (clock_->ToMachineTime(0) || found == views_.end() ||
-        !StartMedia(id, found->second)) {
+        !AttachMedia(id, found->second)) {
       return;
     }
     comparisons_ = 0;
@@ -652,24 +655,47 @@ class AlloySession final : public EngineSession,
 
   void StartSound(EngineViewId id) override {
     const auto found = views_.find(id);
-    if (found != views_.end()) {
-      StartMedia(id, found->second);
+    if (found == views_.end() || found->second.has_sound ||
+        !AttachMedia(id, found->second)) {
+      return;
+    }
+    View& view = found->second;
+    view.has_sound = view.view->GetMedia()->Start(
+        view.media, kSoundRate, CEF_CHANNEL_LAYOUT_STEREO, kSoundFrames,
+        kSoundSlots, kSoundBudget);
+  }
+
+  // Taking the sound of a page costs both sides something for as long as it
+  // plays. Whoever listens calls StartSound() afterwards, so if nobody does by
+  // now, a later one starts it again.
+  void StopUnheardSound(EngineViewId id) {
+    const auto found = views_.find(id);
+    if (found != views_.end() && found->second.has_sound &&
+        !found->second.media->IsHeard()) {
+      found->second.view->GetMedia()->Stop();
+      found->second.has_sound = false;
     }
   }
 
   void RequestPage(EngineViewId view) override {
-    const auto found = views_.find(view);
-    if (found != views_.end() && found->second.view) {
-      if (const auto page = found->second.view->GetAccessibility()) {
-        page->Resync();
-      }
+    if (const auto page = PageOf(view)) {
+      page->Resync();
     }
   }
 
-  // Alloy 0.3.6 cannot pause, so it goes on telling.
-  bool CanPausePages() const override { return false; }
-  void PausePage(EngineViewId) override {}
-  void ResumePage(EngineViewId view) override { RequestPage(view); }
+  bool CanPausePages() const override { return true; }
+
+  void PausePage(EngineViewId view) override {
+    if (const auto page = PageOf(view)) {
+      page->Pause();
+    }
+  }
+
+  void ResumePage(EngineViewId view) override {
+    if (const auto page = PageOf(view)) {
+      page->Resume();
+    }
+  }
 
   // For the bridges:
   std::shared_ptr<EngineSessionEvents> events() const { return events_.lock(); }
@@ -906,7 +932,8 @@ class AlloySession final : public EngineSession,
     std::map<uint64_t, CefRefPtr<AlloyGuestDialogRequest>> dialogs;
     bool ready = false;
     bool closing = false;
-    bool has_media = false;  // Its sound and clock are on.
+    CefRefPtr<MediaBridge> media;  // For its sound and clock, once needed.
+    bool has_sound = false;        // It gives its sound.
   };
 
   struct Popup {
@@ -940,17 +967,27 @@ class AlloySession final : public EngineSession,
     }
   }
 
-  // Sound and clock come together. False if the view cannot give them yet.
-  bool StartMedia(EngineViewId id, View& view) {
-    if (view.has_media) {
+  // Null if the view has none yet, or none any more.
+  CefRefPtr<AlloyGuestAccessibility> PageOf(EngineViewId id) const {
+    const auto found = views_.find(id);
+    return found != views_.end() && found->second.view
+               ? found->second.view->GetAccessibility()
+               : nullptr;
+  }
+
+  // For the clock, which needs no sound, and for the sound. False if the view
+  // cannot give them yet.
+  bool AttachMedia(EngineViewId id, View& view) {
+    if (view.media) {
       return true;
     }
     const auto media = view.view ? view.view->GetMedia() : nullptr;
-    view.has_media =
-        media && media->Start(new MediaBridge(Link(), id, view.stream, clock_),
-                              kSoundRate, CEF_CHANNEL_LAYOUT_STEREO,
-                              kSoundFrames, kSoundSlots, kSoundBudget);
-    return view.has_media;
+    const CefRefPtr<MediaBridge> bridge =
+        new MediaBridge(Link(), id, view.stream, clock_);
+    if (media && media->Attach(bridge)) {
+      view.media = bridge;
+    }
+    return !!view.media;
   }
 
   void CompareClocks(EngineViewId id) {
@@ -1111,7 +1148,9 @@ void PageBridge::OnUnavailable() {
 }
 
 void MediaBridge::OnAudioPacket(CefRefPtr<AlloyGuestAudioPacket> packet) {
-  if (!stream_) {
+  if (!IsHeard()) {
+    bridge_.Post(
+        [id = id_](AlloySession& session) { session.StopUnheardSound(id); });
     return;
   }
   SoundInfo info;

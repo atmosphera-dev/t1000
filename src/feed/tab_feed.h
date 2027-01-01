@@ -99,6 +99,7 @@ class TabFeed final : public EngineViewStream {
   void OnCardPicture(const PictureInfo& info,
                      std::shared_ptr<CardPicture> card) override;
   void OnSound(const SoundInfo& info, const SampleReader& read) override;
+  bool WantsSound() const override;
 
  private:
   struct Subscriber {

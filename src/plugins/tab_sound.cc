@@ -37,7 +37,6 @@ void SoundListener::GotFeed(const std::shared_ptr<TabFeed>& feed) {
   }
   feed_ = feed;
   clock_.Ask();
-  source_->services().manager->StartSound(tab_);
   listener_ =
       feed_->Listen([core = source_->services().core, weak = weak_from_this()](
                         const std::shared_ptr<const Sound>& sound) {
@@ -47,6 +46,8 @@ void SoundListener::GotFeed(const std::shared_ptr<TabFeed>& feed) {
           }
         });
       });
+  // Behind that, or the sound would stop again as nobody hears it.
+  source_->services().manager->StartSound(tab_);
 }
 
 void SoundListener::End() {

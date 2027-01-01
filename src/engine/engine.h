@@ -120,6 +120,9 @@ class EngineViewStream {
   // time as the others, on another thread. Some may be missing, and while the
   // page plays nothing there may be none.
   virtual void OnSound(const SoundInfo&, const SampleReader&) {}
+  // Whether somebody listens. If not, the engine may stop giving the sound
+  // until the next StartSound(). Called on any thread.
+  virtual bool WantsSound() const { return false; }
 };
 
 // Takes what the developer tools of one view say. Called on a thread of the
@@ -329,8 +332,9 @@ class EngineSession {
   // while a page loads, so ask again if it does not. Does nothing once it is
   // known.
   virtual void StartClock(EngineViewId view) = 0;
-  // Gives the view's sound to its stream from now on. Ask again if none comes:
-  // it can fail for a view that is not ready. Does nothing once it works.
+  // Gives the view's sound to its stream for as long as that wants it. So
+  // listen first, and then call this. Ask again if none comes: it can fail for
+  // a view that is not ready. Does nothing while it works.
   virtual void StartSound(EngineViewId view) = 0;
 };
 

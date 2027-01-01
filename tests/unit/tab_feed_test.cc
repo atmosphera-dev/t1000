@@ -191,6 +191,19 @@ TEST_F(TabFeedTest, AListenerThatStopsOrEndsHearsNoMore) {
   EXPECT_EQ(heard, (std::vector<std::string>{"first", "first ends"}));
 }
 
+TEST_F(TabFeedTest, WantsSoundWhileSomebodyListens) {
+  EXPECT_FALSE(feed_.WantsSound());
+  const SubscriberId watcher = feed_.Subscribe([] {});
+  EXPECT_FALSE(feed_.WantsSound()) << "pictures are not sound";
+  const SubscriberId one = feed_.Listen([](const auto&) {});
+  const SubscriberId two = feed_.Listen([](const auto&) {});
+  feed_.StopListening(one);
+  EXPECT_TRUE(feed_.WantsSound());
+  feed_.StopListening(two);
+  EXPECT_FALSE(feed_.WantsSound());
+  feed_.Unsubscribe(watcher);
+}
+
 TEST_F(TabFeedTest, ACallThatEndsTheTabIsFollowedByTheLastOne) {
   const SoundInfo info{7, nullptr, 48000, 1, 1};
   const auto play = [&] {

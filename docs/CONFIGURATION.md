@@ -109,7 +109,7 @@ comes about 0.7 seconds later with them.
 
 `"enabled": false` in `adblock` turns it off. For lists of your own, `adblock.lists` names a
 directory laid out as
-[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.6/docs/data-directory.md).
+[Alloy describes it](https://github.com/atmosphera-dev/alloy/blob/v0.3.8/docs/data-directory.md).
 T1000 says when it starts whether it blocks advertisements, and `t1000 check` says it, too.
 
 The lists are the work of others and have licenses of their own: see
