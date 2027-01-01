@@ -212,7 +212,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `page.click` | `tab`, `x`, `y`, `button`?, `count`?, `held`?, `read`? | |
 | `page.move` | `tab`, `x` and `y`, or `path` (a list of `x` and `y`), `held`?, `read`? | |
 | `page.drag` | `tab`, `x`, `y`, `to_x`, `to_y`, `held`?, `read`? | |
-| `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | |
+| `page.scroll` | `tab`, `down`?, `right`?, `ref`?, `read`? | `down` and `right`, those that were asked for: how far it went. `at_end`: `true` if there is no more that way. If the page cannot tell, only a `note` |
 | `page.type` | `tab`, `text`, `read`? | |
 | `page.press` | `tab`, `keys`, `read`? | For Control+c and Control+x `copied`: whether the page copied anything. Left out under a blindfold |
 | `page.run` | `tab`, `script`, `ref`?, `seconds`?, `characters`? | `script` is an expression like `document.title`, or statements: then its value is that of the last one if it is an expression, or what they `return`. `value`: that value as JSON. If that is too long: its start as `text`, with `cut` and `characters` (of all of it) |

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "input/tab_input.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
 #include <iterator>
 #include <optional>
 #include <utility>
@@ -12,6 +15,9 @@ namespace t1000 {
 namespace {
 
 using Made = std::variant<Motions, InputResult>;
+
+// Of the wheel at once. Each is a message to the browser.
+constexpr int kMostTurns = 1000;
 
 InputResult Bad(const std::string& why) {
   return {InputError::kBadInput, why};
@@ -77,6 +83,12 @@ Made Make(const DragFromTo& drag) {
   return WhileHolding(drag.held, MakeDrag(drag.from, drag.to, drag.button));
 }
 
+// How many turns of the wheel go as far as |way| if none goes further than
+// |most|, which is 0 if that does not matter.
+int TurnsFor(int way, int most) {
+  return most <= 0 ? 1 : (std::abs(way) + most - 1) / most;
+}
+
 Made Make(const TurnWheel& wheel) {
   Motions motions;
   if (wheel.is_there) {
@@ -84,8 +96,19 @@ Made Make(const TurnWheel& wheel) {
   } else {
     motions.emplace_back(GoTo{wheel.point});
   }
-  motions.emplace_back(
-      WheelInput{wheel.point.x, wheel.point.y, wheel.right, wheel.down, 0});
+  // In equal parts, so that it goes straight.
+  const int turns = std::clamp(std::max(TurnsFor(wheel.right, wheel.most_right),
+                                        TurnsFor(wheel.down, wheel.most_down)),
+                               1, kMostTurns);
+  const auto part = [turns](int way, int turn) {
+    return static_cast<int>(int64_t{way} * (turn + 1) / turns -
+                            int64_t{way} * turn / turns);
+  };
+  for (int turn = 0; turn < turns; ++turn) {
+    motions.emplace_back(WheelInput{wheel.point.x, wheel.point.y,
+                                    part(wheel.right, turn),
+                                    part(wheel.down, turn), 0});
+  }
   return WhileHolding(wheel.held, std::move(motions));
 }
 

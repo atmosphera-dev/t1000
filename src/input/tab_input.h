@@ -47,6 +47,10 @@ struct TurnWheel {
   int down = 0;
   std::string held{};
   bool is_there = false;  // The pointer, as for PointAt.
+  // Chromium carries a box no further than its own size with one turn. These
+  // split a longer way into several turns. 0: one turn, whatever comes of it.
+  int most_right = 0;
+  int most_down = 0;
 };
 
 // See ParseKeys().
