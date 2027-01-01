@@ -508,6 +508,18 @@ TEST(DescribeOpenedSessionTest, GivesTheReasonOfTheEngine) {
       std::string::npos);
 }
 
+TEST(DescribeOpenedSessionTest, AnUpdateUnderARunningProcessNeedsARestart) {
+  OpenSessionResult opened;
+  opened.error = OpenSessionError::kWrongEngineBuild;
+  const CommandResult result = DescribeOpenedSession(opened);
+  ASSERT_TRUE(result.error);
+  EXPECT_EQ(result.error->code, "wrong-alloy-build");
+  EXPECT_NE(result.error->message.find("Restart T1000"), std::string::npos);
+  EXPECT_NE(result.error->message.find("update"), std::string::npos);
+  EXPECT_EQ(result.error->message.find("Install T1000 again"),
+            std::string::npos);
+}
+
 TEST(DescribeOpenedTabTest, HasACodeForEveryError) {
   const std::vector<std::pair<OpenTabError, std::string>> codes = {
       {OpenTabError::kUnknownSession, "unknown-session"},

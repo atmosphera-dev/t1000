@@ -583,7 +583,9 @@ CommandResult DescribeOpenError(const OpenSessionResult& opened) {
     case OpenSessionError::kWrongEngineBuild:
       return Failed("wrong-alloy-build",
                     "The guest programs and libcef.so are not from the same "
-                    "Alloy build. Install T1000 again.");
+                    "Alloy build. Restart T1000 if its files changed in an "
+                    "update while it was running. If that does not help, run "
+                    "`t1000 check`.");
     case OpenSessionError::kFailed:
       return Failed("session-failed",
                     "The session ended before it was ready. Try again; if that "
