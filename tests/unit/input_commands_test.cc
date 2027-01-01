@@ -74,6 +74,16 @@ TEST_F(InputCommandsTest, ActsOnAnElement) {
   EXPECT_EQ(fill.code(), "");
 }
 
+TEST_F(InputCommandsTest, SaysWhenAnActionHasStartedLoadingAnotherPage) {
+  const CallAnswer press = Do("page.act", {{"ref", "e1"}, {"action", "press"}});
+  Engine().OnNavigationState(1, {"http://next/", false, true, true});
+  Sent();
+  ASSERT_EQ(press.code(), "");
+  EXPECT_NE(
+      press.value().value("note", "").find("The tab is loading another page"),
+      std::string::npos);
+}
+
 TEST_F(InputCommandsTest, SaysWhatAnElementCanDoInstead) {
   const CallAnswer answer = Do(
       "page.act", {{"ref", "e1"}, {"action", "set-value"}, {"value", "Ann"}});

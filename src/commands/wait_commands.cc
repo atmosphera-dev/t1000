@@ -89,12 +89,13 @@ std::optional<std::string> FindMissing(const WaitOptions& options) {
   return std::nullopt;
 }
 
-WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
+WaitOptions ReadOptions(const CommandCall& call,
+                        const SessionServices& services) {
   const Json& given = call.parameters;
   WaitOptions options;
   options.what = ConditionOf(given["until"]);
   options.session = call.session;
-  options.tab = given.value("tab", "");
+  options.tab = WaitTabFor(services, call);
   options.element.role = given.value("role", "");
   options.element.text = given.value("text", "");
   options.ref = given.value("ref", "");
@@ -103,7 +104,7 @@ WaitOptions ReadOptions(const CommandCall& call, const ToldEvents& told) {
   }
   options.after = given.contains("after")
                       ? given["after"].get<uint64_t>()
-                      : told.LastAction(call.caller, call.session);
+                      : services.told->LastAction(call.caller, call.session);
   // More than anybody waits, and still a time that can be counted.
   constexpr uint64_t kMostSeconds = std::numeric_limits<int32_t>::max();
   options.time_limit = std::chrono::seconds(
@@ -153,7 +154,7 @@ CommandDefinition WaitCommand(const SessionServices& services) {
   command.page_use = PageUse::kFilter;
   command.handler = [services](const CommandCall& call,
                                const CommandDone& reply) {
-    const WaitOptions options = ReadOptions(call, *services.told);
+    const WaitOptions options = ReadOptions(call, services);
     if (const auto missing = FindMissing(options)) {
       return reply(AlwaysVisible(Failed("bad-parameters", *missing)));
     }
@@ -320,6 +321,30 @@ CommandResult DescribeFound(const WaitOptions& options,
 }
 
 }  // namespace
+
+std::string WaitTabFor(const SessionServices& services,
+                       const CommandCall& call) {
+  if (!call.parameters.is_object()) {
+    return "";
+  }
+  const Json tab = call.parameters.value("tab", Json());
+  if (tab.is_string() && !tab.get<std::string>().empty()) {
+    return tab;
+  }
+  const Json until = call.parameters.value("until", Json());
+  if (until != "loaded" && until != "element" && until != "gone" &&
+      until != "changed") {
+    return "";
+  }
+  const Json given_session = call.parameters.value("session", Json());
+  const std::string session = given_session.is_string()
+                                  ? given_session.get<std::string>()
+                                  : call.session;
+  return services.manager->OnlyTab([&](const std::string& handle) {
+    return session.empty() ? services.agents->HasOpened(call.caller, handle)
+                           : handle == session;
+  });
+}
 
 CommandResult DescribeWait(const WaitOptions& options,
                            const WaitResult& result,

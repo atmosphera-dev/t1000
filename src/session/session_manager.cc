@@ -2116,6 +2116,37 @@ class SessionManager::State final : public SessionActions,
     return ended == ended_.end() ? "" : ended->second;
   }
 
+  std::string OnlyTab(
+      const std::function<bool(const std::string&)>& includes) const {
+    std::string found;
+    for (const auto& [handle, session] : sessions_) {
+      if (session.state != LifeState::kOpen || !includes(handle)) {
+        continue;
+      }
+      for (const auto& [view, tab] : session.tabs) {
+        if (tab.state == LifeState::kOpen) {
+          if (!found.empty()) {
+            return "";
+          }
+          found = tab.handle;
+        }
+      }
+    }
+    return found;
+  }
+
+  bool IsNavigating(const std::string& handle) const {
+    const auto found = tabs_.find(handle);
+    if (found == tabs_.end()) {
+      return false;
+    }
+    const Tab& tab =
+        sessions_.at(found->second.first).tabs.at(found->second.second);
+    return tab.state == LifeState::kOpen &&
+           (!tab.requests.empty() ||
+            (!tab.navigation_is_behind && tab.navigation.is_loading));
+  }
+
   void Touch(const std::string& handle) {
     Session* session = FindSession(handle);
     if (!session) {
@@ -5421,6 +5452,15 @@ void SessionManager::CloseSession(const std::string& session, CloseDone done) {
 
 std::string SessionManager::SessionOf(const std::string& handle) const {
   return state_->SessionOf(handle);
+}
+
+std::string SessionManager::OnlyTab(
+    const std::function<bool(const std::string&)>& includes) const {
+  return state_->OnlyTab(includes);
+}
+
+bool SessionManager::IsNavigating(const std::string& tab) const {
+  return state_->IsNavigating(tab);
 }
 
 std::optional<OpenDialog> SessionManager::DialogIn(

@@ -221,7 +221,7 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `console.read` | `tab`, `level`? (`error` or `warning`), `after`? | `messages`: a list of `number`, `level` (`debug`, `info`, `warning` or `error`), `text`, `at` (address, line and column) and `count`, if there were several like this. `last`: the newest number, for `after`. `left_out`: how many older ones there are, if there are more than 100. `lost`: how many T1000 no longer has |
 | `network.list` | `tab`, `failed`?, `kind`? (`document`, `stylesheet`, `image`, `media`, `font`, `script`, `fetch`, `websocket` or `other`), `text`? (a part of the address), `after`? | `requests`: a list of `request` (like `r12`), `method`, `url`, `kind`, `status`, `error`, `type`, `bytes`, `ms`, and `true` as `pending` or `from_cache`. `last`, `left_out` and `lost` as in `console.read` |
 | `network.read` | `tab`, `request`, `part`? (`headers`, `sent` or `received`), `characters`? | For `headers` the request as above, with the headers `sent` and `received`. For the others `text` or `base64`, and for a long text `cut` and `characters` (of all of it) |
-| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for. Without `seconds` it waits for 30, and for 60 until `help-ended`. For `element`, `role` can be left out, and `text` as a role is plain text and that of headings, links and buttons, but not of a checkbox, for example. If the element does not come, the error names up to three that are like it |
+| `wait` | `until`, `tab`?, `session`?, `role`?, `text`?, `ref`?, `event`?, `after`?, `seconds`? | What it waited for. For page conditions, an omitted `tab` uses the session's only open tab; with neither handle, the caller's only open tab in sessions it opened. Ambiguous choices still need a tab. Without `seconds` it waits for 30, and for 60 until `help-ended`. For `element`, `role` can be left out, and `text` as a role is plain text and that of headings, links and buttons, but not of a checkbox, for example. If the element does not come, the error names up to three that are like it |
 | `events.read` | `session`, `after`? | `list`, and if there is more, `more_after` |
 | `download.list` | `session` | `downloads`: a list of `download`, `tab`, `name`, `type`, `url`, `state`, `size`, `reason` |
 | `download.read` | `session`, `download`, `offset`?, `size`? | `text` or `base64`, `offset`, `file_size`, and if there is more, `next_offset` |
@@ -374,6 +374,10 @@ references are gone. A stale reference distinguishes an element that disappeared
 from a document change and a confirmed history move or reload. Read the page again.
 
 ## Reading after an action
+
+Without `read`, an action says when T1000 knows that the tab is loading another
+page: `The tab is loading another page. page_read waits for it.` Existing notes
+about the action stay. This is a loading hint, not a promise about the result.
 
 An action with `read` answers once the page has not changed for 0.3 seconds. If the action has
 made the page ask a server for a document, a script, a style or data, it waits for the answers,

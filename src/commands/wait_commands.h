@@ -9,6 +9,11 @@
 
 namespace t1000 {
 
+// Resolves an omitted tab for a page wait, before the session guard captures
+// its session, privacy period and dialog. Explicit handles are unchanged.
+std::string WaitTabFor(const SessionServices& services,
+                       const CommandCall& call);
+
 // Adds "wait" and "events.read".
 void RegisterWaitCommands(CommandRegistry& registry,
                           const SessionServices& services);

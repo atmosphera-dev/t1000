@@ -192,6 +192,25 @@ class ApiTest(ApiTestCase):
         client.call("session.close", session=session)
         self.assert_stops(service)
 
+    def test_a_navigation_hint_and_wait_without_a_tab(self):
+        self.server.pages["/link"] = """<!doctype html><title>Before</title>
+<a href="/held">Next</a>"""
+        self.server.pages["/held"] = "<!doctype html><title>After</title><p>Arrived</p>"
+        service = self.serve_api()
+        client = self.connect()
+        session, tab = self.open_tab(client)
+        text = client.call("tab.goto", tab=tab, url=self.server.url("/link"),
+                           read=True)["text"]
+        ref = re.search(r'link "Next" \[ref=(e\d+)\]', text)[1]
+        pressed = client.call("page.act", tab=tab, ref=ref, action="press")
+        self.assertTrue(self.server.held.wait(HANG_SECONDS))
+        self.assertIn("The tab is loading another page", pressed["note"])
+        self.server.release.set()
+        client.call("wait", until="loaded")
+        self.assertIn("Arrived", client.call("page.read", tab=tab)["text"])
+        client.call("session.close", session=session)
+        self.assert_stops(service)
+
     def test_a_read_after_an_action_has_what_the_action_brings(self):
         self.server.pages["/asks"] = """<!doctype html><title>asks</title><p>Before</p>
 <button onclick="fetch('/held').then(answer => answer.text()).then(() => {

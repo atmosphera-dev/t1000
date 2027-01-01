@@ -110,6 +110,10 @@ A result says that
 the browser has done something, not that the page has reacted to it. With `"read": true` it
 waits until the page seems to have reacted, for at most 3 seconds. That is a guess: if what you expect is
 not there, or takes longer, use `wait`.
+Without `read`, an action says when the tab is loading another page; `page_read`
+waits for it. A page wait can omit the tab when your session has only one open
+tab. With neither handle, it uses your only open tab in sessions you opened;
+if there is a choice, name the tab.
 
 What an agent has typed and clicked is in the page before its next `page_act` begins.
 T1000 cannot make sure of that in a frame from another site: there, look with

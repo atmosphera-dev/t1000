@@ -335,6 +335,12 @@ class SessionManager {
   // there never was such a thing. On the core thread only.
   std::string SessionOf(const std::string& handle) const;
 
+  // The only open tab in the open sessions selected by |includes|, or "" if
+  // none or several. These queries run on the core thread only.
+  std::string OnlyTab(
+      const std::function<bool(const std::string& session)>& includes) const;
+  bool IsNavigating(const std::string& tab) const;
+
   // The address of the page in the tab, or "" if there is none that agents may
   // know now. On the core thread only.
   std::string AddressForAgents(const std::string& tab) const;
