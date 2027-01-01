@@ -34,8 +34,11 @@ class PageNeed {
   };
 
   // How long the page goes on for somebody who needed it a moment ago and may
-  // do so again: the next call of the same agent, or a program's.
-  static constexpr TaskQueue::Duration kLinger = std::chrono::seconds(1);
+  // do so again. Agents mostly take 6 to 7 seconds from one call to the next.
+  // The first one after a pause has to wait for the engine, in a long page for
+  // more than half a second.
+  static constexpr TaskQueue::Duration kLinger = std::chrono::seconds(10);
+
   // How long the engine has for its answer before it is asked again.
   static constexpr TaskQueue::Duration kPatience = std::chrono::seconds(2);
 
