@@ -3,3 +3,7 @@
 [workspace]
 resolver = "3"
 members = ["t1000-mcp", "t1000-mcp-stdio", "t1000-plugin", "t1000-plugin-sys"]
+
+# The version of T1000. Everything else takes it from here, CMake as well.
+[workspace.package]
+version = "0.1.0"

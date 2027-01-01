@@ -33,10 +33,13 @@ TEST(ChoosePluginsTest, AddsItsOwnLast) {
   const auto plugins = ChoosePlugins(config, "/opt/lib", {true, true});
   ASSERT_EQ(plugins.size(), 3u);
   EXPECT_EQ(plugins[0].path, "/a.so");
+  EXPECT_FALSE(plugins[0].optional);
   EXPECT_EQ(plugins[1].path, "/opt/lib/plugins/t1000-recorder.so");
   EXPECT_EQ(plugins[1].config, Json({{"folder", "/r"}}));
+  EXPECT_TRUE(plugins[1].optional);
   EXPECT_EQ(plugins[2].path, "/opt/lib/plugins/t1000-mcp.so");
   EXPECT_EQ(plugins[2].config, Json({{"port", 7}}));
+  EXPECT_FALSE(plugins[2].optional);
 }
 
 TEST(ChoosePluginsTest, DoesWhatTheConfigurationSays) {
@@ -48,6 +51,17 @@ TEST(ChoosePluginsTest, DoesWhatTheConfigurationSays) {
   EXPECT_EQ(ChoosePlugins(config, "/opt/lib", {}).size(), 2u);
 }
 
+TEST(FindNoRecordingTest, NamesTheReason) {
+  Config config;
+  EXPECT_EQ(FindNoRecording(config, "/opt/lib", {}),
+            "this T1000 was built without the recorder");
+  EXPECT_EQ(FindNoRecording(config, "/opt/lib", {true, true}),
+            "/opt/lib/plugins/t1000-recorder.so is not there");
+  config.recorder.enabled = false;
+  EXPECT_EQ(FindNoRecording(config, "/opt/lib", {true, true}),
+            "recorder.enabled is false");
+}
+
 TEST(ReadyLineTest, SaysWhatIsRunning) {
   EXPECT_EQ(ReadyLine("/a/config.json", 2),
             "t1000 is ready (plugins: 2, configuration: /a/config.json)");
@@ -55,6 +69,31 @@ TEST(ReadyLineTest, SaysWhatIsRunning) {
             "t1000 is ready (plugins: 0, configuration: none)");
   EXPECT_EQ(ReadyLine("/a\nb\r.json", 0),
             "t1000 is ready (plugins: 0, configuration: /a\\nb\\r.json)");
+}
+
+TEST(WithViewerTest, OnlyThisMachineUnlessTheConfigurationSaysMore) {
+  const ApiOptions usual = WithViewer({});
+  ASSERT_TRUE(usual.websocket);
+  EXPECT_EQ(usual.websocket->listen, "127.0.0.1");
+  EXPECT_TRUE(usual.socket);
+
+  ApiOptions own;
+  own.socket = false;
+  own.websocket = WebSocketOptions();
+  own.websocket->listen = "192.0.2.1";
+  own.websocket->port = 7;
+  own = WithViewer(own);
+  EXPECT_EQ(own.websocket->listen, "192.0.2.1");
+  EXPECT_EQ(own.websocket->port, 7);
+  EXPECT_FALSE(own.socket);
+}
+
+TEST(ViewerLineTest, KeepsTheTokenOutOfLogs) {
+  const std::string link = "http://127.0.0.1:1/#token=t";
+  EXPECT_NE(ViewerLine(link, true).find(link), std::string::npos);
+  const std::string logged = ViewerLine(link, false);
+  EXPECT_EQ(logged.find("token"), std::string::npos);
+  EXPECT_NE(logged.find("t1000 viewer"), std::string::npos);
 }
 
 }  // namespace

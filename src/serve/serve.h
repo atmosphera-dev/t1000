@@ -20,11 +20,13 @@ namespace t1000 {
 struct UsualSettings {
   AdLists lists;
   CardsConfig cards;
+  std::string no_recording;  // See FindNoRecording().
 };
 UsualSettings FindUsualSettings();
 
-// Runs `t1000 serve` until a signal ends it. Returns the exit code. Writes one
-// line to stdout when it is ready, and everything else to stderr.
+// Runs `t1000 serve` until a signal ends it. Returns the exit code. Writes to
+// stdout when it is ready: one line, and one more about the viewer if |options|
+// ask for it. Everything else goes to stderr.
 int Serve(const ServeOptions& options, const AbiStatus& abi);
 
 // The file to read, or nothing to use the defaults. |given| is the one the
@@ -47,8 +49,22 @@ std::vector<PluginFile> ChoosePlugins(
     const std::filesystem::path& own_directory,
     const BuiltPlugins& built);
 
+// Why `t1000 serve` could not record with this |config|. Empty if it can. Loads
+// the recorder to find out.
+std::string FindNoRecording(const Config& config,
+                            const std::filesystem::path& own_directory,
+                            const BuiltPlugins& built);
+
 std::string ReadyLine(const std::optional<std::filesystem::path>& config_file,
                       size_t plugins);
+
+// |api| with the WebSocket, which the viewer needs. If the configuration has
+// turned it on already, that counts; otherwise only this machine gets there.
+ApiOptions WithViewer(ApiOptions api);
+
+// Where the viewer is. The |link| has the token, so it is only for the
+// |terminal| of a person, not for a log.
+std::string ViewerLine(const std::string& link, bool terminal);
 
 }  // namespace t1000
 

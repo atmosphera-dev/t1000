@@ -45,10 +45,9 @@ FoundViewerLink FindViewerLink(const std::filesystem::path& runtime_directory) {
   const std::filesystem::path file = runtime_directory / "t1000/api.json";
   std::ifstream stream(file);
   if (!stream) {
-    return {"",
-            "there is no " + file.string() +
-                ". Set api.websocket.enabled to true in the configuration, and "
-                "start T1000 with \"t1000 serve\""};
+    return {"", "there is no " + file.string() +
+                    ". Start T1000 with \"t1000 serve --viewer\", or set "
+                    "api.websocket.enabled to true in the configuration"};
   }
   std::ostringstream text;
   text << stream.rdbuf();

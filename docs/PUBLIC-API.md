@@ -29,7 +29,8 @@ of the JSON text only.
 
 ### The WebSocket
 
-It is off unless `api.websocket.enabled` is `true` in T1000's configuration. T1000 then
+It is off unless T1000 was started with `t1000 serve --viewer`, or `api.websocket.enabled` is
+`true` in its configuration. T1000 then
 writes `$XDG_RUNTIME_DIR/t1000/api.json`, which only the user can read:
 
 ```json
@@ -239,7 +240,8 @@ These belong to T1000 itself. A `?` marks a parameter that can be left out.
 | `command.list` | | `commands` |
 | `caller.leave` | | Says that nothing more will come from the caller, for programs that call for others. T1000 does the same when a connection to this API ends. Sessions that only this agent has used close after 30 minutes without use |
 
-These come with the recorder, which is a plugin and can be turned off.
+These come with the recorder, which is a plugin and can be turned off. If the system does not have the FFmpeg
+that it needs, there is only `recording.start`, which ends as `recording-off` and says what is missing.
 [RECORDING.md](RECORDING.md) says what a recording has in it. A
 `recording` is a text that names it, `step` a number from 1, and times are in seconds
 from the start of the recording.
@@ -293,7 +295,7 @@ A session has one mouse pointer. People and agents share it, and it goes along f
 tab, also through a blindfold. It moves from where it was to the new place, and the page sees
 its whole way: what opens when the mouse passes by, opens. The first time it comes in at the
 edge that is nearest. `pointer` of `session.open` says how it moves; without it, `input.pointer`
-of the [configuration](../README.md#run-it) does, or else it is `direct`:
+of the [configuration](CONFIGURATION.md) does, or else it is `direct`:
 
 | | `direct` | `natural`, as a person's hand |
 |---|---|---|
@@ -323,7 +325,7 @@ meet.
 ## Certificates
 
 If the browser does not trust the certificate of a site, T1000 decides by the rules of its
-[configuration](../README.md#sites-with-a-certificate-of-their-own). Nothing waits for an
+[configuration](CONFIGURATION.md#sites-with-a-certificate-of-their-own). Nothing waits for an
 answer: what no rule accepts is refused at once, and the load ends as `certificate-refused`
 with these `details`:
 

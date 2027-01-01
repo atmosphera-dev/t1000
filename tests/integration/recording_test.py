@@ -5,8 +5,9 @@ import re
 import time
 import unittest
 
-from api_test import ApiTestCase
-from serve_test import WITH_RECORDER
+from api_test import ApiTestCase, T1000Error
+from check_test import without_ffmpeg
+from serve_test import PLUGINS, READY, WITH_RECORDER
 
 # "Flood" says more than the developer tools can stand, and then something wrong.
 PAGE = """<!doctype html><title>Shop</title>
@@ -74,6 +75,46 @@ class RecordingTest(ApiTestCase):
         new = compare(ended, again)
         self.assertEqual(new["new"], {})
         self.assertIn("First: T1000 did not hear", new["missing"][0])
+
+
+@unittest.skipUnless(WITH_RECORDER, "built without the recorder")
+class WithoutFfmpegTest(ApiTestCase):
+    """The recorder needs a library that this machine does not have."""
+    WHY = "recording is off: libabsent.so.63 is not there"
+
+    def serve_without_ffmpeg(self, **config):
+        file = self.write_config({"mcp": {"enabled": False}, **config})
+        return self.serve("--config", file, program=without_ffmpeg(self.home / "copy"))
+
+    def setUp(self):
+        super().setUp()
+        (self.home / "copy").mkdir()
+
+    def start_command(self):
+        """What T1000 says of the command that starts a recording."""
+        return next(command for command in self.connect().call("command.list")["commands"]
+                    if command["name"] == "recording.start")
+
+    def test_everything_else_works(self):
+        service = self.serve_without_ffmpeg()
+        self.assertIn("(plugins: 0,", service.wait_for(READY))
+        self.assertEqual(service.lines.count(self.WHY), 1, service.lines)
+        with self.assertRaises(T1000Error) as raised:
+            self.connect().call("recording.start", session="s-any", name="Tea", video=False)
+        self.assertEqual(raised.exception.code, "recording-off")
+        self.assertIn("libabsent.so.63 is not there", str(raised.exception))
+        without = self.start_command()
+        self.assertIn("libabsent.so.63 is not there", without["description"])
+        self.assert_stops(service)
+        # Whoever knows the command can call it in the same way.
+        service = self.serve_api()
+        self.assertEqual(without["schema"], self.start_command()["schema"])
+        self.assert_stops(service)
+
+    def test_a_plugin_that_somebody_wants_has_to_work(self):
+        broken = str(PLUGINS / "broken_library.so")
+        self.assert_refuses(self.serve_without_ffmpeg(plugins=[{"path": broken}]), 1,
+                            broken, "libabsent.so.63: cannot open shared object file")
 
 
 if __name__ == "__main__":

@@ -141,8 +141,9 @@ CommandDefinition InputCommand(const char* name,
   command.description = description;
   properties["tab"] = TabProperty();
   properties["read"] = FlagProperty(
-      "Also return the page, as page.read does, once it has reacted: also to "
-      "the answers of requests that this has caused, for at most 3 seconds.");
+      "Also return the page, as page.read does, once it seems to have reacted, "
+      "also to the answers of requests that this has caused. Waits for at most "
+      "3 seconds.");
   required.push_back("tab");
   command.schema = ObjectSchema(std::move(properties), std::move(required));
   command.page_use = PageUse::kAct;

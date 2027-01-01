@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "commands/caller_commands.h"
+#include "commands/no_recording.h"
 #include "commands/session_guard.h"
 #include "serve/core_commands.h"
 
@@ -51,7 +52,12 @@ Service::Service(const MakeEngine& make_engine,
 }
 
 std::optional<std::string> Service::Start(
-    const std::vector<PluginSource>& plugins) {
+    const std::vector<PluginSource>& plugins,
+    const std::string& no_recording) {
+  // Before the plugins: the one for MCP asks for all commands when it starts.
+  if (!no_recording.empty()) {
+    RegisterNoRecording(*registry_, no_recording);
+  }
   return plugins_.Start(plugins);
 }
 

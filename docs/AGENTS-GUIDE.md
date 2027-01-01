@@ -8,19 +8,19 @@ client and what the tools do. Every tool also describes itself to the agent.
 Start T1000 as the user the agent runs as:
 
 ```sh
-build/dist/lib/t1000 serve
+t1000 serve --viewer
 ```
 
 Then add `t1000-mcp-stdio`, which finds the running T1000 by itself, also when T1000
-has been restarted in the meantime. The build puts it into `build/rust/release/`, a
-Debug build into `build/rust/debug/`.
+has been restarted in the meantime. If it is not in your `PATH`, give the client its whole path. A
+build puts it into `build/rust/release/`, a Debug build into `build/rust/debug/`.
 
 | Client | How |
 |---|---|
-| Claude Code | `claude mcp add --scope user t1000 -- /path/to/t1000-mcp-stdio` |
-| Codex | `codex mcp add t1000 -- /path/to/t1000-mcp-stdio` |
-| Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "/path/to/t1000-mcp-stdio"}}}` |
-| OpenCode 2 | In `opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["/path/to/t1000-mcp-stdio"], "codemode": false}}}}` |
+| Claude Code | `claude mcp add --scope user t1000 -- t1000-mcp-stdio` |
+| Codex | `codex mcp add t1000 -- t1000-mcp-stdio` |
+| Claude Desktop, Cursor and others with an `mcpServers` file | `{"mcpServers": {"t1000": {"command": "t1000-mcp-stdio"}}}` |
+| OpenCode 2 | In `~/.config/opencode/opencode.json`: `{"mcp": {"servers": {"t1000": {"type": "local", "command": ["t1000-mcp-stdio"], "codemode": false}}}}` |
 
 In OpenCode `"codemode": false` matters: without it the model is not shown T1000's tools, only that
 there are some, and has to guess their names and parameters. The descriptions of the tools are
@@ -37,7 +37,7 @@ again: in Claude Code with `/mcp reconnect t1000`, in OpenCode with `/mcps` or
 
 A client that speaks Streamable HTTP can connect directly. For a fixed address and
 token, set `mcp.port` and `mcp.token_file` in the
-[configuration](../README.md#run-it), and send the header
+[configuration](CONFIGURATION.md), and send the header
 `Authorization: Bearer TOKEN`. Like this the token is not in the client's settings:
 
 ```sh
@@ -53,7 +53,7 @@ OpenCode says `needs authentication` when the token is wrong or missing. There i
 nothing to sign in to then: correct the token.
 
 For other machines see
-[Use it from other machines](../README.md#use-it-from-other-machines); for problems
+[Use it from other machines](CONFIGURATION.md#use-it-from-other-machines); for problems
 with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
 
 ## The usual way
@@ -72,7 +72,7 @@ with the wrapper see [MCP-STDIO.md](MCP-STDIO.md).
 
 3. `page_act` with a `ref` and an action: `set-value` for a field or a
    drop-down list, `press` for a button, link, checkbox or option. With `"read": true`
-   it returns what has changed on the page once it has reacted:
+   it returns what has changed on the page, once that seems to have reacted:
 
    ```
    Page: "Sign up"
@@ -100,7 +100,8 @@ name of their client.
 
 A ref means the same element until that is gone from the page. A result says that
 the browser has done something, not that the page has reacted to it. With `"read": true` it
-waits for the page's reaction, for at most 3 seconds. For what takes longer use `wait`.
+waits until the page seems to have reacted, for at most 3 seconds. That is a guess: if what you expect is
+not there, or takes longer, use `wait`.
 
 What an agent has typed and clicked is in the page before its next `page_act` begins.
 T1000 cannot make sure of that in a frame from another site: there, look with
@@ -152,7 +153,7 @@ these.
 T1000 opens development servers on this machine and `*.home` sites in the local network
 although their certificates are not trusted, and tells of it with the event
 `certificate.accepted`. More such rules can be in the
-[configuration](../README.md#sites-with-a-certificate-of-their-own).
+[configuration](CONFIGURATION.md#sites-with-a-certificate-of-their-own).
 
 Any other site with such a certificate stays closed. `tab_goto` then ends as
 `certificate-refused` and says what is wrong and which address the name led to. What an
@@ -321,5 +322,5 @@ also those from before the blindfold: there is no way back, so use `tab_goto`.
 The blindfold ends when the person gives control, or with `blindfold_off`. One that a person
 turned on can only be ended by a person.
 
-A person watches and takes control in the page that T1000 serves. `t1000 viewer` prints its link,
-once `api.websocket.enabled` is on; see [the README](../README.md#use-it-from-other-programs).
+A person watches and takes control in the page that T1000 serves. `t1000 viewer` prints its link
+if T1000 was started with `t1000 serve --viewer`; see [CONFIGURATION.md](CONFIGURATION.md#the-viewer).

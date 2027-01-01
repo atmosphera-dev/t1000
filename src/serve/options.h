@@ -8,7 +8,8 @@
 namespace t1000 {
 
 struct ServeOptions {
-  std::string config;  // The configuration file. Empty: the usual one.
+  std::string config;   // The configuration file. Empty: the usual one.
+  bool viewer = false;  // Offer the page for people, whatever that file says.
 };
 
 }  // namespace t1000

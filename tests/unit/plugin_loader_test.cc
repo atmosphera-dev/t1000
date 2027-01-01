@@ -125,5 +125,35 @@ TEST(LoadPluginsTest, KeepsTheOrderAndStopsAtTheFirstProblem) {
   EXPECT_TRUE(Contains(bad.error, "Cannot use the plugin " + PluginPath("no")));
 }
 
+TEST(LoadEntryTest, KnowsAFileThatLacksALibrary) {
+  const LoadedEntry lacking = LoadEntry(PluginPath("broken_library"));
+  EXPECT_FALSE(lacking.entry);
+  EXPECT_TRUE(lacking.lacks_something);
+  EXPECT_EQ(DescribeLack(lacking.problem), "libabsent.so.63 is not there");
+  EXPECT_FALSE(LoadEntry("/no/such/file.so").lacks_something);
+  EXPECT_FALSE(LoadEntry(PluginPath("broken_entry")).lacks_something);
+}
+
+TEST(DescribeLackTest, KeepsWhatElseTheSystemSays) {
+  const std::string version =
+      "/usr/lib/libavcodec.so.63: version `LIBAVCODEC_63' not found";
+  EXPECT_EQ(DescribeLack(version), version);
+}
+
+TEST(LoadPluginsTest, GoesOnOnlyWithoutAnOptionalOneThatLacksSomething) {
+  const PluginFile good{PluginPath("visit_c"), {}};
+  const LoadedSources without =
+      LoadPlugins({{PluginPath("broken_library"), {}, true}, good});
+  EXPECT_EQ(without.error, "");
+  EXPECT_EQ(without.lack, "libabsent.so.63 is not there");
+  ASSERT_EQ(without.sources.size(), 1u);
+  EXPECT_EQ(without.sources[0].path, good.path);
+
+  EXPECT_NE(LoadPlugins({{PluginPath("broken_library"), {}}, good}).error, "");
+  // These are not the system's fault.
+  EXPECT_NE(LoadPlugins({{PluginPath("no"), {}, true}, good}).error, "");
+  EXPECT_NE(LoadPlugins({{PluginPath("broken_entry"), {}, true}}).error, "");
+}
+
 }  // namespace
 }  // namespace t1000

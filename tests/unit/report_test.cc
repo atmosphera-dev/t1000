@@ -20,6 +20,7 @@ GuestCheckResult LoadedPage() {
   result.graphics = Graphics{"/dev/dri/renderD128", ""};
   result.ad_lists = "no ad blocking: no filter lists";
   result.ad_blocking = AdBlocking::kNone;
+  result.no_recording = "";
   result.session.started = true;
   result.session.active = true;
   result.session.last_state = "CLOSING";
@@ -86,6 +87,7 @@ TEST(JsonReportTest, WorkingPage) {
       "\"capabilities\":[\"stream\",\"media\"],"
       "\"graphics\":{\"draws\":\"card\",\"card\":\"/dev/dri/renderD128\"},"
       "\"ad_blocking\":\"none\","
+      "\"recording\":{\"on\":true},"
       "\"session\":{\"active\":true,\"last_state\":\"CLOSING\","
       "\"close_reason\":\"closed\"},"
       "\"navigation\":{\"url\":\"http://localhost/\",\"status\":200,"
@@ -102,7 +104,7 @@ TEST(JsonReportTest, NothingStarted) {
       "{\"ok\":false,"
       "\"abi\":{\"matches\":false,\"actual\":\"aaa\",\"expected\":\"bbb\"},"
       "\"protection\":null,\"capabilities\":[],\"graphics\":null,"
-      "\"ad_blocking\":null,"
+      "\"ad_blocking\":null,\"recording\":null,"
       "\"session\":{\"active\":false,\"last_state\":\"\","
       "\"close_reason\":null},\"navigation\":null,"
       "\"failure\":{\"reason\":\"wrong-alloy-build\","
@@ -116,11 +118,23 @@ TEST(TextReportTest, WorkingPage) {
             "Capabilities: stream, media\n"
             "Pages are drawn on the graphics card /dev/dri/renderD128\n"
             "Advertisements: no ad blocking: no filter lists\n"
+            "Recording is on\n"
             "Session: ended (closed)\n"
             "Page: \"http://localhost/\"\n"
             "  status: 200\n"
             "  title: \"A \\\"page\\\"\"\n"
             "Result: ok\n");
+}
+
+TEST(ReportTest, SaysWhyThereIsNoRecording) {
+  GuestCheckResult result = LoadedPage();
+  result.no_recording = "libavformat.so.63 is not there";
+  EXPECT_NE(TextReport(result).find(
+                "\nRecording is off: libavformat.so.63 is not there\n"),
+            std::string::npos);
+  EXPECT_NE(JsonReport(result).find("\"recording\":{\"on\":false,\"why\":"
+                                    "\"libavformat.so.63 is not there\"}"),
+            std::string::npos);
 }
 
 TEST(TextReportTest, UnfinishedPage) {
@@ -136,6 +150,7 @@ TEST(TextReportTest, UnfinishedPage) {
             "Capabilities: none\n"
             "Pages are drawn on the graphics card /dev/dri/renderD128\n"
             "Advertisements: no ad blocking: no filter lists\n"
+            "Recording is on\n"
             "Session: still running\n"
             "Page: \"http://localhost/\"\n"
             "  status: none\n"

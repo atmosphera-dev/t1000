@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -74,6 +75,23 @@ def read_png(path):
         left = {0: 0, 1: row[i - 3], 2: 0, 3: row[i - 3] // 2, 4: row[i - 3]}[rows[0]]
         row[i] = (row[i] + left) % 256
     return width, height, [tuple(row[i:i + 3]) for i in range(0, len(row), 3)]
+
+
+def without_ffmpeg(directory):
+    """A T1000 in |directory| whose recorder needs a library that is not there. Returns its
+    program, which T1000 looks beside for everything else."""
+    ours = Path(T1000).resolve().parent
+    (directory / "Resources").symlink_to(ours.parent / "Resources")
+    lib = directory / "lib"
+    (lib / "plugins").mkdir(parents=True)
+    for file in [*ours.iterdir(), *(ours / "plugins").iterdir()]:
+        copy = lib / file.relative_to(ours)
+        if file.name not in ("t1000", "plugins", "t1000-recorder.so"):
+            copy.symlink_to(file)
+    shutil.copy(ours / "t1000", lib)
+    shutil.copy(Path(os.environ["T1000_TEST_PLUGINS"]) / "broken_library.so",
+                lib / "plugins/t1000-recorder.so")
+    return str(lib / "t1000")
 
 
 class Page(BaseHTTPRequestHandler):
@@ -218,6 +236,24 @@ class CheckTest(unittest.TestCase):
                                         text=True, stdout=subprocess.PIPE, timeout=HANG_SECONDS)
                 self.assertIn(f"\nAdvertisements: {words}\n", report.stdout)
                 self.assertEqual(report.returncode, 0)
+
+    @unittest.skipUnless(os.environ.get("T1000_RECORDER") == "1", "built without the recorder")
+    def test_says_whether_it_can_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for program, line, why in (
+                    (T1000, "Recording is on", None),
+                    (without_ffmpeg(Path(directory)),
+                     "Recording is off: libabsent.so.63 is not there",
+                     "libabsent.so.63 is not there")):
+                with self.subTest(line):
+                    # Whether a session works depends on where a program is, on Ubuntu.
+                    said = [subprocess.run([program, "check", *form], env=self.environment,
+                                           text=True, stdout=subprocess.PIPE,
+                                           timeout=HANG_SECONDS).stdout
+                            for form in ([], ["--json"])]
+                    self.assertIn(f"\n{line}\n", said[0])
+                    self.assertEqual(json.loads(said[1])["recording"],
+                                     {"on": False, "why": why} if why else {"on": True})
 
     def test_opens_a_page_with_dialogs(self):
         code, report = self.check("--url", self.server.url("/asks"))

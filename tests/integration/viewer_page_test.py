@@ -255,7 +255,16 @@ class ViewerPageTest(ViewerTestCase):
 
         load(link)
         self.assertEqual(browser.run("document.querySelectorAll('#panel, #page').length"), 2)
-        # Every module there is, by the rules that T1000 gives the page.
+        # Its icons, by the rules that T1000 gives the page, with the sizes that it names.
+        icons = browser.run("""Promise.all([...document.querySelectorAll("link[rel=icon]")]
+            .map(async link => {
+                const image = new Image();
+                image.src = link.href;
+                await image.decode();
+                return [link.sizes.value, `${image.naturalWidth}x${image.naturalHeight}`];
+            }))""")
+        self.assertEqual(icons, [[size, size] for size in ("16x16", "32x32", "192x192")])
+        # Every module there is, by the same rules.
         names = sorted(path.name for path in (ROOT / "viewer").glob("*.js"))
         browser.run(f"""Promise.all({json.dumps(names)}.map(name => import("/" + name)))
             .then(() => null)""")

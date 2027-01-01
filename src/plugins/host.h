@@ -20,6 +20,8 @@ namespace t1000 {
 struct PluginFile {
   std::string path;  // Absolute.
   Json config = Json::object();
+  // T1000 can do without it if the system lacks something that it needs.
+  bool optional = false;
 };
 
 struct PluginSource {
@@ -31,9 +33,12 @@ struct PluginSource {
 struct LoadedSources {
   std::vector<PluginSource> sources;
   std::string error;  // Names the file and the reason. Empty if all loaded.
+  // What the system lacks for the optional one. Empty if that has loaded, too.
+  std::string lack;
 };
 
-// Loads all files in this order, or stops at the first that does not work.
+// Loads all files in this order, or stops at the first that does not work. At
+// most one may be optional.
 LoadedSources LoadPlugins(const std::vector<PluginFile>& files);
 
 // Runs plugins on the core's commands and events. Not for the core thread,

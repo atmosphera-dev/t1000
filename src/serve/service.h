@@ -39,8 +39,10 @@ class Service {
   Service& operator=(const Service&) = delete;
   ~Service() { Stop(); }
 
-  // Returns what is wrong if a plugin does not start. Only once.
-  std::optional<std::string> Start(const std::vector<PluginSource>& plugins);
+  // Returns what is wrong if a plugin does not start. |no_recording| is why the
+  // recorder is not among them although it should be, or empty. Only once.
+  std::optional<std::string> Start(const std::vector<PluginSource>& plugins,
+                                   const std::string& no_recording = "");
 
   // Lets other programs in. After Start(), so that they find the commands of
   // the plugins. Returns what is wrong if it does not work. Only once.

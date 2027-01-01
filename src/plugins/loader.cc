@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
 #include <string_view>
 
@@ -90,7 +91,10 @@ std::optional<std::string> FindFunctionsProblem(
 LoadedEntry LoadEntry(const std::string& path) {
   void* const library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!library) {
-    return NotLoaded(dlerror());
+    LoadedEntry failed = NotLoaded(dlerror());
+    std::error_code error;
+    failed.lacks_something = std::filesystem::exists(path, error);
+    return failed;
   }
   LoadedEntry loaded;
   loaded.entry =
@@ -103,6 +107,15 @@ LoadedEntry LoadEntry(const std::string& path) {
     return NotLoaded(*problem);
   }
   return loaded;
+}
+
+std::string DescribeLack(const std::string& problem) {
+  constexpr std::string_view kNoFile =
+      ": cannot open shared object file: No such file or directory";
+  return problem.ends_with(kNoFile)
+             ? problem.substr(0, problem.size() - kNoFile.size()) +
+                   " is not there"
+             : problem;
 }
 
 }  // namespace t1000

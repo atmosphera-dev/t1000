@@ -48,6 +48,10 @@ LoadedSources LoadPlugins(const std::vector<PluginFile>& files) {
   LoadedSources loaded;
   for (const PluginFile& file : files) {
     const LoadedEntry plugin = LoadEntry(file.path);
+    if (file.optional && plugin.lacks_something) {
+      loaded.lack = DescribeLack(plugin.problem);
+      continue;
+    }
     if (!plugin.entry) {
       loaded.error = DescribeProblem(file.path, plugin.problem);
       return loaded;

@@ -3,14 +3,15 @@
 
 /*
  * Plugins that T1000 must refuse. The build makes one library for each value of
- * BROKEN: "start" fails to start, "version" needs another interface, and
- * "entry" exports nothing.
+ * BROKEN: "start" fails to start, "version" needs another interface, "entry"
+ * exports nothing, and "library" needs a library that is not there.
  */
 #include "t1000/plugin.h"
 
 #define BROKEN_START 1
 #define BROKEN_VERSION 2
 #define BROKEN_ENTRY 3
+#define BROKEN_LIBRARY 4
 
 #if BROKEN == BROKEN_VERSION
 #define VERSION (T1000_INTERFACE_VERSION + 1)
@@ -24,12 +25,19 @@
 #define ENTRY t1000_plugin_entry
 #endif
 
+#if BROKEN == BROKEN_LIBRARY
+void absent(void);
+#endif
+
 static t1000_host* the_host;
 static const t1000_host_api* the_api;
 
 static t1000_status start(void* self) {
   static const t1000_string reason = T1000_STRING("it is broken on purpose");
   (void)self;
+#if BROKEN == BROKEN_LIBRARY
+  absent();
+#endif
   the_api->set_error(the_host, reason);
   return T1000_E_FAILED;
 }

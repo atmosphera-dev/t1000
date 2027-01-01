@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Makes the archive of a release from a finished build.
+
+The recorder only works with the FFmpeg that it was built against. If the archive is for
+another system than this one, build the target t1000_recorder_plugin there and pass the
+result with --recorder.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import rust_notices
+
+ROOT = Path(__file__).resolve().parents[1]
+# Only for the tests, and a helper that needs root and is not used.
+LEFT_OUT = ("t1000_session_tests", "chrome-sandbox")
+# Libraries of which only headers are compiled in, and where distributions keep their licenses.
+HEADERS = {
+    "boost": ("share/doc/libboost*-dev/copyright", "share/licenses/boost/*"),
+    "nlohmann-json": ("share/doc/nlohmann-json3-dev/copyright",
+                      "share/licenses/nlohmann-json/*"),
+}
+
+
+class ArchiveError(Exception):
+    """A problem to report to the user without a traceback."""
+
+
+def read_version(program):
+    """"1.2.3" of a program that says "t1000 1.2.3"."""
+    said = subprocess.run([program, "--version"], check=True, text=True,
+                          stdout=subprocess.PIPE).stdout.split()
+    if len(said) != 2 or said[0] != "t1000":
+        raise ArchiveError(f"{program} does not tell its version")
+    return said[1]
+
+
+def find_license(name, system):
+    """The license that the system has for a library."""
+    for pattern in HEADERS[name]:
+        for file in sorted(system.glob(pattern)):
+            return file
+    raise ArchiveError(f"cannot find the license of {name} in {system}")
+
+
+def copy_programs(build, recorder, target):
+    """The programs, laid out as Alloy wants them."""
+    dist = build / "dist"
+    for name in ("lib", "Resources", "packaging"):
+        shutil.copytree(dist / name, target / name, symlinks=True,
+                        ignore=shutil.ignore_patterns(*LEFT_OUT))
+    if not (target / "lib/lists/NOTICES.md").is_file():
+        raise ArchiveError("the build has no filter lists")
+    shutil.copy(build / "rust/release/t1000-mcp-stdio", target)
+    plugins = target / "lib/plugins"
+    if recorder:
+        shutil.copy(recorder, plugins / "t1000-recorder.so")
+    for name in ("t1000-mcp.so", "t1000-recorder.so"):
+        if not (plugins / name).is_file():
+            raise ArchiveError(f"the build has no {name}")
+    subprocess.run(["strip", "--strip-debug", target / "lib/t1000",
+                    target / "t1000-mcp-stdio", *sorted(plugins.glob("*.so"))], check=True)
+
+
+def copy_texts(root, target):
+    """What people read, and what plugins are built against."""
+    for name in ("README.md", "CHANGELOG.md", "LICENSE"):
+        shutil.copy(root / name, target)
+    for name in ("docs", "include"):
+        shutil.copytree(root / name, target / name)
+    shutil.copy(root / "packaging/t1000.service", target / "packaging")
+    shutil.copytree(root / "packaging/icons", target / "packaging/icons")
+
+
+def copy_licenses(root, sdk, system, target):
+    """The licenses of T1000 and of all that is compiled into it."""
+    licenses = target / "LICENSES"
+    shutil.copytree(root / "LICENSES", licenses)
+    shutil.copytree(sdk / "LICENSES", licenses / "alloy")
+    for name in HEADERS:
+        shutil.copyfile(find_license(name, system), licenses / f"{name}.txt")
+    (licenses / "rust-packages.txt").write_text(
+        rust_notices.notices(rust_notices.read_metadata(root / "rust")), encoding="utf-8")
+
+
+def pinned_sdk(root):
+    version = json.loads((root / "alloy-sdk.json").read_text(encoding="utf-8"))["version"]
+    return root / "sdk" / f"alloy-{version}-linux-x64"
+
+
+def pack(directory):
+    """Packs |directory| into a file beside it, with another file for its hash."""
+    archive = directory.with_name(directory.name + ".tar.zst")
+    # The same for everybody, whoever unpacks it.
+    subprocess.run(["tar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner",
+                    "--mode=u+w,go-w,a+rX", "--use-compress-program=zstd -T0 -19",
+                    "-cf", archive, "-C", directory.parent, directory.name], check=True)
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n")
+    return archive
+
+
+def make_archive(root, build, sdk, recorder, system, output):
+    name = f"t1000-{read_version(build / 'dist/lib/t1000')}-linux-x64"
+    target = output / name
+    if target.exists():
+        raise ArchiveError(f"{target} exists already")
+    target.mkdir(parents=True)
+    copy_programs(build, recorder, target)
+    copy_texts(root, target)
+    copy_licenses(root, sdk, system, target)
+    return pack(target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("output", type=Path, help="the directory for the archive")
+    parser.add_argument("--build", type=Path, default=ROOT / "build")
+    parser.add_argument("--sdk", type=Path, default=pinned_sdk(ROOT))
+    parser.add_argument("--recorder", type=Path, help="another t1000-recorder.so")
+    given = parser.parse_args()
+    try:
+        print(make_archive(ROOT, given.build, given.sdk, given.recorder, Path("/usr"),
+                           given.output))
+    except (ArchiveError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"make-archive: {error}")
+
+
+if __name__ == "__main__":
+    main()

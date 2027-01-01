@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "t1000-plugin-sys"
-version = "0.1.0"
+version.workspace = true
 description = "The C interface for T1000 plugins, as in include/t1000/plugin.h"
 edition = "2024"
 license = "AGPL-3.0-or-later"

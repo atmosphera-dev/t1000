@@ -1,0 +1,49 @@
+# Changelog
+
+What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
+release; this file then says so.
+
+## 0.1.0 - 2026-12-31
+
+The first release.
+
+### For agents, over MCP
+
+- Open pages, read them as short text, and use everything on them: click, fill in, scroll, drag, press
+  keys, answer dialogs, sign in, and exchange files.
+- Read a page again and get only what has changed.
+- Take pictures of a page or of one element.
+- Test web sites: console, network requests, styles, speed, dark mode, slow networks, other languages and time
+  zones, and a mouse that moves like a hand.
+- Work in sessions with cookies and logins of their own, side by side with other agents.
+- Connect with `t1000-mcp-stdio`, which finds the running T1000 by itself, or over HTTP.
+
+### For people
+
+- Watch what agents do, with sound, on a page in your browser: `t1000 serve --viewer`.
+- Take control at any time and give it back. An agent can also ask for you.
+- Blindfold the agent while you type something private.
+- Record a session as a video, with all steps, pictures, errors and requests, in which an agent can search.
+- No advertisements, trackers and cookie notices, with the filter lists that Brave has on by default.
+- Pages are drawn on the graphics card if there is one.
+- Development servers on this machine, and `*.home` sites in the local network, open although their
+  certificates are not trusted.
+
+### For programs
+
+- A public API on a local socket and a WebSocket, with live pictures and sound.
+- Plugins in C, C++ and Rust.
+
+### Known limits
+
+- Linux x86-64 only. Tried on Arch Linux and on Debian 13.
+- Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
+- The first page of a session takes about 0.7 seconds longer than the others, because of the ad blocking.
+- A page with something that moves all the time can keep one or two CPU cores busy, also while nobody
+  looks. Close sessions that you do not need. The next version changes that.
+- Pages of developer.mozilla.org (MDN) end the session a few seconds after they have loaded. This is a fault
+  of the engine; the next version is to fix it.
+- Ad blocking is strict, and now and then hides something that is no advertisement.
+- Videos are decoded on the CPU, and YouTube may stop them after a while.
+- Graphics cards from NVIDIA have not been tried.
+- Scripts of agents do not reach into a page that was open under a blindfold until it is loaded again.

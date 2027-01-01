@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "t1000-mcp-stdio"
-version = "0.1.0"
+version.workspace = true
 description = "Connects MCP clients that speak stdio to the running T1000 service"
 edition = "2024"
 license = "AGPL-3.0-or-later"

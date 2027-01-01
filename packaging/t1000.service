@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=T1000, a browser for agents
+Documentation=https://github.com/atmosphera-dev/t1000
+
+[Service]
+# T1000 says when it is ready, so "t1000 viewer" works right after the start.
+Type=notify
+ExecStart=t1000 serve --viewer
+Restart=on-failure
+# Wrong arguments or configuration, and the wrong engine: trying again does not help.
+RestartPreventExitStatus=2 3
+
+[Install]
+WantedBy=default.target
