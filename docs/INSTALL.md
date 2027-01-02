@@ -1,7 +1,7 @@
 # Install T1000
 
-On Arch Linux, the package `t1000-bin` in the AUR does all of this: see the
-[README](../README.md#install). This page is for everything else.
+On Arch Linux, take `t1000-bin` from the AUR: see the
+[README](../README.md#install). On Debian, take the `.deb` below. Other systems can use the archive.
 
 ## What it needs
 
@@ -10,17 +10,40 @@ On Arch Linux, the package `t1000-bin` in the AUR does all of this: see the
 - **User namespaces for normal users.** Most distributions have them. Ubuntu needs a profile for
   that, [see below](#ubuntu), and Arch's `linux-hardened` has them turned off.
 - About 800 MB on the disk.
-- **FFmpeg 9, only to record.** With another version, or none, recording is off and everything else works.
+- **Matching FFmpeg libraries, only to record.** The archive uses FFmpeg 9, as Arch does; the
+  `.deb` uses Debian 13's FFmpeg 7. With another version, or none, recording is off and all else works.
 
 `t1000 check` tells whether all is well, and whether T1000 can record.
 
-| System | The archive there |
-|---|---|
-| Arch Linux | Works, with recordings |
-| Debian 13 | Works, without recordings: it has FFmpeg 7 |
-| Ubuntu, Fedora and others | Not tried |
+| # | System | Package | Recording |
+|---|---|---|---|
+| 1 | Arch Linux | AUR or archive | On, with FFmpeg 9 |
+| 2 | Debian 13 | `.deb` | On, with FFmpeg 7 |
+| 3 | Debian 13 | Archive | Off with the system FFmpeg |
+| 4 | Ubuntu 24.04 | Pipeline-built `.deb`, after 0.1.3 | Off with the system FFmpeg 6 |
+| 5 | Other distributions | Archive | Not tried |
 
 To record on a system with another FFmpeg, [build T1000 yourself](DEVELOPMENT.md). That takes FFmpeg 6 or newer.
+
+## The Debian package
+
+Starting with 0.1.3, [releases](https://github.com/atmosphera-dev/t1000/releases) have a `.deb` and its SHA-256 file.
+**The hand-built 0.1.3 package needs Debian 13 or newer.** Packages from subsequent automated
+releases also support Ubuntu 24.04 and newer. For 0.1.3 on Debian:
+
+```sh
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000_0.1.3-1_amd64.deb
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000_0.1.3-1_amd64.deb.sha256
+sha256sum -c t1000_0.1.3-1_amd64.deb.sha256
+sudo apt-get install ./t1000_0.1.3-1_amd64.deb
+```
+
+For a later release, use its version in the filenames. `apt` installs the runtime dependencies.
+The FFmpeg 7 libraries are `Recommends`, not required dependencies: without them, the browser still
+works and `t1000 check` says why recording is off.
+
+The package installs the systemd user unit, but does not enable it or start T1000. It installs and
+loads the AppArmor allowance where the system supports it; no manual profile step is needed.
 
 ## The archive
 
@@ -36,7 +59,7 @@ sudo pacman -S --needed alsa-lib at-spi2-core cairo ffmpeg libcups libjpeg-turbo
 
 ```sh
 # Debian 13
-sudo apt-get install zstd libasound2t64 libatk-bridge2.0-0t64 libcairo2 libcups2t64 libgbm1 libnss3 \
+sudo apt-get install zstd libasound2t64 libatk-bridge2.0-0t64 libcairo2 libcups2t64 libegl1 libgbm1 libnss3 \
   libpango-1.0-0 libturbojpeg0 libwebp7 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2 \
   fonts-liberation
 ```
@@ -71,9 +94,12 @@ systemctl --user enable --now t1000
 
 ## Ubuntu
 
-Nobody has tried the archive on Ubuntu yet. What is known: Ubuntu 24.04 lets a program create user namespaces
-only if an AppArmor profile allows it. `packaging/alloy-guest.apparmor.in` is the template of one.
-[DEVELOPMENT.md](DEVELOPMENT.md#ubuntu-and-apparmor) shows how to fill it in and load it.
+Use a pipeline-built `.deb` after 0.1.3. Ubuntu 24.04 restricts user namespaces, which the browser's
+sandbox needs. The package brings the allowance as `/etc/apparmor.d/t1000` and loads it automatically.
+It grants user namespaces to the three exact installed programs; it does not disable the sandbox.
+
+For an archive or your own build, `packaging/alloy-guest.apparmor.in` is the template.
+[DEVELOPMENT.md](DEVELOPMENT.md#ubuntu-and-apparmor) shows how to fill it in for those paths and load it.
 
 ## Check a machine
 
@@ -118,7 +144,14 @@ Stop T1000 before an update: that closes all sessions. Agents that are open have
 afterwards, in Claude Code with `/mcp` and in OpenCode with `/mcps`.
 
 To remove T1000, stop it (`systemctl --user disable --now t1000` if systemd starts it), and remove the
-package, or the directory and the two links. What it leaves in your home directory, you can delete:
+package, or the directory and the two links. For the `.deb`:
+
+```sh
+sudo apt-get purge t1000
+```
+
+This removes the programs, unit and AppArmor allowance, including the loaded profiles and cache.
+It does not touch your home directory. What it leaves there, you can delete:
 
 | Where | What |
 |---|---|

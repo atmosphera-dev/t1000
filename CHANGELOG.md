@@ -3,6 +3,13 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
+## Unreleased
+
+- A Debian package beside the archive, with a recorder built for Debian 13's FFmpeg 7 and an
+  AppArmor allowance for Ubuntu. Missing FFmpeg leaves the browser usable, with recording off.
+- Tags build and try Linux packages on GitHub before making the release. A manual run on a branch
+  produces the same files for testing, without making a release.
+
 ## 0.1.3 - 2027-01-01
 
 - Agents see 24 tools instead of 47, or 32 instead of 55 where recording is on, and the descriptions are shorter.
