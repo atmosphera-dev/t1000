@@ -174,7 +174,7 @@ After the version and its nonempty `CHANGELOG.md` section have reached `main`, p
 | 2 | Build on Ubuntu 24.04 | T1000, Rust and their unit tests |
 | 3 | Build both recorders | Debian 13's FFmpeg 7 for the `.deb`, Arch's FFmpeg 9 for the archive; recorder tests in both containers |
 | 4 | Package | `t1000-VERSION-linux-x64.tar.zst`, `t1000_VERSION-1_amd64.deb` and a `.sha256` for each |
-| 5 | Try the packages | Protected page, MCP stdio and page interaction on Ubuntu, Debian and Arch; decoded recording frames on Debian and Arch; Ubuntu fails without the profile and works with it; `.deb` removal leaves no files or loaded profiles |
+| 5 | Try the packages | Protected page, MCP stdio and page interaction on Ubuntu, Debian and Arch; decoded recording frames on Debian and Arch; live package profile labels on Ubuntu; `.deb` removal leaves no files or loaded profiles |
 | 6 | Release | Only after every trial passes: title, changelog notes with install/update guidance, and the four tested files |
 
 No hand build or asset upload is needed. The final job alone has `contents: write`; it checks out no
@@ -210,6 +210,15 @@ floor than the browser requires. Without a receipt,
 
 `packaging/release_smoke.py` is the shared trial of installed programs. `build-recorder`,
 `package-deb-container` and `release-trial` are the workflow's container/runner commands.
+The installed Ubuntu DEB trial adds `--package-profiles` while its session is open.
+Only `release_profiles.py`, the read-only procfs observer, runs through sudo; the
+browser and MCP agent remain the normal test user. It follows the service PID's
+host PPid tree and requires the exact installed app, bootstrap and engine paths
+to carry `t1000-app`, `t1000-bootstrap` and `t1000-engine`, respectively.
+All three roles must appear, and every matching process must have its expected label;
+a profile's `(unconfined)` mode is not the bare `unconfined` label.
+`linux-proof` includes `ubuntu-with-profile/profiles.json` with PID, PPid,
+executable and raw label evidence. CI does not unload the profiles for a negative trial.
 
 `packaging/t1000.service` is the unit for systemd that packages and the archive bring.
 

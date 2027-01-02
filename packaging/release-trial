@@ -61,12 +61,8 @@ trial_ubuntu() {
     test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
     sudo env TMPDIR="$TMPDIR" DEBIAN_FRONTEND=noninteractive apt-get install \
         -y --no-install-recommends "$work/out/t1000_${VERSION}-1_amd64.deb"
-    timeout 600 python3 -B "$source/packaging/release_smoke.py" --output "$work/ubuntu-with-profile"
-    sudo apparmor_parser -R /etc/apparmor.d/t1000
-    timeout 180 python3 -B "$source/packaging/release_smoke.py" \
-        --output "$work/ubuntu-without-profile" --expect-check-failure
-    sudo apparmor_parser -r /etc/apparmor.d/t1000
-    timeout 600 python3 -B "$source/packaging/release_smoke.py" --output "$work/ubuntu-reloaded"
+    timeout 600 python3 -B "$source/packaging/release_smoke.py" \
+        --output "$work/ubuntu-with-profile" --package-profiles
     sudo env TMPDIR="$TMPDIR" DEBIAN_FRONTEND=noninteractive apt-get purge -y t1000
     sudo bash -c "$(declare -f assert_removed); assert_removed"
 }

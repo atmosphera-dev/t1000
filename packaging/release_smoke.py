@@ -145,7 +145,15 @@ def playable(film):
     assert run(["ffmpeg", "-v", "error", "-i", str(film), "-f", "null", "-"]).returncode == 0
 
 
-def mcp_trial(program, stdio, output, url, recording):
+def observe_package_profiles(service_pid, output):
+    """Elevate only the procfs observer, not the browser or MCP agent."""
+    observed = run(["sudo", "env", f"TMPDIR={os.environ['TMPDIR']}", "python3", "-B",
+                    str(Path(__file__).with_name("release_profiles.py")),
+                    "--service-pid", str(service_pid), "--output", str(output / "profiles.json")])
+    assert observed.returncode == 0, "live package profile observation failed"
+
+
+def mcp_trial(program, stdio, output, url, recording, package_profiles=False):
     service = Service(program, output)
     agent = None
     try:
@@ -157,6 +165,8 @@ def mcp_trial(program, stdio, output, url, recording):
         session = json.loads(agent.call("session_open", name="Release package"))["session"]
         page = agent.call("tab_open", session=session, url=url, read=True)
         assert "Release package trial" in page
+        if package_profiles:
+            observe_package_profiles(service.process.pid, output)
         tab = re.search(r"t-[0-9a-f]{32}", page)[0]
         ref = re.search(r'button "Order" \[ref=(\w+)\]', page)[1]
         if recording:
@@ -177,7 +187,7 @@ def mcp_trial(program, stdio, output, url, recording):
             service.close()
 
 
-def smoke(program, stdio, output, recording, negative):
+def smoke(program, stdio, output, recording, negative, package_profiles=False):
     assert os.getuid() != 0, "Run the browser as a normal user"
     output.mkdir(parents=True, exist_ok=True)
     for name in ("config", "data", "run", "tmp"):
@@ -193,7 +203,7 @@ def smoke(program, stdio, output, recording, negative):
         (output / "check.json").write_text(json.dumps(report, indent=2) + "\n")
         validate_check(checked.returncode, report, recording, negative)
         if not negative:
-            mcp_trial(program, stdio, output, url, report["recording"]["on"])
+            mcp_trial(program, stdio, output, url, report["recording"]["on"], package_profiles)
         print("PASS: expected failure without the AppArmor profile" if negative else
               "PASS: protected page, MCP stdio, interaction and optional recording", flush=True)
     finally:
@@ -208,9 +218,13 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--recording", choices=("on", "off", "any"), default="any")
     parser.add_argument("--expect-check-failure", action="store_true")
+    parser.add_argument("--package-profiles", action="store_true",
+                        help="observe the live installed DEB's three AppArmor labels")
     given = parser.parse_args()
+    if given.package_profiles and given.expect_check_failure:
+        parser.error("--package-profiles requires a successful live session")
     smoke(given.program, given.stdio, given.output.resolve(), given.recording,
-          given.expect_check_failure)
+          given.expect_check_failure, given.package_profiles)
 
 
 if __name__ == "__main__":

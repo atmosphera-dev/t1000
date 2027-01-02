@@ -134,7 +134,7 @@ jobs:
             -v "$PWD:/src:ro" -v "$RELEASE_WORK/out:/packages:ro" \
             -v "$RELEASE_WORK/trial-arch:/work" \
             archlinux:base bash /src/packaging/release-trial arch /src /work
-      - name: Try Ubuntu, including the negative AppArmor counterfactual
+      - name: Try Ubuntu and verify live package profiles
         run: bash packaging/release-trial ubuntu "$PWD" "$RELEASE_WORK"
       - name: Verify all four asset checksums
         run: |
@@ -158,7 +158,7 @@ jobs:
           sudo tar --ignore-failed-read -czf "$RUNNER_TEMP/linux-proof.tar.gz" \
             browser-dependencies.json out/*.dependencies.json \
             trial-debian/proof trial-arch/proof \
-            ubuntu-with-profile ubuntu-without-profile ubuntu-reloaded
+            ubuntu-with-profile
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:

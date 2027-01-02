@@ -46,7 +46,45 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertNotRegex(self.text, r"(?m)^  pull_request(?:_target)?:")
         self.assertIn("workflow_dispatch:", self.text)
         self.assertIn("tags: ['v*']", self.text)
-        self.assertIn("--expect-check-failure", (ROOT / "packaging/release-trial").read_text())
+
+    def test_ubuntu_proves_live_package_profiles_without_ci_removal(self):
+        script = r'''
+source "$1"
+work=/unused
+source=/source
+TMPDIR=/disk/tmp
+VERSION=0.1.3
+id() { echo 1000; }
+sysctl() { echo 1; }
+sudo() { printf 'sudo %s\n' "$*"; }
+timeout() { printf 'timeout %s\n' "$*"; }
+trial_ubuntu
+'''
+        result = subprocess.run(
+            ["bash", "-euc", script, "bash", str(ROOT / "packaging/release-trial")],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = result.stdout.splitlines()
+        trials = [line for line in events if line.startswith("timeout ")]
+        self.assertEqual(len(trials), 1, trials)
+        self.assertIn("--package-profiles", trials[0])
+        self.assertIn("--output /unused/ubuntu-with-profile", trials[0])
+        install = next(i for i, line in enumerate(events) if "apt-get install" in line)
+        purge = next(i for i, line in enumerate(events) if "apt-get purge" in line)
+        self.assertLess(install, events.index(trials[0]))
+        self.assertLess(events.index(trials[0]), purge)
+        self.assertNotIn("apparmor_parser", result.stdout)
+        self.assertNotIn("--expect-check-failure", result.stdout)
+        self.assertIn("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1", result.stdout)
+        self.assertIn("assert_removed", events[-1])
+        self.assertIn("- name: Try Ubuntu and verify live package profiles", self.jobs["packages"])
+        evidence = self.jobs["packages"].split(
+            "- name: Preserve trial and dependency evidence\n", 1)[1]
+        self.assertTrue(evidence.startswith("        if: always()\n"))
+        archived = evidence.split("- uses:", 1)[0]
+        self.assertIn("ubuntu-with-profile", archived)
+        for canceled in ("ubuntu-without-profile", "ubuntu-reloaded", "ubuntu-policy-"):
+            self.assertNotIn(canceled, archived)
 
     def test_every_action_is_pinned(self):
         uses = re.findall(r"uses: (\S+)", self.text)
