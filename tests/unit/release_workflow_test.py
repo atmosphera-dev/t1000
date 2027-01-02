@@ -55,6 +55,25 @@ class ReleaseWorkflowTest(unittest.TestCase):
             self.assertRegex(action, r"^[A-Za-z0-9_/-]+@[0-9a-f]{40}$")
         self.assertIn("persist-credentials: false", self.jobs["packages"])
 
+    def test_release_browser_keeps_recorder_discovery_and_distribution_plugins(self):
+        packages = self.jobs["packages"]
+        self.assertNotRegex(
+            packages, r"(?i)-DT1000_RECORDER(?::BOOL)?=(?:OFF|FALSE|NO|0)(?:\s|$)")
+        ubuntu_tools = packages.split(
+            "- name: Install Ubuntu build tools and runtime libraries\n", 1)[1].split(
+                "\n      - name:", 1)[0]
+        for package in ("libavcodec-dev", "libavformat-dev", "libavutil-dev",
+                        "libswresample-dev", "libswscale-dev"):
+            with self.subTest(package=package):
+                self.assertIn(package, ubuntu_tools)
+        self.assertIn(
+            'packaging/make-archive --recorder "$RELEASE_WORK/recorder-arch/t1000-recorder.so"',
+            packages)
+        self.assertIn("debian:13 bash /src/packaging/package-deb-container", packages)
+        deb_recipe = (ROOT / "packaging/package-deb-container").read_text()
+        self.assertIn("python3 -B /src/packaging/make-deb", deb_recipe)
+        self.assertIn("--recorder /work/recorder-debian/t1000-recorder.so", deb_recipe)
+
     def test_container_recipes_parse_and_keep_scratch_on_disk(self):
         for name in ("build-recorder", "package-deb-container", "release-trial"):
             path = ROOT / "packaging" / name
