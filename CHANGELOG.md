@@ -3,10 +3,10 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
-## Unreleased
+## 0.1.3 - 2027-01-01
 
-- Agents see 24 tools instead of 47, and the descriptions are shorter: about 7,600 tokens instead of 11,500 in each
-  request. `page_act` also types, presses keys and scrolls. New are `page_mouse`, `page_inspect`, `page_answer`,
+- Agents see 24 tools instead of 47, or 32 instead of 55 where recording is on, and the descriptions are shorter.
+  Without the tools for recordings that is about 7,600 tokens instead of 11,500 in each request. `page_act` also types, presses keys and scrolls. New are `page_mouse`, `page_inspect`, `page_answer`,
   `tab_go`, `help`, `download` and `clipboard`; `tab_emulate` also changes the size. The old names still work, but
   are not listed: if you allow or forbid single tools in your agent, look at that again.
 - A call with a parameter that is missing or belongs to another action is refused, and says what is needed.
