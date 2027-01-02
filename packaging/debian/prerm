@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -eu
+
+unload_profile() {
+    if command -v apparmor_parser >/dev/null 2>&1 &&
+       test -r /sys/kernel/security/apparmor/profiles &&
+       grep -Eq '^t1000-(app|bootstrap|engine) ' /sys/kernel/security/apparmor/profiles; then
+        apparmor_parser -R /etc/apparmor.d/t1000
+    fi
+}
+
+if test "$1" = remove; then
+    unload_profile
+fi

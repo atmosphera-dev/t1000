@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -eu
+
+load_profile() {
+    # Old parsers/kernels do not know userns. Do not break installs there.
+    if command -v apparmor_parser >/dev/null 2>&1 &&
+       test -r /sys/kernel/security/apparmor/features/namespaces/mask &&
+       grep -qw userns_create /sys/kernel/security/apparmor/features/namespaces/mask &&
+       apparmor_parser --preprocess /etc/apparmor.d/t1000 >/dev/null 2>&1; then
+        apparmor_parser -r /etc/apparmor.d/t1000
+    fi
+}
+
+if test "$1" = configure; then
+    load_profile
+    if test -n "${2:-}"; then
+        echo "If T1000 is running, restart it: systemctl --user restart t1000 (or stop and start it)."
+    fi
+fi

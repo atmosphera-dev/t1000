@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Runs as root inside the named Debian/Arch build container, never on its host.
+set -euo pipefail
+kind=$1
+export TMPDIR=/work/tmp
+mkdir -p "$TMPDIR"
+case "$kind" in
+    debian)
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            cmake g++ libboost-dev libegl-dev libgles-dev libgtest-dev libpng-dev \
+            libturbojpeg0-dev libwebp-dev ninja-build nlohmann-json3-dev pkg-config \
+            python3 libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
+        ;;
+    arch)
+        pacman -Syu --noconfirm --needed \
+            boost cmake gcc gtest libglvnd libjpeg-turbo libpng libwebp ninja \
+            nlohmann-json pkgconf python ffmpeg
+        ;;
+    *) echo "build-recorder: expected debian or arch" >&2; exit 2 ;;
+esac
+sdk=$(python3 -c 'import json; print(json.load(open("/src/alloy-sdk.json"))["version"])')
+cmake -S /src -B /work/build -G Ninja -DT1000_RUST=OFF \
+    -DALLOY_SDK_DIR="/src/sdk/alloy-$sdk-linux-x64"
+cmake --build /work/build -j4 --target t1000_recorder_plugin t1000_recorder_tests
+useradd --create-home recorder-test
+chown -R recorder-test:recorder-test /work
+runuser -u recorder-test -- env TMPDIR="$TMPDIR" \
+    timeout 400 /work/build/tests/recorder/t1000_recorder_tests
+install -m755 /work/build/dist/lib/plugins/t1000-recorder.so /work/t1000-recorder.so
+strip --strip-debug /work/t1000-recorder.so

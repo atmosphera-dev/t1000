@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ubuntu runs as the runner user. debian/arch run as root inside fresh containers.
+set -euo pipefail
+
+assert_removed() {
+    local found
+    local roots=(/usr /etc)
+    if test -d /var/cache/apparmor; then roots+=(/var/cache/apparmor); fi
+    found=$(find "${roots[@]}" -iname '*t1000*' -print) || return 1
+    test -z "$found" || { printf '%s\n' "$found"; return 1; }
+    if test -r /sys/kernel/security/apparmor/profiles; then
+        if grep -Eq '^t1000-(app|bootstrap|engine) ' /sys/kernel/security/apparmor/profiles; then
+            echo "T1000 AppArmor profiles remain loaded" >&2
+            return 1
+        else
+            test "$?" = 1 || return 1
+        fi
+    fi
+}
+
+prepare_user() {
+    useradd --create-home --shell /bin/bash release-test
+    mkdir -p "$work/proof"
+    chown -R release-test:release-test "$work/proof"
+}
+
+container_browser() {
+    runuser -u release-test -- env TMPDIR="$TMPDIR" \
+        timeout 600 python3 -B "$source/packaging/release_smoke.py" \
+        --output "$work/proof" --recording on "$@"
+}
+
+trial_debian() {
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        python3 ffmpeg apparmor
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "/packages/t1000_${VERSION}-1_amd64.deb"
+    prepare_user
+    container_browser
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y t1000
+    assert_removed
+}
+
+trial_arch() {
+    # These runtime packages are also the Arch command in docs/INSTALL.md.
+    pacman -Syu --noconfirm --needed python zstd \
+        alsa-lib at-spi2-core cairo ffmpeg libcups libjpeg-turbo libpng libwebp \
+        libxcomposite libxdamage libxkbcommon libxrandr mesa nss pango ttf-liberation
+    mkdir -p /opt
+    tar -xf "/packages/t1000-$VERSION-linux-x64.tar.zst" -C /opt
+    prepare_user
+    container_browser --program "/opt/t1000-$VERSION-linux-x64/lib/t1000" \
+        --stdio "/opt/t1000-$VERSION-linux-x64/t1000-mcp-stdio"
+}
+
+trial_ubuntu() {
+    test "$(id -u)" != 0
+    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+    test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+    sudo env TMPDIR="$TMPDIR" DEBIAN_FRONTEND=noninteractive apt-get install \
+        -y --no-install-recommends "$work/out/t1000_${VERSION}-1_amd64.deb"
+    timeout 600 python3 -B "$source/packaging/release_smoke.py" \
+        --output "$work/ubuntu-with-profile" --package-profiles
+    sudo env TMPDIR="$TMPDIR" DEBIAN_FRONTEND=noninteractive apt-get purge -y t1000
+    sudo bash -c "$(declare -f assert_removed); assert_removed"
+}
+
+main() {
+    kind=$1
+    source=$2
+    work=$3
+    export TMPDIR="$work/tmp"
+    mkdir -p "$TMPDIR"
+    case "$kind" in
+        debian) trial_debian ;;
+        arch) trial_arch ;;
+        ubuntu) trial_ubuntu ;;
+        *) echo "release-trial: expected debian, arch or ubuntu" >&2; return 2 ;;
+    esac
+    echo "PASS: $kind release trial"
+}
+
+if test "${BASH_SOURCE[0]}" = "$0"; then main "$@"; fi

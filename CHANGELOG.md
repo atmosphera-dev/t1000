@@ -3,6 +3,11 @@
 What is new in each release of T1000. Before 1.0.0, what programs and plugins use can change with every
 release; this file then says so.
 
+## 0.1.4 - 2027-01-02
+
+- A `.deb` for Debian 13 and Ubuntu 24.04. Recording works with it on Debian, and not on Ubuntu yet.
+- The archive runs on older systems than before, from Ubuntu 24.04 on.
+
 ## 0.1.3 - 2027-01-01
 
 - Agents see 24 tools instead of 47, or 32 instead of 55 where recording is on, and the descriptions are shorter.

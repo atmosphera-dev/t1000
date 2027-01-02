@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Runs inside Debian 13; the browser receipt comes from the Ubuntu build runner.
+set -euo pipefail
+export TMPDIR=/work/tmp
+mkdir -p "$TMPDIR"
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    binutils dpkg-dev python3 libstdc++6 \
+    libasound2t64 libatk-bridge2.0-0t64 libcairo2 libcups2t64 libegl1 libgbm1 libnss3 \
+    libpango-1.0-0 libturbojpeg0 libwebp7 libxcomposite1 libxdamage1 libxfixes3 \
+    libxkbcommon0 libxrandr2 fonts-liberation \
+    libavcodec61 libavformat61 libavutil59 libswresample5 libswscale8
+python3 -B /src/packaging/make-deb "/work/out/t1000-$VERSION-linux-x64" \
+    --recorder /work/recorder-debian/t1000-recorder.so \
+    --browser-dependencies /work/browser-dependencies.json /work/out

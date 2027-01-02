@@ -29,8 +29,9 @@ cd t1000-bin
 makepkg -si
 ```
 
-Without the AUR, take the archive: [docs/INSTALL.md](docs/INSTALL.md) says how, and what T1000 needs
-on other distributions.
+On Debian 13 and Ubuntu 24.04, take the `.deb` from the [release](https://github.com/atmosphera-dev/t1000/releases)
+and install it with `sudo apt install ./` and its name. For everything else there is an archive:
+see [docs/INSTALL.md](docs/INSTALL.md).
 
 Then see if it works on your machine. The last line should be `Result: ok`; if not, the lines
 above it say why.
@@ -123,8 +124,8 @@ certificates of their own, or use T1000 from another machine, write
 
 ## Known limits
 
-- It runs on Linux x86-64 only. It has been tried on Arch Linux and on Debian 13.
-- Recording needs FFmpeg 9, as Arch Linux has it. Without that, recording is off and all else works.
+- It runs on Linux x86-64 only. It is tried on Arch Linux, Debian 13 and Ubuntu 24.04.
+- Recording works on Arch Linux, and on Debian 13 with the `.deb`. Elsewhere it is off, and all else works.
 - The first page of a session takes a few tenths of a second longer than the others, because of the ad
   blocking.
 - A page with something that moves all the time can keep one or two CPU cores busy while an agent works with
@@ -141,7 +142,7 @@ certificates of their own, or use T1000 from another machine, write
 
 | Read | For |
 |---|---|
-| [docs/INSTALL.md](docs/INSTALL.md) | The archive, other distributions, what T1000 needs, how to remove it |
+| [docs/INSTALL.md](docs/INSTALL.md) | Debian and Ubuntu, the archive for other distributions, what T1000 needs, how to remove it |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | All settings |
 | [docs/AGENTS-GUIDE.md](docs/AGENTS-GUIDE.md) | How to connect agents, and what each tool does |
 | [docs/PUBLIC-API.md](docs/PUBLIC-API.md) | Using T1000 from a program of your own |

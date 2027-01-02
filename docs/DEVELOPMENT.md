@@ -165,25 +165,68 @@ run `rust/t1000-plugin-sys/update-bindings`, which needs bindgen 0.71 (Debian:
 The version is in one place, `[workspace.package]` in `rust/Cargo.toml`. All programs and plugins take it
 from there. After a change of it, run `cargo update --workspace` in `rust/`, or builds with `--locked` fail.
 
-`packaging/make-archive DIRECTORY` makes the archive from a finished build in `build/`, with the licenses of
-all that is in it. The recorder needs the FFmpeg that it was built against, so build it once more on the
-system that the archive is for, from the same commit, and hand it over:
+After the version and its nonempty `CHANGELOG.md` section have reached `main`, push a tag named
+`vVERSION`, with exactly that version. `.github/workflows/release.yml` does the rest:
+
+| # | Step | What it checks or produces |
+|---|---|---|
+| 1 | Validate | Tag matches the workspace version, its commit is on `main`, changelog has text, and no release with that tag exists |
+| 2 | Build on Ubuntu 24.04 | T1000, Rust and their unit tests |
+| 3 | Build both recorders | Debian 13's FFmpeg 7 for the `.deb`, Arch's FFmpeg 9 for the archive; recorder tests in both containers |
+| 4 | Package | `t1000-VERSION-linux-x64.tar.zst`, `t1000_VERSION-1_amd64.deb` and a `.sha256` for each |
+| 5 | Try the packages | Protected page, MCP stdio and page interaction on Ubuntu, Debian and Arch; decoded recording frames on Debian and Arch; live package profile labels on Ubuntu; `.deb` removal leaves no files or loaded profiles |
+| 6 | Release | Only after every trial passes: title, changelog notes with install/update guidance, and the four tested files |
+
+No hand build or asset upload is needed. The final job alone has `contents: write`; it checks out no
+source and executes no build output. A failed trial stops publication, and an existing release is never
+overwritten. Update the AUR manually afterwards, using the new archive's checksum.
+
+To try the same pipeline on a branch without making a release:
 
 ```sh
-# On Arch Linux
-scripts/fetch-alloy-sdk
-cmake -S . -B build-recorder -G Ninja -DT1000_RUST=OFF
-cmake --build build-recorder --target t1000_recorder_plugin
-# Where the rest was built
-packaging/make-archive --recorder t1000-recorder.so out
+gh workflow run release.yml --ref BRANCH
 ```
+
+That run produces `linux-packages`, `release-notes` and `linux-proof` artifacts, and never publishes a
+release, even if its version already has one. Download the artifacts from the run's page or with
+`gh run download RUN_ID --name linux-packages`. Watch the first real tag run after a pipeline change.
+
+### Packaging tools
+
+`packaging/make-archive DIRECTORY` takes a finished build, optionally a recorder via `--recorder`, and
+includes the licenses of everything shipped. `packaging/make-deb ARCHIVE_DIRECTORY --recorder FILE OUTPUT`
+takes that unpacked archive and a Debian-built recorder. Set `SOURCE_DATE_EPOCH` to the release commit's
+Unix timestamp; identical inputs produce identical `.deb` bytes.
+
+The pipeline runs `packaging/debian_dependencies.py` on Ubuntu after stripping the browser programs.
+Its receipt records verbose `dpkg-shlibdeps` output, SONAME-to-package ownership from dpkg metadata,
+and hashes every browser ELF file. `make-deb` verifies those hashes with `--browser-dependencies RECEIPT`
+and analyzes the browser again on Debian. Unchanged providers keep the Ubuntu version floor; renamed
+providers for the same SONAME get the exact Debian dependency as an alternative. Both analyses remain
+in the package's dependency evidence; missing or ambiguous provider mappings fail packaging.
+The recorder's dependencies are derived separately as recommendations, including any higher version
+floor than the browser requires. Without a receipt,
+`make-deb` derives both sets on its own system, as for the Debian-only 0.1.3 package.
+
+`packaging/release_smoke.py` is the shared trial of installed programs. `build-recorder`,
+`package-deb-container` and `release-trial` are the workflow's container/runner commands.
+The installed Ubuntu DEB trial adds `--package-profiles` while its session is open.
+Only `release_profiles.py`, the read-only procfs observer, runs through sudo; the
+browser and MCP agent remain the normal test user. It follows the service PID's
+host PPid tree and requires the exact installed app, bootstrap and engine paths
+to carry `t1000-app`, `t1000-bootstrap` and `t1000-engine`, respectively.
+All three roles must appear, and every matching process must have its expected label;
+a profile's `(unconfined)` mode is not the bare `unconfined` label.
+`linux-proof` includes `ubuntu-with-profile/profiles.json` with PID, PPid,
+executable and raw label evidence. CI does not unload the profiles for a negative trial.
 
 `packaging/t1000.service` is the unit for systemd that packages and the archive bring.
 
 ## Ubuntu and AppArmor
 
 Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile
-allows it, and guests need them. Install Alloy's profile for your build. In the archive of a release,
+allows it, and guests need them. The `.deb` installs its own fixed-path allowance. For an archive or
+your own build, install Alloy's profile below. In the archive of a release,
 `build/dist` is the directory that you have unpacked, so leave it out of the paths. Repeat
 this if the build directory moves, because the profile names exact paths, and
 after an Alloy SDK update:
