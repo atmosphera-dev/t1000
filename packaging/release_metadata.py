@@ -29,11 +29,17 @@ def section(changelog, version):
     raise ReleaseError(f"CHANGELOG.md has no section for {version}")
 
 
+def artifacts_only(event, ref):
+    """A manual dispatch or a branch push can qualify files, never publish them."""
+    return event == "workflow_dispatch" or (
+        event == "push" and isinstance(ref, str) and ref.startswith("refs/heads/"))
+
+
 def validate(event, ref, version, on_main, already_released):
     """Only a matching, unpublished tag on main can reach the publishing job."""
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ReleaseError("the workspace version must be a three-part release version")
-    if event == "workflow_dispatch":
+    if artifacts_only(event, ref):
         return False
     if event != "push" or ref != f"refs/tags/v{version}":
         raise ReleaseError("the pushed tag does not match rust/Cargo.toml")
@@ -79,7 +85,7 @@ def metadata(root, event, ref, repository, output, notes_file):
     section(changelog, version)
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     on_main, released = False, False
-    if event == "push":
+    if event == "push" and not artifacts_only(event, ref):
         on_main = subprocess.run(
             ["git", "merge-base", "--is-ancestor", sha, "origin/main"], cwd=root,
             timeout=30).returncode == 0

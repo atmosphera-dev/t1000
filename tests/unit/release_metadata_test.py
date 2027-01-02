@@ -15,11 +15,18 @@ CHANGELOG = "# Changelog\n\n## Unreleased\n\nNot released.\n\n## 1.2.3 - 2027-01
 
 
 class ReleaseMetadataTest(unittest.TestCase):
+    def test_branch_pushes_are_artifacts_only(self):
+        for ref in ("refs/heads/try/release-pipeline", "refs/heads/main"):
+            self.assertFalse(release.validate("push", ref, "1.2.3", False, True))
+            self.assertTrue(release.artifacts_only("push", ref))
+        self.assertFalse(release.artifacts_only("push", "refs/tags/v1.2.3"))
+        self.assertFalse(release.artifacts_only("pull_request", "refs/heads/feature"))
+
     def test_tag_and_publication_guards(self):
         self.assertTrue(release.validate("push", "refs/tags/v1.2.3", "1.2.3", True, False))
         for event, ref, main, exists in (
                 ("push", "refs/tags/v1.2.4", True, False),
-                ("push", "refs/heads/main", True, False),
+                ("push", "refs/pull/1/merge", True, False),
                 ("push", "refs/tags/v1.2.3", False, False),
                 ("push", "refs/tags/v1.2.3", True, True),
                 ("pull_request", "refs/tags/v1.2.3", True, False)):
@@ -58,21 +65,22 @@ class ReleaseMetadataTest(unittest.TestCase):
             with self.assertRaises(release.ReleaseError):
                 release.exists("o/r", "v1.2.3")
 
-    def test_manual_metadata_never_checks_or_publishes_an_existing_release(self):
+    def test_artifact_metadata_never_checks_or_publishes_an_existing_release(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "rust").mkdir()
             (root / "rust/Cargo.toml").write_text('[workspace.package]\nversion="1.2.3"\n')
             (root / "CHANGELOG.md").write_text(CHANGELOG)
-            with mock.patch.object(release.subprocess, "check_output",
-                                   side_effect=["abcdef\n", "1700000000\n"]), \
-                    mock.patch.object(release, "exists") as query:
-                release.metadata(root, "workflow_dispatch", "refs/heads/test", "o/r",
-                                 root / "output", root / "notes")
-            query.assert_not_called()
-            self.assertIn("publish=false\n", (root / "output").read_text())
-            self.assertIn("epoch=1700000000\n", (root / "output").read_text())
-            self.assertIn("### Install or update", (root / "notes").read_text())
+            for event in ("workflow_dispatch", "push"):
+                with mock.patch.object(release.subprocess, "check_output",
+                                       side_effect=["abcdef\n", "1700000000\n"]), \
+                        mock.patch.object(release, "exists") as query:
+                    release.metadata(root, event, "refs/heads/test", "o/r",
+                                     root / f"output-{event}", root / "notes")
+                query.assert_not_called()
+                self.assertIn("publish=false\n", (root / f"output-{event}").read_text())
+                self.assertIn("epoch=1700000000\n", (root / f"output-{event}").read_text())
+                self.assertIn("### Install or update", (root / "notes").read_text())
 
 
 if __name__ == "__main__":
