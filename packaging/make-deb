@@ -19,6 +19,9 @@ import subprocess
 import sys
 import tempfile
 
+from debian_dependencies import (DebError, browser_files, control_directory, elf_files,
+                                 package_name, read_report, shlibdeps)
+
 ROOT = Path(__file__).resolve().parents[1]
 RECORDER = "lib/plugins/t1000-recorder.so"
 # These are opened by name, so dpkg-shlibdeps cannot see them.
@@ -28,10 +31,6 @@ RUNTIME = {
     "fonts-liberation": "Alloy include/internal/cef_types.h: cef_browser_settings_t font families; "
                        "docs/INSTALL.md names the matching runtime font package",
 }
-
-
-class DebError(Exception):
-    """A packaging problem, reported without a traceback."""
 
 
 def read_version(archive):
@@ -91,48 +90,15 @@ def render_profile(template):
     return text
 
 
-def elf_files(directory):
-    """Only real ELF files, not resource files or duplicate symlinks."""
-    result = []
-    for path in sorted(directory.rglob("*")):
-        if path.is_file() and not path.is_symlink():
-            with path.open("rb") as stream:
-                if stream.read(4) == b"\x7fELF":
-                    result.append(path)
-    return result
-
-
-def shlibdeps(files, libraries, work, field):
-    """Ask dpkg for dependencies; keep its exact command and diagnostics as evidence."""
-    command = ["dpkg-shlibdeps", "-O", f"-d{field}", f"-l{libraries}",
-               *[f"-e{path}" for path in files]]
-    done = subprocess.run(command, cwd=work, check=True, text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    prefix = f"shlibs:{field}="
-    lines = [line for line in done.stdout.splitlines() if line.startswith(prefix)]
-    if len(lines) != 1:
-        raise DebError(f"dpkg-shlibdeps did not produce {field}: {done.stdout}")
-    return lines[0][len(prefix):], {
-        "command": [str(part) for part in command],
-        "stdout": done.stdout, "stderr": done.stderr,
-    }
-
-
-def package_name(dependency):
-    """The binary package name, before a version constraint."""
-    return dependency.split()[0]
-
-
-def dependencies(stage, app, work):
+def dependencies(stage, app, work, browser_report=None):
     """Separate optional recorder libraries from the required browser libraries."""
-    debian = work / "debian"
-    debian.mkdir(exist_ok=True)
-    (debian / "control").write_text(
-        "Source: t1000\n\nPackage: t1000\nArchitecture: amd64\n", encoding="utf-8")
-    files = elf_files(stage / "usr")
+    control_directory(work)
+    files = browser_files(stage / "usr")
     recorder = app / RECORDER
-    required, browser_evidence = shlibdeps(
-        [file for file in files if file != recorder], app / "lib", work, "Depends")
+    if browser_report:
+        required, browser_evidence = read_report(browser_report, files, stage / "usr")
+    else:
+        required, browser_evidence = shlibdeps(files, app / "lib", work, "Depends")
     optional, recorder_evidence = shlibdeps(
         [recorder], app / "lib", work, "Recommends")
     base = {package_name(dep) for dep in required.split(", ") if dep}
@@ -217,7 +183,7 @@ def normalize(stage, epoch):
         os.utime(path, (epoch, epoch), follow_symlinks=False)
 
 
-def make_deb(archive, recorder, output, epoch):
+def make_deb(archive, recorder, output, epoch, browser_report=None):
     """Build once in an isolated staging root; write checksum and dependency receipt."""
     archive, recorder, output = archive.resolve(), recorder.resolve(), output.resolve()
     version = read_version(archive)
@@ -248,7 +214,7 @@ def make_deb(archive, recorder, output, epoch):
             copyright_text(archive), encoding="utf-8")
         (stage / "usr/share/doc/t1000/changelog.Debian.gz").write_bytes(
             debian_changelog(version, epoch))
-        required, recommended, receipt = dependencies(stage, app, work)
+        required, recommended, receipt = dependencies(stage, app, work, browser_report)
         write_control(stage, version, required, recommended)
         normalize(stage, epoch)
         subprocess.run(["dpkg-deb", "--root-owner-group", "--uniform-compression",
@@ -267,12 +233,15 @@ def main():
     parser.add_argument("archive", type=Path, help="unpacked t1000-VERSION-linux-x64")
     parser.add_argument("--recorder", required=True, type=Path)
     parser.add_argument("--epoch", type=int, default=os.environ.get("SOURCE_DATE_EPOCH"))
+    parser.add_argument("--browser-dependencies", type=Path,
+                        help="hash-checked dpkg receipt made on the browser's build system")
     parser.add_argument("output", type=Path)
     given = parser.parse_args()
     if given.epoch is None:
         parser.error("set SOURCE_DATE_EPOCH or pass --epoch")
     try:
-        print(make_deb(given.archive, given.recorder, given.output, given.epoch))
+        print(make_deb(given.archive, given.recorder, given.output, given.epoch,
+                       given.browser_dependencies))
     except (DebError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"make-deb: {error}")
 

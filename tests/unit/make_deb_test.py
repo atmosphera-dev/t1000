@@ -10,11 +10,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 PACKAGING = Path(__file__).resolve().parents[2] / "packaging"
+sys.path.insert(0, str(PACKAGING))
+import debian_dependencies  # noqa: E402
 loader = importlib.machinery.SourceFileLoader("make_deb", str(PACKAGING / "make-deb"))
 deb = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(deb)
@@ -45,7 +48,7 @@ class MakeDebTest(unittest.TestCase):
         self.recorder = self.work / "recorder.so"
         shutil.copy2(shutil.which("false"), self.recorder)
 
-    def fake_dependencies(self, stage, app, work):
+    def fake_dependencies(self, stage, app, work, browser_report=None):
         return "libc6 (>= 2.34), fonts-liberation", "libavcodec61", {"source": "test"}
 
     def make(self, output):
@@ -158,6 +161,32 @@ class MakeDebTest(unittest.TestCase):
                                subprocess.CompletedProcess([], 0, "", "")):
             with self.assertRaisesRegex(deb.DebError, "did not produce"):
                 deb.shlibdeps([], Path("/private/lib"), self.work, "Depends")
+
+    def test_browser_receipt_tracks_the_elf_bytes_and_dpkg_output(self):
+        report = self.work / "browser.json"
+        debian_dependencies.make_report(self.archive, report)
+        stage = self.work / "receipt-stage"
+        app = deb.copy_payload(self.archive, self.recorder, stage)
+        files = debian_dependencies.browser_files(stage / "usr")
+        required, evidence = debian_dependencies.read_report(report, files, stage / "usr")
+        self.assertIn("libc6", required)
+        self.assertEqual(evidence["command"][0], "dpkg-shlibdeps")
+        work = self.work / "receipt-work"
+        work.mkdir()
+        with mock.patch.object(deb, "shlibdeps", return_value=
+                               ("libavcodec61, libc6", {"kind": "recorder"})) as run:
+            required, optional, _ = deb.dependencies(stage, app, work, report)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(optional, "libavcodec61")
+        changed = json.loads(report.read_text())
+        changed["dependencies"] = "by-hand"
+        report.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(deb.DebError, "invalid dpkg"):
+            debian_dependencies.read_report(report, files, stage / "usr")
+        debian_dependencies.make_report(self.archive, report)
+        (app / "lib/t1000").write_bytes(b"\x7fELFchanged")
+        with self.assertRaisesRegex(deb.DebError, "does not match"):
+            debian_dependencies.read_report(report, files, stage / "usr")
 
 
 class MaintainerScriptsTest(unittest.TestCase):

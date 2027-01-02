@@ -249,6 +249,18 @@ add_test(NAME make_deb
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/make_deb_test.py")
 
+add_test(NAME release_metadata
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/release_metadata_test.py")
+
+add_test(NAME release_smoke
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/release_smoke_test.py")
+
+add_test(NAME release_workflow
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/release_workflow_test.py")
+
 add_test(NAME version_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/version_cmake_test.py")

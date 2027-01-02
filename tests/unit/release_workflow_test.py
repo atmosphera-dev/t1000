@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Release workflow security/scheduling contracts; GitHub validates the YAML too."""
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def jobs(text):
+    body = text.split("\njobs:\n", 1)[1]
+    headings = list(re.finditer(r"^  ([a-z-]+):\n", body, re.MULTILINE))
+    return {heading[1]: body[heading.end():headings[index + 1].start()
+                             if index + 1 < len(headings) else len(body)]
+            for index, heading in enumerate(headings)}
+
+
+class ReleaseWorkflowTest(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / ".github/workflows/release.yml").read_text()
+        self.jobs = jobs(self.text)
+
+    def test_only_the_final_job_has_write_permission_and_runs_no_build_code(self):
+        self.assertEqual(set(self.jobs), {"metadata", "packages", "publish"})
+        self.assertIn("permissions:\n  contents: read\n", self.text)
+        self.assertEqual(self.text.count("contents: write"), 1)
+        publish = self.jobs["publish"]
+        self.assertIn("contents: write", publish)
+        self.assertNotIn("actions/checkout@", publish)
+        self.assertNotIn("python3", publish)
+        self.assertNotIn("packaging/", publish)
+        self.assertIn("gh release create", publish)
+        self.assertIn("--verify-tag", publish)
+        self.assertNotIn("secrets.", self.text)
+
+    def test_manual_runs_and_failed_trials_cannot_reach_publication(self):
+        publish = self.jobs["publish"]
+        self.assertIn("needs: [metadata, packages]", publish)
+        self.assertIn("github.event_name == 'push'", publish)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", publish)
+        self.assertIn("needs.metadata.outputs.publish == 'true'", publish)
+        self.assertNotIn("always()", publish)
+        self.assertNotRegex(self.text, r"(?m)^  pull_request(?:_target)?:")
+        self.assertIn("workflow_dispatch:", self.text)
+        self.assertIn("tags: ['v*']", self.text)
+        self.assertIn("--expect-check-failure", (ROOT / "packaging/release-trial").read_text())
+
+    def test_every_action_is_pinned(self):
+        uses = re.findall(r"uses: (\S+)", self.text)
+        self.assertTrue(uses)
+        for action in uses:
+            self.assertRegex(action, r"^[A-Za-z0-9_/-]+@[0-9a-f]{40}$")
+        self.assertIn("persist-credentials: false", self.jobs["packages"])
+
+    def test_container_recipes_parse_and_keep_scratch_on_disk(self):
+        for name in ("build-recorder", "package-deb-container", "release-trial"):
+            path = ROOT / "packaging" / name
+            subprocess.run(["bash", "-n", path], check=True)
+            self.assertIn("TMPDIR=", path.read_text())
+            self.assertNotRegex(path.read_text(), r"""(?:^|[\s"'=])/tmp(?:/|[\s"'])""")
+
+    def test_removal_checks_files_and_loaded_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for name in ("usr", "etc"):
+                (work / name).mkdir()
+            script = (ROOT / "packaging/release-trial").read_text()
+            script = script.replace("(/usr /etc)", f"({work}/usr {work}/etc)")
+            script = script.replace("/var/cache/apparmor", f"{work}/cache")
+            script = script.replace("/sys/kernel/security/apparmor/profiles", f"{work}/profiles")
+            recipe = work / "trial"
+            recipe.write_text(script)
+
+            def check():
+                return subprocess.run(["bash", "-c", 'source "$1"; assert_removed', "bash",
+                                       str(recipe)], capture_output=True).returncode
+
+            self.assertEqual(check(), 0)
+            (work / "usr/t1000").touch()
+            self.assertNotEqual(check(), 0)
+            (work / "usr/t1000").unlink()
+            (work / "profiles").write_text("t1000-engine (unconfined)\n")
+            self.assertNotEqual(check(), 0)
+            (work / "profiles").write_text("other (enforce)\n")
+            self.assertEqual(check(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
