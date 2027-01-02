@@ -5,10 +5,8 @@ release; this file then says so.
 
 ## Unreleased
 
-- A Debian package beside the archive, with a recorder built for Debian 13's FFmpeg 7 and an
-  AppArmor allowance for Ubuntu. Missing FFmpeg leaves the browser usable, with recording off.
-- Tags build and try Linux packages on GitHub before making the release. A manual run on a branch
-  produces the same files for testing, without making a release.
+- A `.deb` for Debian 13 and Ubuntu 24.04. Recording works with it on Debian, and not on Ubuntu yet.
+- The archive runs on older systems than before, from Ubuntu 24.04 on.
 
 ## 0.1.3 - 2027-01-01
 

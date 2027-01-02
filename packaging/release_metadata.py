@@ -59,7 +59,8 @@ def notes(changelog, version, repository):
     return (
         body + "\n\n### Install or update\n\n"
         "On Arch Linux, take [t1000-bin](https://aur.archlinux.org/packages/t1000-bin) "
-        "from the AUR. On Debian 13 or Ubuntu 24.04 and newer, install the `.deb` below. "
+        "from the AUR. On Debian 13 and Ubuntu 24.04, download the `.deb` below and install it with "
+        f"`sudo apt install ./t1000_{version}-1_amd64.deb`. "
         "For other Linux systems, unpack the archive: see "
         f"[docs/INSTALL.md]({base}/blob/v{version}/docs/INSTALL.md).\n\n"
         "If T1000 is running during the update, start it again afterwards, "

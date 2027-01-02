@@ -20,30 +20,28 @@ On Arch Linux, take `t1000-bin` from the AUR: see the
 | 1 | Arch Linux | AUR or archive | On, with FFmpeg 9 |
 | 2 | Debian 13 | `.deb` | On, with FFmpeg 7 |
 | 3 | Debian 13 | Archive | Off with the system FFmpeg |
-| 4 | Ubuntu 24.04 | Pipeline-built `.deb`, after 0.1.3 | Off with the system FFmpeg 6 |
+| 4 | Ubuntu 24.04 | `.deb`, from the version after 0.1.3 on | Off: it has FFmpeg 6 |
 | 5 | Other distributions | Archive | Not tried |
 
 To record on a system with another FFmpeg, [build T1000 yourself](DEVELOPMENT.md). That takes FFmpeg 6 or newer.
 
 ## The Debian package
 
-Starting with 0.1.3, [releases](https://github.com/atmosphera-dev/t1000/releases) have a `.deb` and its SHA-256 file.
-**The hand-built 0.1.3 package needs Debian 13 or newer.** Packages from subsequent automated
-releases also support Ubuntu 24.04 and newer. For 0.1.3 on Debian:
+Each [release](https://github.com/atmosphera-dev/t1000/releases) has one. **That of 0.1.3 is for Debian 13 only**;
+later ones are for Ubuntu 24.04 as well.
 
 ```sh
 curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000_0.1.3-1_amd64.deb
 curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000_0.1.3-1_amd64.deb.sha256
 sha256sum -c t1000_0.1.3-1_amd64.deb.sha256
-sudo apt-get install ./t1000_0.1.3-1_amd64.deb
+sudo apt install ./t1000_0.1.3-1_amd64.deb
+t1000 check
+systemctl --user enable --now t1000
 ```
 
-For a later release, use its version in the filenames. `apt` installs the runtime dependencies.
-The FFmpeg 7 libraries are `Recommends`, not required dependencies: without them, the browser still
-works and `t1000 check` says why recording is off.
-
-The package installs the systemd user unit, but does not enable it or start T1000. It installs and
-loads the AppArmor allowance where the system supports it; no manual profile step is needed.
+`apt` brings all that T1000 needs, and FFmpeg for recordings. T1000 starts only when you say so, as in the
+last line. There is no apt repository: for an update, install the next `.deb` in the same way, and then
+`systemctl --user restart t1000`.
 
 ## The archive
 
@@ -94,9 +92,8 @@ systemctl --user enable --now t1000
 
 ## Ubuntu
 
-Use a pipeline-built `.deb` after 0.1.3. Ubuntu 24.04 restricts user namespaces, which the browser's
-sandbox needs. The package brings the allowance as `/etc/apparmor.d/t1000` and loads it automatically.
-It grants user namespaces to the three exact installed programs; it does not disable the sandbox.
+Take the `.deb`. Ubuntu 24.04 lets a program create user namespaces only if an AppArmor profile allows it, and the
+browser's sandbox needs them. The package brings that profile, as `/etc/apparmor.d/t1000`, and loads it.
 
 For an archive or your own build, `packaging/alloy-guest.apparmor.in` is the template.
 [DEVELOPMENT.md](DEVELOPMENT.md#ubuntu-and-apparmor) shows how to fill it in for those paths and load it.
