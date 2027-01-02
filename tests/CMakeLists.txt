@@ -245,6 +245,10 @@ add_test(NAME make_archive
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/make_archive_test.py")
 
+add_test(NAME make_deb
+  COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/make_deb_test.py")
+
 add_test(NAME version_cmake
   COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/unit/version_cmake_test.py")

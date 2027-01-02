@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Make an amd64 .deb from an unpacked release and a Debian-built recorder.
+
+Needs dpkg-dev, binutils and the runtime libraries on the packaging system.
+SOURCE_DATE_EPOCH must name the release commit's Unix timestamp.
+"""
+import argparse
+from email.utils import formatdate
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+RECORDER = "lib/plugins/t1000-recorder.so"
+# These are opened by name, so dpkg-shlibdeps cannot see them.
+RUNTIME = {
+    "libegl1": "src/graphics/card_reader.cc: CardReader opens libEGL.so.1",
+    "libgbm1": "src/graphics/card_reader.cc: CardReader opens libgbm.so.1",
+    "fonts-liberation": "Alloy include/internal/cef_types.h: cef_browser_settings_t font families; "
+                       "docs/INSTALL.md names the matching runtime font package",
+}
+
+
+class DebError(Exception):
+    """A packaging problem, reported without a traceback."""
+
+
+def read_version(archive):
+    """Read the archive's version, without executing its programs."""
+    match = re.fullmatch(r"t1000-(\d+\.\d+\.\d+)-linux-x64", archive.name)
+    if not match:
+        raise DebError("input directory must be named t1000-VERSION-linux-x64")
+    for name in ("lib/t1000", "lib/libcef.so", "t1000-mcp-stdio", RECORDER,
+                 "packaging/alloy-guest.apparmor.in", "LICENSE"):
+        if not (archive / name).is_file():
+            raise DebError(f"archive has no {name}")
+    return match[1]
+
+
+def copy_payload(archive, recorder, stage):
+    """Keep Alloy's layout whole; install the other archive resources as in the AUR."""
+    app = stage / "usr/lib/t1000"
+    app.mkdir(parents=True)
+    for name in ("lib", "Resources"):
+        shutil.copytree(archive / name, app / name, symlinks=True)
+    shutil.copyfile(recorder, app / RECORDER)
+    binaries = stage / "usr/bin"
+    binaries.mkdir(parents=True)
+    (binaries / "t1000").symlink_to("/usr/lib/t1000/lib/t1000")
+    shutil.copy2(archive / "t1000-mcp-stdio", binaries)
+    unit = stage / "usr/lib/systemd/user"
+    unit.mkdir(parents=True)
+    shutil.copy2(archive / "packaging/t1000.service", unit)
+    shutil.copytree(archive / "packaging/icons", stage / "usr/share/icons", symlinks=True)
+    shutil.copytree(archive / "include", stage / "usr/include", symlinks=True)
+    docs = stage / "usr/share/doc/t1000"
+    docs.mkdir(parents=True)
+    for name in ("README.md", "CHANGELOG.md"):
+        shutil.copy2(archive / name, docs)
+    shutil.copytree(archive / "docs", docs / "docs", symlinks=True)
+    licenses = stage / "usr/share/licenses/t1000"
+    licenses.mkdir(parents=True)
+    shutil.copy2(archive / "LICENSE", licenses)
+    shutil.copytree(archive / "LICENSES", licenses / "LICENSES", symlinks=True)
+    # Keep the archive's template too: it is part of the input inventory.
+    shutil.copytree(archive / "packaging", docs / "packaging", symlinks=True)
+    return app
+
+
+def render_profile(template):
+    """Use Alloy's profile, with the final installed paths, not the build root."""
+    text = template
+    for key, value in {
+        "PROFILE": "t1000",
+        "APP": "/usr/lib/t1000/lib/t1000",
+        "BOOTSTRAP": "/usr/lib/t1000/lib/alloy_guest_host",
+        "ENGINE": "/usr/lib/t1000/lib/alloy_guest_engine",
+    }.items():
+        text = text.replace(f"@@{key}@@", value)
+    if "@@" in text:
+        raise DebError("unknown placeholder in Alloy's AppArmor template")
+    return text
+
+
+def elf_files(directory):
+    """Only real ELF files, not resource files or duplicate symlinks."""
+    result = []
+    for path in sorted(directory.rglob("*")):
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as stream:
+                if stream.read(4) == b"\x7fELF":
+                    result.append(path)
+    return result
+
+
+def shlibdeps(files, libraries, work, field):
+    """Ask dpkg for dependencies; keep its exact command and diagnostics as evidence."""
+    command = ["dpkg-shlibdeps", "-O", f"-d{field}", f"-l{libraries}",
+               *[f"-e{path}" for path in files]]
+    done = subprocess.run(command, cwd=work, check=True, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    prefix = f"shlibs:{field}="
+    lines = [line for line in done.stdout.splitlines() if line.startswith(prefix)]
+    if len(lines) != 1:
+        raise DebError(f"dpkg-shlibdeps did not produce {field}: {done.stdout}")
+    return lines[0][len(prefix):], {
+        "command": [str(part) for part in command],
+        "stdout": done.stdout, "stderr": done.stderr,
+    }
+
+
+def package_name(dependency):
+    """The binary package name, before a version constraint."""
+    return dependency.split()[0]
+
+
+def dependencies(stage, app, work):
+    """Separate optional recorder libraries from the required browser libraries."""
+    debian = work / "debian"
+    debian.mkdir(exist_ok=True)
+    (debian / "control").write_text(
+        "Source: t1000\n\nPackage: t1000\nArchitecture: amd64\n", encoding="utf-8")
+    files = elf_files(stage / "usr")
+    recorder = app / RECORDER
+    required, browser_evidence = shlibdeps(
+        [file for file in files if file != recorder], app / "lib", work, "Depends")
+    optional, recorder_evidence = shlibdeps(
+        [recorder], app / "lib", work, "Recommends")
+    base = {package_name(dep) for dep in required.split(", ") if dep}
+    recommended = ", ".join(dep for dep in optional.split(", ")
+                            if dep and package_name(dep) not in base)
+    required = ", ".join(filter(None, [required, *(name for name in sorted(RUNTIME)
+                                                  if name not in base)]))
+    return required, recommended, {
+        "browser": browser_evidence, "recorder": recorder_evidence,
+        "runtime": RUNTIME, "Depends": required, "Recommends": recommended,
+    }
+
+
+def copyright_text(archive):
+    """Debian's machine-readable header, full license and bundled notice locations."""
+    license_text = (archive / "LICENSE").read_text(encoding="utf-8").strip()
+    indented = "\n".join(" " + (line or ".") for line in license_text.splitlines())
+    return (
+        "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
+        "Upstream-Name: T1000\n"
+        "Source: https://github.com/atmosphera-dev/t1000\n\n"
+        "Files: *\n"
+        "Copyright: 2026 Alex Indigo\n"
+        "License: AGPL-3.0-or-later\n\n"
+        "Files: usr/lib/t1000/lib/libcef.so usr/lib/t1000/Resources/*\n"
+        " usr/lib/t1000/lib/lists/* usr/lib/t1000/lib/plugins/*\n"
+        " usr/bin/t1000-mcp-stdio\n"
+        "Copyright: The respective upstream contributors; see the bundled notices\n"
+        "License: bundled-notices\n"
+        " This distribution contains third-party software under multiple licenses.\n"
+        " Complete license texts, copyright notices and source references are in\n"
+        " /usr/share/licenses/t1000/LICENSES/, including alloy/, rust-packages.txt,\n"
+        " boost.txt and nlohmann-json.txt. Filter-list notices and their license\n"
+        " texts are also kept beside the lists in /usr/lib/t1000/lib/lists/.\n\n"
+        f"License: AGPL-3.0-or-later\n{indented}\n")
+
+
+def write_control(stage, version, required, recommended):
+    """Debian metadata and scripts; no service is enabled or started."""
+    control = stage / "DEBIAN"
+    control.mkdir(exist_ok=True)
+    size = sum(path.stat().st_size for path in stage.rglob("*")
+               if path.is_file() and not path.is_symlink())
+    (control / "control").write_text(
+        f"Package: t1000\nVersion: {version}-1\nArchitecture: amd64\n"
+        "Maintainer: Alex Indigo <iam@alexindigo.com>\nSection: web\nPriority: optional\n"
+        f"Installed-Size: {(size + 1023) // 1024}\nDepends: {required}\n"
+        f"Recommends: {recommended}\n"
+        "Suggests: python3\n"
+        "Homepage: https://github.com/atmosphera-dev/t1000\n"
+        "Description: Browser for AI agents that people can watch and take over\n"
+        " A headless browser with MCP tools, a live viewer and optional recording.\n"
+        " Requires Linux 6.2 or newer with Landlock and unprivileged user namespaces.\n",
+        encoding="utf-8")
+    for name in ("postinst", "prerm", "postrm"):
+        shutil.copyfile(ROOT / "packaging/debian" / name, control / name)
+        (control / name).chmod(0o755)
+    sums = []
+    for path in sorted(stage.rglob("*")):
+        if path.is_file() and not path.is_symlink() and control not in path.parents:
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "md5").hexdigest()
+            sums.append(f"{digest}  {path.relative_to(stage)}\n")
+    (control / "md5sums").write_text("".join(sums), encoding="utf-8")
+
+
+def debian_changelog(version, epoch):
+    """A deterministic Debian revision entry; the upstream changelog is kept too."""
+    date = formatdate(epoch, usegmt=True).replace(" GMT", " +0000")
+    text = (f"t1000 ({version}-1) unstable; urgency=medium\n\n"
+            "  * Package the upstream release with a Debian-built optional recorder.\n\n"
+            f" -- Alex Indigo <iam@alexindigo.com>  {date}\n")
+    return gzip.compress(text.encode("utf-8"), mtime=0)
+
+
+def normalize(stage, epoch):
+    """Ignore input owners, write permissions and mtimes for reproducible packages."""
+    for path in sorted(stage.rglob("*"), reverse=True) + [stage]:
+        if not path.is_symlink():
+            mode = 0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644
+            path.chmod(mode)
+        os.utime(path, (epoch, epoch), follow_symlinks=False)
+
+
+def make_deb(archive, recorder, output, epoch):
+    """Build once in an isolated staging root; write checksum and dependency receipt."""
+    archive, recorder, output = archive.resolve(), recorder.resolve(), output.resolve()
+    version = read_version(archive)
+    if epoch < 0:
+        raise DebError("SOURCE_DATE_EPOCH must be nonnegative")
+    output.mkdir(parents=True, exist_ok=True)
+    package = output / f"t1000_{version}-1_amd64.deb"
+    if package.exists():
+        raise DebError(f"{package} exists already")
+    with tempfile.TemporaryDirectory(prefix="t1000-deb-") as directory:
+        work = Path(directory)
+        # dpkg-shlibdeps recognizes private libraries in the same Debian staging
+        # root. Do not use --ignore-missing-info: missing system metadata is fatal.
+        stage = work / "debian/t1000"
+        (stage / "DEBIAN").mkdir(parents=True)
+        app = copy_payload(archive, recorder, stage)
+        # This fixed path allowance is generated package data, not editable
+        # configuration. A packaged symlink makes ordinary removal clean too.
+        profile = stage / "usr/share/t1000/apparmor"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(render_profile(
+            (archive / "packaging/alloy-guest.apparmor.in").read_text(encoding="utf-8")),
+            encoding="utf-8")
+        profile_link = stage / "etc/apparmor.d/t1000"
+        profile_link.parent.mkdir(parents=True)
+        profile_link.symlink_to("/usr/share/t1000/apparmor")
+        (stage / "usr/share/doc/t1000/copyright").write_text(
+            copyright_text(archive), encoding="utf-8")
+        (stage / "usr/share/doc/t1000/changelog.Debian.gz").write_bytes(
+            debian_changelog(version, epoch))
+        required, recommended, receipt = dependencies(stage, app, work)
+        write_control(stage, version, required, recommended)
+        normalize(stage, epoch)
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--uniform-compression",
+                        "--threads-max=4", "-Zxz", "-z1", "--build", stage, package],
+                       env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)}, check=True)
+    with package.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    Path(f"{package}.sha256").write_text(f"{digest}  {package.name}\n", encoding="utf-8")
+    Path(f"{package}.dependencies.json").write_text(
+        json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return package
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="unpacked t1000-VERSION-linux-x64")
+    parser.add_argument("--recorder", required=True, type=Path)
+    parser.add_argument("--epoch", type=int, default=os.environ.get("SOURCE_DATE_EPOCH"))
+    parser.add_argument("output", type=Path)
+    given = parser.parse_args()
+    if given.epoch is None:
+        parser.error("set SOURCE_DATE_EPOCH or pass --epoch")
+    try:
+        print(make_deb(given.archive, given.recorder, given.output, given.epoch))
+    except (DebError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"make-deb: {error}")
+
+
+if __name__ == "__main__":
+    main()

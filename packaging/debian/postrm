@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Alex Indigo
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -eu
+
+remove_cache() {
+    # apparmor_parser caches are not tracked by dpkg.
+    if test -d /var/cache/apparmor; then
+        find /var/cache/apparmor -type f -name t1000 -delete
+    fi
+    if test -d /etc/apparmor.d/cache; then
+        find /etc/apparmor.d/cache -type f -name t1000 -delete
+    fi
+}
+
+case "$1" in
+    remove|purge) remove_cache ;;
+esac
