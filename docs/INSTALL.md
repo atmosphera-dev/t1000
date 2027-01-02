@@ -1,7 +1,7 @@
 # Install T1000
 
 On Arch Linux, take `t1000-bin` from the AUR: see the
-[README](../README.md#install). On Debian, take the `.deb` below. Other systems can use the archive.
+[README](../README.md#install). On Debian and Ubuntu, take the `.deb` below. Other systems can use the archive.
 
 ## What it needs
 
@@ -20,21 +20,20 @@ On Arch Linux, take `t1000-bin` from the AUR: see the
 | 1 | Arch Linux | AUR or archive | On, with FFmpeg 9 |
 | 2 | Debian 13 | `.deb` | On, with FFmpeg 7 |
 | 3 | Debian 13 | Archive | Off with the system FFmpeg |
-| 4 | Ubuntu 24.04 | `.deb`, from the version after 0.1.3 on | Off: it has FFmpeg 6 |
+| 4 | Ubuntu 24.04 | `.deb` | Off: it has FFmpeg 6 |
 | 5 | Other distributions | Archive | Not tried |
 
 To record on a system with another FFmpeg, [build T1000 yourself](DEVELOPMENT.md). That takes FFmpeg 6 or newer.
 
 ## The Debian package
 
-Each [release](https://github.com/atmosphera-dev/t1000/releases) has one. **That of 0.1.3 is for Debian 13 only**;
-later ones are for Ubuntu 24.04 as well.
+Each [release](https://github.com/atmosphera-dev/t1000/releases) has one, for Debian 13 and Ubuntu 24.04.
 
 ```sh
-curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000_0.1.3-1_amd64.deb
-curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000_0.1.3-1_amd64.deb.sha256
-sha256sum -c t1000_0.1.3-1_amd64.deb.sha256
-sudo apt install ./t1000_0.1.3-1_amd64.deb
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.4/t1000_0.1.4-1_amd64.deb
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.4/t1000_0.1.4-1_amd64.deb.sha256
+sha256sum -c t1000_0.1.4-1_amd64.deb.sha256
+sudo apt install ./t1000_0.1.4-1_amd64.deb
 t1000 check
 systemctl --user enable --now t1000
 ```
@@ -65,17 +64,17 @@ sudo apt-get install zstd libasound2t64 libatk-bridge2.0-0t64 libcairo2 libcups2
 Then unpack the archive where it may stay:
 
 ```sh
-curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000-0.1.3-linux-x64.tar.zst
-curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.3/t1000-0.1.3-linux-x64.tar.zst.sha256
-sha256sum -c t1000-0.1.3-linux-x64.tar.zst.sha256
-tar -xf t1000-0.1.3-linux-x64.tar.zst
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.4/t1000-0.1.4-linux-x64.tar.zst
+curl -fLO https://github.com/atmosphera-dev/t1000/releases/download/v0.1.4/t1000-0.1.4-linux-x64.tar.zst.sha256
+sha256sum -c t1000-0.1.4-linux-x64.tar.zst.sha256
+tar -xf t1000-0.1.4-linux-x64.tar.zst
 ```
 
 T1000 finds its own files by where they are, so move the directory only as a whole. Links to its programs
 are fine:
 
 ```sh
-cd t1000-0.1.3-linux-x64
+cd t1000-0.1.4-linux-x64
 sudo ln -s "$PWD/lib/t1000" "$PWD/t1000-mcp-stdio" /usr/local/bin/
 t1000 check
 ```
