@@ -20,6 +20,7 @@ import sys
 import tempfile
 
 from debian_dependencies import (DebError, browser_files, control_directory, elf_files,
+                                 clause_packages, dependency_clauses, merge_providers,
                                  package_name, read_report, shlibdeps)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,14 +97,17 @@ def dependencies(stage, app, work, browser_report=None):
     files = browser_files(stage / "usr")
     recorder = app / RECORDER
     if browser_report:
-        required, browser_evidence = read_report(browser_report, files, stage / "usr")
+        imported, imported_evidence = read_report(browser_report, files, stage / "usr")
+        native, native_evidence = shlibdeps(files, app / "lib", work, "Depends")
+        required = merge_providers(imported, imported_evidence, native, native_evidence)
+        browser_evidence = {"imported": imported_evidence, "native": native_evidence}
     else:
         required, browser_evidence = shlibdeps(files, app / "lib", work, "Depends")
     optional, recorder_evidence = shlibdeps(
         [recorder], app / "lib", work, "Recommends")
-    base = {package_name(dep) for dep in required.split(", ") if dep}
-    recommended = ", ".join(dep for dep in optional.split(", ")
-                            if dep and package_name(dep) not in base)
+    clauses = dependency_clauses(required)
+    base = {name for clause in clauses for name in clause_packages(clause)}
+    recommended = ", ".join(dep for dep in dependency_clauses(optional) if dep not in clauses)
     required = ", ".join(filter(None, [required, *(name for name in sorted(RUNTIME)
                                                   if name not in base)]))
     return required, recommended, {

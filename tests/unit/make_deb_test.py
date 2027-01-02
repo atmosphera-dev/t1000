@@ -150,7 +150,9 @@ class MakeDebTest(unittest.TestCase):
                 [Path("/program")], Path("/private/lib"), self.work, "Depends")
             self.assertEqual(result, "libc6")
             self.assertIn("-e/program", run.call_args.args[0])
+            self.assertIn("-v", run.call_args.args[0])
             self.assertNotIn("--ignore-missing-info", run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
             self.assertTrue(run.call_args.kwargs["check"])
             self.assertEqual(receipt["stderr"], "diagnostic")
         with mock.patch.object(deb.subprocess, "run",
@@ -173,10 +175,10 @@ class MakeDebTest(unittest.TestCase):
         self.assertEqual(evidence["command"][0], "dpkg-shlibdeps")
         work = self.work / "receipt-work"
         work.mkdir()
-        with mock.patch.object(deb, "shlibdeps", return_value=
-                               ("libavcodec61, libc6", {"kind": "recorder"})) as run:
+        with mock.patch.object(deb, "shlibdeps", side_effect=[
+                (required, evidence), ("libavcodec61", {"kind": "recorder"})]) as run:
             required, optional, _ = deb.dependencies(stage, app, work, report)
-        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_count, 2)
         self.assertEqual(optional, "libavcodec61")
         changed = json.loads(report.read_text())
         changed["dependencies"] = "by-hand"
@@ -187,6 +189,127 @@ class MakeDebTest(unittest.TestCase):
         (app / "lib/t1000").write_bytes(b"\x7fELFchanged")
         with self.assertRaisesRegex(deb.DebError, "does not match"):
             debian_dependencies.read_report(report, files, stage / "usr")
+
+    def test_cross_distribution_providers_are_derived_alternatives(self):
+        stage = self.work / "provider-stage"
+        app = deb.copy_payload(self.archive, self.recorder, stage)
+        files = debian_dependencies.browser_files(stage / "usr")
+        foreign = "libpng16-16t64 (>= 1.6.2), libturbojpeg (>= 1.2.90)"
+        report = self.work / "providers.json"
+        report.write_text(json.dumps({
+            "files": debian_dependencies.fingerprints(files, stage / "usr"),
+            "dependencies": foreign,
+            "evidence": {"command": ["dpkg-shlibdeps"],
+                         "stdout": f"shlibs:Depends={foreign}\n", "stderr": "",
+                         "providers": {"libturbojpeg.so.0": ["libturbojpeg"],
+                                       "libpng16.so.16": ["libpng16-16t64"]}},
+        }))
+        work = self.work / "provider-work"
+        work.mkdir()
+        with mock.patch.object(deb, "shlibdeps", side_effect=[
+                ("libpng16-16t64 (>= 1.6.46), libturbojpeg0 (>= 1.2.90)",
+                 {"providers": {"libturbojpeg.so.0": ["libturbojpeg0"],
+                                "libpng16.so.16": ["libpng16-16t64"]}}),
+                ("libavcodec61", {"kind": "recorder"})]):
+            required, optional, receipt = deb.dependencies(stage, app, work, report)
+        self.assertIn("libturbojpeg (>= 1.2.90) | libturbojpeg0 (>= 1.2.90)", required)
+        self.assertIn("libpng16-16t64 (>= 1.6.2)", required)
+        self.assertNotIn("1.6.46", required)
+        self.assertEqual(optional, "libavcodec61")
+        self.assertEqual(receipt["browser"]["imported"]["stdout"],
+                         f"shlibs:Depends={foreign}\n")
+        self.assertEqual(receipt["browser"]["native"]["providers"]["libturbojpeg.so.0"],
+                         ["libturbojpeg0"])
+
+    def test_a_higher_recorder_library_floor_stays_recommended(self):
+        stage = self.work / "floor-stage"
+        app = deb.copy_payload(self.archive, self.recorder, stage)
+        work = self.work / "floor-work"
+        work.mkdir()
+        with mock.patch.object(deb, "shlibdeps", side_effect=[
+                ("libstdc++6 (>= 13.2)", {}),
+                ("libavcodec61, libstdc++6 (>= 14)", {})]):
+            required, optional, _ = deb.dependencies(stage, app, work)
+        self.assertIn("libstdc++6 (>= 13.2)", required)
+        self.assertIn("libstdc++6 (>= 14)", optional)
+
+    def test_provider_merge_rejects_missing_or_ambiguous_evidence(self):
+        foreign = {"providers": {"liba.so.1": ["old"]}}
+        local = {"providers": {"liba.so.1": ["new"]}}
+        merge = debian_dependencies.merge_providers
+        self.assertEqual(merge("old (>= 1)", foreign, "new (>= 2)", local),
+                         "old (>= 1) | new (>= 2)")
+        for broken in ({}, {"liba.so.1": ["new", "other"]},
+                       {"liba.so.1": ["unlisted"]}):
+            with self.assertRaisesRegex(deb.DebError, "provider"):
+                merge("old (>= 1)", foreign, "new (>= 2)",
+                      {"providers": broken})
+        with self.assertRaisesRegex(deb.DebError, "provider"):
+            merge("old, unmapped", foreign, "new", local)
+        with self.assertRaisesRegex(deb.DebError, "provider"):
+            merge("old", {"providers": {"liba.so.1": ["old", "other"]}}, "new", local)
+        self.assertEqual(merge("old (>= 1) | fallback", {
+            "providers": {"liba.so.1": ["old"], "libb.so.1": ["fallback"]}},
+            "new (>= 2), fallback (>= 3)", {
+                "providers": {"liba.so.1": ["new"], "libb.so.1": ["fallback"]}}),
+            "old (>= 1) | fallback | new (>= 2)")
+
+    def test_verbose_parsing_private_libraries_and_merged_usr_ownership(self):
+        private = self.work / "private"
+        private.mkdir()
+        output = (
+            "dpkg-shlibdeps: debug: Library liba.so.1 found in /lib/liba.so.1\n"
+            "dpkg-shlibdeps: debug: Library liba.so.1 found in /usr/lib/liba.so.1\n"
+            f"dpkg-shlibdeps: debug: Library libprivate.so found in {private}/libprivate.so\n"
+            "dpkg-shlibdeps: debug: Library libunused.so found in /usr/lib/libunused.so\n"
+            "shlibs:Depends=liba (>= 1)\n")
+
+        def metadata(command, **kwargs):
+            path = command[-1]
+            owner = {" /usr/lib/liba.so.1": "liba:amd64",
+                     " /usr/lib/libunused.so": "unused"}.get(" " + path)
+            return subprocess.CompletedProcess(
+                command, 0 if owner else 1, f"{owner}: {path}\n" if owner else "", "")
+
+        with mock.patch.object(debian_dependencies.subprocess, "run", side_effect=metadata):
+            providers, queries = debian_dependencies.providers_from_output(
+                "liba (>= 1)", output, private, self.work)
+            repeated, _ = debian_dependencies.providers_from_output(
+                "liba (>= 1)", "\n".join(reversed(output.splitlines())), private, self.work)
+        self.assertEqual(providers, {"liba.so.1": ["liba"]})
+        self.assertEqual(repeated, providers)
+        self.assertTrue(queries)
+        self.assertTrue(any(item["stdout"].startswith("liba:amd64:")
+                            for item in queries))
+        self.assertFalse(any("private" in item["command"][-1] for item in queries))
+        self.assertEqual(debian_dependencies.parse_result(output, "Depends"), "liba (>= 1)")
+        with self.assertRaisesRegex(deb.DebError, "did not produce"):
+            debian_dependencies.parse_result(output + "shlibs:Depends=duplicate\n", "Depends")
+
+    def test_real_receipt_maps_system_but_not_staged_private_libraries(self):
+        source = self.work / "private.c"
+        source.write_text("int private_value(void) { return 1; }\n")
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wl,-soname,libprivate.so.1",
+                        "-o", self.archive / "lib/libprivate.so.1", source], check=True)
+        source.write_text("extern int private_value(void); int main(void) "
+                          "{ return private_value(); }\n")
+        subprocess.run(["cc", "-o", self.archive / "lib/t1000", source,
+                        f"-L{self.archive / 'lib'}", "-l:libprivate.so.1"], check=True)
+        report = self.work / "private.json"
+        debian_dependencies.make_report(self.archive, report)
+        evidence = json.loads(report.read_text())["evidence"]
+        self.assertIn("libc6", evidence["providers"]["libc.so.6"])
+        self.assertNotIn("libprivate.so.1", evidence["providers"])
+        self.assertIn("debug: Library libprivate.so.1", evidence["stdout"])
+        source.write_text("int missing(void) { return 1; }\n")
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wl,-soname,libmissing.so.1",
+                        "-o", self.work / "libmissing.so.1", source], check=True)
+        source.write_text("extern int missing(void); int main(void) { return missing(); }\n")
+        subprocess.run(["cc", "-o", self.archive / "lib/t1000", source,
+                        f"-L{self.work}", "-l:libmissing.so.1",
+                        f"-Wl,-rpath,{self.work}"], check=True)
+        with self.assertRaises(subprocess.CalledProcessError):
+            debian_dependencies.make_report(self.archive, report)
 
 
 class MaintainerScriptsTest(unittest.TestCase):

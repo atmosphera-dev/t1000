@@ -199,9 +199,13 @@ takes that unpacked archive and a Debian-built recorder. Set `SOURCE_DATE_EPOCH`
 Unix timestamp; identical inputs produce identical `.deb` bytes.
 
 The pipeline runs `packaging/debian_dependencies.py` on Ubuntu after stripping the browser programs.
-Its receipt records `dpkg-shlibdeps` output and hashes every browser ELF file. `make-deb` verifies those
-hashes with `--browser-dependencies RECEIPT`, then derives the recorder's optional dependencies on Debian.
-This avoids giving an Ubuntu-built browser Debian's newer library-version floors. Without a receipt,
+Its receipt records verbose `dpkg-shlibdeps` output, SONAME-to-package ownership from dpkg metadata,
+and hashes every browser ELF file. `make-deb` verifies those hashes with `--browser-dependencies RECEIPT`
+and analyzes the browser again on Debian. Unchanged providers keep the Ubuntu version floor; renamed
+providers for the same SONAME get the exact Debian dependency as an alternative. Both analyses remain
+in the package's dependency evidence; missing or ambiguous provider mappings fail packaging.
+The recorder's dependencies are derived separately as recommendations, including any higher version
+floor than the browser requires. Without a receipt,
 `make-deb` derives both sets on its own system, as for the Debian-only 0.1.3 package.
 
 `packaging/release_smoke.py` is the shared trial of installed programs. `build-recorder`,
